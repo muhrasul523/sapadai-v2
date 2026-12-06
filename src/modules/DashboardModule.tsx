@@ -1,0 +1,486 @@
+import React from 'react';
+import {
+  Area,
+  AreaChart,
+  Bar,
+  BarChart,
+  CartesianGrid,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
+import {
+  ArrowUpRight,
+  CalendarClock,
+  CheckCircle2,
+  ClipboardCheck,
+  FilePlus2,
+  Users,
+  Wallet,
+} from 'lucide-react';
+import { MONTHLY_TREND_STATS } from '../data/mockData';
+import type {
+  KafalahRecord,
+  LeaveRequest,
+  MenuKey,
+  MonthlyReport,
+  UserAccount,
+  UserRole,
+} from '../types/sapadai';
+import { formatDateId, formatPeriodLabel, formatRupiah } from '../utils/formatters';
+
+interface DashboardModuleProps {
+  role: Exclude<UserRole, 'public'>;
+  currentUser: UserAccount;
+  scopedUsers: UserAccount[];
+  scopedReports: MonthlyReport[];
+  scopedKafalah: KafalahRecord[];
+  scopedLeaves: LeaveRequest[];
+  onNavigate: (menu: MenuKey) => void;
+}
+
+export const DashboardModule: React.FC<DashboardModuleProps> = ({
+  role,
+  currentUser,
+  scopedUsers,
+  scopedReports,
+  scopedKafalah,
+  scopedLeaves,
+  onNavigate,
+}) => {
+  const isPersonal = role === 'dai' || role === 'daiyah';
+  const daiList = scopedUsers.filter((u) => u.role === 'dai' || u.role === 'daiyah');
+
+  const verifiedReports = scopedReports.filter((r) => r.status === 'Diverifikasi');
+  const pendingReports = scopedReports.filter((r) => r.status === 'Menunggu Verifikasi');
+  const revisionReports = scopedReports.filter((r) => r.status === 'Revisi');
+  const pendingLeaves = scopedLeaves.filter((l) => l.status === 'Menunggu');
+
+  const avgScore = (() => {
+    const scored = scopedReports.filter((r) => typeof r.nilaiKinerja === 'number');
+    if (scored.length === 0) return 0;
+    return Math.round(
+      scored.reduce((acc, r) => acc + (r.nilaiKinerja || 0), 0) / scored.length
+    );
+  })();
+
+  const latestKafalah = scopedKafalah[0];
+  const totalKafalahMonth = scopedKafalah
+    .filter((k) => k.periodeBulan === '2026-11')
+    .reduce((acc, k) => acc + k.totalDiterima, 0);
+
+  const statusDistribution = [
+    { name: 'Diverifikasi', jumlah: verifiedReports.length },
+    { name: 'Menunggu', jumlah: pendingReports.length },
+    { name: 'Revisi', jumlah: revisionReports.length },
+    { name: 'Ditolak', jumlah: scopedReports.filter((r) => r.status === 'Ditolak').length },
+  ];
+
+  const personalTrend = scopedReports
+    .slice()
+    .reverse()
+    .map((r) => ({
+      bulan: formatPeriodLabel(r.periodeBulan).split(' ')[0].slice(0, 3),
+      nilai: r.nilaiKinerja ?? 0,
+      binaan: r.jumlahBinaanAktif,
+    }));
+
+  const scopeNotice =
+    role === 'super_admin'
+      ? 'Cakupan Penuh · Seluruh Dai, Daiyah, Admin & SK Penempatan'
+      : role === 'admin'
+        ? 'Cakupan Admin Lajnah Dai Pusat · Khusus Data Dai (Ikhwan)'
+        : role === 'admin_muslimah'
+          ? 'Cakupan Admin Muslimah · Terisolasi Khusus Data Daiyah (Akhwat)'
+          : `${currentUser.kabupatenPenempatan}, ${currentUser.provinsiPenempatan} · SK ${currentUser.nomorSK}`;
+
+  return (
+    <div className="space-y-6">
+      {/* Contextual Header */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
+        <div>
+          <p className="text-xs font-semibold" style={{ color: 'var(--accent-primary)' }}>
+            {scopeNotice}
+          </p>
+          <h1
+            className="mt-1 text-2xl sm:text-3xl font-extrabold tracking-tight"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            Assalamu&apos;alaikum, {currentUser.namaLengkap}
+          </h1>
+          <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
+            {isPersonal
+              ? `Status keaktifan Anda: ${currentUser.statusKeaktifan} · Pantau laporan kinerja bulanan, kafalah, dan layanan perizinan.`
+              : 'Ringkasan pelaporan bulanan, capaian kinerja, serta antrean verifikasi administrasi.'}
+          </p>
+        </div>
+
+        <div className="flex items-center gap-2.5 shrink-0">
+          {isPersonal ? (
+            <button
+              type="button"
+              onClick={() => onNavigate('laporan')}
+              className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
+            >
+              <FilePlus2 className="h-4 w-4" />
+              <span>Kirim Laporan Bulanan</span>
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onNavigate('status_laporan')}
+              className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
+            >
+              <ClipboardCheck className="h-4 w-4" />
+              <span>Verifikasi Laporan ({pendingReports.length})</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* 4-Column KPI Grid */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
+        {isPersonal ? (
+          <>
+            <div className="surface-card p-5">
+              <div className="flex items-center justify-between text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                <span>Rata-Rata Nilai Kinerja</span>
+                <CheckCircle2 className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+              </div>
+              <p className="mt-2.5 text-3xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                {avgScore || '-'}
+                <span className="text-sm font-semibold ml-1" style={{ color: 'var(--text-muted)' }}>/ 100</span>
+              </p>
+              <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Dari {verifiedReports.length} laporan terverifikasi
+              </p>
+            </div>
+
+            <div className="surface-card p-5">
+              <div className="flex items-center justify-between text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                <span>Kafalah Periode Terakhir</span>
+                <Wallet className="h-4 w-4" style={{ color: 'var(--accent-gold)' }} />
+              </div>
+              <p className="mt-2.5 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                {latestKafalah ? formatRupiah(latestKafalah.totalDiterima) : 'Rp 0'}
+              </p>
+              <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {latestKafalah
+                  ? `${formatPeriodLabel(latestKafalah.periodeBulan)} · ${latestKafalah.statusPenyaluran}`
+                  : 'Belum ada data kafalah'}
+              </p>
+            </div>
+
+            <div className="surface-card p-5">
+              <div className="flex items-center justify-between text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                <span>Status Laporan Terkini</span>
+                <ClipboardCheck className="h-4 w-4" style={{ color: 'var(--accent-secondary)' }} />
+              </div>
+              <p className="mt-2.5 text-xl font-extrabold" style={{ color: 'var(--accent-primary)' }}>
+                {scopedReports[0]?.status || 'Belum Ada'}
+              </p>
+              <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {scopedReports[0]
+                  ? `Periode ${formatPeriodLabel(scopedReports[0].periodeBulan)}`
+                  : 'Silakan kirim laporan bulan ini'}
+              </p>
+            </div>
+
+            <div className="surface-card p-5">
+              <div className="flex items-center justify-between text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                <span>Pengajuan Cuti / Izin</span>
+                <CalendarClock className="h-4 w-4" style={{ color: 'var(--accent-tertiary)' }} />
+              </div>
+              <p className="mt-2.5 text-3xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                {scopedLeaves.length}
+              </p>
+              <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {pendingLeaves.length} menunggu persetujuan
+              </p>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="surface-card p-5">
+              <div className="flex items-center justify-between text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                <span>{role === 'admin_muslimah' ? 'Total Daiyah Terdaftar' : role === 'admin' ? 'Total Dai Terdaftar' : 'Total Dai & Daiyah'}</span>
+                <Users className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+              </div>
+              <p className="mt-2.5 text-3xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                {daiList.length}
+              </p>
+              <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {daiList.filter((d) => d.statusKeaktifan === 'Aktif').length} Aktif ·{' '}
+                {daiList.filter((d) => d.statusKeaktifan !== 'Aktif').length} Cuti/Mutasi
+              </p>
+            </div>
+
+            <div className="surface-card p-5">
+              <div className="flex items-center justify-between text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                <span>Menunggu Verifikasi</span>
+                <ClipboardCheck className="h-4 w-4" style={{ color: 'var(--accent-gold)' }} />
+              </div>
+              <p className="mt-2.5 text-3xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                {pendingReports.length}
+              </p>
+              <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {verifiedReports.length} terverifikasi · {revisionReports.length} perlu revisi
+              </p>
+            </div>
+
+            <div className="surface-card p-5">
+              <div className="flex items-center justify-between text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                <span>Rata-Rata Nilai Kinerja</span>
+                <CheckCircle2 className="h-4 w-4" style={{ color: 'var(--accent-secondary)' }} />
+              </div>
+              <p className="mt-2.5 text-3xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                {avgScore}
+                <span className="text-sm font-semibold ml-1" style={{ color: 'var(--text-muted)' }}>/ 100</span>
+              </p>
+              <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Berdasarkan laporan yang dinilai
+              </p>
+            </div>
+
+            <div className="surface-card p-5">
+              <div className="flex items-center justify-between text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                <span>Rekap Kafalah Nov 2026</span>
+                <Wallet className="h-4 w-4" style={{ color: 'var(--accent-tertiary)' }} />
+              </div>
+              <p className="mt-2.5 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                {formatRupiah(totalKafalahMonth)}
+              </p>
+              <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {pendingLeaves.length} pengajuan izin/cuti menunggu
+              </p>
+            </div>
+          </>
+        )}
+      </div>
+
+      {/* Charts Row */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="surface-card p-5 lg:col-span-7">
+          <div className="flex items-center justify-between gap-2 mb-4">
+            <div>
+              <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                {isPersonal
+                  ? 'Tren Nilai Kinerja & Binaan Bulanan'
+                  : 'Tren Capaian Pelaporan & Rata-Rata Kinerja (6 Bulan)'}
+              </h2>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                {isPersonal
+                  ? 'Perkembangan nilai evaluasi laporan bulanan Anda'
+                  : 'Persentase ketepatan laporan masuk dan nilai kinerja rata-rata'}
+              </p>
+            </div>
+          </div>
+
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              {isPersonal ? (
+                <AreaChart data={personalTrend.length ? personalTrend : [{ bulan: 'Nov', nilai: 0, binaan: 0 }]}>
+                  <defs>
+                    <linearGradient id="sapadaiArea" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#0a7b8a" stopOpacity={0.35} />
+                      <stop offset="95%" stopColor="#0a7b8a" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
+                  <XAxis dataKey="bulan" tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
+                  <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      borderRadius: '10px',
+                      fontSize: '12px',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="nilai"
+                    name="Nilai Kinerja"
+                    stroke="#016a5c"
+                    strokeWidth={2.5}
+                    fill="url(#sapadaiArea)"
+                  />
+                </AreaChart>
+              ) : (
+                <AreaChart data={MONTHLY_TREND_STATS}>
+                  <defs>
+                    <linearGradient id="gradMasuk" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#1ba7b8" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="#1ba7b8" stopOpacity={0.02} />
+                    </linearGradient>
+                    <linearGradient id="gradNilai" x1="0" y1="0" x2="0" y2="1">
+                      <stop offset="5%" stopColor="#ebba06" stopOpacity={0.28} />
+                      <stop offset="95%" stopColor="#ebba06" stopOpacity={0.02} />
+                    </linearGradient>
+                  </defs>
+                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
+                  <XAxis dataKey="bulan" tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
+                  <YAxis domain={[60, 100]} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                      borderRadius: '10px',
+                      fontSize: '12px',
+                      color: 'var(--text-primary)',
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="laporanMasuk"
+                    name="Laporan Masuk (%)"
+                    stroke="#0a7b8a"
+                    strokeWidth={2.5}
+                    fill="url(#gradMasuk)"
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="rataKinerja"
+                    name="Rata-rata Kinerja"
+                    stroke="#cf8b0c"
+                    strokeWidth={2.5}
+                    fill="url(#gradNilai)"
+                  />
+                </AreaChart>
+              )}
+            </ResponsiveContainer>
+          </div>
+        </div>
+
+        <div className="surface-card p-5 lg:col-span-5">
+          <div className="mb-4">
+            <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+              Distribusi Status Laporan
+            </h2>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Rekap status verifikasi sesuai cakupan akses Anda
+            </p>
+          </div>
+          <div className="h-64 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={statusDistribution} layout="vertical" margin={{ left: 12, right: 16 }}>
+                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" horizontal={false} />
+                <XAxis type="number" allowDecimals={false} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
+                <YAxis type="category" dataKey="name" width={88} tick={{ fontSize: 12, fill: 'var(--text-secondary)' }} />
+                <Tooltip
+                  contentStyle={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    borderRadius: '10px',
+                    fontSize: '12px',
+                    color: 'var(--text-primary)',
+                  }}
+                />
+                <Bar dataKey="jumlah" name="Jumlah Laporan" fill="#016a5c" radius={[0, 6, 6, 0]} barSize={24} />
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </div>
+      </div>
+
+      {/* Recent Reports Summary Table */}
+      <div className="surface-card overflow-hidden">
+        <div
+          className="px-5 py-4 border-b flex items-center justify-between gap-4"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div>
+            <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+              Laporan Kinerja Terbaru
+            </h2>
+            <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
+              Daftar kiriman laporan kinerja bulanan terakhir pada cakupan Anda
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => onNavigate('status_laporan')}
+            className="inline-flex items-center gap-1 text-xs font-semibold hover:underline cursor-pointer whitespace-nowrap"
+            style={{ color: 'var(--accent-primary)' }}
+          >
+            <span>Lihat Semua</span>
+            <ArrowUpRight className="h-3.5 w-3.5" />
+          </button>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr
+                className="border-b"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <th className="py-3 px-5 font-semibold">Pengirim / ID</th>
+                <th className="py-3 px-4 font-semibold">Periode</th>
+                <th className="py-3 px-4 font-semibold">Wilayah Tugas</th>
+                <th className="py-3 px-4 font-semibold text-right">Binaan</th>
+                <th className="py-3 px-4 font-semibold text-right">Nilai</th>
+                <th className="py-3 px-5 font-semibold">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              {scopedReports.slice(0, 5).map((r) => (
+                <tr key={r.id} className="hover:opacity-90">
+                  <td className="py-3.5 px-5">
+                    <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {r.namaPengirim}
+                    </div>
+                    <div className="font-mono-code text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {r.userId} · {formatDateId(r.tanggalKirim)}
+                    </div>
+                  </td>
+                  <td className="py-3.5 px-4 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                    {formatPeriodLabel(r.periodeBulan)}
+                  </td>
+                  <td className="py-3.5 px-4" style={{ color: 'var(--text-secondary)' }}>
+                    {r.wilayahPenempatan}
+                  </td>
+                  <td className="py-3.5 px-4 text-right tabular-nums font-medium" style={{ color: 'var(--text-primary)' }}>
+                    {r.jumlahBinaanAktif}
+                  </td>
+                  <td className="py-3.5 px-4 text-right tabular-nums font-bold" style={{ color: 'var(--text-primary)' }}>
+                    {r.nilaiKinerja ?? '-'}
+                  </td>
+                  <td className="py-3.5 px-5 whitespace-nowrap">
+                    <StatusText status={r.status} />
+                  </td>
+                </tr>
+              ))}
+              {scopedReports.length === 0 && (
+                <tr>
+                  <td colSpan={6} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                    Belum ada laporan kinerja tercatat pada periode ini.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>
+  );
+};
+
+export const StatusText: React.FC<{ status: string }> = ({ status }) => {
+  const color =
+    status === 'Diverifikasi' || status === 'Disetujui' || status === 'Tersalurkan' || status === 'Aktif'
+      ? 'text-emerald-700 dark:text-emerald-400'
+      : status === 'Menunggu Verifikasi' || status === 'Menunggu' || status === 'Diproses' || status === 'Cuti'
+        ? 'text-amber-700 dark:text-amber-400'
+        : status === 'Revisi' || status === 'Mutasi'
+          ? 'text-sky-700 dark:text-sky-400'
+          : 'text-red-700 dark:text-red-400';
+
+  return <span className={`font-semibold text-xs ${color}`}>{status}</span>;
+};

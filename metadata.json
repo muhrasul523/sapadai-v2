@@ -1,0 +1,6 @@
+{
+  "name": "SAPADAI — Sistem Administrasi Dai Utusan Wahdah Islamiyah",
+  "description": "Sistem Administrasi, Pelayanan, dan Informasi Dai Utusan Wahdah Islamiyah berbasis PWA dan integrasi Google Apps Script.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

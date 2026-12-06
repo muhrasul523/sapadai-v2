@@ -1,0 +1,894 @@
+import React, { useMemo, useState } from 'react';
+import {
+  Check,
+  Edit3,
+  ExternalLink,
+  FileText,
+  MessageCircle,
+  Plus,
+  Search,
+  Send,
+  Trash2,
+  X,
+} from 'lucide-react';
+import type {
+  ContactPerson,
+  DocumentItem,
+  DocumentVisibility,
+  LeaveRequest,
+  LeaveStatus,
+  UserAccount,
+  UserRole,
+} from '../types/sapadai';
+import {
+  formatDateId,
+  formatWhatsAppDisplay,
+  getWhatsAppUrl,
+  normalizeWhatsApp,
+} from '../utils/formatters';
+import { StatusText } from './DashboardModule';
+
+/* ============================================================================
+   1. PERIZINAN & CUTI
+   ============================================================================ */
+interface LeaveModuleProps {
+  role: Exclude<UserRole, 'public'>;
+  currentUser: UserAccount;
+  leaves: LeaveRequest[];
+  onSaveLeave: (item: LeaveRequest) => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export const LeaveModuleView: React.FC<LeaveModuleProps> = ({
+  role,
+  currentUser,
+  leaves,
+  onSaveLeave,
+  onToast,
+}) => {
+  const canApprove = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
+  const canSubmit = role === 'dai' || role === 'daiyah' || role === 'super_admin';
+
+  const [jenis, setJenis] = useState<LeaveRequest['jenisPengajuan']>('Cuti Tahunan');
+  const [mulai, setMulai] = useState('2026-12-20');
+  const [selesai, setSelesai] = useState('2026-12-24');
+  const [alasan, setAlasan] = useState('');
+  const [lampiran, setLampiran] = useState('');
+
+  const [reviewItem, setReviewItem] = useState<LeaveRequest | null>(null);
+  const [decisionStatus, setDecisionStatus] = useState<LeaveStatus>('Disetujui');
+  const [decisionNotes, setDecisionNotes] = useState('');
+
+  const handleSubmitLeave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const newItem: LeaveRequest = {
+      id: `IZN-2026-${Date.now().toString().slice(-3)}`,
+      userId: currentUser.id,
+      namaPemohon: currentUser.namaLengkap,
+      gender: currentUser.gender,
+      wilayahPenempatan: `${currentUser.kabupatenPenempatan}, ${currentUser.provinsiPenempatan}`,
+      jenisPengajuan: jenis,
+      tanggalMulai: mulai,
+      tanggalSelesai: selesai,
+      alasan: alasan.trim(),
+      lampiranUrl: lampiran.trim() || undefined,
+      tanggalPengajuan: new Date().toISOString().slice(0, 10),
+      status: 'Menunggu',
+    };
+    await onSaveLeave(newItem);
+    setAlasan('');
+    setLampiran('');
+    onToast('Pengajuan cuti/perizinan berhasil dikirim dan menunggu persetujuan.');
+  };
+
+  const handleSaveDecision = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!reviewItem) return;
+    await onSaveLeave({
+      ...reviewItem,
+      status: decisionStatus,
+      catatanKeputusan: decisionNotes.trim(),
+      diputuskanOleh: currentUser.namaLengkap,
+    });
+    setReviewItem(null);
+    onToast(`Pengajuan ${reviewItem.id} diperbarui menjadi "${decisionStatus}".`);
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          Perizinan & Cuti
+        </h1>
+        <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
+          {canApprove
+            ? 'Tinjau dan proses permohonan cuti serta perizinan tugas sesuai cakupan akses Anda.'
+            : 'Ajukan permohonan cuti atau izin keluar wilayah tugas dan pantau status persetujuannya.'}
+        </p>
+      </div>
+
+      {canSubmit && (
+        <form onSubmit={handleSubmitLeave} className="surface-card p-6 space-y-4">
+          <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+            Formulir Pengajuan Cuti / Perizinan Baru
+          </h2>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-xs">
+            <div>
+              <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                Jenis Pengajuan
+              </label>
+              <select
+                value={jenis}
+                onChange={(e) => setJenis(e.target.value as LeaveRequest['jenisPengajuan'])}
+                className="input-field w-full px-3 py-2.5"
+              >
+                <option value="Cuti Tahunan">Cuti Tahunan</option>
+                <option value="Cuti Sakit">Cuti Sakit</option>
+                <option value="Cuti Keluarga / Melahirkan">Cuti Keluarga / Melahirkan</option>
+                <option value="Izin Tugas Luar">Izin Tugas Luar</option>
+                <option value="Izin Kembali Sementara">Izin Kembali Sementara</option>
+              </select>
+            </div>
+            <div>
+              <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                Tanggal Mulai
+              </label>
+              <input
+                type="date"
+                value={mulai}
+                onChange={(e) => setMulai(e.target.value)}
+                required
+                className="input-field w-full px-3 py-2.5"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                Tanggal Selesai
+              </label>
+              <input
+                type="date"
+                value={selesai}
+                onChange={(e) => setSelesai(e.target.value)}
+                required
+                className="input-field w-full px-3 py-2.5"
+              />
+            </div>
+            <div className="md:col-span-2">
+              <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                Alasan & Keterangan Badal Halaqah
+              </label>
+              <textarea
+                rows={2}
+                value={alasan}
+                onChange={(e) => setAlasan(e.target.value)}
+                placeholder="Jelaskan keperluan izin/cuti serta pengampu badal kegiatan selama ditinggalkan..."
+                required
+                className="input-field w-full px-3 py-2.5"
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                Lampiran Surat (Opsional URL Drive)
+              </label>
+              <input
+                type="url"
+                value={lampiran}
+                onChange={(e) => setLampiran(e.target.value)}
+                placeholder="https://drive.google.com/..."
+                className="input-field w-full px-3 py-2.5"
+              />
+            </div>
+          </div>
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold cursor-pointer"
+            >
+              <Send className="h-3.5 w-3.5" />
+              <span>Kirim Pengajuan</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* History & Approval Table */}
+      <div className="surface-card overflow-hidden">
+        <div
+          className="px-5 py-4 border-b"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+            Riwayat & Status Pengajuan ({leaves.length})
+          </h2>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr
+                className="border-b"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <th className="py-3 px-5 font-semibold">Pemohon</th>
+                <th className="py-3 px-4 font-semibold">Jenis & Rentang Tanggal</th>
+                <th className="py-3 px-4 font-semibold">Alasan & Catatan</th>
+                <th className="py-3 px-4 font-semibold">Status</th>
+                {canApprove && <th className="py-3 px-5 font-semibold text-right">Proses</th>}
+              </tr>
+            </thead>
+            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              {leaves.map((l) => (
+                <tr key={l.id}>
+                  <td className="py-3.5 px-5">
+                    <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {l.namaPemohon}
+                    </div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      <span className="font-mono-code">{l.userId}</span> · {l.wilayahPenempatan}
+                    </div>
+                  </td>
+                  <td className="py-3.5 px-4 whitespace-nowrap">
+                    <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {l.jenisPengajuan}
+                    </div>
+                    <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                      {formatDateId(l.tanggalMulai)} – {formatDateId(l.tanggalSelesai)}
+                    </div>
+                  </td>
+                  <td className="py-3.5 px-4 max-w-sm">
+                    <p style={{ color: 'var(--text-secondary)' }}>{l.alasan}</p>
+                    {l.catatanKeputusan && (
+                      <p className="mt-1 text-[11px]" style={{ color: 'var(--accent-primary)' }}>
+                        Keputusan: {l.catatanKeputusan}
+                      </p>
+                    )}
+                  </td>
+                  <td className="py-3.5 px-4 whitespace-nowrap">
+                    <StatusText status={l.status} />
+                  </td>
+                  {canApprove && (
+                    <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setReviewItem(l);
+                          setDecisionStatus(l.status === 'Menunggu' ? 'Disetujui' : l.status);
+                          setDecisionNotes(l.catatanKeputusan || '');
+                        }}
+                        className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          color: 'var(--accent-primary)',
+                        }}
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>Tinjau</span>
+                      </button>
+                    </td>
+                  )}
+                </tr>
+              ))}
+              {leaves.length === 0 && (
+                <tr>
+                  <td colSpan={canApprove ? 5 : 4} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                    Belum ada pengajuan perizinan atau cuti.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {reviewItem && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+          <form onSubmit={handleSaveDecision} className="surface-card w-full max-w-md p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+                Keputusan Perizinan ({reviewItem.id})
+              </h3>
+              <button type="button" onClick={() => setReviewItem(null)} className="cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="surface-muted p-3 text-xs space-y-1">
+              <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                {reviewItem.namaPemohon}
+              </div>
+              <div style={{ color: 'var(--text-secondary)' }}>
+                {reviewItem.jenisPengajuan} · {formatDateId(reviewItem.tanggalMulai)} – {formatDateId(reviewItem.tanggalSelesai)}
+              </div>
+              <p className="pt-1" style={{ color: 'var(--text-muted)' }}>
+                {reviewItem.alasan}
+              </p>
+            </div>
+            <div className="text-xs space-y-3">
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                  Status Keputusan
+                </label>
+                <select
+                  value={decisionStatus}
+                  onChange={(e) => setDecisionStatus(e.target.value as LeaveStatus)}
+                  className="input-field w-full px-3 py-2"
+                >
+                  <option value="Disetujui">Disetujui</option>
+                  <option value="Ditolak">Ditolak</option>
+                  <option value="Menunggu">Menunggu</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                  Catatan Persetujuan / Penolakan
+                </label>
+                <textarea
+                  rows={3}
+                  value={decisionNotes}
+                  onChange={(e) => setDecisionNotes(e.target.value)}
+                  placeholder="Tuliskan arahan atau keterangan keputusan..."
+                  className="input-field w-full px-3 py-2"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setReviewItem(null)}
+                className="rounded-lg border px-4 py-2 text-xs font-semibold cursor-pointer"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+              >
+                Batal
+              </button>
+              <button type="submit" className="btn-primary rounded-lg px-5 py-2 text-xs font-semibold cursor-pointer">
+                Simpan Keputusan
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ============================================================================
+   2. DOKUMEN PENTING (Unduh + Kelola untuk Admin/Muslimah/Super Admin)
+   ============================================================================ */
+interface DocumentsModuleProps {
+  role: Exclude<UserRole, 'public'>;
+  currentUser: UserAccount;
+  documents: DocumentItem[];
+  onSaveDocument: (doc: DocumentItem) => Promise<void>;
+  onDeleteDocument: (docId: string) => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
+  role,
+  currentUser,
+  documents,
+  onSaveDocument,
+  onDeleteDocument,
+  onToast,
+}) => {
+  const canManage = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
+  const [search, setSearch] = useState('');
+  const [catFilter, setCatFilter] = useState('Semua');
+  const [editing, setEditing] = useState<DocumentItem | null>(null);
+
+  const visibleDocs = useMemo(() => {
+    return documents.filter((d) => {
+      if (role === 'dai' && (d.visibility === 'Khusus Daiyah' || d.visibility === 'Khusus Admin')) {
+        return false;
+      }
+      if (role === 'daiyah' && d.visibility === 'Khusus Admin') {
+        return false;
+      }
+      if (catFilter !== 'Semua' && d.kategori !== catFilter) return false;
+      const q = search.trim().toLowerCase();
+      if (
+        q &&
+        !d.judul.toLowerCase().includes(q) &&
+        !d.deskripsi.toLowerCase().includes(q) &&
+        !(d.nomorDokumen || '').toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+  }, [documents, role, catFilter, search]);
+
+  const categories = ['Semua', 'SK & Regulasi', 'Panduan Pelaporan', 'SOP Kafalah', 'Formulir', 'Kurikulum Dakwah'];
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    await onSaveDocument({
+      ...editing,
+      updatedAt: new Date().toISOString().slice(0, 10),
+      diunggahOleh: currentUser.namaLengkap,
+    });
+    setEditing(null);
+    onToast('Dokumen berhasil disimpan.');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            Pusat Dokumen
+          </h1>
+          <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
+            Unduh panduan pelaporan, SOP kafalah, formulir, dan dokumen resmi dari Google Drive.
+          </p>
+        </div>
+        {canManage && (
+          <button
+            type="button"
+            onClick={() =>
+              setEditing({
+                id: `DOC-${Date.now().toString().slice(-3)}`,
+                judul: '',
+                kategori: 'Panduan Pelaporan',
+                deskripsi: '',
+                nomorDokumen: '',
+                visibility: role === 'admin_muslimah' ? 'Khusus Daiyah' : 'Internal Dai & Daiyah',
+                fileUrl: '',
+                formatFile: 'PDF',
+                ukuranFile: '1,0 MB',
+                updatedAt: new Date().toISOString().slice(0, 10),
+                diunggahOleh: currentUser.namaLengkap,
+              })
+            }
+            className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap self-start"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Tambah Dokumen</span>
+          </button>
+        )}
+      </div>
+
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {categories.map((cat) => (
+            <button
+              key={cat}
+              type="button"
+              onClick={() => setCatFilter(cat)}
+              className="rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              style={{
+                borderColor: catFilter === cat ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                backgroundColor: catFilter === cat ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                color: catFilter === cat ? 'var(--accent-primary)' : 'var(--text-secondary)',
+              }}
+            >
+              {cat}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative w-full lg:w-64">
+          <Search className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
+          <input
+            type="text"
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            placeholder="Cari dokumen..."
+            className="input-field w-full pl-10 pr-4 py-2 text-xs"
+          />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {visibleDocs.map((doc) => (
+          <div key={doc.id} className="surface-card p-5 flex flex-col justify-between gap-4">
+            <div>
+              <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                <span>
+                  {doc.kategori} · {doc.visibility}
+                </span>
+                <span className="font-mono-code">
+                  {doc.formatFile} ({doc.ukuranFile})
+                </span>
+              </div>
+              <h3 className="mt-1.5 text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                {doc.judul}
+              </h3>
+              <p className="mt-1.5 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                {doc.deskripsi}
+              </p>
+            </div>
+
+            <div
+              className="pt-3 border-t flex items-center justify-between gap-3"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {doc.nomorDokumen ? `${doc.nomorDokumen} · ` : ''}
+                {formatDateId(doc.updatedAt)}
+              </span>
+
+              <div className="flex items-center gap-1.5">
+                {canManage && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() => setEditing(doc)}
+                      className="p-1.5 rounded-lg border cursor-pointer"
+                      style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                      title="Edit Dokumen"
+                    >
+                      <Edit3 className="h-3.5 w-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        await onDeleteDocument(doc.id);
+                        onToast(`Dokumen "${doc.judul}" dihapus.`);
+                      }}
+                      className="p-1.5 rounded-lg border cursor-pointer text-red-600 dark:text-red-400"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                      title="Hapus Dokumen"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                    </button>
+                  </>
+                )}
+                <a
+                  href={doc.fileUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+                >
+                  <FileText className="h-3.5 w-3.5" />
+                  <span>Unduh</span>
+                  <ExternalLink className="h-3 w-3" />
+                </a>
+              </div>
+            </div>
+          </div>
+        ))}
+        {visibleDocs.length === 0 && (
+          <div className="surface-card p-10 md:col-span-2 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+            Tidak ada dokumen yang tersedia untuk filter ini.
+          </div>
+        )}
+      </div>
+
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs overflow-y-auto">
+          <form onSubmit={handleSave} className="surface-card w-full max-w-lg p-6 my-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+                Kelola Dokumen
+              </h3>
+              <button type="button" onClick={() => setEditing(null)} className="cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Judul Dokumen</label>
+                <input
+                  type="text"
+                  required
+                  value={editing.judul}
+                  onChange={(e) => setEditing({ ...editing, judul: e.target.value })}
+                  className="input-field w-full px-3 py-2"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Kategori</label>
+                  <select
+                    value={editing.kategori}
+                    onChange={(e) => setEditing({ ...editing, kategori: e.target.value as DocumentItem['kategori'] })}
+                    className="input-field w-full px-3 py-2"
+                  >
+                    <option value="SK & Regulasi">SK & Regulasi</option>
+                    <option value="Panduan Pelaporan">Panduan Pelaporan</option>
+                    <option value="SOP Kafalah">SOP Kafalah</option>
+                    <option value="Formulir">Formulir</option>
+                    <option value="Kurikulum Dakwah">Kurikulum Dakwah</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Hak Akses / Visibilitas</label>
+                  <select
+                    value={editing.visibility}
+                    onChange={(e) => setEditing({ ...editing, visibility: e.target.value as DocumentVisibility })}
+                    className="input-field w-full px-3 py-2"
+                  >
+                    <option value="Publik">Publik (Tampil di Beranda Umum)</option>
+                    <option value="Internal Dai & Daiyah">Internal Dai & Daiyah</option>
+                    <option value="Khusus Daiyah">Khusus Daiyah</option>
+                    <option value="Khusus Admin">Khusus Admin</option>
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Nomor Dokumen</label>
+                  <input
+                    type="text"
+                    value={editing.nomorDokumen || ''}
+                    onChange={(e) => setEditing({ ...editing, nomorDokumen: e.target.value })}
+                    placeholder="Contoh: SOP-LD/009/2026"
+                    className="input-field w-full px-3 py-2"
+                  />
+                </div>
+                <div>
+                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Format & Ukuran</label>
+                  <input
+                    type="text"
+                    value={editing.ukuranFile}
+                    onChange={(e) => setEditing({ ...editing, ukuranFile: e.target.value })}
+                    placeholder="Contoh: 1,5 MB"
+                    className="input-field w-full px-3 py-2"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>URL File Google Drive</label>
+                <input
+                  type="url"
+                  required
+                  value={editing.fileUrl}
+                  onChange={(e) => setEditing({ ...editing, fileUrl: e.target.value })}
+                  placeholder="https://drive.google.com/file/d/..."
+                  className="input-field w-full px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Deskripsi Ringkas</label>
+                <textarea
+                  rows={2}
+                  required
+                  value={editing.deskripsi}
+                  onChange={(e) => setEditing({ ...editing, deskripsi: e.target.value })}
+                  className="input-field w-full px-3 py-2"
+                />
+              </div>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="rounded-lg border px-4 py-2 font-semibold cursor-pointer"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+              >
+                Batal
+              </button>
+              <button type="submit" className="btn-primary rounded-lg px-5 py-2 font-semibold cursor-pointer">
+                Simpan Dokumen
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};
+
+/* ============================================================================
+   3. NARAHUBUNG RESMI (Akses Cepat WhatsApp wa.me/628...)
+   ============================================================================ */
+interface ContactsModuleProps {
+  role: Exclude<UserRole, 'public'>;
+  contacts: ContactPerson[];
+  onSaveContact: (c: ContactPerson) => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
+  role,
+  contacts,
+  onSaveContact,
+  onToast,
+}) => {
+  const canEdit = role === 'super_admin' || role === 'admin';
+  const [editing, setEditing] = useState<ContactPerson | null>(null);
+
+  const visibleContacts = useMemo(() => {
+    if (role === 'dai') {
+      return contacts.filter((c) => c.cakupan !== 'Khusus Daiyah (Akhwat)');
+    }
+    if (role === 'daiyah') {
+      return contacts.filter((c) => c.cakupan !== 'Khusus Dai (Ikhwan)');
+    }
+    return contacts;
+  }, [contacts, role]);
+
+  const handleSave = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editing) return;
+    await onSaveContact({
+      ...editing,
+      whatsapp: normalizeWhatsApp(editing.whatsapp),
+    });
+    setEditing(null);
+    onToast('Narahubung resmi berhasil disimpan.');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            Narahubung Resmi
+          </h1>
+          <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
+            Kontak koordinasi Lajnah Dai Pusat, Divisi Muslimah, dan Bagian Kafalah dengan akses langsung WhatsApp.
+          </p>
+        </div>
+        {canEdit && (
+          <button
+            type="button"
+            onClick={() =>
+              setEditing({
+                id: `CNT-${Date.now().toString().slice(-3)}`,
+                nama: '',
+                jabatan: '',
+                divisi: 'Lajnah Dai DPP Wahdah Islamiyah',
+                whatsapp: '',
+                jamLayanan: 'Senin–Sabtu · 08.00–16.00 WITA',
+                cakupan: 'Publik & Umum',
+                publik: false,
+              })
+            }
+            className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap self-start"
+          >
+            <Plus className="h-4 w-4" />
+            <span>Tambah Narahubung</span>
+          </button>
+        )}
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+        {visibleContacts.map((c) => (
+          <div key={c.id} className="surface-card p-5 flex flex-col justify-between gap-4">
+            <div>
+              <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                <span>{c.cakupan}</span>
+                <span>{c.publik ? 'Tampil Publik' : 'Internal Portal'}</span>
+              </div>
+              <h3 className="mt-1.5 text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+                {c.nama}
+              </h3>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                {c.jabatan} · {c.divisi}
+              </p>
+              <p className="text-xs mt-2" style={{ color: 'var(--text-muted)' }}>
+                Jam layanan: {c.jamLayanan}
+              </p>
+            </div>
+
+            <div
+              className="pt-3 border-t flex items-center justify-between gap-3"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <span className="font-mono-code text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                {formatWhatsAppDisplay(c.whatsapp)}
+              </span>
+              <div className="flex items-center gap-2">
+                {canEdit && (
+                  <button
+                    type="button"
+                    onClick={() => setEditing(c)}
+                    className="p-2 rounded-lg border cursor-pointer"
+                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                    title="Edit Narahubung"
+                  >
+                    <Edit3 className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                <a
+                  href={getWhatsAppUrl(
+                    c.whatsapp,
+                    `Assalamu'alaikum warahmatullahi wabarakatuh, saya ingin berkoordinasi melalui layanan SAPADAI.`
+                  )}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap"
+                >
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>Chat WhatsApp</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        ))}
+      </div>
+
+      {editing && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
+          <form onSubmit={handleSave} className="surface-card w-full max-w-md p-6 space-y-4 text-xs">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+                Kelola Narahubung
+              </h3>
+              <button type="button" onClick={() => setEditing(null)} className="cursor-pointer" style={{ color: 'var(--text-muted)' }}>
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            <div className="space-y-3">
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Nama / Unit Layanan</label>
+                <input
+                  type="text"
+                  required
+                  value={editing.nama}
+                  onChange={(e) => setEditing({ ...editing, nama: e.target.value })}
+                  className="input-field w-full px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Jabatan / Peran</label>
+                <input
+                  type="text"
+                  required
+                  value={editing.jabatan}
+                  onChange={(e) => setEditing({ ...editing, jabatan: e.target.value })}
+                  className="input-field w-full px-3 py-2"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Nomor WhatsApp (otomatis 628...)</label>
+                <input
+                  type="text"
+                  required
+                  value={editing.whatsapp}
+                  onChange={(e) => setEditing({ ...editing, whatsapp: e.target.value })}
+                  placeholder="0812xxxxxxxx"
+                  className="input-field w-full px-3 py-2 font-mono-code"
+                />
+                {editing.whatsapp && (
+                  <p className="mt-1 font-mono-code text-[11px]" style={{ color: 'var(--accent-primary)' }}>
+                    Tersimpan: {normalizeWhatsApp(editing.whatsapp)}
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Cakupan Layanan</label>
+                <select
+                  value={editing.cakupan}
+                  onChange={(e) => setEditing({ ...editing, cakupan: e.target.value as ContactPerson['cakupan'] })}
+                  className="input-field w-full px-3 py-2"
+                >
+                  <option value="Publik & Umum">Publik & Umum</option>
+                  <option value="Khusus Dai (Ikhwan)">Khusus Dai (Ikhwan)</option>
+                  <option value="Khusus Daiyah (Akhwat)">Khusus Daiyah (Akhwat)</option>
+                  <option value="Administrasi & Kafalah">Administrasi & Kafalah</option>
+                </select>
+              </div>
+              <label className="flex items-center gap-2 pt-1 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
+                <input
+                  type="checkbox"
+                  checked={editing.publik}
+                  onChange={(e) => setEditing({ ...editing, publik: e.target.checked })}
+                />
+                <span>Tampilkan di halaman Publik (tanpa login)</span>
+              </label>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEditing(null)}
+                className="rounded-lg border px-4 py-2 font-semibold cursor-pointer"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+              >
+                Batal
+              </button>
+              <button type="submit" className="btn-primary rounded-lg px-5 py-2 font-semibold cursor-pointer">
+                Simpan
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+    </div>
+  );
+};

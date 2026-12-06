@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="512" y2="512" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#016a5c" />
+      <stop offset="60%" stop-color="#0a7b8a" />
+      <stop offset="100%" stop-color="#044c44" />
+    </linearGradient>
+    <linearGradient id="gold" x1="96" y1="96" x2="416" y2="416" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#f7d547" />
+      <stop offset="50%" stop-color="#ebba06" />
+      <stop offset="100%" stop-color="#cf8b0c" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="112" fill="url(#bg)" />
+  <!-- Geometric 8-point Islamic Rub el Hizb ornament -->
+  <rect x="116" y="116" width="280" height="280" rx="22" stroke="url(#gold)" stroke-width="14" stroke-opacity="0.88" />
+  <rect x="116" y="116" width="280" height="280" rx="22" transform="rotate(45 256 256)" stroke="url(#gold)" stroke-width="14" stroke-opacity="0.88" />
+  <circle cx="256" cy="256" r="126" fill="#033d36" fill-opacity="0.72" stroke="url(#gold)" stroke-width="4" stroke-opacity="0.45" />
+  <text
+    x="256"
+    y="286"
+    text-anchor="middle"
+    fill="#ffffff"
+    font-family="Montserrat, Arial, sans-serif"
+    font-size="112"
+    font-weight="800"
+    letter-spacing="-2"
+  >SD</text>
+  <text
+    x="256"
+    y="336"
+    text-anchor="middle"
+    fill="#ebba06"
+    font-family="Montserrat, Arial, sans-serif"
+    font-size="28"
+    font-weight="700"
+    letter-spacing="6"
+  >SAPADAI</text>
+</svg>

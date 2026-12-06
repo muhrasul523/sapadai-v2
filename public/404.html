@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="id">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Mengalihkan ke SAPADAI...</title>
+    <script>
+      (function () {
+        var loc = window.location;
+        var host = loc.hostname || '';
+        var segments = (loc.pathname || '/').split('/').filter(Boolean);
+        // Jika berjalan di *.github.io/nama-repo/..., arahkan ke /nama-repo/
+        // Jika berjalan di domain kustom, arahkan ke /
+        var target = host.endsWith('.github.io') && segments.length > 0
+          ? '/' + segments[0] + '/'
+          : '/';
+        loc.replace(loc.origin + target);
+      })();
+    </script>
+  </head>
+  <body style="font-family: Montserrat, sans-serif; padding: 2rem; text-align: center; color: #016a5c;">
+    <p>Mengalihkan kembali ke aplikasi SAPADAI...</p>
+  </body>
+</html>

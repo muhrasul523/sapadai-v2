@@ -1,0 +1,451 @@
+export type UserRole =
+  | 'public'
+  | 'super_admin'
+  | 'admin'
+  | 'admin_muslimah'
+  | 'dai'
+  | 'daiyah';
+
+export type AuthRole = Exclude<UserRole, 'public'>;
+
+export type ThemeId = 'emerald' | 'glass' | 'classic';
+export type ColorMode = 'light' | 'dark';
+
+export type GenderCode = 'L' | 'P';
+
+export type KeaktifanStatus = 'Aktif' | 'Cuti' | 'Mutasi' | 'Nonaktif';
+
+export type ReportStatus =
+  | 'Menunggu Verifikasi'
+  | 'Diverifikasi'
+  | 'Revisi'
+  | 'Ditolak';
+
+export type LeaveStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';
+
+export type DocumentVisibility =
+  | 'Publik'
+  | 'Internal Dai & Daiyah'
+  | 'Khusus Daiyah'
+  | 'Khusus Admin';
+
+export type MenuKey =
+  | 'dashboard'
+  | 'akun'
+  | 'profil'
+  | 'laporan'
+  | 'status_laporan'
+  | 'kinerja_kafalah'
+  | 'perizinan'
+  | 'dokumen'
+  | 'narahubung'
+  | 'manajemen_role_sk'
+  // Super Admin Exclusive Control Center Modules
+  | 'grup_wa'
+  | 'cek_nomor'
+  | 'ai_rag'
+  | 'kuota_apikey'
+  | 'riwayat_log'
+  | 'konfigurasi_gas';
+
+export interface UserAccount {
+  id: string; // e.g., DAI-2024-001, DYT-2024-001, ADM-001, SUP-001
+  namaLengkap: string;
+  gelarDepan?: string;
+  gelarBelakang?: string;
+  role: AuthRole; // Primary role
+  roles: AuthRole[]; // Multi-role list for instant switching under the same ID
+  gender: GenderCode;
+  whatsapp: string; // normalized 628...
+  email: string;
+  statusKeaktifan: KeaktifanStatus;
+  akunTerverifikasi: boolean;
+  passwordUpdatedAt: string;
+  // Penempatan & SK
+  nomorSK: string;
+  tanggalSK: string;
+  provinsiPenempatan: string;
+  kabupatenPenempatan: string;
+  kategoriWilayah: 'Reguler' | 'Khusus' | '3T / Pedalaman';
+  linkSKDrive?: string;
+  // Profil detail (modular extensible fields)
+  profil: {
+    tempatLahir: string;
+    tanggalLahir: string;
+    nik: string;
+    statusPernikahan: 'Menikah' | 'Belum Menikah';
+    jumlahTanggungan: number;
+    pendidikanTerakhir: string;
+    almamater: string;
+    tahunTugasMulai: string;
+    alamatDomisili: string;
+    kompetensiDakwah: string;
+    kontakDaruratNama: string;
+    kontakDaruratWa: string;
+    customFields?: Record<string, string>;
+  };
+}
+
+export interface MonthlyReport {
+  id: string;
+  userId: string;
+  namaPengirim: string;
+  gender: GenderCode;
+  wilayahPenempatan: string;
+  periodeBulan: string; // YYYY-MM e.g. '2026-11'
+  tanggalKirim: string;
+  status: ReportStatus;
+  nilaiKinerja: number | null;
+  catatanVerifikator: string;
+  verifikatorNama?: string;
+  // Modular metrics & answers (easily extensible)
+  jumlahHalaqah: number;
+  jumlahBinaanAktif: number;
+  jumlahKajianUmum: number;
+  jumlahKhutbahAtauTaklim: number;
+  programSosial: string;
+  ringkasanCapaian: string;
+  kendalaLapangan: string;
+  usulanProgram: string;
+  lampiranDriveUrl: string;
+  customAnswers?: Record<string, string | number>;
+}
+
+export interface KafalahRecord {
+  id: string;
+  userId: string;
+  namaPenerima: string;
+  gender: GenderCode;
+  wilayahPenempatan: string;
+  periodeBulan: string; // YYYY-MM
+  nilaiKinerja: number;
+  predikatKinerja: 'Sangat Baik' | 'Baik' | 'Cukup' | 'Perlu Pembinaan';
+  kafalahPokok: number;
+  tunjanganWilayah: number;
+  tunjanganKinerja: number;
+  potongan: number;
+  totalDiterima: number;
+  statusPenyaluran: 'Tersalurkan' | 'Diproses' | 'Ditunda';
+  tanggalTransfer?: string;
+  catatan?: string;
+}
+
+export interface LeaveRequest {
+  id: string;
+  userId: string;
+  namaPemohon: string;
+  gender: GenderCode;
+  wilayahPenempatan: string;
+  jenisPengajuan:
+    | 'Cuti Tahunan'
+    | 'Cuti Sakit'
+    | 'Cuti Keluarga / Melahirkan'
+    | 'Izin Tugas Luar'
+    | 'Izin Kembali Sementara';
+  tanggalMulai: string;
+  tanggalSelesai: string;
+  alasan: string;
+  lampiranUrl?: string;
+  tanggalPengajuan: string;
+  status: LeaveStatus;
+  catatanKeputusan?: string;
+  diputuskanOleh?: string;
+}
+
+export interface DocumentItem {
+  id: string;
+  judul: string;
+  kategori: 'SK & Regulasi' | 'Panduan Pelaporan' | 'SOP Kafalah' | 'Formulir' | 'Kurikulum Dakwah';
+  deskripsi: string;
+  nomorDokumen?: string;
+  visibility: DocumentVisibility;
+  fileUrl: string;
+  formatFile: 'PDF' | 'DOCX' | 'XLSX' | 'Drive Folder';
+  ukuranFile: string;
+  updatedAt: string;
+  diunggahOleh: string;
+}
+
+export interface ContactPerson {
+  id: string;
+  nama: string;
+  jabatan: string;
+  divisi: string;
+  whatsapp: string; // normalized 628...
+  jamLayanan: string;
+  cakupan: 'Publik & Umum' | 'Khusus Dai (Ikhwan)' | 'Khusus Daiyah (Akhwat)' | 'Administrasi & Kafalah';
+  publik: boolean;
+}
+
+export interface BackendConfig {
+  mode: 'mock' | 'gas';
+  gasEndpointUrl: string;
+  apiToken: string;
+  driveFolderId: string;
+  lastSyncedAt: string | null;
+}
+
+export interface SapadaiStateSnapshot {
+  users: UserAccount[];
+  reports: MonthlyReport[];
+  kafalah: KafalahRecord[];
+  leaves: LeaveRequest[];
+  documents: DocumentItem[];
+  contacts: ContactPerson[];
+}
+
+/* ============================================================================
+   SUPER ADMIN EXCLUSIVE SUITE TYPES (Wapisender WA Gateway, Grup Anti-Ban,
+   Cek Nomor Massal, AI RAG, Multi-Key Quota Pool, Bot Logs & Diagnostics)
+   ============================================================================ */
+
+export interface WaGatewaySettings {
+  // Wapisender Gateway ONLY (ReChat omitted per user requirement)
+  wapisenderBaseUrl: string;
+  wapisenderDeviceKey: string;
+  wapisenderApiKeyMasked: string;
+  webhookSecret: string;
+  smartReactionEnabled: boolean; // ⏳ -> ✅ -> 2-min auto clear
+  simulateTyping: boolean;
+  priorityForAdmins: boolean;
+
+  // Centralized Admin Bot Group (ONLY configured in 1 place)
+  adminGroupId: string;
+  adminGroupName: string;
+  quotaCheckKeywords: string;
+  quotaNotifyEnabled: boolean;
+  quotaNotifyMode: 'always' | 'low_only';
+  quotaLowThresholdPct: number;
+
+  // Auto-reply, Triggers, AI RAG & Cache
+  botActive: boolean;
+  triggerKeyword: string;
+  smalltalkEnabled: boolean;
+  answerCacheEnabled: boolean;
+  followupMemoryEnabled: boolean;
+  geminiPrimaryModel: string;
+  geminiFallbackModel: string;
+  notFoundMessage: string;
+  rateLimitMessage: string;
+  quotaExhaustedMessage: string;
+
+  // WhatsApp RBAC & Rate Limits
+  accessRestrictionEnabled: boolean;
+  superAdminNumbers: string;
+  adminNumbers: string;
+  adminMaxWords: number;
+  adminMaxRequests: number;
+  adminWindowMinutes: number;
+  adminCooldownSeconds: number;
+  adminMaxChunks: number;
+  publicMaxWords: number;
+  publicMaxRequests: number;
+  publicWindowMinutes: number;
+  publicCooldownSeconds: number;
+  publicMaxChunks: number;
+}
+
+export type RagSourceType =
+  | 'PDF'
+  | 'DOCX'
+  | 'XLSX'
+  | 'TXT'
+  | 'Google Sheets'
+  | 'Google Docs'
+  | 'Google Slides'
+  | 'Web URL';
+
+export interface RagDocument {
+  id: string;
+  citationTitle: string;
+  sourceType: RagSourceType;
+  sourceUrl: string;
+  status: 'ACTIVE' | 'INACTIVE';
+  chunkCount: number;
+  chunks: string[];
+  updatedAt: string;
+}
+
+export interface GeminiApiKeySlot {
+  keyId: string;
+  label: string;
+  maskedKey: string;
+  priority: number;
+  status: 'ACTIVE' | 'INACTIVE';
+  healthState: 'READY' | 'COOLDOWN' | 'INVALID' | 'DISABLED';
+  cooldownUntilWita: string;
+  usageToday: number;
+  dailyLimit: number;
+  totalRequests: number;
+  total429: number;
+  lastUsedWita: string;
+  lastError: string;
+  notes: string;
+}
+
+export interface QuotaDailyUsage {
+  dateWita: string;
+  modelName: string;
+  requestsTotal: number;
+  requestsSuccess: number;
+  requests429: number;
+  requestsError: number;
+  inputTokens: number;
+  outputTokens: number;
+  totalTokens: number;
+  waMessagesSent: number;
+  lastUpdatedWita: string;
+}
+
+export type BotLogStatus =
+  | 'SENT'
+  | 'RATE_LIMITED'
+  | 'NOT_FOUND'
+  | 'ERROR'
+  | 'TEST_OK'
+  | 'QUOTA_EXHAUSTED';
+
+export interface BotChatLog {
+  logId: string;
+  timestampWita: string;
+  chatType: 'group' | 'private' | 'web_test';
+  senderId: string;
+  senderName: string;
+  groupId: string;
+  groupName: string;
+  question: string;
+  answer: string;
+  citations: string[];
+  status: BotLogStatus;
+  responseMs: number;
+  matchedChunks: number;
+  usedCache?: boolean;
+  usedSmallTalk?: boolean;
+  errorDetail?: string;
+}
+
+export interface WebhookTraceEntry {
+  timestampWita: string;
+  status: string;
+  reason: string;
+  chatType: string;
+  senderId: string;
+  groupId: string;
+  textPreview: string;
+  payloadKeys: string;
+  sendOk?: boolean;
+  sendError?: string;
+}
+
+export interface WebhookDiagnostics {
+  lastWebhook: WebhookTraceEntry;
+  lastWebhookTrace: WebhookTraceEntry;
+  lastStatusWebhook: WebhookTraceEntry;
+}
+
+export interface WaGroupParticipant {
+  phone: string; // normalized 628...
+  jid: string;
+  displayName: string;
+  role: 'Pemilik / Super Admin' | 'Admin' | 'Anggota';
+  messageCount?: number;
+}
+
+export interface WaGroupJoinRequest {
+  id: string;
+  phone: string;
+  displayName: string;
+  requestedAt: string;
+}
+
+export interface WaGroupInfo {
+  jid: string; // raw 120363...@g.us
+  name: string;
+  topic: string;
+  ownerJid: string;
+  inviteLink: string;
+  participants: WaGroupParticipant[];
+  joinRequests: WaGroupJoinRequest[];
+}
+
+export interface GroupCreationHistoryItem {
+  id: string;
+  groupName: string;
+  groupJid: string;
+  inviteLink: string;
+  createdAtWita: string;
+  status: 'Berjalan' | 'Selesai' | 'Dihentikan' | 'Gagal';
+  totalTarget: number;
+  addedCount: number;
+  inviteSentCount: number;
+  failedCount: number;
+}
+
+export interface NumberCheckEntry {
+  id: string;
+  name: string;
+  phone: string; // normalized 628...
+  source: 'Manual' | 'Excel/CSV' | 'Scrap Grup' | 'Direktori SAPADAI';
+  status: 'Menunggu' | 'Aktif' | 'Tidak Aktif' | 'Error';
+  checkedAt?: string;
+}
+
+export interface ActiveGroupJobBanner {
+  running: boolean;
+  groupName: string;
+  processed: number;
+  total: number;
+  added: number;
+  invited: number;
+  statusText: string;
+}
+
+export interface SuperAdminSuiteState {
+  gateway: WaGatewaySettings;
+  ragDocuments: RagDocument[];
+  apiKeys: GeminiApiKeySlot[];
+  quotaToday: QuotaDailyUsage;
+  chatLogs: BotChatLog[];
+  diagnostics: WebhookDiagnostics;
+  groups: WaGroupInfo[];
+  groupHistory: GroupCreationHistoryItem[];
+}
+
+// Modular Form Schema definitions so individual fields can be appended easily
+export interface ModularFieldConfig {
+  key: string;
+  label: string;
+  type: 'text' | 'number' | 'textarea' | 'select' | 'date' | 'url';
+  placeholder?: string;
+  required?: boolean;
+  options?: string[];
+  helperText?: string;
+  section: string;
+}
+
+export const PROFILE_FORM_SCHEMA: ModularFieldConfig[] = [
+  { key: 'tempatLahir', label: 'Tempat Lahir', type: 'text', placeholder: 'Contoh: Makassar', required: true, section: 'Identitas Pribadi' },
+  { key: 'tanggalLahir', label: 'Tanggal Lahir', type: 'date', required: true, section: 'Identitas Pribadi' },
+  { key: 'nik', label: 'NIK (16 Digit)', type: 'text', placeholder: '7371xxxxxxxxxxxx', required: true, section: 'Identitas Pribadi' },
+  { key: 'statusPernikahan', label: 'Status Pernikahan', type: 'select', options: ['Menikah', 'Belum Menikah'], required: true, section: 'Identitas Pribadi' },
+  { key: 'jumlahTanggungan', label: 'Jumlah Tanggungan Keluarga', type: 'number', placeholder: '0', required: true, section: 'Identitas Pribadi' },
+  { key: 'pendidikanTerakhir', label: 'Pendidikan Terakhir', type: 'text', placeholder: 'Contoh: S1 Pendidikan Agama Islam / STIBA', required: true, section: 'Pendidikan & Kompetensi' },
+  { key: 'almamater', label: 'Almamater / Ma\'had', type: 'text', placeholder: 'Contoh: STIBA Makassar', required: true, section: 'Pendidikan & Kompetensi' },
+  { key: 'kompetensiDakwah', label: 'Bidang Kompetensi Utama', type: 'text', placeholder: 'Contoh: Tahsin & Tahfidz, Fiqih, Pembinaan Remaja', required: true, section: 'Pendidikan & Kompetensi' },
+  { key: 'tahunTugasMulai', label: 'Tahun Mulai Penugasan', type: 'text', placeholder: '2022', required: true, section: 'Domisili & Kontak Darurat' },
+  { key: 'alamatDomisili', label: 'Alamat Domisili Penugasan Lengkap', type: 'textarea', placeholder: 'Jalan, Kelurahan/Desa, Kecamatan, Kabupaten/Kota', required: true, section: 'Domisili & Kontak Darurat' },
+  { key: 'kontakDaruratNama', label: 'Nama Kontak Darurat (Keluarga/Koordinator)', type: 'text', placeholder: 'Nama lengkap', required: true, section: 'Domisili & Kontak Darurat' },
+  { key: 'kontakDaruratWa', label: 'Nomor WhatsApp Kontak Darurat (628...)', type: 'text', placeholder: '62812xxxxxxxx', required: true, helperText: 'Otomatis dinormalisasi ke format 628...', section: 'Domisili & Kontak Darurat' },
+];
+
+export const REPORT_FORM_SCHEMA: ModularFieldConfig[] = [
+  { key: 'jumlahHalaqah', label: 'Jumlah Halaqah Tarbiyah Binaan', type: 'number', placeholder: '0', required: true, section: 'Capaian Kuantitatif Bulanan' },
+  { key: 'jumlahBinaanAktif', label: 'Total Binaan / Murabbi Aktif', type: 'number', placeholder: '0', required: true, section: 'Capaian Kuantitatif Bulanan' },
+  { key: 'jumlahKajianUmum', label: 'Jumlah Kajian Umum / Tabligh', type: 'number', placeholder: '0', required: true, section: 'Capaian Kuantitatif Bulanan' },
+  { key: 'jumlahKhutbahAtauTaklim', label: 'Jumlah Khutbah / Majelis Taklim', type: 'number', placeholder: '0', required: true, section: 'Capaian Kuantitatif Bulanan' },
+  { key: 'programSosial', label: 'Program Sosial & Keummatan', type: 'textarea', placeholder: 'Ringkasan bakti sosial, pembinaan muallaf, santunan, atau program kemasyarakatan...', required: true, section: 'Narasi & Evaluasi Lapangan' },
+  { key: 'ringkasanCapaian', label: 'Ringkasan Capaian Utama Bulan Ini', type: 'textarea', placeholder: 'Tuliskan perkembangan dakwah dan capaian target bulanan...', required: true, section: 'Narasi & Evaluasi Lapangan' },
+  { key: 'kendalaLapangan', label: 'Kendala & Tantangan di Wilayah Tugas', type: 'textarea', placeholder: 'Sampaikan kendala operasional, sarana, atau koordinasi jika ada...', required: false, section: 'Narasi & Evaluasi Lapangan' },
+  { key: 'usulanProgram', label: 'Usulan & Kebutuhan Dukungan Pusat', type: 'textarea', placeholder: 'Saran program atau dukungan materi/administrasi yang dibutuhkan...', required: false, section: 'Narasi & Evaluasi Lapangan' },
+  { key: 'lampiranDriveUrl', label: 'Tautan Lampiran Bukti (Google Drive)', type: 'url', placeholder: 'https://drive.google.com/drive/folders/...', required: false, helperText: 'Lampiran dokumentasi kegiatan (non-wajah muslimah) atau rekap absensi PDF di Google Drive.', section: 'Lampiran Dokumen' },
+];

@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="id" data-theme="emerald">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>SAPADAI — Sistem Administrasi Dai Utusan Wahdah Islamiyah</title>
+    <meta
+      name="description"
+      content="Sistem Administrasi, Pelayanan, dan Informasi Dai Utusan Wahdah Islamiyah berbasis PWA, Wapisender WA Gateway, AI RAG, dan Google Apps Script."
+    />
+    <meta property="og:title" content="SAPADAI — Sistem Administrasi Dai Utusan Wahdah Islamiyah" />
+    <meta
+      property="og:description"
+      content="Portal administrasi, pelaporan kinerja, kafalah, perizinan, dokumen, dan pusat kendali WhatsApp & AI Dai Utusan Wahdah Islamiyah."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:image" content="./og-preview.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:image" content="./og-preview.png" />
+    <meta name="theme-color" content="#016a5c" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="SAPADAI" />
+    <link rel="icon" type="image/svg+xml" href="./favicon.svg" />
+    <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&family=Montserrat:wght@400;500;600;700;800&display=swap"
+      rel="stylesheet"
+    />
+    <script>
+      (function () {
+        try {
+          var savedTheme = localStorage.getItem('sapadai_theme') || 'emerald';
+          var savedMode = localStorage.getItem('sapadai_mode') || 'light';
+          document.documentElement.setAttribute('data-theme', savedTheme);
+          if (savedMode === 'dark') {
+            document.documentElement.classList.add('dark');
+          } else {
+            document.documentElement.classList.remove('dark');
+          }
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

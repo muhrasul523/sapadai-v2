@@ -1,0 +1,685 @@
+import React, { useMemo, useState } from 'react';
+import {
+  CheckCircle2,
+  Eye,
+  KeyRound,
+  Lock,
+  MessageCircle,
+  Save,
+  Search,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import { SyariAvatar } from '../components/BrandMark';
+import {
+  PROFILE_FORM_SCHEMA,
+  type UserAccount,
+  type UserRole,
+} from '../types/sapadai';
+import {
+  formatDateId,
+  formatWhatsAppDisplay,
+  getWhatsAppUrl,
+  normalizeWhatsApp,
+} from '../utils/formatters';
+import { StatusText } from './DashboardModule';
+
+/* ============================================================================
+   1. MANAJEMEN AKUN (Kata Sandi, Lupa Sandi, Ganti WA 628..., Status Akun)
+   ============================================================================ */
+interface AccountManagementProps {
+  currentUser: UserAccount;
+  onUpdateUser: (updated: UserAccount) => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export const AccountManagementView: React.FC<AccountManagementProps> = ({
+  currentUser,
+  onUpdateUser,
+  onToast,
+}) => {
+  const [waInput, setWaInput] = useState(currentUser.whatsapp);
+  const [emailInput, setEmailInput] = useState(currentUser.email);
+  const [oldPass, setOldPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [confirmPass, setConfirmPass] = useState('');
+  const [passError, setPassError] = useState('');
+  const [resetRequested, setResetRequested] = useState(false);
+
+  const normalizedPreview = normalizeWhatsApp(waInput);
+
+  const handleSaveContact = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!normalizedPreview || normalizedPreview.length < 10) {
+      onToast('Nomor WhatsApp tidak valid. Masukkan minimal 10 digit.');
+      return;
+    }
+    await onUpdateUser({
+      ...currentUser,
+      whatsapp: normalizedPreview,
+      email: emailInput.trim(),
+    });
+    setWaInput(normalizedPreview);
+    onToast(`Nomor WhatsApp diperbarui menjadi ${normalizedPreview} (format teks Google Sheets).`);
+  };
+
+  const handleChangePassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPassError('');
+    if (newPass.length < 8) {
+      setPassError('Kata sandi baru minimal 8 karakter.');
+      return;
+    }
+    if (newPass !== confirmPass) {
+      setPassError('Konfirmasi kata sandi baru tidak cocok.');
+      return;
+    }
+    await onUpdateUser({
+      ...currentUser,
+      passwordUpdatedAt: new Date().toISOString().slice(0, 10),
+    });
+    setOldPass('');
+    setNewPass('');
+    setConfirmPass('');
+    onToast('Kata sandi berhasil diperbarui.');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div>
+        <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          Manajemen Akun
+        </h1>
+        <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
+          Kelola keamanan kata sandi, nomor WhatsApp resmi (format 628...), dan pantau status verifikasi akun.
+        </p>
+      </div>
+
+      {/* Account Verification & SK Overview */}
+      <div className="surface-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <SyariAvatar name={currentUser.namaLengkap} gender={currentUser.gender} size="lg" />
+          <div>
+            <h2 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+              {currentUser.namaLengkap}
+            </h2>
+            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+              <span className="font-mono-code font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                {currentUser.id}
+              </span>
+              <span>·</span>
+              <span>SK: {currentUser.nomorSK}</span>
+              <span>·</span>
+              <span>Penempatan: {currentUser.kabupatenPenempatan}</span>
+            </div>
+            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+              <span className="inline-flex items-center gap-1 font-semibold text-emerald-700 dark:text-emerald-400">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                {currentUser.akunTerverifikasi ? 'Akun Terverifikasi' : 'Menunggu Verifikasi'}
+              </span>
+              <span style={{ color: 'var(--text-muted)' }}>·</span>
+              <span style={{ color: 'var(--text-secondary)' }}>
+                Keaktifan: <StatusText status={currentUser.statusKeaktifan} />
+              </span>
+              <span style={{ color: 'var(--text-muted)' }}>·</span>
+              <span style={{ color: 'var(--text-muted)' }}>
+                Sandi diubah: {formatDateId(currentUser.passwordUpdatedAt)}
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+        {/* Update WhatsApp & Email */}
+        <form onSubmit={handleSaveContact} className="surface-card p-6 space-y-4">
+          <div className="flex items-center gap-2">
+            <ShieldCheck className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+            <h3 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+              Ubah Nomor WhatsApp & Email Akun
+            </h3>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+              Nomor WhatsApp Aktif
+            </label>
+            <input
+              type="text"
+              value={waInput}
+              onChange={(e) => setWaInput(e.target.value)}
+              placeholder="Contoh: 082188901101 atau 6282188901101"
+              className="input-field w-full px-3.5 py-2.5 text-sm font-mono-code"
+              required
+            />
+            <p className="mt-1.5 text-xs" style={{ color: 'var(--text-muted)' }}>
+              Tersimpan ke Google Sheets sebagai teks:{' '}
+              <span className="font-mono-code font-bold" style={{ color: 'var(--accent-primary)' }}>
+                {normalizedPreview || '-'}
+              </span>
+            </p>
+          </div>
+
+          <div>
+            <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+              Alamat Email
+            </label>
+            <input
+              type="email"
+              value={emailInput}
+              onChange={(e) => setEmailInput(e.target.value)}
+              className="input-field w-full px-3.5 py-2.5 text-sm"
+              required
+            />
+          </div>
+
+          <button
+            type="submit"
+            className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer"
+          >
+            <Save className="h-4 w-4" />
+            <span>Simpan Perubahan Kontak</span>
+          </button>
+        </form>
+
+        {/* Change Password & Forgot Password */}
+        <div className="surface-card p-6 space-y-5">
+          <form onSubmit={handleChangePassword} className="space-y-4">
+            <div className="flex items-center gap-2">
+              <Lock className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+              <h3 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                Buat / Ganti Kata Sandi
+              </h3>
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                Kata Sandi Saat Ini
+              </label>
+              <input
+                type="password"
+                value={oldPass}
+                onChange={(e) => setOldPass(e.target.value)}
+                placeholder="Masukkan kata sandi lama"
+                className="input-field w-full px-3.5 py-2 text-sm"
+                required
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                  Kata Sandi Baru
+                </label>
+                <input
+                  type="password"
+                  value={newPass}
+                  onChange={(e) => setNewPass(e.target.value)}
+                  placeholder="Min. 8 karakter"
+                  className="input-field w-full px-3.5 py-2 text-sm"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                  Konfirmasi Sandi Baru
+                </label>
+                <input
+                  type="password"
+                  value={confirmPass}
+                  onChange={(e) => setConfirmPass(e.target.value)}
+                  placeholder="Ulangi sandi baru"
+                  className="input-field w-full px-3.5 py-2 text-sm"
+                  required
+                />
+              </div>
+            </div>
+
+            {passError && <p className="text-xs font-medium text-red-600 dark:text-red-400">{passError}</p>}
+
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="submit"
+                className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer"
+              >
+                <KeyRound className="h-4 w-4" />
+                <span>Perbarui Kata Sandi</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setResetRequested(true);
+                  onToast('Permintaan tautan pemulihan sandi dicatat untuk nomor WhatsApp terdaftar.');
+                }}
+                className="text-xs font-semibold hover:underline cursor-pointer"
+                style={{ color: 'var(--accent-primary)' }}
+              >
+                Lupa Kata Sandi? Ajukan Reset
+              </button>
+            </div>
+          </form>
+
+          {resetRequested && (
+            <div className="surface-muted p-3.5 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              Permintaan reset sandi telah dikirimkan ke antrean verifikasi WhatsApp{' '}
+              <span className="font-mono-code font-semibold">{currentUser.whatsapp}</span>.
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+/* ============================================================================
+   2. EDIT PROFIL (Modular Schema Form + Admin Directory Inspector)
+   ============================================================================ */
+interface ProfileManagementProps {
+  role: Exclude<UserRole, 'public'>;
+  currentUser: UserAccount;
+  scopedUsers: UserAccount[];
+  onUpdateUser: (updated: UserAccount) => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
+  role,
+  currentUser,
+  scopedUsers,
+  onUpdateUser,
+  onToast,
+}) => {
+  const isAdminRole = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
+  const [activeTab, setActiveTab] = useState<'directory' | 'own'>(isAdminRole ? 'directory' : 'own');
+  const [search, setSearch] = useState('');
+  const [inspectUser, setInspectUser] = useState<UserAccount | null>(null);
+
+  const toFormRecord = (profil: UserAccount['profil']): Record<string, string | number> => ({
+    tempatLahir: profil.tempatLahir,
+    tanggalLahir: profil.tanggalLahir,
+    nik: profil.nik,
+    statusPernikahan: profil.statusPernikahan,
+    jumlahTanggungan: profil.jumlahTanggungan,
+    pendidikanTerakhir: profil.pendidikanTerakhir,
+    almamater: profil.almamater,
+    tahunTugasMulai: profil.tahunTugasMulai,
+    alamatDomisili: profil.alamatDomisili,
+    kompetensiDakwah: profil.kompetensiDakwah,
+    kontakDaruratNama: profil.kontakDaruratNama,
+    kontakDaruratWa: profil.kontakDaruratWa,
+    ...(profil.customFields || {}),
+  });
+
+  const [formValues, setFormValues] = useState<Record<string, string | number>>(() =>
+    toFormRecord(currentUser.profil)
+  );
+
+  // Sync when switching role/user
+  React.useEffect(() => {
+    setFormValues(toFormRecord(currentUser.profil));
+    setActiveTab(isAdminRole ? 'directory' : 'own');
+    setInspectUser(null);
+  }, [currentUser.id, isAdminRole]);
+
+  const sections = useMemo(() => {
+    const names = Array.from(new Set(PROFILE_FORM_SCHEMA.map((f) => f.section)));
+    return names.map((name) => ({
+      name,
+      fields: PROFILE_FORM_SCHEMA.filter((f) => f.section === name),
+    }));
+  }, []);
+
+  const filteredDirectory = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return scopedUsers
+      .filter((u) => (role === 'super_admin' ? true : u.role === 'dai' || u.role === 'daiyah'))
+      .filter(
+        (u) =>
+          !q ||
+          u.namaLengkap.toLowerCase().includes(q) ||
+          u.id.toLowerCase().includes(q) ||
+          u.kabupatenPenempatan.toLowerCase().includes(q) ||
+          u.provinsiPenempatan.toLowerCase().includes(q)
+      );
+  }, [scopedUsers, search, role]);
+
+  const handleSaveOwnProfile = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const updated: UserAccount = {
+      ...currentUser,
+      profil: {
+        ...currentUser.profil,
+        tempatLahir: String(formValues.tempatLahir || ''),
+        tanggalLahir: String(formValues.tanggalLahir || ''),
+        nik: String(formValues.nik || ''),
+        statusPernikahan:
+          formValues.statusPernikahan === 'Belum Menikah' ? 'Belum Menikah' : 'Menikah',
+        jumlahTanggungan: Number(formValues.jumlahTanggungan || 0),
+        pendidikanTerakhir: String(formValues.pendidikanTerakhir || ''),
+        almamater: String(formValues.almamater || ''),
+        tahunTugasMulai: String(formValues.tahunTugasMulai || ''),
+        alamatDomisili: String(formValues.alamatDomisili || ''),
+        kompetensiDakwah: String(formValues.kompetensiDakwah || ''),
+        kontakDaruratNama: String(formValues.kontakDaruratNama || ''),
+        kontakDaruratWa: normalizeWhatsApp(String(formValues.kontakDaruratWa || '')),
+      },
+    };
+    await onUpdateUser(updated);
+    onToast('Profil berhasil disimpan dan disinkronkan.');
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            {isAdminRole
+              ? role === 'admin_muslimah'
+                ? 'Direktori & Profil Daiyah'
+                : 'Direktori Profil Dai & Akun Pribadi'
+              : 'Edit Profil Saya'}
+          </h1>
+          <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
+            {isAdminRole
+              ? 'Tinjau biodata lengkap sesuai cakupan role Anda atau perbarui profil akun pribadi.'
+              : 'Lengkapi biodata, riwayat pendidikan, domisili penugasan, dan kontak darurat Anda.'}
+          </p>
+        </div>
+
+        {isAdminRole && (
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-xl border self-start"
+            style={{
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setActiveTab('directory')}
+              className="rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              style={{
+                backgroundColor: activeTab === 'directory' ? 'var(--bg-surface)' : 'transparent',
+                color: 'var(--text-primary)',
+              }}
+            >
+              {role === 'admin_muslimah' ? 'Daftar Profil Daiyah' : 'Daftar Profil Dai/Daiyah'}
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('own')}
+              className="rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              style={{
+                backgroundColor: activeTab === 'own' ? 'var(--bg-surface)' : 'transparent',
+                color: 'var(--text-primary)',
+              }}
+            >
+              Profil Pribadi Saya
+            </button>
+          </div>
+        )}
+      </div>
+
+      {activeTab === 'directory' && isAdminRole ? (
+        <div className="space-y-4">
+          <div className="relative max-w-md">
+            <Search
+              className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
+              style={{ color: 'var(--text-muted)' }}
+            />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari nama, ID, atau wilayah penempatan..."
+              className="input-field w-full pl-10 pr-4 py-2.5 text-xs"
+            />
+          </div>
+
+          <div className="surface-card overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-xs">
+                <thead>
+                  <tr
+                    className="border-b"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    <th className="py-3 px-5 font-semibold">Nama & ID</th>
+                    <th className="py-3 px-4 font-semibold">Penempatan & SK</th>
+                    <th className="py-3 px-4 font-semibold">WhatsApp</th>
+                    <th className="py-3 px-4 font-semibold">Keaktifan</th>
+                    <th className="py-3 px-5 font-semibold text-right">Aksi</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                  {filteredDirectory.map((u) => (
+                    <tr key={u.id}>
+                      <td className="py-3.5 px-5">
+                        <div className="flex items-center gap-3">
+                          <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
+                          <div>
+                            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                              {u.namaLengkap}
+                            </div>
+                            <div className="font-mono-code text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {u.id} · {u.gender === 'P' ? 'Daiyah' : 'Dai'}
+                            </div>
+                          </div>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div style={{ color: 'var(--text-primary)' }}>{u.kabupatenPenempatan}</div>
+                        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          {u.provinsiPenempatan} · {u.nomorSK}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 font-mono-code" style={{ color: 'var(--text-secondary)' }}>
+                        {formatWhatsAppDisplay(u.whatsapp)}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <StatusText status={u.statusKeaktifan} />
+                      </td>
+                      <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => setInspectUser(u)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--accent-primary)',
+                          }}
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>Detail Profil</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {filteredDirectory.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                        Tidak ada profil ditemukan untuk pencarian tersebut.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={handleSaveOwnProfile} className="space-y-5">
+          {sections.map((section) => (
+            <div key={section.name} className="surface-card p-6">
+              <h2 className="text-sm font-bold mb-4" style={{ color: 'var(--text-primary)' }}>
+                {section.name}
+              </h2>
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {section.fields.map((field) => (
+                  <div
+                    key={field.key}
+                    className={field.type === 'textarea' ? 'md:col-span-2' : ''}
+                  >
+                    <label
+                      className="block text-xs font-semibold mb-1.5"
+                      style={{ color: 'var(--text-primary)' }}
+                    >
+                      {field.label}
+                      {field.required && <span className="text-red-500 ml-0.5">*</span>}
+                    </label>
+                    {field.type === 'textarea' ? (
+                      <textarea
+                        rows={3}
+                        value={String(formValues[field.key] ?? '')}
+                        onChange={(e) =>
+                          setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                        }
+                        placeholder={field.placeholder}
+                        required={field.required}
+                        className="input-field w-full px-3.5 py-2.5 text-sm"
+                      />
+                    ) : field.type === 'select' ? (
+                      <select
+                        value={String(formValues[field.key] ?? field.options?.[0] ?? '')}
+                        onChange={(e) =>
+                          setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                        }
+                        className="input-field w-full px-3.5 py-2.5 text-sm"
+                      >
+                        {field.options?.map((opt) => (
+                          <option key={opt} value={opt}>
+                            {opt}
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <input
+                        type={field.type}
+                        value={formValues[field.key] ?? ''}
+                        onChange={(e) =>
+                          setFormValues((prev) => ({
+                            ...prev,
+                            [field.key]:
+                              field.type === 'number' ? Number(e.target.value) : e.target.value,
+                          }))
+                        }
+                        placeholder={field.placeholder}
+                        required={field.required}
+                        className="input-field w-full px-3.5 py-2.5 text-sm"
+                      />
+                    )}
+                    {field.helperText && (
+                      <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {field.helperText}
+                      </p>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          ))}
+
+          <div className="flex justify-end">
+            <button
+              type="submit"
+              className="btn-primary inline-flex items-center gap-2 rounded-xl px-6 py-3 text-xs font-semibold cursor-pointer"
+            >
+              <Save className="h-4 w-4" />
+              <span>Simpan Profil Lengkap</span>
+            </button>
+          </div>
+        </form>
+      )}
+
+      {/* Detail Inspector Modal for Admin / Admin Muslimah / Super Admin */}
+      {inspectUser && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs overflow-y-auto"
+          role="dialog"
+          aria-modal="true"
+        >
+          <div className="surface-card w-full max-w-2xl p-6 my-6 space-y-5">
+            <div className="flex items-start justify-between gap-4">
+              <div className="flex items-center gap-3.5">
+                <SyariAvatar name={inspectUser.namaLengkap} gender={inspectUser.gender} size="lg" />
+                <div>
+                  <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+                    {inspectUser.namaLengkap}
+                  </h3>
+                  <p className="text-xs mt-0.5 font-mono-code" style={{ color: 'var(--accent-primary)' }}>
+                    {inspectUser.id} · SK {inspectUser.nomorSK}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setInspectUser(null)}
+                className="p-1.5 rounded-lg hover:opacity-75 cursor-pointer"
+                style={{ color: 'var(--text-muted)' }}
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              {[
+                ['Wilayah Penempatan', `${inspectUser.kabupatenPenempatan}, ${inspectUser.provinsiPenempatan}`],
+                ['Kategori Wilayah', inspectUser.kategoriWilayah],
+                ['Status Keaktifan', inspectUser.statusKeaktifan],
+                ['WhatsApp', formatWhatsAppDisplay(inspectUser.whatsapp)],
+                ['Tempat, Tgl Lahir', `${inspectUser.profil.tempatLahir}, ${formatDateId(inspectUser.profil.tanggalLahir)}`],
+                ['NIK', inspectUser.profil.nik],
+                ['Pendidikan & Almamater', `${inspectUser.profil.pendidikanTerakhir} · ${inspectUser.profil.almamater}`],
+                ['Status & Tanggungan', `${inspectUser.profil.statusPernikahan} (${inspectUser.profil.jumlahTanggungan} tanggungan)`],
+                ['Kompetensi Dakwah', inspectUser.profil.kompetensiDakwah],
+                ['Kontak Darurat', `${inspectUser.profil.kontakDaruratNama} (${formatWhatsAppDisplay(inspectUser.profil.kontakDaruratWa)})`],
+              ].map(([label, value]) => (
+                <div key={label} className="surface-muted p-3">
+                  <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    {label}
+                  </div>
+                  <div className="mt-0.5 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {value || '-'}
+                  </div>
+                </div>
+              ))}
+              <div className="surface-muted p-3 sm:col-span-2">
+                <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Alamat Domisili Penugasan
+                </div>
+                <div className="mt-0.5 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  {inspectUser.profil.alamatDomisili || '-'}
+                </div>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between pt-2">
+              <a
+                href={getWhatsAppUrl(inspectUser.whatsapp)}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline"
+                style={{ color: 'var(--accent-primary)' }}
+              >
+                <MessageCircle className="h-4 w-4" />
+                <span>Hubungi via WhatsApp</span>
+              </a>
+              <button
+                type="button"
+                onClick={() => setInspectUser(null)}
+                className="btn-primary rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer"
+              >
+                Tutup
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};
