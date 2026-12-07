@@ -44,10 +44,30 @@ interface NavItem {
   label: string;
   icon: React.FC<{ className?: string }>;
   roles: AuthRole[];
-  group: 'Utama' | 'Layanan & Administrasi' | 'Tata Kelola' | 'Pusat Kendali Super Admin';
+  group: 'Akses Super Admin' | 'Utama' | 'Data & Layanan Dai';
+  /** Place inside Akses Super Admin when active role is super_admin */
+  superAdminTop?: boolean;
 }
 
 export const SIDEBAR_NAV_ITEMS: NavItem[] = [
+  // ==== SUPER ADMIN ACCESS AT THE TOP ====
+  {
+    key: 'manajemen_role_sk',
+    label: 'Pengaturan Dai & Penempatan',
+    icon: ShieldCheck,
+    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+    group: 'Data & Layanan Dai',
+    superAdminTop: true,
+  },
+  {
+    key: 'konfigurasi_gas',
+    label: 'Pengaturan Sistem',
+    icon: Database,
+    roles: ['super_admin'],
+    group: 'Akses Super Admin',
+    superAdminTop: true,
+  },
+  // ==== UTAMA ====
   {
     key: 'dashboard',
     label: 'Beranda',
@@ -62,104 +82,55 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
     group: 'Utama',
   },
-  {
-    key: 'profil',
-    label: 'Edit Profil',
-    icon: UserPen,
-    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Utama',
-  },
+  // ==== DATA & LAYANAN DAI (Profil Dai & seluruh menu terkait Dai di bagian bawah) ====
   {
     key: 'laporan',
     label: 'Laporan Kinerja',
     icon: FileSpreadsheet,
     roles: ['dai', 'daiyah', 'super_admin'],
-    group: 'Layanan & Administrasi',
+    group: 'Data & Layanan Dai',
   },
   {
     key: 'status_laporan',
     label: 'Status Laporan',
     icon: ClipboardCheck,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Layanan & Administrasi',
+    group: 'Data & Layanan Dai',
   },
   {
     key: 'kinerja_kafalah',
     label: 'Kinerja & Kafalah',
     icon: Wallet,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Layanan & Administrasi',
+    group: 'Data & Layanan Dai',
   },
   {
     key: 'perizinan',
     label: 'Perizinan & Cuti',
     icon: CalendarClock,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Layanan & Administrasi',
+    group: 'Data & Layanan Dai',
   },
   {
     key: 'dokumen',
     label: 'Dokumen',
     icon: FolderOpen,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Layanan & Administrasi',
+    group: 'Data & Layanan Dai',
   },
   {
     key: 'narahubung',
     label: 'Narahubung',
     icon: PhoneCall,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Layanan & Administrasi',
+    group: 'Data & Layanan Dai',
   },
   {
-    key: 'manajemen_role_sk',
-    label: 'Pengaturan Dai & Penempatan',
-    icon: ShieldCheck,
+    key: 'profil',
+    label: 'Edit Profil',
+    icon: UserPen,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Tata Kelola',
-  },
-  // ==== SUPER ADMIN EXCLUSIVE CONTROL CENTER ====
-  {
-    key: 'grup_wa',
-    label: 'Grup WA & Buat Grup',
-    icon: UsersRound,
-    roles: ['super_admin'],
-    group: 'Pusat Kendali Super Admin',
-  },
-  {
-    key: 'cek_nomor',
-    label: 'Cek Nomor WA',
-    icon: PhoneForwarded,
-    roles: ['super_admin'],
-    group: 'Pusat Kendali Super Admin',
-  },
-  {
-    key: 'ai_rag',
-    label: 'AI RAG & Uji Bot',
-    icon: Bot,
-    roles: ['super_admin'],
-    group: 'Pusat Kendali Super Admin',
-  },
-  {
-    key: 'kuota_apikey',
-    label: 'Kuota & API Key',
-    icon: Gauge,
-    roles: ['super_admin'],
-    group: 'Pusat Kendali Super Admin',
-  },
-  {
-    key: 'riwayat_log',
-    label: 'Riwayat Log Bot',
-    icon: Activity,
-    roles: ['super_admin'],
-    group: 'Pusat Kendali Super Admin',
-  },
-  {
-    key: 'konfigurasi_gas',
-    label: 'Gateway, Bot & Code.gs',
-    icon: Database,
-    roles: ['super_admin'],
-    group: 'Pusat Kendali Super Admin',
+    group: 'Data & Layanan Dai',
   },
 ];
 
@@ -220,11 +191,17 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => item.roles.includes(role));
   const groups: NavItem['group'][] = [
+    'Akses Super Admin',
     'Utama',
-    'Layanan & Administrasi',
-    'Tata Kelola',
-    'Pusat Kendali Super Admin',
+    'Data & Layanan Dai',
   ];
+
+  const getItemGroupForRole = (item: NavItem): NavItem['group'] => {
+    if (role === 'super_admin' && item.superAdminTop) {
+      return 'Akses Super Admin';
+    }
+    return item.group;
+  };
 
   const getRoleNavLabel = (item: NavItem): string => {
     if (item.key === 'profil' && (role === 'super_admin' || role === 'admin' || role === 'admin_muslimah')) {
@@ -245,13 +222,13 @@ export const AppShell: React.FC<AppShellProps> = ({
       ? currentUser.roles
       : [currentUser.role];
 
-  // Mobile quick bottom nav (4 daily items + Menu drawer trigger)
+  // Mobile quick bottom nav (4 daily items + Menu drawer trigger — zero Bot items)
   const mobileQuickKeys: MenuKey[] =
     role === 'super_admin'
-      ? ['dashboard', 'grup_wa', 'cek_nomor', 'ai_rag']
+      ? ['dashboard', 'manajemen_role_sk', 'konfigurasi_gas', 'status_laporan']
       : role === 'dai' || role === 'daiyah'
         ? ['dashboard', 'laporan', 'status_laporan', 'kinerja_kafalah']
-        : ['dashboard', 'status_laporan', 'kinerja_kafalah', 'perizinan'];
+        : ['dashboard', 'manajemen_role_sk', 'status_laporan', 'kinerja_kafalah'];
 
   const renderSidebarBody = (isMobile = false) => {
     const isMini = collapsed && !isMobile;
@@ -343,7 +320,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         {/* Navigation Links */}
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
           {groups.map((grp) => {
-            const grpItems = visibleItems.filter((item) => item.group === grp);
+            const grpItems = visibleItems.filter((item) => getItemGroupForRole(item) === grp);
             if (grpItems.length === 0) return null;
             return (
               <div key={grp}>

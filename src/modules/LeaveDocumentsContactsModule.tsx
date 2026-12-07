@@ -7,10 +7,10 @@ import {
   MessageCircle,
   Plus,
   Search,
-  Send,
   Trash2,
-  X,
 } from 'lucide-react';
+import { AppModal } from '../components/AppModal';
+import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import type {
   ContactPerson,
   DocumentItem,
@@ -58,40 +58,58 @@ export const LeaveModuleView: React.FC<LeaveModuleProps> = ({
   const [reviewItem, setReviewItem] = useState<LeaveRequest | null>(null);
   const [decisionStatus, setDecisionStatus] = useState<LeaveStatus>('Disetujui');
   const [decisionNotes, setDecisionNotes] = useState('');
+  const [submitState, setSubmitState] = useState<SaveVisualState>('idle');
+  const [decisionSaveState, setDecisionSaveState] = useState<SaveVisualState>('idle');
 
   const handleSubmitLeave = async (e: React.FormEvent) => {
     e.preventDefault();
-    const newItem: LeaveRequest = {
-      id: `IZN-2026-${Date.now().toString().slice(-3)}`,
-      userId: currentUser.id,
-      namaPemohon: currentUser.namaLengkap,
-      gender: currentUser.gender,
-      wilayahPenempatan: `${currentUser.kabupatenPenempatan}, ${currentUser.provinsiPenempatan}`,
-      jenisPengajuan: jenis,
-      tanggalMulai: mulai,
-      tanggalSelesai: selesai,
-      alasan: alasan.trim(),
-      lampiranUrl: lampiran.trim() || undefined,
-      tanggalPengajuan: new Date().toISOString().slice(0, 10),
-      status: 'Menunggu',
-    };
-    await onSaveLeave(newItem);
-    setAlasan('');
-    setLampiran('');
-    onToast('Pengajuan cuti/perizinan berhasil dikirim dan menunggu persetujuan.');
+    setSubmitState('saving');
+    try {
+      const newItem: LeaveRequest = {
+        id: `IZN-2026-${Date.now().toString().slice(-3)}`,
+        userId: currentUser.id,
+        namaPemohon: currentUser.namaLengkap,
+        gender: currentUser.gender,
+        wilayahPenempatan: `${currentUser.kabupatenPenempatan}, ${currentUser.provinsiPenempatan}`,
+        jenisPengajuan: jenis,
+        tanggalMulai: mulai,
+        tanggalSelesai: selesai,
+        alasan: alasan.trim(),
+        lampiranUrl: lampiran.trim() || undefined,
+        tanggalPengajuan: new Date().toISOString().slice(0, 10),
+        status: 'Menunggu',
+      };
+      await onSaveLeave(newItem);
+      setAlasan('');
+      setLampiran('');
+      setSubmitState('saved');
+      window.setTimeout(() => setSubmitState('idle'), 2000);
+      onToast('Pengajuan cuti/perizinan berhasil dikirim dan menunggu persetujuan.');
+    } catch {
+      setSubmitState('idle');
+    }
   };
 
   const handleSaveDecision = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!reviewItem) return;
-    await onSaveLeave({
-      ...reviewItem,
-      status: decisionStatus,
-      catatanKeputusan: decisionNotes.trim(),
-      diputuskanOleh: currentUser.namaLengkap,
-    });
-    setReviewItem(null);
-    onToast(`Pengajuan ${reviewItem.id} diperbarui menjadi "${decisionStatus}".`);
+    setDecisionSaveState('saving');
+    try {
+      await onSaveLeave({
+        ...reviewItem,
+        status: decisionStatus,
+        catatanKeputusan: decisionNotes.trim(),
+        diputuskanOleh: currentUser.namaLengkap,
+      });
+      setDecisionSaveState('saved');
+      window.setTimeout(() => {
+        setDecisionSaveState('idle');
+        setReviewItem(null);
+      }, 450);
+      onToast(`Pengajuan ${reviewItem.id} diperbarui menjadi "${decisionStatus}".`);
+    } catch {
+      setDecisionSaveState('idle');
+    }
   };
 
   return (
@@ -180,13 +198,13 @@ export const LeaveModuleView: React.FC<LeaveModuleProps> = ({
             </div>
           </div>
           <div className="flex justify-end">
-            <button
+            <SaveButton
               type="submit"
-              className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold cursor-pointer"
-            >
-              <Send className="h-3.5 w-3.5" />
-              <span>Kirim Pengajuan</span>
-            </button>
+              state={submitState}
+              label="Kirim Pengajuan"
+              savingLabel="Mengirim..."
+              savedLabel="Pengajuan Terkirim!"
+            />
           </div>
         </form>
       )}
@@ -283,17 +301,34 @@ export const LeaveModuleView: React.FC<LeaveModuleProps> = ({
         </div>
       </div>
 
-      {reviewItem && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <form onSubmit={handleSaveDecision} className="surface-card w-full max-w-md p-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
-                Keputusan Perizinan ({reviewItem.id})
-              </h3>
-              <button type="button" onClick={() => setReviewItem(null)} className="cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-                <X className="h-5 w-5" />
-              </button>
-            </div>
+      <AppModal
+        open={Boolean(reviewItem)}
+        onClose={() => setReviewItem(null)}
+        maxWidthClass="max-w-md"
+        title={reviewItem ? `Keputusan Perizinan (${reviewItem.id})` : 'Keputusan Perizinan'}
+        onSubmit={handleSaveDecision}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setReviewItem(null)}
+              className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+            >
+              Batal
+            </button>
+            <SaveButton
+              type="submit"
+              state={decisionSaveState}
+              label="Simpan Keputusan"
+              savingLabel="Menyimpan..."
+              savedLabel="Tersimpan!"
+            />
+          </div>
+        }
+      >
+        {reviewItem && (
+          <div className="space-y-4">
             <div className="surface-muted p-3 text-xs space-y-1">
               <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
                 {reviewItem.namaPemohon}
@@ -307,18 +342,38 @@ export const LeaveModuleView: React.FC<LeaveModuleProps> = ({
             </div>
             <div className="text-xs space-y-3">
               <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
                   Status Keputusan
                 </label>
-                <select
-                  value={decisionStatus}
-                  onChange={(e) => setDecisionStatus(e.target.value as LeaveStatus)}
-                  className="input-field w-full px-3 py-2"
+                <div
+                  className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
                 >
-                  <option value="Disetujui">Disetujui</option>
-                  <option value="Ditolak">Ditolak</option>
-                  <option value="Menunggu">Menunggu</option>
-                </select>
+                  {(['Disetujui', 'Ditolak', 'Menunggu'] as LeaveStatus[]).map((st) => {
+                    const active = decisionStatus === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setDecisionStatus(st)}
+                        className="rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer transition-all"
+                        style={{
+                          backgroundColor: active
+                            ? st === 'Ditolak'
+                              ? 'var(--status-danger)'
+                              : 'var(--accent-primary)'
+                            : 'transparent',
+                          color: active ? '#ffffff' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {st}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
               <div>
                 <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
@@ -333,22 +388,9 @@ export const LeaveModuleView: React.FC<LeaveModuleProps> = ({
                 />
               </div>
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setReviewItem(null)}
-                className="rounded-lg border px-4 py-2 text-xs font-semibold cursor-pointer"
-                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-              >
-                Batal
-              </button>
-              <button type="submit" className="btn-primary rounded-lg px-5 py-2 text-xs font-semibold cursor-pointer">
-                Simpan Keputusan
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+          </div>
+        )}
+      </AppModal>
     </div>
   );
 };
@@ -377,6 +419,7 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('Semua');
   const [editing, setEditing] = useState<DocumentItem | null>(null);
+  const [docSaveState, setDocSaveState] = useState<SaveVisualState>('idle');
 
   const visibleDocs = useMemo(() => {
     return documents.filter((d) => {
@@ -405,13 +448,22 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
-    await onSaveDocument({
-      ...editing,
-      updatedAt: new Date().toISOString().slice(0, 10),
-      diunggahOleh: currentUser.namaLengkap,
-    });
-    setEditing(null);
-    onToast('Dokumen berhasil disimpan.');
+    setDocSaveState('saving');
+    try {
+      await onSaveDocument({
+        ...editing,
+        updatedAt: new Date().toISOString().slice(0, 10),
+        diunggahOleh: currentUser.namaLengkap,
+      });
+      setDocSaveState('saved');
+      window.setTimeout(() => {
+        setDocSaveState('idle');
+        setEditing(null);
+      }, 450);
+      onToast('Dokumen berhasil disimpan.');
+    } catch {
+      setDocSaveState('idle');
+    }
   };
 
   return (
@@ -558,117 +610,119 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
         )}
       </div>
 
-      {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs overflow-y-auto">
-          <form onSubmit={handleSave} className="surface-card w-full max-w-lg p-6 my-6 space-y-4 text-xs">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
-                Kelola Dokumen
-              </h3>
-              <button type="button" onClick={() => setEditing(null)} className="cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-                <X className="h-5 w-5" />
-              </button>
+      <AppModal
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        maxWidthClass="max-w-lg"
+        title="Kelola Dokumen"
+        onSubmit={handleSave}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditing(null)}
+              className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+            >
+              Batal
+            </button>
+            <SaveButton
+              type="submit"
+              state={docSaveState}
+              label="Simpan Dokumen"
+              savingLabel="Menyimpan..."
+              savedLabel="Tersimpan!"
+            />
+          </div>
+        }
+      >
+        {editing && (
+          <div className="space-y-3 text-xs">
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Judul Dokumen</label>
+              <input
+                type="text"
+                required
+                value={editing.judul}
+                onChange={(e) => setEditing({ ...editing, judul: e.target.value })}
+                className="input-field w-full px-3 py-2"
+              />
             </div>
-            <div className="space-y-3">
+            <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Judul Dokumen</label>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Kategori</label>
+                <select
+                  value={editing.kategori}
+                  onChange={(e) => setEditing({ ...editing, kategori: e.target.value as DocumentItem['kategori'] })}
+                  className="input-field w-full px-3 py-2"
+                >
+                  <option value="SK & Regulasi">SK & Regulasi</option>
+                  <option value="Panduan Pelaporan">Panduan Pelaporan</option>
+                  <option value="SOP Kafalah">SOP Kafalah</option>
+                  <option value="Formulir">Formulir</option>
+                  <option value="Kurikulum Dakwah">Kurikulum Dakwah</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Hak Akses / Visibilitas</label>
+                <select
+                  value={editing.visibility}
+                  onChange={(e) => setEditing({ ...editing, visibility: e.target.value as DocumentVisibility })}
+                  className="input-field w-full px-3 py-2"
+                >
+                  <option value="Publik">Publik (Tampil di Beranda Umum)</option>
+                  <option value="Internal Dai & Daiyah">Internal Dai & Daiyah</option>
+                  <option value="Khusus Daiyah">Khusus Daiyah</option>
+                  <option value="Khusus Admin">Khusus Admin</option>
+                </select>
+              </div>
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Nomor Dokumen</label>
                 <input
                   type="text"
-                  required
-                  value={editing.judul}
-                  onChange={(e) => setEditing({ ...editing, judul: e.target.value })}
+                  value={editing.nomorDokumen || ''}
+                  onChange={(e) => setEditing({ ...editing, nomorDokumen: e.target.value })}
+                  placeholder="Contoh: SOP-LD/009/2026"
                   className="input-field w-full px-3 py-2"
                 />
               </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Kategori</label>
-                  <select
-                    value={editing.kategori}
-                    onChange={(e) => setEditing({ ...editing, kategori: e.target.value as DocumentItem['kategori'] })}
-                    className="input-field w-full px-3 py-2"
-                  >
-                    <option value="SK & Regulasi">SK & Regulasi</option>
-                    <option value="Panduan Pelaporan">Panduan Pelaporan</option>
-                    <option value="SOP Kafalah">SOP Kafalah</option>
-                    <option value="Formulir">Formulir</option>
-                    <option value="Kurikulum Dakwah">Kurikulum Dakwah</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Hak Akses / Visibilitas</label>
-                  <select
-                    value={editing.visibility}
-                    onChange={(e) => setEditing({ ...editing, visibility: e.target.value as DocumentVisibility })}
-                    className="input-field w-full px-3 py-2"
-                  >
-                    <option value="Publik">Publik (Tampil di Beranda Umum)</option>
-                    <option value="Internal Dai & Daiyah">Internal Dai & Daiyah</option>
-                    <option value="Khusus Daiyah">Khusus Daiyah</option>
-                    <option value="Khusus Admin">Khusus Admin</option>
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Nomor Dokumen</label>
-                  <input
-                    type="text"
-                    value={editing.nomorDokumen || ''}
-                    onChange={(e) => setEditing({ ...editing, nomorDokumen: e.target.value })}
-                    placeholder="Contoh: SOP-LD/009/2026"
-                    className="input-field w-full px-3 py-2"
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Format & Ukuran</label>
-                  <input
-                    type="text"
-                    value={editing.ukuranFile}
-                    onChange={(e) => setEditing({ ...editing, ukuranFile: e.target.value })}
-                    placeholder="Contoh: 1,5 MB"
-                    className="input-field w-full px-3 py-2"
-                  />
-                </div>
-              </div>
               <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>URL File Google Drive</label>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Format & Ukuran</label>
                 <input
-                  type="url"
-                  required
-                  value={editing.fileUrl}
-                  onChange={(e) => setEditing({ ...editing, fileUrl: e.target.value })}
-                  placeholder="https://drive.google.com/file/d/..."
-                  className="input-field w-full px-3 py-2"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Deskripsi Ringkas</label>
-                <textarea
-                  rows={2}
-                  required
-                  value={editing.deskripsi}
-                  onChange={(e) => setEditing({ ...editing, deskripsi: e.target.value })}
+                  type="text"
+                  value={editing.ukuranFile}
+                  onChange={(e) => setEditing({ ...editing, ukuranFile: e.target.value })}
+                  placeholder="Contoh: 1,5 MB"
                   className="input-field w-full px-3 py-2"
                 />
               </div>
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="rounded-lg border px-4 py-2 font-semibold cursor-pointer"
-                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-              >
-                Batal
-              </button>
-              <button type="submit" className="btn-primary rounded-lg px-5 py-2 font-semibold cursor-pointer">
-                Simpan Dokumen
-              </button>
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>URL File Google Drive</label>
+              <input
+                type="url"
+                required
+                value={editing.fileUrl}
+                onChange={(e) => setEditing({ ...editing, fileUrl: e.target.value })}
+                placeholder="https://drive.google.com/file/d/..."
+                className="input-field w-full px-3 py-2"
+              />
             </div>
-          </form>
-        </div>
-      )}
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Deskripsi Ringkas</label>
+              <textarea
+                rows={2}
+                required
+                value={editing.deskripsi}
+                onChange={(e) => setEditing({ ...editing, deskripsi: e.target.value })}
+                className="input-field w-full px-3 py-2"
+              />
+            </div>
+          </div>
+        )}
+      </AppModal>
     </div>
   );
 };
@@ -691,6 +745,7 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
 }) => {
   const canEdit = role === 'super_admin' || role === 'admin';
   const [editing, setEditing] = useState<ContactPerson | null>(null);
+  const [contactSaveState, setContactSaveState] = useState<SaveVisualState>('idle');
 
   const visibleContacts = useMemo(() => {
     if (role === 'dai') {
@@ -705,12 +760,21 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
-    await onSaveContact({
-      ...editing,
-      whatsapp: normalizeWhatsApp(editing.whatsapp),
-    });
-    setEditing(null);
-    onToast('Narahubung resmi berhasil disimpan.');
+    setContactSaveState('saving');
+    try {
+      await onSaveContact({
+        ...editing,
+        whatsapp: normalizeWhatsApp(editing.whatsapp),
+      });
+      setContactSaveState('saved');
+      window.setTimeout(() => {
+        setContactSaveState('idle');
+        setEditing(null);
+      }, 450);
+      onToast('Narahubung resmi berhasil disimpan.');
+    } catch {
+      setContactSaveState('idle');
+    }
   };
 
   return (
@@ -803,92 +867,94 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
         ))}
       </div>
 
-      {editing && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <form onSubmit={handleSave} className="surface-card w-full max-w-md p-6 space-y-4 text-xs">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
-                Kelola Narahubung
-              </h3>
-              <button type="button" onClick={() => setEditing(null)} className="cursor-pointer" style={{ color: 'var(--text-muted)' }}>
-                <X className="h-5 w-5" />
-              </button>
+      <AppModal
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        maxWidthClass="max-w-md"
+        title="Kelola Narahubung"
+        onSubmit={handleSave}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditing(null)}
+              className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+            >
+              Batal
+            </button>
+            <SaveButton
+              type="submit"
+              state={contactSaveState}
+              label="Simpan"
+              savingLabel="Menyimpan..."
+              savedLabel="Tersimpan!"
+            />
+          </div>
+        }
+      >
+        {editing && (
+          <div className="space-y-3 text-xs">
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Nama / Unit Layanan</label>
+              <input
+                type="text"
+                required
+                value={editing.nama}
+                onChange={(e) => setEditing({ ...editing, nama: e.target.value })}
+                className="input-field w-full px-3 py-2"
+              />
             </div>
-            <div className="space-y-3">
-              <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Nama / Unit Layanan</label>
-                <input
-                  type="text"
-                  required
-                  value={editing.nama}
-                  onChange={(e) => setEditing({ ...editing, nama: e.target.value })}
-                  className="input-field w-full px-3 py-2"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Jabatan / Peran</label>
-                <input
-                  type="text"
-                  required
-                  value={editing.jabatan}
-                  onChange={(e) => setEditing({ ...editing, jabatan: e.target.value })}
-                  className="input-field w-full px-3 py-2"
-                />
-              </div>
-              <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Nomor WhatsApp (otomatis 628...)</label>
-                <input
-                  type="text"
-                  required
-                  value={editing.whatsapp}
-                  onChange={(e) => setEditing({ ...editing, whatsapp: e.target.value })}
-                  placeholder="0812xxxxxxxx"
-                  className="input-field w-full px-3 py-2 font-mono-code"
-                />
-                {editing.whatsapp && (
-                  <p className="mt-1 font-mono-code text-[11px]" style={{ color: 'var(--accent-primary)' }}>
-                    Tersimpan: {normalizeWhatsApp(editing.whatsapp)}
-                  </p>
-                )}
-              </div>
-              <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Cakupan Layanan</label>
-                <select
-                  value={editing.cakupan}
-                  onChange={(e) => setEditing({ ...editing, cakupan: e.target.value as ContactPerson['cakupan'] })}
-                  className="input-field w-full px-3 py-2"
-                >
-                  <option value="Publik & Umum">Publik & Umum</option>
-                  <option value="Khusus Dai (Ikhwan)">Khusus Dai (Ikhwan)</option>
-                  <option value="Khusus Daiyah (Akhwat)">Khusus Daiyah (Akhwat)</option>
-                  <option value="Administrasi & Kafalah">Administrasi & Kafalah</option>
-                </select>
-              </div>
-              <label className="flex items-center gap-2 pt-1 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
-                <input
-                  type="checkbox"
-                  checked={editing.publik}
-                  onChange={(e) => setEditing({ ...editing, publik: e.target.checked })}
-                />
-                <span>Tampilkan di halaman Publik (tanpa login)</span>
-              </label>
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Jabatan / Peran</label>
+              <input
+                type="text"
+                required
+                value={editing.jabatan}
+                onChange={(e) => setEditing({ ...editing, jabatan: e.target.value })}
+                className="input-field w-full px-3 py-2"
+              />
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="rounded-lg border px-4 py-2 font-semibold cursor-pointer"
-                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Nomor WhatsApp (otomatis 628...)</label>
+              <input
+                type="text"
+                required
+                value={editing.whatsapp}
+                onChange={(e) => setEditing({ ...editing, whatsapp: e.target.value })}
+                placeholder="0812xxxxxxxx"
+                className="input-field w-full px-3 py-2 font-mono-code"
+              />
+              {editing.whatsapp && (
+                <p className="mt-1 font-mono-code text-[11px]" style={{ color: 'var(--accent-primary)' }}>
+                  Tersimpan: {normalizeWhatsApp(editing.whatsapp)}
+                </p>
+              )}
+            </div>
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Cakupan Layanan</label>
+              <select
+                value={editing.cakupan}
+                onChange={(e) => setEditing({ ...editing, cakupan: e.target.value as ContactPerson['cakupan'] })}
+                className="input-field w-full px-3 py-2"
               >
-                Batal
-              </button>
-              <button type="submit" className="btn-primary rounded-lg px-5 py-2 font-semibold cursor-pointer">
-                Simpan
-              </button>
+                <option value="Publik & Umum">Publik & Umum</option>
+                <option value="Khusus Dai (Ikhwan)">Khusus Dai (Ikhwan)</option>
+                <option value="Khusus Daiyah (Akhwat)">Khusus Daiyah (Akhwat)</option>
+                <option value="Administrasi & Kafalah">Administrasi & Kafalah</option>
+              </select>
             </div>
-          </form>
-        </div>
-      )}
+            <label className="flex items-center gap-2 pt-1 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
+              <input
+                type="checkbox"
+                checked={editing.publik}
+                onChange={(e) => setEditing({ ...editing, publik: e.target.checked })}
+              />
+              <span>Tampilkan di halaman Publik (tanpa login)</span>
+            </label>
+          </div>
+        )}
+      </AppModal>
     </div>
   );
 };

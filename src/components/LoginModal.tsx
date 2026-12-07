@@ -1,5 +1,4 @@
 import React, { useEffect, useState } from 'react';
-import { AnimatePresence, motion } from 'motion/react';
 import {
   ArrowRight,
   Clock,
@@ -11,7 +10,6 @@ import {
   Shield,
   UserCheck,
   Users,
-  X,
 } from 'lucide-react';
 import {
   DEFAULT_EMAIL_ALIAS,
@@ -25,9 +23,10 @@ import type {
   WaGatewaySettings,
 } from '../types/sapadai';
 import { normalizeWhatsApp } from '../utils/formatters';
+import { AppModal } from './AppModal';
 import { BrandMark } from './BrandMark';
 import { SmartLoader } from './SmartLoader';
-import { SMOOTH_EASE, SmoothTabPanel } from './SmoothTransition';
+import { SmoothTabPanel } from './SmoothTransition';
 
 interface LoginModalProps {
   open: boolean;
@@ -52,7 +51,7 @@ const DEMO_ROLES: {
     label: 'Super Admin',
     userId: 'SUP-001',
     multiNote: 'Multi-Role: Super Admin · Admin · Dai',
-    desc: 'Kendali penuh: Gateway Wapisender, Grup WA Anti-Ban, Cek Nomor, AI RAG, Kuota, Code.gs, & SK.',
+    desc: 'Kendali penuh: Pengaturan Dai & Penempatan, Hak Akses Multi-Role, Backend GAS, WA/Email, & Code.gs.',
   },
   {
     role: 'admin',
@@ -232,50 +231,15 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   };
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.22, ease: SMOOTH_EASE }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="login-modal-title"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) onClose();
-          }}
-        >
-          <motion.div
-            initial={{ opacity: 0, y: 20, scale: 0.97 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 14, scale: 0.97 }}
-            transition={{ duration: 0.26, ease: SMOOTH_EASE }}
-            className="surface-card w-full max-w-2xl p-6 my-6"
-          >
-            <div className="flex items-start justify-between gap-4">
-              <div className="flex items-center gap-3">
-                <BrandMark size={42} />
-                <div>
-                  <h2 id="login-modal-title" className="text-lg font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Portal Akses SAPADAI
-                  </h2>
-                  <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                    Login Super Admin cukup ketik titik <span className="font-mono-code font-bold">&quot;.&quot;</span> atau pilih simulasi 6 role
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={onClose}
-                className="p-1.5 rounded-lg hover:opacity-75 cursor-pointer"
-                style={{ color: 'var(--text-muted)' }}
-                aria-label="Tutup dialog masuk"
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
+    <AppModal
+      open={open}
+      onClose={onClose}
+      maxWidthClass="max-w-2xl"
+      title="Portal Akses SAPADAI"
+      subtitle='Login Super Admin cukup ketik titik "." atau pilih simulasi 6 role'
+      headerLeft={<BrandMark size={40} />}
+    >
+      <div>
 
             {/* Segmented Control */}
             <div
@@ -584,9 +548,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 </div>
               )}
             </SmoothTabPanel>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+      </div>
+    </AppModal>
   );
 };

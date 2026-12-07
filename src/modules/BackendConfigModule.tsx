@@ -1,24 +1,25 @@
 import React, { useState } from 'react';
 import {
-  Bot,
+  AlertTriangle,
   Check,
+  CheckCircle2,
   Code2,
   Copy,
   Database,
   Download,
+  Eye,
+  EyeOff,
   Mail,
+  MessageCircle,
   RefreshCw,
   RotateCcw,
-  Save,
   Send,
-  Shield,
-  Sparkles,
+  Trash2,
   Wifi,
+  XCircle,
 } from 'lucide-react';
-import {
-  ALL_LOADER_VARIANTS,
-  SmartLoader,
-} from '../components/SmartLoader';
+import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { SmartLoader } from '../components/SmartLoader';
 import { SmoothTabPanel } from '../components/SmoothTransition';
 import {
   GAS_CODE_GS_TEMPLATE,
@@ -29,6 +30,7 @@ import {
   DEFAULT_EMAIL_ALIAS,
   DEFAULT_SENDER_NAME,
   sendDualNotification,
+  type SendNotificationResult,
 } from '../services/notificationService';
 import type {
   BackendConfig,
@@ -42,6 +44,7 @@ interface BackendConfigModuleProps {
   suite: SuperAdminSuiteState;
   onUpdateSuite: (updater: (prev: SuperAdminSuiteState) => SuperAdminSuiteState) => void;
   onReloadData: () => Promise<void>;
+  onClearDummyData: () => void;
   onResetSampleData: () => void;
   onResetSuperAdminSuite: () => void;
   onToast: (msg: string) => void;
@@ -51,13 +54,16 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   suite,
   onUpdateSuite,
   onReloadData,
+  onClearDummyData,
   onResetSampleData,
-  onResetSuperAdminSuite,
   onToast,
 }) => {
   const [config, setConfig] = useState<BackendConfig>(() => apiService.getConfig());
   const [gateway, setGateway] = useState<WaGatewaySettings>(() => ({
     ...suite.gateway,
+    wapisenderBaseUrl: suite.gateway.wapisenderBaseUrl || 'https://wapisender.id/api',
+    wapisenderApiKey: suite.gateway.wapisenderApiKey || '',
+    wapisenderDeviceKey: suite.gateway.wapisenderDeviceKey || '',
     emailNotificationEnabled: suite.gateway.emailNotificationEnabled ?? true,
     emailSenderAlias: suite.gateway.emailSenderAlias || DEFAULT_EMAIL_ALIAS,
     emailSenderName: suite.gateway.emailSenderName || DEFAULT_SENDER_NAME,
@@ -66,65 +72,190 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     notifyEmailOnLeave: suite.gateway.notifyEmailOnLeave ?? true,
     notifyEmailOnKafalah: suite.gateway.notifyEmailOnKafalah ?? true,
   }));
-  const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
-  const [testingEmail, setTestingEmail] = useState(false);
-  const [testEmailTarget, setTestEmailTarget] = useState('lajnahdai.dpp@gmail.com');
-  const [testWaTarget, setTestWaTarget] = useState('628114410001');
-  const [copied, setCopied] = useState(false);
-  const [activeTab, setActiveTab] = useState<'gateway' | 'bot_rbac' | 'codegs' | 'sheets'>('gateway');
 
-  const handleSaveGatewayAndGas = (e: React.FormEvent) => {
-    e.preventDefault();
-    const savedGas = apiService.saveConfig(config);
-    setConfig(savedGas);
-    onUpdateSuite((prev) => ({
-      ...prev,
-      gateway: { ...prev.gateway, ...gateway },
-    }));
-    onToast(
-      savedGas.mode === 'gas'
-        ? 'Pengaturan GAS, Wapisender, Email Alias & Grup Admin tersimpan (Mode Live GAS).'
-        : 'Pengaturan GAS, Wapisender, Email Alias & Grup Admin tersimpan (Mode Simulasi Lokal).'
-    );
+  const [activeTab, setActiveTab] = useState<'backend' | 'notifications' | 'codegs'>('backend');
+
+  // Visual save button states
+  const [backendSaveState, setBackendSaveState] = useState<SaveVisualState>('idle');
+  const [notifSaveState, setNotifSaveState] = useState<SaveVisualState>('idle');
+
+  // GAS Ping & Sync
+  const [testingGas, setTestingGas] = useState(false);
+  const [syncingLive, setSyncingLive] = useState(false);
+  const [gasTestResult, setGasTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  // WA / Email Real Test
+  const [showApiKey, setShowApiKey] = useState(false);
+  const [showAdminToken, setShowAdminToken] = useState(false);
+  const [testingChannel, setTestingChannel] = useState<'wa' | 'email' | 'both' | null>(null);
+  const [testEmailTarget, setTestEmailTarget] = useState('lajnahdai.dpp@gmail.com');
+  const [testWaTarget, setTestWaTarget] = useState('');
+  const [notifTestResult, setNotifTestResult] = useState<SendNotificationResult | null>(null);
+
+  // Code.gs copy
+  const [copied, setCopied] = useState(false);
+
+  const flashSaved = (setter: React.Dispatch<React.SetStateAction<SaveVisualState>>) => {
+    setter('saved');
+    window.setTimeout(() => setter('idle'), 2200);
   };
 
-  const handleSaveBotRbac = (e: React.FormEvent) => {
+  const handleSaveBackend = async (e: React.FormEvent) => {
     e.preventDefault();
-    onUpdateSuite((prev) => ({
-      ...prev,
-      gateway: { ...prev.gateway, ...gateway },
-    }));
-    onToast('Pengaturan Balas Otomatis, Kata Pemicu, dan Akses Peran WA berhasil disimpan.');
+    if (config.mode === 'gas' && !config.gasEndpointUrl.trim()) {
+      onToast('Masukkan URL Web App Google Apps Script (/exec) sebelum mengaktifkan Mode Live.');
+      return;
+    }
+
+    setBackendSaveState('saving');
+    try {
+      const savedGas = apiService.saveConfig({
+        ...config,
+        gasEndpointUrl: config.gasEndpointUrl.trim(),
+        apiToken: config.apiToken.trim(),
+        driveFolderId: config.driveFolderId.trim(),
+      });
+      setConfig(savedGas);
+
+      if (savedGas.mode === 'gas') {
+        // Segera bersihkan data dummy agar tidak pernah muncul di mode live, lalu tarik data Spreadsheet live
+        onClearDummyData();
+        // Sinkronkan juga konfigurasi gateway jika sudah diisi
+        if (
+          gateway.wapisenderApiKey?.trim() ||
+          gateway.wapisenderDeviceKey?.trim() ||
+          gateway.emailSenderAlias?.trim()
+        ) {
+          await apiService.saveGatewayConfigToGas({
+            wapisenderBaseUrl: gateway.wapisenderBaseUrl,
+            wapisenderApiKey: gateway.wapisenderApiKey,
+            wapisenderDeviceKey: gateway.wapisenderDeviceKey,
+            emailSenderAlias: gateway.emailSenderAlias,
+            emailSenderName: gateway.emailSenderName,
+            driveFolderId: savedGas.driveFolderId,
+          });
+        }
+        await onReloadData();
+        flashSaved(setBackendSaveState);
+        onToast('Mode Live GAS aktif! Data dummy dihapus dan data live Spreadsheet telah disinkronkan.');
+      } else {
+        flashSaved(setBackendSaveState);
+        onToast('Pengaturan backend tersimpan (Mode Simulasi Lokal).');
+      }
+    } catch {
+      setBackendSaveState('idle');
+      onToast('Gagal menyimpan konfigurasi backend. Periksa koneksi Anda.');
+    }
+  };
+
+  const handleSaveNotifications = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setNotifSaveState('saving');
+    try {
+      const masked = gateway.wapisenderApiKey?.trim()
+        ? `${gateway.wapisenderApiKey.trim().slice(0, 6)}••••${gateway.wapisenderApiKey.trim().slice(-4)}`
+        : gateway.wapisenderApiKeyMasked || 'Belum diatur';
+
+      const nextGateway: WaGatewaySettings = {
+        ...gateway,
+        wapisenderBaseUrl: (gateway.wapisenderBaseUrl || 'https://wapisender.id/api').trim(),
+        wapisenderApiKey: (gateway.wapisenderApiKey || '').trim(),
+        wapisenderApiKeyMasked: masked,
+        wapisenderDeviceKey: (gateway.wapisenderDeviceKey || '').trim(),
+        emailSenderAlias: (gateway.emailSenderAlias || DEFAULT_EMAIL_ALIAS).trim(),
+        emailSenderName: (gateway.emailSenderName || DEFAULT_SENDER_NAME).trim(),
+      };
+      setGateway(nextGateway);
+
+      onUpdateSuite((prev) => ({
+        ...prev,
+        gateway: { ...prev.gateway, ...nextGateway },
+      }));
+
+      // Jika Mode Live GAS aktif, simpan langsung ke Script Properties Code.gs agar WA & Email langsung bekerja
+      const activeCfg = apiService.getConfig();
+      if (activeCfg.mode === 'gas' && activeCfg.gasEndpointUrl) {
+        const pushRes = await apiService.saveGatewayConfigToGas({
+          wapisenderBaseUrl: nextGateway.wapisenderBaseUrl,
+          wapisenderApiKey: nextGateway.wapisenderApiKey,
+          wapisenderDeviceKey: nextGateway.wapisenderDeviceKey,
+          emailSenderAlias: nextGateway.emailSenderAlias,
+          emailSenderName: nextGateway.emailSenderName,
+          driveFolderId: activeCfg.driveFolderId,
+        });
+        if (!pushRes.ok) {
+          setNotifSaveState('idle');
+          onToast(`Tersimpan di browser, tetapi gagal sinkron ke Script Properties GAS: ${pushRes.message}`);
+          return;
+        }
+        flashSaved(setNotifSaveState);
+        onToast('Pengaturan Wapisender & Email resmi tersimpan sekaligus disinkronkan ke server Code.gs.');
+      } else {
+        flashSaved(setNotifSaveState);
+        onToast('Pengaturan Wapisender & Email resmi tersimpan (aktifkan Mode Live GAS untuk kirim nyata).');
+      }
+    } catch {
+      setNotifSaveState('idle');
+      onToast('Gagal menyimpan pengaturan notifikasi.');
+    }
   };
 
   const handleTestGas = async () => {
-    setTesting(true);
-    setTestResult(null);
+    setTestingGas(true);
+    setGasTestResult(null);
     const res = await apiService.testGasConnection(config.gasEndpointUrl);
-    setTestResult(res);
-    setTesting(false);
+    setGasTestResult(res);
+    setTestingGas(false);
   };
 
-  const handleTestDualEmailWa = async () => {
-    setTestingEmail(true);
+  const handleSyncLive = async () => {
+    setSyncingLive(true);
+    try {
+      await onReloadData();
+    } finally {
+      setSyncingLive(false);
+    }
+  };
+
+  const handleTestNotification = async (channelMode: 'wa' | 'email' | 'both') => {
+    if ((channelMode === 'wa' || channelMode === 'both') && !testWaTarget.trim()) {
+      onToast('Isi nomor WhatsApp tujuan uji terlebih dahulu (mis. 0812... atau 62812...).');
+      return;
+    }
+    if ((channelMode === 'email' || channelMode === 'both') && !testEmailTarget.trim()) {
+      onToast('Isi alamat email tujuan uji terlebih dahulu.');
+      return;
+    }
+
+    setTestingChannel(channelMode);
+    setNotifTestResult(null);
+
+    const activeCfg = apiService.getConfig();
     const res = await sendDualNotification({
       recipientName: 'Super Admin SAPADAI',
-      recipientEmail: testEmailTarget.trim() || DEFAULT_EMAIL_ALIAS,
-      recipientWa: testWaTarget.trim() || '628114410001',
-      subject: '[SAPADAI] Uji Notifikasi Email Resmi & WhatsApp',
-      bodyText: `Assalamualaikum. Ini adalah uji koneksi notifikasi resmi SAPADAI menggunakan alias pengirim ${gateway.emailSenderAlias || DEFAULT_EMAIL_ALIAS} dan gateway Wapisender.`,
+      recipientEmail: testEmailTarget.trim(),
+      recipientWa: testWaTarget.trim(),
+      subject: '[SAPADAI] Uji Koneksi Notifikasi Resmi',
+      bodyText: `Assalamu'alaikum warahmatullahi wabarakatuh.\n\nIni adalah pesan uji pengiriman nyata dari Portal SAPADAI (Lajnah Dai DPP Wahdah Islamiyah).\nWaktu uji: ${new Date().toLocaleString('id-ID')}.\nAlias Email: ${gateway.emailSenderAlias || DEFAULT_EMAIL_ALIAS}.`,
       category: 'Uji Notifikasi',
       gateway,
+      channelMode,
     });
-    setTestingEmail(false);
+
+    setTestingChannel(null);
+    setNotifTestResult(res);
     onUpdateSuite((prev) => ({
       ...prev,
       notificationLogs: [res.logEntry, ...(prev.notificationLogs || [])].slice(0, 60),
     }));
-    onToast(
-      `Uji notifikasi tercatat (${res.logEntry.status}) dari alias ${res.logEntry.senderAlias} ke ${res.logEntry.recipientEmail} & WA ${res.logEntry.recipientWa}.`
-    );
+
+    if (activeCfg.mode !== 'gas') {
+      onToast('Mode Simulasi Lokal aktif — aktifkan Mode Live GAS di tab Backend & Data Live untuk kirim WA/Email nyata.');
+    } else if (res.ok) {
+      onToast(res.message);
+    } else {
+      onToast(res.message);
+    }
   };
 
   const handleCopyCode = async () => {
@@ -132,7 +263,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       await navigator.clipboard.writeText(GAS_CODE_GS_TEMPLATE);
       setCopied(true);
       onToast('Seluruh kode Code.gs berhasil disalin ke clipboard.');
-      setTimeout(() => setCopied(false), 2000);
+      window.setTimeout(() => setCopied(false), 2000);
     } catch {
       onToast('Gagal menyalin otomatis. Gunakan tombol Unduh Code.gs.');
     }
@@ -145,21 +276,39 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   };
 
   const recentNotifications: NotificationLogEntry[] = (suite.notificationLogs || []).slice(0, 5);
+  const isLiveMode = config.mode === 'gas';
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-          Gateway Wapisender, Notifikasi Email, Bot &amp; Code.gs
-        </h1>
-        <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Pusat kendali Super Admin untuk koneksi GAS, Wapisender, alias email{' '}
-          <span className="font-mono-code font-semibold">{gateway.emailSenderAlias}</span>, token sandi 5 menit, Grup Admin Bot, dan deploy GitHub Pages{' '}
-          <span className="font-mono-code">sapadai.duwd.web.id</span>.
-        </p>
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
+        <div>
+          <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            Pengaturan Sistem
+          </h1>
+          <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
+            Dikelompokkan ringkas per fungsi: koneksi Backend GAS &amp; data live, notifikasi WhatsApp &amp; Email nyata, serta skrip{' '}
+            <span className="font-mono-code font-semibold">Code.gs</span> (8 sheet ramping).
+          </p>
+        </div>
+
+        <span
+          className="inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold self-start"
+          style={{
+            borderColor: isLiveMode ? 'var(--status-success)' : 'var(--border-subtle)',
+            backgroundColor: isLiveMode ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+            color: isLiveMode ? 'var(--accent-primary)' : 'var(--text-secondary)',
+          }}
+        >
+          <span
+            className="h-2 w-2 rounded-full"
+            style={{ backgroundColor: isLiveMode ? 'var(--status-success)' : 'var(--text-muted)' }}
+          />
+          {isLiveMode ? 'Mode Live GAS Aktif' : 'Mode Simulasi Lokal'}
+        </span>
       </div>
 
-      {/* Navigation Tabs */}
+      {/* Category Tabs — 3 Direct Click Groups */}
       <div
         className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border"
         style={{
@@ -168,21 +317,21 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         }}
       >
         {[
-          { id: 'gateway', label: 'GAS, Wapisender & Email Alias', icon: Database },
-          { id: 'bot_rbac', label: 'Balas Otomatis & RBAC WA', icon: Bot },
-          { id: 'codegs', label: 'Kode Code.gs Lengkap', icon: Code2 },
-          { id: 'sheets', label: 'Deploy Domain, 13 Sheet & Loader', icon: Wifi },
+          { id: 'backend' as const, label: 'Backend & Data Live (GAS)', icon: Database },
+          { id: 'notifications' as const, label: 'Notifikasi WA & Email', icon: Mail },
+          { id: 'codegs' as const, label: 'Skrip Code.gs & 8 Sheet', icon: Code2 },
         ].map((t) => {
           const Icon = t.icon;
+          const active = activeTab === t.id;
           return (
             <button
               key={t.id}
               type="button"
-              onClick={() => setActiveTab(t.id as typeof activeTab)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+              onClick={() => setActiveTab(t.id)}
+              className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap transition-all"
               style={{
-                backgroundColor: activeTab === t.id ? 'var(--bg-surface)' : 'transparent',
-                color: 'var(--text-primary)',
+                backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
+                color: active ? 'var(--accent-primary)' : 'var(--text-secondary)',
               }}
             >
               <Icon className="h-3.5 w-3.5" />
@@ -193,71 +342,93 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       </div>
 
       <SmoothTabPanel tabKey={activeTab}>
-        {/* TAB 1: GAS + WAPISENDER + EMAIL ALIAS + CENTRALIZED ADMIN GROUP */}
-        {activeTab === 'gateway' && (
-          <form onSubmit={handleSaveGatewayAndGas} className="space-y-5 text-xs">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* GAS Connection */}
-              <div className="surface-card p-5 lg:col-span-6 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                    1. Koneksi Google Apps Script (GAS)
-                  </h2>
-                  <span className="text-[11px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
-                    {config.mode === 'gas' ? 'Mode Live GAS' : 'Mode Simulasi Lokal'}
-                  </span>
-                </div>
+        {/* ================================================================
+            TAB 1: BACKEND & DATA LIVE (GOOGLE APPS SCRIPT)
+            ================================================================ */}
+        {activeTab === 'backend' && (
+          <form onSubmit={handleSaveBackend} className="space-y-5 text-xs">
+            <div className="surface-card p-5 space-y-5">
+              <div>
+                <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Mode Sumber Data &amp; Endpoint Google Apps Script
+                </h2>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Saat <strong>Live Google Apps Script</strong> disimpan, seluruh data dummy langsung dibersihkan dan aplikasi hanya menampilkan data asli dari Spreadsheet Anda.
+                </p>
+              </div>
 
-                <div className="grid grid-cols-2 gap-2.5">
-                  {(['mock', 'gas'] as const).map((m) => (
+              {/* 2-Option Direct Click Mode Selector */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(['mock', 'gas'] as const).map((m) => {
+                  const selected = config.mode === m;
+                  return (
                     <button
                       key={m}
                       type="button"
                       onClick={() => setConfig((prev) => ({ ...prev, mode: m }))}
-                      className="rounded-xl border p-3 text-left cursor-pointer transition-colors"
+                      className="rounded-xl border p-3.5 text-left cursor-pointer transition-all"
                       style={{
-                        borderColor: config.mode === m ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                        backgroundColor: config.mode === m ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                        borderColor: selected ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                        backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
                       }}
                     >
-                      <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                        {m === 'mock' ? 'Simulasi Lokal' : 'Live Google Apps Script'}
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
+                          {m === 'mock' ? 'Simulasi Lokal (Data Contoh)' : 'Live Google Apps Script (Produksi)'}
+                        </span>
+                        {selected && <CheckCircle2 className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />}
                       </div>
-                      <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                        {m === 'mock' ? 'Uji langsung tanpa server GAS' : 'Sinkron ke Sheets, Email & Wapisender'}
-                      </div>
+                      <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                        {m === 'mock'
+                          ? 'Menggunakan data contoh lokal di browser tanpa menghubungi server GAS.'
+                          : 'Terhubung penuh ke Google Sheets, Google Drive, Wapisender WA, & Gmail alias.'}
+                      </p>
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
+              </div>
 
+              <div className="space-y-3.5">
                 <div>
                   <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    URL Web App Google Apps Script (/exec)
+                    URL Web App Google Apps Script (<span className="font-mono-code">/exec</span>)
                   </label>
                   <input
                     type="url"
                     value={config.gasEndpointUrl}
                     onChange={(e) => setConfig((prev) => ({ ...prev, gasEndpointUrl: e.target.value }))}
-                    placeholder="https://script.google.com/macros/s/.../exec"
-                    className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
+                    placeholder="https://script.google.com/macros/s/AKfycb.../exec"
+                    className="w-full rounded-xl border px-3.5 py-2.5 font-mono-code"
                     style={inputStyle}
                   />
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Admin Token (Script Properties)
+                      Admin Token (Opsional — Script Properties <span className="font-mono-code">ADMIN_TOKEN</span>)
                     </label>
-                    <input
-                      type="password"
-                      value={config.apiToken}
-                      onChange={(e) => setConfig((prev) => ({ ...prev, apiToken: e.target.value }))}
-                      placeholder="ADMIN_TOKEN"
-                      className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
-                      style={inputStyle}
-                    />
+                    <div className="relative">
+                      <input
+                        type={showAdminToken ? 'text' : 'password'}
+                        value={config.apiToken}
+                        onChange={(e) => setConfig((prev) => ({ ...prev, apiToken: e.target.value }))}
+                        placeholder="Kosongkan jika ADMIN_TOKEN belum diset"
+                        className="w-full rounded-xl border pl-3.5 pr-9 py-2.5 font-mono-code"
+                        style={inputStyle}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowAdminToken((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
+                        style={{ color: 'var(--text-muted)' }}
+                        aria-label="Tampilkan atau sembunyikan Admin Token"
+                      >
+                        {showAdminToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
                   </div>
+
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
                       ID Folder Google Drive Lampiran
@@ -267,62 +438,132 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                       value={config.driveFolderId}
                       onChange={(e) => setConfig((prev) => ({ ...prev, driveFolderId: e.target.value }))}
                       placeholder="1AbCdEfGhIjKlMn..."
-                      className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
+                      className="w-full rounded-xl border px-3.5 py-2.5 font-mono-code"
                       style={inputStyle}
                     />
                   </div>
                 </div>
+              </div>
 
-                {testing && (
-                  <SmartLoader variant="wifi" size="sm" label="Menghubungi endpoint Google Apps Script..." />
-                )}
+              {testingGas && (
+                <SmartLoader variant="wifi" size="sm" label="Menghubungi endpoint Google Apps Script..." />
+              )}
 
-                {testResult && (
-                  <div
-                    className="rounded-xl p-3 text-xs font-medium border"
-                    style={{
-                      borderColor: testResult.ok ? 'var(--status-success)' : 'var(--status-danger)',
-                      color: testResult.ok ? 'var(--status-success)' : 'var(--status-danger)',
-                      backgroundColor: 'var(--bg-surface-muted)',
-                    }}
-                  >
-                    {testResult.message}
-                  </div>
-                )}
+              {gasTestResult && (
+                <div
+                  className="rounded-xl p-3 text-xs font-medium border flex items-start gap-2"
+                  style={{
+                    borderColor: gasTestResult.ok ? 'var(--status-success)' : 'var(--status-danger)',
+                    color: gasTestResult.ok ? 'var(--status-success)' : 'var(--status-danger)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                  }}
+                >
+                  {gasTestResult.ok ? (
+                    <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
+                  ) : (
+                    <XCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                  )}
+                  <span>{gasTestResult.message}</span>
+                </div>
+              )}
 
-                <div className="flex flex-wrap items-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="flex flex-wrap items-center gap-2">
+                  <SaveButton
+                    type="submit"
+                    state={backendSaveState}
+                    label={config.mode === 'gas' ? 'Simpan & Aktifkan Data Live' : 'Simpan Pengaturan Backend'}
+                    savingLabel="Menyimpan & Sinkron..."
+                    savedLabel="Tersimpan!"
+                  />
                   <button
                     type="button"
                     onClick={handleTestGas}
-                    disabled={testing}
-                    className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                    disabled={testingGas}
+                    className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
                   >
                     <Wifi className="h-3.5 w-3.5" />
-                    <span>{testing ? 'Menguji...' : 'Tes Ping GAS'}</span>
+                    <span>{testingGas ? 'Menguji...' : 'Tes Ping GAS'}</span>
                   </button>
                   <button
                     type="button"
-                    onClick={onReloadData}
-                    className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                    onClick={handleSyncLive}
+                    disabled={syncingLive}
+                    className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
                   >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    <span>Sinkronkan Ulang</span>
+                    <RefreshCw className={`h-3.5 w-3.5 ${syncingLive ? 'animate-spin' : ''}`} />
+                    <span>{syncingLive ? 'Menyinkronkan...' : 'Tarik Data Live'}</span>
                   </button>
                 </div>
-              </div>
 
-              {/* Wapisender Gateway ONLY */}
-              <div className="surface-card p-5 lg:col-span-6 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                    2. Gateway WhatsApp — Wapisender
-                  </h2>
-                  <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                    Provider Tunggal Aktif
-                  </span>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={onClearDummyData}
+                    className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
+                    style={{ color: 'var(--status-danger)' }}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Bersihkan Data Dummy</span>
+                  </button>
+                  {!isLiveMode && (
+                    <button
+                      type="button"
+                      onClick={onResetSampleData}
+                      className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Muat Ulang Data Contoh</span>
+                    </button>
+                  )}
                 </div>
+              </div>
+            </div>
+          </form>
+        )}
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+        {/* ================================================================
+            TAB 2: NOTIFIKASI WHATSAPP (WAPISENDER) & EMAIL RESMI
+            ================================================================ */}
+        {activeTab === 'notifications' && (
+          <div className="space-y-5 text-xs">
+            {!isLiveMode && (
+              <div
+                className="rounded-xl border p-3.5 flex items-start gap-2.5"
+                style={{
+                  borderColor: 'var(--status-warning)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--status-warning)' }} />
+                <div>
+                  <div className="font-bold">Saat ini Mode Simulasi Lokal masih aktif.</div>
+                  <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    Pengiriman WhatsApp (Wapisender) dan Email nyata berjalan melalui server Google Apps Script (
+                    <span className="font-mono-code">Code.gs</span>). Simpan kredensial di bawah lalu aktifkan{' '}
+                    <strong>Live Google Apps Script</strong> di tab <em>Backend &amp; Data Live</em> agar pesan benar-benar terkirim.
+                  </p>
+                </div>
+              </div>
+            )}
+
+            <form onSubmit={handleSaveNotifications} className="space-y-5">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+                {/* Card A: Wapisender WA Gateway */}
+                <div className="surface-card p-5 space-y-4">
+                  <div className="flex items-center gap-2">
+                    <MessageCircle className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                    <div>
+                      <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                        1. Gateway WhatsApp (Wapisender)
+                      </h2>
+                      <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        API Key &amp; Device Key dikirim dalam JSON body Wapisender dan disinkronkan ke Script Properties GAS.
+                      </p>
+                    </div>
+                  </div>
+
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
                       Base URL Wapisender
@@ -331,686 +572,420 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                       type="url"
                       value={gateway.wapisenderBaseUrl}
                       onChange={(e) => setGateway((g) => ({ ...g, wapisenderBaseUrl: e.target.value }))}
+                      placeholder="https://wapisender.id/api"
                       className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
                       style={inputStyle}
                     />
                   </div>
+
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Device Key Wapisender
+                      API Key Wapisender <span className="text-red-500">*</span>
+                    </label>
+                    <div className="relative">
+                      <input
+                        type={showApiKey ? 'text' : 'password'}
+                        value={gateway.wapisenderApiKey || ''}
+                        onChange={(e) => setGateway((g) => ({ ...g, wapisenderApiKey: e.target.value }))}
+                        placeholder="Tempel API Key asli dari dashboard wapisender.id"
+                        className="w-full rounded-xl border pl-3 pr-9 py-2.5 font-mono-code"
+                        style={inputStyle}
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowApiKey((v) => !v)}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
+                        style={{ color: 'var(--text-muted)' }}
+                        aria-label="Tampilkan atau sembunyikan API Key Wapisender"
+                      >
+                        {showApiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+                      </button>
+                    </div>
+                    <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Otomatis tersimpan ke <span className="font-mono-code">WAPISENDER_API_KEY</span> di Script Properties saat tombol Simpan ditekan.
+                    </p>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                      Device Key Wapisender <span className="text-red-500">*</span>
                     </label>
                     <input
                       type="text"
                       value={gateway.wapisenderDeviceKey}
                       onChange={(e) => setGateway((g) => ({ ...g, wapisenderDeviceKey: e.target.value }))}
+                      placeholder="Contoh: 1a2b3c4d..."
                       className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
                       style={inputStyle}
                     />
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div>
-                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Status API Key (Script Properties)
-                    </label>
-                    <input
-                      type="text"
-                      value={gateway.wapisenderApiKeyMasked}
-                      onChange={(e) => setGateway((g) => ({ ...g, wapisenderApiKeyMasked: e.target.value }))}
-                      className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
-                      style={inputStyle}
-                    />
-                  </div>
-                  <div>
-                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Webhook Secret (Opsional)
-                    </label>
-                    <input
-                      type="text"
-                      value={gateway.webhookSecret}
-                      onChange={(e) => setGateway((g) => ({ ...g, webhookSecret: e.target.value }))}
-                      className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
-                      style={inputStyle}
-                    />
-                  </div>
-                </div>
+                {/* Card B: Official Email Alias */}
+                <div className="surface-card p-5 space-y-4">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2">
+                      <Mail className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                      <div>
+                        <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                          2. Email Resmi &amp; Token Sandi
+                        </h2>
+                        <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          Dikirim melalui GmailApp (Send-As alias terdaftar di akun pemilik GAS).
+                        </p>
+                      </div>
+                    </div>
 
-                <div className="space-y-2 pt-1">
-                  {[
-                    {
-                      key: 'smartReactionEnabled' as const,
-                      label: 'Reaksi Pintar (⏳ saat AI berpikir → ✅ saat terkirim → otomatis hilang 2 menit setelah penanya membalas)',
-                    },
-                    {
-                      key: 'simulateTyping' as const,
-                      label: 'Simulasi mengetik + jeda aman pengiriman untuk mencegah spam',
-                    },
-                    {
-                      key: 'priorityForAdmins' as const,
-                      label: 'Prioritaskan antrean balasan dari nomor Admin & Super Admin',
-                    },
-                  ].map((opt) => (
-                    <label key={opt.key} className="flex items-start gap-2.5 cursor-pointer">
+                    {/* 2-Choice Direct Toggle */}
+                    <div
+                      className="inline-flex rounded-lg border p-0.5 shrink-0"
+                      style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                    >
+                      {[
+                        { val: true, label: 'Aktif' },
+                        { val: false, label: 'Nonaktif' },
+                      ].map((opt) => (
+                        <button
+                          key={opt.label}
+                          type="button"
+                          onClick={() => setGateway((g) => ({ ...g, emailNotificationEnabled: opt.val }))}
+                          className="rounded-md px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-all"
+                          style={{
+                            backgroundColor:
+                              gateway.emailNotificationEnabled === opt.val
+                                ? 'var(--accent-primary)'
+                                : 'transparent',
+                            color:
+                              gateway.emailNotificationEnabled === opt.val
+                                ? '#ffffff'
+                                : 'var(--text-secondary)',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div>
+                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                      Alias Pengirim Email (Gmail Send-As)
+                    </label>
+                    <input
+                      type="email"
+                      value={gateway.emailSenderAlias}
+                      onChange={(e) => setGateway((g) => ({ ...g, emailSenderAlias: e.target.value }))}
+                      placeholder="lajnahdai.dpp@gmail.com"
+                      className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
+                      style={inputStyle}
+                    />
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    <div className="sm:col-span-2">
+                      <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                        Nama Pengirim Email
+                      </label>
                       <input
-                        type="checkbox"
-                        checked={gateway[opt.key]}
-                        onChange={(e) => setGateway((g) => ({ ...g, [opt.key]: e.target.checked }))}
-                        className="mt-0.5 rounded"
+                        type="text"
+                        value={gateway.emailSenderName}
+                        onChange={(e) => setGateway((g) => ({ ...g, emailSenderName: e.target.value }))}
+                        className="w-full rounded-xl border px-3 py-2.5"
+                        style={inputStyle}
                       />
-                      <span style={{ color: 'var(--text-secondary)' }}>{opt.label}</span>
-                    </label>
-                  ))}
-                </div>
-              </div>
-            </div>
+                    </div>
+                    <div>
+                      <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                        Token (Menit)
+                      </label>
+                      <input
+                        type="number"
+                        min={1}
+                        max={15}
+                        value={gateway.passwordTokenTtlMinutes}
+                        onChange={(e) =>
+                          setGateway((g) => ({ ...g, passwordTokenTtlMinutes: Number(e.target.value) || 5 }))
+                        }
+                        className="w-full rounded-xl border px-3 py-2.5 tabular-nums font-bold"
+                        style={inputStyle}
+                      />
+                    </div>
+                  </div>
 
-            {/* 3. EMAIL NOTIFICATIONS (ALIAS lajnahdai.dpp@gmail.com) & 5-MINUTE OTP */}
-            <div className="surface-card p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <Mail className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                  <div>
-                    <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                      3. Notifikasi Email Resmi &amp; Token Keamanan Sandi (5 Menit)
-                    </h2>
-                    <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                      Notifikasi ganti sandi, verifikasi laporan, kafalah, &amp; perizinan dikirim serentak ke WhatsApp + Email menggunakan alias resmi.
-                    </p>
+                  <div className="space-y-1.5 pt-1">
+                    {[
+                      { key: 'notifyEmailOnReport' as const, label: 'Notifikasi WA + Email saat Laporan Diverifikasi / Revisi' },
+                      { key: 'notifyEmailOnKafalah' as const, label: 'Notifikasi WA + Email saat Kafalah Tersalurkan' },
+                      { key: 'notifyEmailOnLeave' as const, label: 'Notifikasi WA + Email saat Perizinan/Cuti Diputuskan' },
+                    ].map((opt) => (
+                      <label key={opt.key} className="flex items-center gap-2 cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                        <input
+                          type="checkbox"
+                          checked={gateway[opt.key]}
+                          onChange={(e) => setGateway((g) => ({ ...g, [opt.key]: e.target.checked }))}
+                        />
+                        <span>{opt.label}</span>
+                      </label>
+                    ))}
                   </div>
                 </div>
-                <label className="inline-flex items-center gap-2 font-semibold cursor-pointer" style={{ color: 'var(--text-primary)' }}>
-                  <input
-                    type="checkbox"
-                    checked={gateway.emailNotificationEnabled}
-                    onChange={(e) => setGateway((g) => ({ ...g, emailNotificationEnabled: e.target.checked }))}
-                  />
-                  <span>Aktifkan Notifikasi Email</span>
-                </label>
               </div>
 
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Alias Pengirim Email (Gmail Send-As)
-                  </label>
-                  <input
-                    type="email"
-                    value={gateway.emailSenderAlias}
-                    onChange={(e) => setGateway((g) => ({ ...g, emailSenderAlias: e.target.value }))}
-                    placeholder="lajnahdai.dpp@gmail.com"
-                    className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
-                    style={inputStyle}
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Nama Tampilan Pengirim Email
-                  </label>
-                  <input
-                    type="text"
-                    value={gateway.emailSenderName}
-                    onChange={(e) => setGateway((g) => ({ ...g, emailSenderName: e.target.value }))}
-                    className="w-full rounded-xl border px-3 py-2.5"
-                    style={inputStyle}
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Masa Berlaku Token Sandi (Menit)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={15}
-                    value={gateway.passwordTokenTtlMinutes}
-                    onChange={(e) => setGateway((g) => ({ ...g, passwordTokenTtlMinutes: Number(e.target.value) || 5 }))}
-                    className="w-full rounded-xl border px-3 py-2.5 tabular-nums font-bold"
-                    style={inputStyle}
-                  />
-                </div>
+              <div className="flex items-center justify-end">
+                <SaveButton
+                  type="submit"
+                  state={notifSaveState}
+                  label="Simpan Pengaturan WA & Email"
+                  savingLabel="Menyimpan ke Server..."
+                  savedLabel="Tersimpan!"
+                />
+              </div>
+            </form>
+
+            {/* Card C: Live Real Send Diagnostic Panel */}
+            <div className="surface-card p-5 space-y-4">
+              <div>
+                <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                  3. Uji Kirim Nyata (WhatsApp &amp; Email)
+                </h2>
+                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Uji pengiriman terpisah atau serentak. Status di bawah menampilkan respons asli dari server Wapisender dan GmailApp (tidak pernah disamarkan).
+                </p>
               </div>
 
-              <div className="flex flex-wrap gap-x-6 gap-y-2 pt-1">
-                {[
-                  { key: 'notifyEmailOnReport' as const, label: 'Kirim Email + WA saat Laporan Diverifikasi / Revisi' },
-                  { key: 'notifyEmailOnKafalah' as const, label: 'Kirim Email + WA saat Kafalah Tersalurkan' },
-                  { key: 'notifyEmailOnLeave' as const, label: 'Kirim Email + WA saat Pengajuan Izin/Cuti Diputuskan' },
-                ].map((opt) => (
-                  <label key={opt.key} className="inline-flex items-center gap-2 cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
-                    <input
-                      type="checkbox"
-                      checked={gateway[opt.key]}
-                      onChange={(e) => setGateway((g) => ({ ...g, [opt.key]: e.target.checked }))}
-                    />
-                    <span>{opt.label}</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                    Nomor WhatsApp Tujuan Uji
                   </label>
-                ))}
-              </div>
-
-              {/* Test Dual Notification Row */}
-              <div
-                className="rounded-xl border p-3.5 space-y-3"
-                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
-              >
-                <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                  Uji Kirim Notifikasi Email ({gateway.emailSenderAlias}) &amp; WhatsApp
-                </div>
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-                  <input
-                    type="email"
-                    value={testEmailTarget}
-                    onChange={(e) => setTestEmailTarget(e.target.value)}
-                    placeholder="Email tujuan uji"
-                    className="rounded-xl border px-3 py-2 font-mono-code"
-                    style={{ ...inputStyle, backgroundColor: 'var(--bg-surface)' }}
-                  />
                   <input
                     type="text"
                     value={testWaTarget}
                     onChange={(e) => setTestWaTarget(e.target.value)}
-                    placeholder="WA tujuan uji (628...)"
-                    className="rounded-xl border px-3 py-2 font-mono-code"
-                    style={{ ...inputStyle, backgroundColor: 'var(--bg-surface)' }}
-                  />
-                  <button
-                    type="button"
-                    disabled={testingEmail}
-                    onClick={handleTestDualEmailWa}
-                    className="btn-secondary inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer"
-                  >
-                    {testingEmail ? (
-                      <SmartLoader variant="percent" size="sm" label="Mengirim..." />
-                    ) : (
-                      <>
-                        <Send className="h-3.5 w-3.5" />
-                        <span>Kirim Uji Email + WA</span>
-                      </>
-                    )}
-                  </button>
-                </div>
-
-                {recentNotifications.length > 0 && (
-                  <div className="pt-2 border-t space-y-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                      Riwayat Notifikasi Email + WA Terbaru
-                    </div>
-                    {recentNotifications.map((n) => (
-                      <div key={n.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                        <span style={{ color: 'var(--text-primary)' }}>
-                          <strong>{n.category}</strong> · {n.recipientName} ({n.recipientEmail})
-                        </span>
-                        <span className="font-mono-code" style={{ color: 'var(--text-muted)' }}>
-                          {n.timestampWita} · {n.status}
-                        </span>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-            </div>
-
-            {/* 4. Centralized Admin Bot Group (ONLY configured here per Modul 08) */}
-            <div className="surface-card p-5 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                    4. Grup Admin Bot &amp; Perintah Cek Kuota (Pengaturan Terpusat — 1 Lokasi)
-                  </h2>
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    Grup khusus menerima laporan kuota otomatis &amp; merespons perintah cepat tanpa memakai token Gemini.
-                  </p>
-                </div>
-                <label className="inline-flex items-center gap-2 font-semibold cursor-pointer" style={{ color: 'var(--text-primary)' }}>
-                  <input
-                    type="checkbox"
-                    checked={gateway.quotaNotifyEnabled}
-                    onChange={(e) => setGateway((g) => ({ ...g, quotaNotifyEnabled: e.target.checked }))}
-                  />
-                  <span>Aktifkan Notifikasi Kuota ke Grup</span>
-                </label>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Group JID Admin Bot (Raw ...@g.us)
-                  </label>
-                  <input
-                    type="text"
-                    value={gateway.adminGroupId}
-                    onChange={(e) => setGateway((g) => ({ ...g, adminGroupId: e.target.value }))}
-                    placeholder="120363044112233445@g.us"
+                    placeholder="Contoh: 081234567890 atau 6281234567890"
                     className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
                     style={inputStyle}
                   />
                 </div>
                 <div>
                   <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Nama Grup Admin Bot
+                    Alamat Email Tujuan Uji
                   </label>
                   <input
-                    type="text"
-                    value={gateway.adminGroupName}
-                    onChange={(e) => setGateway((g) => ({ ...g, adminGroupName: e.target.value }))}
-                    className="w-full rounded-xl border px-3 py-2.5"
-                    style={inputStyle}
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Kata Kunci Perintah Cek Kuota (pisahkan koma)
-                  </label>
-                  <input
-                    type="text"
-                    value={gateway.quotaCheckKeywords}
-                    onChange={(e) => setGateway((g) => ({ ...g, quotaCheckKeywords: e.target.value }))}
+                    type="email"
+                    value={testEmailTarget}
+                    onChange={(e) => setTestEmailTarget(e.target.value)}
+                    placeholder="email-anda@gmail.com"
                     className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
                     style={inputStyle}
                   />
                 </div>
               </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Mode Notifikasi Harian
-                  </label>
-                  <select
-                    value={gateway.quotaNotifyMode}
-                    onChange={(e) =>
-                      setGateway((g) => ({ ...g, quotaNotifyMode: e.target.value as 'always' | 'low_only' }))
-                    }
-                    className="w-full rounded-xl border px-3 py-2.5"
-                    style={inputStyle}
-                  >
-                    <option value="low_only">Hanya saat sisa kuota menipis / habis</option>
-                    <option value="always">Selalu kirim ringkasan harian terjadwal</option>
-                  </select>
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Ambang Batas Peringatan Kuota Menipis (%)
-                  </label>
-                  <input
-                    type="number"
-                    min={5}
-                    max={80}
-                    value={gateway.quotaLowThresholdPct}
-                    onChange={(e) => setGateway((g) => ({ ...g, quotaLowThresholdPct: Number(e.target.value) }))}
-                    className="w-full rounded-xl border px-3 py-2.5 tabular-nums"
-                    style={inputStyle}
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <button
-                type="submit"
-                className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold cursor-pointer"
-              >
-                <Save className="h-4 w-4" />
-                <span>Simpan Pengaturan GAS, Wapisender, Email &amp; Grup Admin</span>
-              </button>
 
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={onResetSampleData}
-                  className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                  disabled={testingChannel !== null}
+                  onClick={() => handleTestNotification('wa')}
+                  className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset Data SAPADAI</span>
+                  <MessageCircle className="h-3.5 w-3.5" />
+                  <span>{testingChannel === 'wa' ? 'Mengirim WA...' : 'Tes Kirim WA'}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={onResetSuperAdminSuite}
-                  className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                  disabled={testingChannel !== null}
+                  onClick={() => handleTestNotification('email')}
+                  className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                 >
-                  <RotateCcw className="h-3.5 w-3.5" />
-                  <span>Reset Data Bot &amp; Grup</span>
+                  <Mail className="h-3.5 w-3.5" />
+                  <span>{testingChannel === 'email' ? 'Mengirim Email...' : 'Tes Kirim Email'}</span>
+                </button>
+                <button
+                  type="button"
+                  disabled={testingChannel !== null}
+                  onClick={() => handleTestNotification('both')}
+                  className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{testingChannel === 'both' ? 'Mengirim WA + Email...' : 'Tes Kirim WA + Email'}</span>
                 </button>
               </div>
-            </div>
-          </form>
-        )}
 
-        {/* TAB 2: AUTO-REPLY, TRIGGERS & WHATSAPP RBAC */}
-        {activeTab === 'bot_rbac' && (
-          <form onSubmit={handleSaveBotRbac} className="space-y-5 text-xs">
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Auto-Reply & Trigger */}
-              <div className="surface-card p-5 lg:col-span-6 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Saklar Global Bot &amp; Kata Pemicu
-                  </h2>
-                  <label className="inline-flex items-center gap-2 font-bold cursor-pointer" style={{ color: gateway.botActive ? 'var(--status-success)' : 'var(--status-danger)' }}>
-                    <input
-                      type="checkbox"
-                      checked={gateway.botActive}
-                      onChange={(e) => setGateway((g) => ({ ...g, botActive: e.target.checked }))}
-                    />
-                    <span>{gateway.botActive ? 'BOT AKTIF' : 'BOT NONAKTIF'}</span>
-                  </label>
+              {testingChannel && (
+                <SmartLoader
+                  variant="percent"
+                  size="sm"
+                  label="Menghubungi Google Apps Script untuk pengiriman nyata..."
+                />
+              )}
+
+              {notifTestResult && (
+                <div
+                  className="rounded-xl border p-4 space-y-2"
+                  style={{
+                    borderColor: notifTestResult.ok ? 'var(--status-success)' : 'var(--status-danger)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                  }}
+                >
+                  <div className="flex items-center gap-2 font-bold" style={{ color: notifTestResult.ok ? 'var(--status-success)' : 'var(--status-danger)' }}>
+                    {notifTestResult.ok ? <CheckCircle2 className="h-4 w-4" /> : <XCircle className="h-4 w-4" />}
+                    <span>{notifTestResult.message}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-[11px]">
+                    <div className="rounded-lg border p-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                      <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                        Status WhatsApp (Wapisender)
+                      </div>
+                      <div
+                        className="mt-0.5 font-medium"
+                        style={{
+                          color: notifTestResult.waSent
+                            ? 'var(--status-success)'
+                            : notifTestResult.waError
+                            ? 'var(--status-danger)'
+                            : 'var(--text-muted)',
+                        }}
+                      >
+                        {notifTestResult.waSent
+                          ? 'Terkirim nyata ke WhatsApp'
+                          : notifTestResult.waError || 'Tidak dijalankan pada pengujian ini'}
+                      </div>
+                    </div>
+                    <div className="rounded-lg border p-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                      <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                        Status Email ({notifTestResult.usedAlias || gateway.emailSenderAlias})
+                      </div>
+                      <div
+                        className="mt-0.5 font-medium"
+                        style={{
+                          color: notifTestResult.emailSent
+                            ? 'var(--status-success)'
+                            : notifTestResult.emailError
+                            ? 'var(--status-danger)'
+                            : 'var(--text-muted)',
+                        }}
+                      >
+                        {notifTestResult.emailSent
+                          ? `Terkirim nyata via ${notifTestResult.usedAlias || 'Gmail'}`
+                          : notifTestResult.emailError || 'Tidak dijalankan pada pengujian ini'}
+                      </div>
+                    </div>
+                  </div>
                 </div>
+              )}
 
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Kata Pemicu Grup WA (Trigger Keyword)
-                  </label>
-                  <input
-                    type="text"
-                    value={gateway.triggerKeyword}
-                    onChange={(e) => setGateway((g) => ({ ...g, triggerKeyword: e.target.value }))}
-                    placeholder="Contoh: bot, sapadai, @bot"
-                    className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
-                    style={inputStyle}
-                  />
-                  <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    Di grup WA, bot hanya merespons jika pesan diawali kata pemicu (atau me-reply pesan bot sebelumnya). Di chat pribadi, bot merespons langsung.
-                  </p>
-                </div>
-
-                <div className="space-y-2">
-                  {[
-                    { key: 'smalltalkEnabled' as const, label: 'Balas otomatis sapaan/salam ringan (0-Token tanpa panggil Gemini)' },
-                    { key: 'answerCacheEnabled' as const, label: 'Aktifkan Answer Cache (pertanyaan identik dibalas instan dari cache)' },
-                    { key: 'followupMemoryEnabled' as const, label: 'Aktifkan Memori Percakapan Singkat (memahami pertanyaan lanjutan)' },
-                  ].map((opt) => (
-                    <label key={opt.key} className="flex items-start gap-2.5 cursor-pointer">
-                      <input
-                        type="checkbox"
-                        checked={gateway[opt.key]}
-                        onChange={(e) => setGateway((g) => ({ ...g, [opt.key]: e.target.checked }))}
-                        className="mt-0.5 rounded"
-                      />
-                      <span style={{ color: 'var(--text-secondary)' }}>{opt.label}</span>
-                    </label>
+              {recentNotifications.length > 0 && (
+                <div className="pt-3 border-t space-y-1.5" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    Riwayat Pengiriman Notifikasi Terbaru
+                  </div>
+                  {recentNotifications.map((n) => (
+                    <div key={n.id} className="flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                      <span style={{ color: 'var(--text-primary)' }}>
+                        <strong>{n.category}</strong> · {n.recipientEmail || '-'} / {n.recipientWa || '-'}
+                      </span>
+                      <span className="font-mono-code" style={{ color: 'var(--text-muted)' }}>
+                        {n.timestampWita} · {n.status}
+                      </span>
+                    </div>
                   ))}
                 </div>
-
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Pesan Fallback Saat Tidak Ditemukan di Dokumen
-                  </label>
-                  <textarea
-                    rows={3}
-                    value={gateway.notFoundMessage}
-                    onChange={(e) => setGateway((g) => ({ ...g, notFoundMessage: e.target.value }))}
-                    className="w-full rounded-xl border px-3 py-2"
-                    style={inputStyle}
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Pesan Saat Terkena Rate Limit / Cooldown
-                  </label>
-                  <textarea
-                    rows={2}
-                    value={gateway.rateLimitMessage}
-                    onChange={(e) => setGateway((g) => ({ ...g, rateLimitMessage: e.target.value }))}
-                    className="w-full rounded-xl border px-3 py-2"
-                    style={inputStyle}
-                  />
-                </div>
-              </div>
-
-              {/* 3-Tier WhatsApp RBAC */}
-              <div className="surface-card p-5 lg:col-span-6 space-y-4">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Shield className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                    <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                      Akses Peran WhatsApp (3-Tier RBAC &amp; Anti-Spam)
-                    </h2>
-                  </div>
-                  <label className="inline-flex items-center gap-1.5 font-semibold cursor-pointer">
-                    <input
-                      type="checkbox"
-                      checked={gateway.accessRestrictionEnabled}
-                      onChange={(e) =>
-                        setGateway((g) => ({ ...g, accessRestrictionEnabled: e.target.checked }))
-                      }
-                    />
-                    <span>Batasi Publik</span>
-                  </label>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Nomor Super Admin WA (Tanpa Batas · pisahkan koma, format 628...)
-                  </label>
-                  <input
-                    type="text"
-                    value={gateway.superAdminNumbers}
-                    onChange={(e) => setGateway((g) => ({ ...g, superAdminNumbers: e.target.value }))}
-                    className="w-full rounded-xl border px-3 py-2 font-mono-code"
-                    style={inputStyle}
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Nomor Admin / Pengurus WA (Kuota Longgar · pisahkan koma)
-                  </label>
-                  <input
-                    type="text"
-                    value={gateway.adminNumbers}
-                    onChange={(e) => setGateway((g) => ({ ...g, adminNumbers: e.target.value }))}
-                    className="w-full rounded-xl border px-3 py-2 font-mono-code"
-                    style={inputStyle}
-                  />
-                </div>
-
-                <div className="grid grid-cols-2 gap-3 pt-1">
-                  <div className="rounded-xl border p-3.5 space-y-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                    <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                      Batas Tier Admin
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] mb-0.5" style={{ color: 'var(--text-muted)' }}>Maks Kata</label>
-                        <input type="number" value={gateway.adminMaxWords} onChange={(e) => setGateway((g) => ({ ...g, adminMaxWords: Number(e.target.value) }))} className="w-full rounded-lg border px-2 py-1.5 tabular-nums" style={{ ...inputStyle, backgroundColor: 'var(--bg-surface)' }} />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] mb-0.5" style={{ color: 'var(--text-muted)' }}>Maks Req</label>
-                        <input type="number" value={gateway.adminMaxRequests} onChange={(e) => setGateway((g) => ({ ...g, adminMaxRequests: Number(e.target.value) }))} className="w-full rounded-lg border px-2 py-1.5 tabular-nums" style={{ ...inputStyle, backgroundColor: 'var(--bg-surface)' }} />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] mb-0.5" style={{ color: 'var(--text-muted)' }}>Jeda (dtk)</label>
-                        <input type="number" value={gateway.adminCooldownSeconds} onChange={(e) => setGateway((g) => ({ ...g, adminCooldownSeconds: Number(e.target.value) }))} className="w-full rounded-lg border px-2 py-1.5 tabular-nums" style={{ ...inputStyle, backgroundColor: 'var(--bg-surface)' }} />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] mb-0.5" style={{ color: 'var(--text-muted)' }}>Maks Chunk</label>
-                        <input type="number" value={gateway.adminMaxChunks} onChange={(e) => setGateway((g) => ({ ...g, adminMaxChunks: Number(e.target.value) }))} className="w-full rounded-lg border px-2 py-1.5 tabular-nums" style={{ ...inputStyle, backgroundColor: 'var(--bg-surface)' }} />
-                      </div>
-                    </div>
-                  </div>
-
-                  <div className="rounded-xl border p-3.5 space-y-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                    <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                      Batas Tier Umum / Dai
-                    </div>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div>
-                        <label className="block text-[10px] mb-0.5" style={{ color: 'var(--text-muted)' }}>Maks Kata</label>
-                        <input type="number" value={gateway.publicMaxWords} onChange={(e) => setGateway((g) => ({ ...g, publicMaxWords: Number(e.target.value) }))} className="w-full rounded-lg border px-2 py-1.5 tabular-nums" style={{ ...inputStyle, backgroundColor: 'var(--bg-surface)' }} />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] mb-0.5" style={{ color: 'var(--text-muted)' }}>Maks Req</label>
-                        <input type="number" value={gateway.publicMaxRequests} onChange={(e) => setGateway((g) => ({ ...g, publicMaxRequests: Number(e.target.value) }))} className="w-full rounded-lg border px-2 py-1.5 tabular-nums" style={{ ...inputStyle, backgroundColor: 'var(--bg-surface)' }} />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] mb-0.5" style={{ color: 'var(--text-muted)' }}>Jeda (dtk)</label>
-                        <input type="number" value={gateway.publicCooldownSeconds} onChange={(e) => setGateway((g) => ({ ...g, publicCooldownSeconds: Number(e.target.value) }))} className="w-full rounded-lg border px-2 py-1.5 tabular-nums" style={{ ...inputStyle, backgroundColor: 'var(--bg-surface)' }} />
-                      </div>
-                      <div>
-                        <label className="block text-[10px] mb-0.5" style={{ color: 'var(--text-muted)' }}>Maks Chunk</label>
-                        <input type="number" value={gateway.publicMaxChunks} onChange={(e) => setGateway((g) => ({ ...g, publicMaxChunks: Number(e.target.value) }))} className="w-full rounded-lg border px-2 py-1.5 tabular-nums" style={{ ...inputStyle, backgroundColor: 'var(--bg-surface)' }} />
-                      </div>
-                    </div>
-                  </div>
-                </div>
-              </div>
+              )}
             </div>
-
-            <button
-              type="submit"
-              className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-bold cursor-pointer"
-            >
-              <Save className="h-4 w-4" />
-              <span>Simpan Aturan Bot &amp; RBAC WA</span>
-            </button>
-          </form>
-        )}
-
-        {/* TAB 3: CODE.GS COMPLETE TEMPLATE */}
-        {activeTab === 'codegs' && (
-          <div className="surface-card overflow-hidden">
-            <div
-              className="px-5 py-4 border-b flex flex-wrap items-center justify-between gap-3"
-              style={{ borderColor: 'var(--border-subtle)' }}
-            >
-              <div>
-                <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                  Template Produksi <span className="font-mono-code">Code.gs</span> (SAPADAI + Wapisender + Email Alias + Token 5 Menit)
-                </h2>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Mencakup 13 sheet dinamis, LockService, pengiriman Email via alias <span className="font-mono-code">lajnahdai.dpp@gmail.com</span>, dan OTP 5 menit (CacheService 300 detik).
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCopyCode}
-                  className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer"
-                >
-                  {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                  <span>{copied ? 'Tersalin' : 'Salin Code.gs'}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => downloadTextFile('Code.gs', GAS_CODE_GS_TEMPLATE)}
-                  className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Unduh Code.gs</span>
-                </button>
-              </div>
-            </div>
-            <pre
-              className="p-5 overflow-x-auto text-[11px] leading-relaxed font-mono-code max-h-[560px]"
-              style={{
-                backgroundColor: 'var(--bg-surface-muted)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              {GAS_CODE_GS_TEMPLATE}
-            </pre>
           </div>
         )}
 
-        {/* TAB 4: CUSTOM DOMAIN ANTI-404 CHECKLIST + 11 SMARTLOADERS + 13 SHEETS SCHEMA */}
-        {activeTab === 'sheets' && (
-          <div className="space-y-5">
-            {/* Custom Domain Anti-404 */}
-            <div className="surface-card p-5 space-y-3 text-xs">
-              <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                Solusi Anti-404 GitHub Pages untuk Domain Kustom <span className="font-mono-code">sapadai.duwd.web.id</span>
-              </h2>
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3" style={{ color: 'var(--text-secondary)' }}>
-                <div className="rounded-xl border p-3.5 space-y-1.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                  <div className="font-bold" style={{ color: 'var(--text-primary)' }}>1. File CNAME &amp; .nojekyll Otomatis</div>
-                  <p>
-                    File <span className="font-mono-code">public/CNAME</span> (<span className="font-mono-code">sapadai.duwd.web.id</span>) dan{' '}
-                    <span className="font-mono-code">public/.nojekyll</span> kini ikut terbawa otomatis ke folder <span className="font-mono-code">dist/</span> pada setiap build GitHub Actions (branch <span className="font-mono-code">main</span> &amp; <span className="font-mono-code">master</span>).
-                  </p>
-                </div>
-                <div className="rounded-xl border p-3.5 space-y-1.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                  <div className="font-bold" style={{ color: 'var(--text-primary)' }}>2. Pengaturan GitHub Repository</div>
-                  <p>
-                    Buka <strong>Settings → Pages</strong>: pastikan <strong>Source = GitHub Actions</strong>, lalu masukkan{' '}
-                    <span className="font-mono-code">sapadai.duwd.web.id</span> di kolom <strong>Custom domain</strong> dan klik Save. Jalankan workflow di tab <strong>Actions</strong> hingga centang hijau.
-                  </p>
-                </div>
-                <div className="rounded-xl border p-3.5 space-y-1.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                  <div className="font-bold" style={{ color: 'var(--text-primary)' }}>3. Record DNS Domain</div>
-                  <p>
-                    Pada panel DNS <span className="font-mono-code">duwd.web.id</span>, pastikan terdapat record <strong>CNAME</strong> host{' '}
-                    <span className="font-mono-code">sapadai</span> mengarah ke <span className="font-mono-code">&lt;username&gt;.github.io</span> lalu aktifkan <strong>Enforce HTTPS</strong>.
-                  </p>
-                </div>
-              </div>
-            </div>
-
-            {/* 11 Rotating SmartLoader Variants Showcase */}
+        {/* ================================================================
+            TAB 3: SKRIP CODE.GS & 8 SHEET RAMPING
+            ================================================================ */}
+        {activeTab === 'codegs' && (
+          <div className="space-y-5 text-xs">
+            {/* Compact 8 Sheets Schema */}
             <div className="surface-card p-5 space-y-4">
-              <div className="flex items-center gap-2">
-                <Sparkles className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                <div>
-                  <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Sistem 11 Variasi Loading Dinamis (Bergantian per Dai &amp; Waktu)
-                  </h2>
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    SAPADAI memutar jenis animasi loading sesuai konteks (jaringan, token 5 menit, AI RAG, batch WA, &amp; perpindahan halaman) dan ID Dai agar pengalaman terasa hidup dan halus.
-                  </p>
-                </div>
+              <div>
+                <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Struktur Spreadsheet Ramping ({GOOGLE_SHEETS_SCHEMA_REFERENCE.length} Sheet Terpadu)
+                </h2>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Sheet bot lama dihapus dan <span className="font-mono-code">Dokumen</span> +{' '}
+                  <span className="font-mono-code">Narahubung</span> disatukan menjadi{' '}
+                  <span className="font-mono-code">InformasiPublik</span>. Sheet{' '}
+                  <span className="font-mono-code">Penempatan</span> tidak lagi memakai kolom{' '}
+                  <span className="font-mono-code">WA</span>,{' '}
+                  <span className="font-mono-code">TahunAngkatan</span>, dan{' '}
+                  <span className="font-mono-code">AsalAlumni</span>.
+                </p>
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-                {ALL_LOADER_VARIANTS.map((v) => (
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {GOOGLE_SHEETS_SCHEMA_REFERENCE.map((sh) => (
                   <div
-                    key={v.id}
-                    className="rounded-xl border p-3.5 flex flex-col justify-between gap-3"
-                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                    key={sh.sheetName}
+                    className="rounded-xl border p-3.5 space-y-1.5"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface-muted)',
+                    }}
                   >
-                    <div className="min-h-[44px] flex items-center">
-                      <SmartLoader
-                        variant={v.id}
-                        size="sm"
-                        percent={v.id === 'percent' ? 76 : undefined}
-                        label={v.id === 'percent' ? 'Sinkronisasi' : undefined}
-                      />
+                    <div className="font-bold font-mono-code" style={{ color: 'var(--accent-primary)' }}>
+                      {sh.sheetName}
                     </div>
-                    <div className="text-xs">
-                      <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                        {v.label}
-                      </div>
-                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        {v.idealFor}
-                      </div>
+                    <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      {sh.purpose}
+                    </p>
+                    <div className="text-[10px] font-mono-code leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                      {sh.headers.join(' · ')}
                     </div>
                   </div>
                 ))}
               </div>
             </div>
 
-            {/* 13 Google Sheets Schema */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              {GOOGLE_SHEETS_SCHEMA_REFERENCE.map((s) => (
-                <div key={s.sheetName} className="surface-card p-4 space-y-2 text-xs">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="font-mono-code font-bold text-sm" style={{ color: 'var(--accent-primary)' }}>
-                      {s.sheetName}
-                    </span>
-                    <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                      {s.category} · {s.headers.length} kolom
-                    </span>
-                  </div>
-                  <p style={{ color: 'var(--text-secondary)' }}>{s.purpose}</p>
-                  <div
-                    className="rounded-lg p-2.5 font-mono-code text-[10px] leading-relaxed break-words"
-                    style={{
-                      backgroundColor: 'var(--bg-surface-muted)',
-                      color: 'var(--text-muted)',
-                    }}
-                  >
-                    {s.headers.join(' | ')}
-                  </div>
+            {/* Code.gs Copy & Preview */}
+            <div className="surface-card overflow-hidden">
+              <div
+                className="px-5 py-4 border-b flex flex-wrap items-center justify-between gap-3"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div>
+                  <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                    Skrip Backend <span className="font-mono-code">Code.gs</span> (Siap Copy-Paste)
+                  </h2>
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Setelah ditempel di Apps Script, jalankan fungsi{' '}
+                    <span className="font-mono-code font-semibold">setupSheets()</span> (sekaligus otorisasi Gmail), opsional{' '}
+                    <span className="font-mono-code font-semibold">cleanupUnusedSheets()</span>, lalu Deploy New Version.
+                  </p>
                 </div>
-              ))}
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={handleCopyCode}
+                    className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                  >
+                    {copied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    <span>{copied ? 'Tersalin' : 'Salin Code.gs'}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => downloadTextFile('Code.gs', GAS_CODE_GS_TEMPLATE)}
+                    className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Unduh Code.gs</span>
+                  </button>
+                </div>
+              </div>
+              <pre
+                className="p-5 overflow-x-auto text-[11px] leading-relaxed font-mono-code max-h-[520px]"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                {GAS_CODE_GS_TEMPLATE}
+              </pre>
             </div>
           </div>
         )}

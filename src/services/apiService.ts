@@ -16,6 +16,7 @@ import type {
 import { normalizeWhatsApp } from '../utils/formatters';
 
 const DATA_STORAGE_KEY = 'sapadai_data_v1';
+const DATA_SOURCE_KEY = 'sapadai_data_source_v1';
 const CONFIG_STORAGE_KEY = 'sapadai_backend_config_v1';
 
 const DEFAULT_CONFIG: BackendConfig = {
@@ -28,6 +29,35 @@ const DEFAULT_CONFIG: BackendConfig = {
 
 function cloneInitialData(): SapadaiStateSnapshot {
   return JSON.parse(JSON.stringify(INITIAL_MOCK_DATA));
+}
+
+export function createEmptyLiveSnapshot(): SapadaiStateSnapshot {
+  return {
+    users: [],
+    units: OFFICIAL_UNITS.map((u) => ({ ...u })),
+    placementHistory: [],
+    reports: [],
+    kafalah: [],
+    leaves: [],
+    documents: [],
+    contacts: [],
+  };
+}
+
+function normalizeUserRolesList(users: UserAccount[]): UserAccount[] {
+  return users.map((u) => ({
+    ...u,
+    roles:
+      Array.isArray(u.roles) && u.roles.length > 0
+        ? u.roles
+        : u.role === 'super_admin'
+          ? ['super_admin', 'admin', 'dai']
+          : u.role === 'admin'
+            ? ['admin', 'dai']
+            : u.role === 'admin_muslimah'
+              ? ['admin_muslimah', 'daiyah']
+              : [u.role || 'dai'],
+  }));
 }
 
 function nowTimestampWita(): string {
@@ -53,9 +83,16 @@ export const apiService = {
   },
 
   saveConfig(next: Partial<BackendConfig>): BackendConfig {
-    const merged = { ...this.getConfig(), ...next };
+    const prev = this.getConfig();
+    const merged = { ...prev, ...next };
     try {
       localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(merged));
+      // When switching into Live GAS mode, never keep old mock dummy rows in local cache
+      if (merged.mode === 'gas' && localStorage.getItem(DATA_SOURCE_KEY) !== 'gas') {
+        const emptyLive = createEmptyLiveSnapshot();
+        localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(emptyLive));
+        localStorage.setItem(DATA_SOURCE_KEY, 'gas');
+      }
     } catch {
       // ignore storage quota errors
     }
@@ -63,29 +100,45 @@ export const apiService = {
   },
 
   loadLocalSnapshot(): SapadaiStateSnapshot {
+    const cfg = this.getConfig();
     try {
+      const source = localStorage.getItem(DATA_SOURCE_KEY);
       const raw = localStorage.getItem(DATA_STORAGE_KEY);
-      if (!raw) {
+
+      // Strict Live Mode guard: NEVER display mock dummy data when Mode Live GAS is active
+      if (cfg.mode === 'gas') {
+        if (!raw || source !== 'gas') {
+          const emptyLive = createEmptyLiveSnapshot();
+          localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(emptyLive));
+          localStorage.setItem(DATA_SOURCE_KEY, 'gas');
+          return emptyLive;
+        }
+        const parsedLive = JSON.parse(raw) as SapadaiStateSnapshot;
+        return {
+          users: Array.isArray(parsedLive.users) ? normalizeUserRolesList(parsedLive.users) : [],
+          units:
+            Array.isArray(parsedLive.units) && parsedLive.units.length > 0
+              ? parsedLive.units
+              : OFFICIAL_UNITS.map((u) => ({ ...u })),
+          placementHistory: Array.isArray(parsedLive.placementHistory) ? parsedLive.placementHistory : [],
+          reports: Array.isArray(parsedLive.reports) ? parsedLive.reports : [],
+          kafalah: Array.isArray(parsedLive.kafalah) ? parsedLive.kafalah : [],
+          leaves: Array.isArray(parsedLive.leaves) ? parsedLive.leaves : [],
+          documents: Array.isArray(parsedLive.documents) ? parsedLive.documents : [],
+          contacts: Array.isArray(parsedLive.contacts) ? parsedLive.contacts : [],
+        };
+      }
+
+      if (!raw || source === 'gas') {
         const init = cloneInitialData();
         localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(init));
+        localStorage.setItem(DATA_SOURCE_KEY, 'mock');
         return init;
       }
       const parsed = JSON.parse(raw) as SapadaiStateSnapshot;
       const fallback = cloneInitialData();
       if (Array.isArray(parsed.users)) {
-        parsed.users = parsed.users.map((u) => ({
-          ...u,
-          roles:
-            Array.isArray(u.roles) && u.roles.length > 0
-              ? u.roles
-              : u.role === 'super_admin'
-                ? ['super_admin', 'admin', 'dai']
-                : u.role === 'admin'
-                  ? ['admin', 'dai']
-                  : u.role === 'admin_muslimah'
-                    ? ['admin_muslimah', 'daiyah']
-                    : [u.role],
-        }));
+        parsed.users = normalizeUserRolesList(parsed.users);
       }
       if (!Array.isArray(parsed.units) || parsed.units.length === 0) {
         parsed.units = OFFICIAL_UNITS.map((u) => ({ ...u }));
@@ -95,21 +148,29 @@ export const apiService = {
       }
       return parsed;
     } catch {
-      return cloneInitialData();
+      return cfg.mode === 'gas' ? createEmptyLiveSnapshot() : cloneInitialData();
     }
   },
 
-  saveLocalSnapshot(snapshot: SapadaiStateSnapshot): void {
+  saveLocalSnapshot(snapshot: SapadaiStateSnapshot, sourceOverride?: 'gas' | 'mock'): void {
     try {
+      const cfg = this.getConfig();
       localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(snapshot));
+      localStorage.setItem(DATA_SOURCE_KEY, sourceOverride || cfg.mode);
     } catch {
       // ignore storage quota errors
     }
   },
 
+  clearMockDataForLiveMode(): SapadaiStateSnapshot {
+    const empty = createEmptyLiveSnapshot();
+    this.saveLocalSnapshot(empty, 'gas');
+    return empty;
+  },
+
   resetSampleData(): SapadaiStateSnapshot {
     const fresh = cloneInitialData();
-    this.saveLocalSnapshot(fresh);
+    this.saveLocalSnapshot(fresh, 'mock');
     return fresh;
   },
 
@@ -148,48 +209,94 @@ export const apiService = {
         if (res.ok) {
           const json = await res.json();
           if (json?.ok && json.data) {
-            const localFallback = this.loadLocalSnapshot();
-            const merged: SapadaiStateSnapshot = {
-              users: json.data.users?.length ? json.data.users : localFallback.users,
-              units: json.data.units?.length ? json.data.units : localFallback.units || OFFICIAL_UNITS,
+            // Strict Live Mode: trust GAS arrays 100% — NEVER inject dummy/mock rows when a sheet is empty!
+            const liveSnapshot: SapadaiStateSnapshot = {
+              users: Array.isArray(json.data.users) ? normalizeUserRolesList(json.data.users) : [],
+              units:
+                Array.isArray(json.data.units) && json.data.units.length > 0
+                  ? json.data.units
+                  : OFFICIAL_UNITS.map((u) => ({ ...u })),
               placementHistory: Array.isArray(json.data.placementHistory)
                 ? json.data.placementHistory
-                : localFallback.placementHistory || [],
-              reports: json.data.reports?.length ? json.data.reports : localFallback.reports,
-              kafalah: json.data.kafalah?.length ? json.data.kafalah : localFallback.kafalah,
-              leaves: json.data.leaves?.length ? json.data.leaves : localFallback.leaves,
-              documents: json.data.documents?.length ? json.data.documents : localFallback.documents,
-              contacts: json.data.contacts?.length ? json.data.contacts : localFallback.contacts,
+                : [],
+              reports: Array.isArray(json.data.reports) ? json.data.reports : [],
+              kafalah: Array.isArray(json.data.kafalah) ? json.data.kafalah : [],
+              leaves: Array.isArray(json.data.leaves) ? json.data.leaves : [],
+              documents: Array.isArray(json.data.documents) ? json.data.documents : [],
+              contacts: Array.isArray(json.data.contacts) ? json.data.contacts : [],
             };
-            this.saveLocalSnapshot(merged);
+            this.saveLocalSnapshot(liveSnapshot, 'gas');
             this.saveConfig({ lastSyncedAt: new Date().toISOString() });
-            return { data: merged, source: 'gas' };
+            return { data: liveSnapshot, source: 'gas' };
           }
         }
+        return {
+          data: this.loadLocalSnapshot(),
+          source: 'gas',
+          notice: 'Endpoint GAS merespons error; menampilkan cache data live terakhir (tanpa data dummy).',
+        };
       } catch {
         return {
           data: this.loadLocalSnapshot(),
-          source: 'mock',
-          notice: 'Endpoint GAS belum terjangkau; menampilkan cache lokal.',
+          source: 'gas',
+          notice: 'Endpoint GAS belum terjangkau; menampilkan cache data live terakhir (tanpa data dummy).',
         };
       }
     }
     return { data: this.loadLocalSnapshot(), source: 'mock' };
   },
 
-  async postToGasIfEnabled(action: string, payload: unknown): Promise<void> {
+  async postToGasIfEnabled(
+    action: string,
+    payload: unknown
+  ): Promise<{ ok: boolean; error?: string; data?: Record<string, unknown> }> {
     const cfg = this.getConfig();
-    if (cfg.mode !== 'gas' || !cfg.gasEndpointUrl) return;
+    if (cfg.mode !== 'gas' || !cfg.gasEndpointUrl) return { ok: true };
     try {
-      await fetch(cfg.gasEndpointUrl, {
+      const res = await fetch(cfg.gasEndpointUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-        body: JSON.stringify({ action, token: cfg.apiToken || undefined, payload }),
+        body: JSON.stringify({
+          action,
+          adminToken: cfg.apiToken || undefined,
+          token: cfg.apiToken || undefined,
+          payload,
+        }),
       });
-      this.saveConfig({ lastSyncedAt: new Date().toISOString() });
+      const text = await res.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return { ok: false, error: `Respons GAS bukan JSON valid (HTTP ${res.status})` };
+      }
+      if (json.ok) {
+        this.saveConfig({ lastSyncedAt: new Date().toISOString() });
+        return { ok: true, data: json };
+      }
+      return { ok: false, error: String(json.error || `Gagal menjalankan ${action}`), data: json };
     } catch {
-      // Keep optimistic local update even if offline; user sees offline/sync state
+      return { ok: false, error: 'Gagal menghubungi URL Web App GAS. Periksa koneksi & akses "Anyone".' };
     }
+  },
+
+  async saveGatewayConfigToGas(payload: {
+    wapisenderBaseUrl?: string;
+    wapisenderApiKey?: string;
+    wapisenderDeviceKey?: string;
+    emailSenderAlias?: string;
+    emailSenderName?: string;
+    driveFolderId?: string;
+  }): Promise<{ ok: boolean; message: string }> {
+    const cfg = this.getConfig();
+    if (cfg.mode !== 'gas' || !cfg.gasEndpointUrl) {
+      return { ok: true, message: 'Tersimpan lokal (Mode Simulasi).' };
+    }
+    const res = await this.postToGasIfEnabled('saveGatewayConfig', payload);
+    if (res.ok) {
+      return { ok: true, message: 'Konfigurasi Wapisender & Email berhasil disimpan ke Script Properties GAS.' };
+    }
+    return { ok: false, message: res.error || 'Gagal menyinkronkan konfigurasi ke GAS.' };
   },
 
   // --- CRUD Mutations (update local store immediately + sync GAS if configured) ---

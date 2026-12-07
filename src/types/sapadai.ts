@@ -247,6 +247,7 @@ export interface WaGatewaySettings {
   // Wapisender Gateway ONLY (ReChat omitted per user requirement)
   wapisenderBaseUrl: string;
   wapisenderDeviceKey: string;
+  wapisenderApiKey?: string;
   wapisenderApiKeyMasked: string;
   webhookSecret: string;
   smartReactionEnabled: boolean; // ⏳ -> ✅ -> 2-min auto clear

@@ -22,7 +22,6 @@ interface ActiveOtpRecord {
   senderAlias: string;
 }
 
-// Single-use in-memory token store (valid exactly 5 minutes)
 const ACTIVE_OTP_MAP = new Map<string, ActiveOtpRecord>();
 
 function generateSixDigitOtp(): string {
@@ -43,10 +42,25 @@ export interface RequestOtpResult {
   waTarget: string;
   emailTarget: string;
   mode: 'gas' | 'mock';
-  /** Ditampilkan pada mode simulasi lokal agar fitur bisa langsung diuji tanpa server live */
+  waSent?: boolean;
+  waError?: string;
+  emailSent?: boolean;
+  emailError?: string;
   previewCode?: string;
   logEntry: NotificationLogEntry;
   message: string;
+}
+
+export interface SendNotificationResult {
+  ok: boolean;
+  mode: 'gas' | 'mock';
+  waSent: boolean;
+  waError?: string;
+  emailSent: boolean;
+  emailError?: string;
+  usedAlias?: string;
+  message: string;
+  logEntry: NotificationLogEntry;
 }
 
 /**
@@ -74,7 +88,6 @@ export async function requestPasswordOtpToken(
       : '[SAPADAI] Kode Verifikasi Ganti Kata Sandi (Berlaku 5 Menit)';
 
   const cfg = apiService.getConfig();
-  let mode: 'gas' | 'mock' = 'mock';
 
   if (cfg.mode === 'gas' && cfg.gasEndpointUrl) {
     try {
@@ -93,23 +106,96 @@ export async function requestPasswordOtpToken(
             emailAlias: senderAlias,
             senderName,
             ttlMinutes,
+            wapisenderBaseUrl: gateway?.wapisenderBaseUrl?.trim() || undefined,
+            wapisenderApiKey: gateway?.wapisenderApiKey?.trim() || undefined,
+            wapisenderDeviceKey: gateway?.wapisenderDeviceKey?.trim() || undefined,
           },
         }),
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.ok) {
-          mode = 'gas';
-        }
+      const text = await res.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new Error(`Respons GAS tidak valid (HTTP ${res.status})`);
       }
-    } catch {
-      // fallback safely to local simulation mode
+
+      const waSent = Boolean(json.waSent);
+      const emailSent = Boolean(json.emailSent);
+      const waError = json.waError ? String(json.waError) : undefined;
+      const emailError = json.emailError ? String(json.emailError) : undefined;
+      const anySuccess = Boolean(json.ok) && (waSent || emailSent);
+
+      const parts: string[] = [];
+      parts.push(waSent ? `WA terkirim (${waTarget})` : `WA gagal: ${waError || 'belum dikonfigurasi'}`);
+      parts.push(
+        emailSent ? `Email terkirim (${emailTarget})` : `Email gagal: ${emailError || 'belum diotorisasi'}`
+      );
+
+      const logEntry: NotificationLogEntry = {
+        id: `NTF-${Date.now().toString().slice(-6)}`,
+        timestampWita: getNowWitaString(),
+        channel: waSent && emailSent ? 'WA + Email' : waSent ? 'WhatsApp' : 'Email',
+        recipientName: user.namaLengkap,
+        recipientEmail: emailTarget,
+        recipientWa: waTarget,
+        senderAlias,
+        subject,
+        category: 'Token Sandi (5 Menit)',
+        status: anySuccess ? 'Terkirim' : 'Gagal',
+      };
+
+      return {
+        ok: anySuccess,
+        expiresAtMs,
+        ttlSeconds: ttlMinutes * 60,
+        senderAlias,
+        waTarget,
+        emailTarget,
+        mode: 'gas',
+        waSent,
+        waError,
+        emailSent,
+        emailError,
+        logEntry,
+        message: anySuccess
+          ? `Token 6 digit (berlaku ${ttlMinutes} menit): ${parts.join(' · ')}.`
+          : `Pengiriman token gagal — ${parts.join(' · ')}.`,
+      };
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Gagal menghubungi Web App GAS';
+      const logEntry: NotificationLogEntry = {
+        id: `NTF-${Date.now().toString().slice(-6)}`,
+        timestampWita: getNowWitaString(),
+        channel: 'WA + Email',
+        recipientName: user.namaLengkap,
+        recipientEmail: emailTarget,
+        recipientWa: waTarget,
+        senderAlias,
+        subject,
+        category: 'Token Sandi (5 Menit)',
+        status: 'Gagal',
+      };
+      return {
+        ok: false,
+        expiresAtMs,
+        ttlSeconds: ttlMinutes * 60,
+        senderAlias,
+        waTarget,
+        emailTarget,
+        mode: 'gas',
+        waSent: false,
+        waError: errMsg,
+        emailSent: false,
+        emailError: errMsg,
+        logEntry,
+        message: `Gagal menghubungi endpoint GAS: ${errMsg}`,
+      };
     }
-  } else {
-    // Brief smooth simulated dispatch latency
-    await new Promise((r) => setTimeout(r, 650));
   }
 
+  // Mock simulation mode ONLY when cfg.mode === 'mock'
+  await new Promise((r) => setTimeout(r, 500));
   ACTIVE_OTP_MAP.set(user.id, {
     userId: user.id,
     code,
@@ -131,7 +217,7 @@ export async function requestPasswordOtpToken(
     senderAlias,
     subject,
     category: 'Token Sandi (5 Menit)',
-    status: mode === 'gas' ? 'Terkirim' : 'Simulasi Lokal',
+    status: 'Simulasi Lokal',
   };
 
   return {
@@ -141,13 +227,12 @@ export async function requestPasswordOtpToken(
     senderAlias,
     waTarget,
     emailTarget,
-    mode,
-    previewCode: mode === 'mock' ? code : undefined,
+    mode: 'mock',
+    waSent: true,
+    emailSent: true,
+    previewCode: code,
     logEntry,
-    message:
-      mode === 'gas'
-        ? `Token 6 digit (berlaku ${ttlMinutes} menit) dikirim ke WA ${waTarget} & Email ${emailTarget} dari ${senderAlias}.`
-        : `Token 6 digit (berlaku ${ttlMinutes} menit) siap diuji — simulasi terkirim ke WA ${waTarget} & Email ${emailTarget} (${senderAlias}).`,
+    message: `Mode Simulasi: Token 6 digit (berlaku ${ttlMinutes} menit) siap diuji.`,
   };
 }
 
@@ -177,12 +262,21 @@ export async function verifyPasswordOtpToken(
           return { ok: true, message: 'Token terverifikasi dan kata sandi diperbarui.' };
         }
         if (json?.expired) {
-          return { ok: false, reason: 'expired', message: 'Token sudah kedaluwarsa (melewati batas 5 menit). Minta token baru.' };
+          return {
+            ok: false,
+            reason: 'expired',
+            message: 'Token sudah kedaluwarsa (melewati batas 5 menit). Minta token baru.',
+          };
         }
         return { ok: false, reason: 'mismatch', message: json?.error || 'Kode token tidak valid.' };
       }
+      return { ok: false, reason: 'mismatch', message: `GAS merespons HTTP ${res.status}.` };
     } catch {
-      // fall through to local validation
+      return {
+        ok: false,
+        reason: 'mismatch',
+        message: 'Gagal menghubungi server GAS untuk verifikasi token.',
+      };
     }
   }
 
@@ -210,11 +304,10 @@ export async function verifyPasswordOtpToken(
     };
   }
 
-  // Single-use: consume immediately
   ACTIVE_OTP_MAP.delete(userId);
   return {
     ok: true,
-    message: 'Token 5 menit valid. Kata sandi diperbarui & notifikasi konfirmasi dikirim ke WA serta Email.',
+    message: 'Token 5 menit valid. Kata sandi diperbarui.',
   };
 }
 
@@ -226,12 +319,14 @@ export async function sendDualNotification(params: {
   bodyText: string;
   category: NotificationLogEntry['category'];
   gateway?: Partial<WaGatewaySettings>;
-}): Promise<{ ok: boolean; logEntry: NotificationLogEntry }> {
+  channelMode?: 'both' | 'wa' | 'email';
+}): Promise<SendNotificationResult> {
   const senderAlias = params.gateway?.emailSenderAlias?.trim() || DEFAULT_EMAIL_ALIAS;
   const senderName = params.gateway?.emailSenderName?.trim() || DEFAULT_SENDER_NAME;
-  const waTarget = normalizeWhatsApp(params.recipientWa);
+  const channelMode = params.channelMode || 'both';
+  const waTarget = channelMode === 'email' ? '' : normalizeWhatsApp(params.recipientWa);
+  const emailTarget = channelMode === 'wa' ? '' : params.recipientEmail.trim();
   const cfg = apiService.getConfig();
-  let mode: 'gas' | 'mock' = 'mock';
 
   if (cfg.mode === 'gas' && cfg.gasEndpointUrl) {
     try {
@@ -243,38 +338,128 @@ export async function sendDualNotification(params: {
           adminToken: cfg.apiToken || undefined,
           payload: {
             recipientName: params.recipientName,
-            recipientEmail: params.recipientEmail,
+            recipientEmail: emailTarget,
             recipientWa: waTarget,
             subject: params.subject,
             bodyText: params.bodyText,
             emailAlias: senderAlias,
             senderName,
+            channelMode,
+            wapisenderBaseUrl: params.gateway?.wapisenderBaseUrl?.trim() || undefined,
+            wapisenderApiKey: params.gateway?.wapisenderApiKey?.trim() || undefined,
+            wapisenderDeviceKey: params.gateway?.wapisenderDeviceKey?.trim() || undefined,
           },
         }),
       });
-      if (res.ok) {
-        const json = await res.json();
-        if (json?.ok) mode = 'gas';
+      const text = await res.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = JSON.parse(text);
+      } catch {
+        throw new Error(
+          `Respons GAS bukan JSON valid (HTTP ${res.status}). Pastikan Code.gs sudah di-deploy ulang (New version) dengan akses Anyone.`
+        );
       }
-    } catch {
-      // fallback safely
+
+      const waSent = Boolean(json.waSent);
+      const emailSent = Boolean(json.emailSent);
+      const waError = json.waError ? String(json.waError) : undefined;
+      const emailError = json.emailError ? String(json.emailError) : undefined;
+      const usedAlias = json.usedAlias ? String(json.usedAlias) : senderAlias;
+
+      const ok =
+        channelMode === 'wa'
+          ? waSent
+          : channelMode === 'email'
+            ? emailSent
+            : waSent && emailSent;
+      const partialOk = waSent || emailSent;
+
+      const details: string[] = [];
+      if (channelMode !== 'email') {
+        details.push(waSent ? `WA terkirim ke ${waTarget}` : `WA gagal: ${waError || 'Periksa API Key & Device Key Wapisender'}`);
+      }
+      if (channelMode !== 'wa') {
+        details.push(
+          emailSent
+            ? `Email terkirim ke ${emailTarget} (pengirim: ${usedAlias})`
+            : `Email gagal: ${emailError || 'Jalankan setupSheets() di Apps Script untuk otorisasi Gmail'}`
+        );
+      }
+
+      const logEntry: NotificationLogEntry = {
+        id: `NTF-${Date.now().toString().slice(-6)}`,
+        timestampWita: getNowWitaString(),
+        channel: channelMode === 'wa' ? 'WhatsApp' : channelMode === 'email' ? 'Email' : 'WA + Email',
+        recipientName: params.recipientName,
+        recipientEmail: emailTarget,
+        recipientWa: waTarget,
+        senderAlias: usedAlias,
+        subject: params.subject,
+        category: params.category,
+        status: partialOk ? 'Terkirim' : 'Gagal',
+      };
+
+      return {
+        ok,
+        mode: 'gas',
+        waSent,
+        waError,
+        emailSent,
+        emailError,
+        usedAlias,
+        message: details.join(' | '),
+        logEntry,
+      };
+    } catch (err) {
+      const errMsg = err instanceof Error ? err.message : 'Gagal menghubungi endpoint GAS.';
+      const logEntry: NotificationLogEntry = {
+        id: `NTF-${Date.now().toString().slice(-6)}`,
+        timestampWita: getNowWitaString(),
+        channel: channelMode === 'wa' ? 'WhatsApp' : channelMode === 'email' ? 'Email' : 'WA + Email',
+        recipientName: params.recipientName,
+        recipientEmail: emailTarget,
+        recipientWa: waTarget,
+        senderAlias,
+        subject: params.subject,
+        category: params.category,
+        status: 'Gagal',
+      };
+      return {
+        ok: false,
+        mode: 'gas',
+        waSent: false,
+        waError: errMsg,
+        emailSent: false,
+        emailError: errMsg,
+        message: errMsg,
+        logEntry,
+      };
     }
-  } else {
-    await new Promise((r) => setTimeout(r, 450));
   }
 
+  // Mock mode ONLY
+  await new Promise((r) => setTimeout(r, 450));
   const logEntry: NotificationLogEntry = {
     id: `NTF-${Date.now().toString().slice(-6)}`,
     timestampWita: getNowWitaString(),
-    channel: 'WA + Email',
+    channel: channelMode === 'wa' ? 'WhatsApp' : channelMode === 'email' ? 'Email' : 'WA + Email',
     recipientName: params.recipientName,
-    recipientEmail: params.recipientEmail,
+    recipientEmail: emailTarget,
     recipientWa: waTarget,
     senderAlias,
     subject: params.subject,
     category: params.category,
-    status: mode === 'gas' ? 'Terkirim' : 'Simulasi Lokal',
+    status: 'Simulasi Lokal',
   };
 
-  return { ok: true, logEntry };
+  return {
+    ok: true,
+    mode: 'mock',
+    waSent: channelMode !== 'email',
+    emailSent: channelMode !== 'wa',
+    usedAlias: senderAlias,
+    message: 'Mode Simulasi Lokal aktif (belum mengirim ke server live). Aktifkan Mode Live GAS untuk pengiriman nyata.',
+    logEntry,
+  };
 }

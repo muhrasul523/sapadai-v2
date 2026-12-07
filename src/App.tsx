@@ -25,11 +25,6 @@ import {
 } from './modules/LeaveDocumentsContactsModule';
 import { ReportStatusView, ReportSubmitView } from './modules/ReportsModule';
 import { RoleAndSKModule } from './modules/RoleAndSKModule';
-import { AiRagBotModule } from './modules/superadmin/AiRagBotModule';
-import { BotLogsDiagnosticsModule } from './modules/superadmin/BotLogsDiagnosticsModule';
-import { NumberCheckerModule } from './modules/superadmin/NumberCheckerModule';
-import { QuotaApiKeyModule } from './modules/superadmin/QuotaApiKeyModule';
-import { WaGroupsModule } from './modules/superadmin/WaGroupsModule';
 import {
   apiService,
   filterRecordsByRole,
@@ -38,7 +33,6 @@ import {
 import { sendDualNotification } from './services/notificationService';
 import { superAdminService } from './services/superAdminService';
 import type {
-  ActiveGroupJobBanner,
   AuthRole,
   ContactPerson,
   DocumentItem,
@@ -47,7 +41,6 @@ import type {
   MenuKey,
   MonthlyReport,
   NotificationLogEntry,
-  NumberCheckEntry,
   PlacementUnitItem,
   SapadaiStateSnapshot,
   SuperAdminSuiteState,
@@ -62,12 +55,44 @@ interface SavedSession {
   userId: string;
 }
 
+const FALLBACK_LIVE_SESSION_USER: UserAccount = {
+  id: 'SUP-001',
+  namaLengkap: 'Super Admin SAPADAI',
+  role: 'super_admin',
+  roles: ['super_admin', 'admin', 'dai'],
+  gender: 'L',
+  whatsapp: '',
+  email: 'lajnahdai.dpp@gmail.com',
+  statusKeaktifan: 'Aktif',
+  akunTerverifikasi: true,
+  passwordUpdatedAt: new Date().toISOString().slice(0, 10),
+  nomorSK: '-',
+  tanggalSK: new Date().toISOString().slice(0, 10),
+  provinsiPenempatan: 'Sulawesi Selatan',
+  kabupatenPenempatan: 'Kota Makassar',
+  kategoriWilayah: 'Reguler',
+  profil: {
+    tempatLahir: '',
+    tanggalLahir: '',
+    nik: '',
+    statusPernikahan: 'Menikah',
+    jumlahTanggungan: 0,
+    pendidikanTerakhir: '',
+    almamater: '',
+    tahunTugasMulai: '',
+    alamatDomisili: '',
+    kompetensiDakwah: '',
+    kontakDaruratNama: '',
+    kontakDaruratWa: '',
+  },
+};
+
 function getDefaultUserIdForRole(role: UserRole, users: UserAccount[]): string {
   if (role === 'public') return '';
   const primaryMatch = users.find((u) => u.role === role);
   if (primaryMatch) return primaryMatch.id;
   const multiMatch = users.find((u) => Array.isArray(u.roles) && u.roles.includes(role));
-  return multiMatch?.id || users[0]?.id || '';
+  return multiMatch?.id || users[0]?.id || 'SUP-001';
 }
 
 export default function App() {
@@ -77,15 +102,10 @@ export default function App() {
     apiService.loadLocalSnapshot()
   );
 
-  // Super Admin Control Center State (Wapisender, Grup WA, AI RAG, Multi-Key Quota, Logs, Email Alias)
+  // Super Admin Control Center State (Wapisender, Email Alias, Notification Logs)
   const [suite, setSuite] = useState<SuperAdminSuiteState>(() =>
     superAdminService.loadSuite()
   );
-
-  // Browser-memory only queue for Number Checker (per Modul 06: avoid localStorage bloat)
-  const [numberCheckEntries, setNumberCheckEntries] = useState<NumberCheckEntry[]>([]);
-  const [incomingVerifiedForGroup, setIncomingVerifiedForGroup] = useState<NumberCheckEntry[]>([]);
-  const [activeGroupJob, setActiveGroupJob] = useState<ActiveGroupJobBanner | null>(null);
 
   const [session, setSession] = useState<SavedSession>(() => {
     try {
@@ -180,7 +200,9 @@ export default function App() {
     const byId = snapshot.users.find((u) => u.id === session.userId);
     if (byId) return byId;
     const byRole = snapshot.users.find((u) => u.role === session.role);
-    return byRole || snapshot.users[0];
+    if (byRole) return byRole;
+    if (snapshot.users[0]) return snapshot.users[0];
+    return FALLBACK_LIVE_SESSION_USER;
   }, [snapshot.users, session.userId, session.role]);
 
   // Keep activeMenu valid when switching roles
@@ -253,40 +275,6 @@ export default function App() {
     setSession((prev) => ({ ...prev, role: nextRole }));
     showToast(`Akses aktif ID ${currentUser.id} berpindah ke ${ROLE_LABELS[nextRole]}.`);
   };
-
-  // Cross-module pipeline: WaGroups -> NumberChecker
-  const handleSendToNumberChecker = useCallback(
-    (incoming: NumberCheckEntry[]) => {
-      setNumberCheckEntries((prev) => {
-        const seen = new Set(prev.map((e) => e.phone));
-        const next = [...prev];
-        for (const item of incoming) {
-          if (!seen.has(item.phone)) {
-            seen.add(item.phone);
-            next.push(item);
-          }
-        }
-        return next;
-      });
-      handleSelectMenu('cek_nomor');
-      showToast(`${incoming.length} nomor peserta grup dikirim ke Cek Nomor WA.`);
-    },
-    [handleSelectMenu, showToast]
-  );
-
-  // Cross-module pipeline: NumberChecker -> WaGroups (Create Group Anti-Ban)
-  const handleSendActiveToGroupCreator = useCallback(
-    (activeEntries: NumberCheckEntry[]) => {
-      setIncomingVerifiedForGroup(activeEntries);
-      handleSelectMenu('grup_wa');
-      showToast(`${activeEntries.length} nomor WA aktif diteruskan ke pembuat Grup Anti-Ban.`);
-    },
-    [handleSelectMenu, showToast]
-  );
-
-  const handleClearIncomingNumbers = useCallback(() => {
-    setIncomingVerifiedForGroup([]);
-  }, []);
 
   // Mutation handlers wired through apiService + Dual Email (lajnahdai.dpp@gmail.com) & WA notifications
   const handleSaveUser = async (user: UserAccount) => {
@@ -430,17 +418,23 @@ export default function App() {
     );
   };
 
+  const handleClearDummyData = () => {
+    const empty = apiService.clearMockDataForLiveMode();
+    setSnapshot(empty);
+    showToast('Seluruh data dummy lokal dibersihkan. Siap menyinkronkan data live dari Spreadsheet.');
+  };
+
   const handleResetSampleData = () => {
+    apiService.saveConfig({ mode: 'mock' });
     const fresh = apiService.resetSampleData();
     setSnapshot(fresh);
-    showToast('Data simulasi SAPADAI berhasil dikembalikan ke data awal.');
+    showToast('Berpindah ke Mode Simulasi & data contoh dikembalikan.');
   };
 
   const handleResetSuperAdminSuite = () => {
     const fresh = superAdminService.resetSuite();
     setSuite(fresh);
-    setNumberCheckEntries([]);
-    showToast('Data Bot, Wapisender, RAG, & Grup WA dikembalikan ke simulasi awal.');
+    showToast('Pengaturan notifikasi dikembalikan ke default.');
   };
 
   const handlePasswordResetFromModal = async (userId: string) => {
@@ -565,48 +559,13 @@ export default function App() {
             onToast={showToast}
           />
         );
-      case 'cek_nomor':
-        return session.role === 'super_admin' ? (
-          <NumberCheckerModule
-            entries={numberCheckEntries}
-            setEntries={setNumberCheckEntries}
-            users={snapshot.users}
-            groups={suite.groups}
-            onSendActiveToGroupCreator={handleSendActiveToGroupCreator}
-            onToast={showToast}
-          />
-        ) : null;
-      case 'ai_rag':
-        return session.role === 'super_admin' ? (
-          <AiRagBotModule
-            suite={suite}
-            onUpdateSuite={handleUpdateSuite}
-            onToast={showToast}
-          />
-        ) : null;
-      case 'kuota_apikey':
-        return session.role === 'super_admin' ? (
-          <QuotaApiKeyModule
-            suite={suite}
-            onUpdateSuite={handleUpdateSuite}
-            onOpenGatewaySettings={() => handleSelectMenu('konfigurasi_gas')}
-            onToast={showToast}
-          />
-        ) : null;
-      case 'riwayat_log':
-        return session.role === 'super_admin' ? (
-          <BotLogsDiagnosticsModule
-            suite={suite}
-            onUpdateSuite={handleUpdateSuite}
-            onToast={showToast}
-          />
-        ) : null;
       case 'konfigurasi_gas':
         return session.role === 'super_admin' ? (
           <BackendConfigModule
             suite={suite}
             onUpdateSuite={handleUpdateSuite}
             onReloadData={handleReloadData}
+            onClearDummyData={handleClearDummyData}
             onResetSampleData={handleResetSampleData}
             onResetSuperAdminSuite={handleResetSuperAdminSuite}
             onToast={showToast}
@@ -656,45 +615,19 @@ export default function App() {
               onSwitchOwnRole={handleSwitchOwnRole}
               onOpenRoleSwitcher={() => setLoginModalOpen(true)}
               onLogoutToPublic={() => handleSelectSession('public')}
-              activeGroupJob={activeGroupJob}
+              activeGroupJob={null}
               theme={theme}
               setTheme={setTheme}
               mode={mode}
               toggleMode={toggleMode}
             >
-              {/* Keep WaGroupsModule permanently mounted for Super Admin so Anti-Ban batch jobs continue uninterrupted while sliding smoothly */}
-              {session.role === 'super_admin' && (
-                <motion.div
-                  initial={false}
-                  animate={
-                    activeMenu === 'grup_wa'
-                      ? { opacity: 1, x: 0, display: 'block' }
-                      : { opacity: 0, x: -12, transitionEnd: { display: 'none' } }
-                  }
-                  transition={{ duration: 0.25, ease: SMOOTH_EASE }}
-                >
-                  <WaGroupsModule
-                    suite={suite}
-                    users={snapshot.users}
-                    onUpdateSuite={handleUpdateSuite}
-                    onSendToNumberChecker={handleSendToNumberChecker}
-                    incomingVerifiedNumbers={incomingVerifiedForGroup}
-                    onClearIncomingNumbers={handleClearIncomingNumbers}
-                    onJobBannerChange={setActiveGroupJob}
-                    onToast={showToast}
-                  />
-                </motion.div>
-              )}
-
-              {/* Silky-smooth directional sliding transition for all other views */}
-              {activeMenu !== 'grup_wa' && (
-                <SmoothPageSlide
-                  pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}
-                  direction={slideDir}
-                >
-                  {renderActiveStandardModule()}
-                </SmoothPageSlide>
-              )}
+              {/* Silky-smooth directional sliding transition for all views */}
+              <SmoothPageSlide
+                pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}
+                direction={slideDir}
+              >
+                {renderActiveStandardModule()}
+              </SmoothPageSlide>
             </AppShell>
           </motion.div>
         )}

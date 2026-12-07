@@ -1,5 +1,7 @@
 import React, { useMemo, useState } from 'react';
-import { Download, Edit3, Plus, X } from 'lucide-react';
+import { Download, Edit3, Plus } from 'lucide-react';
+import { AppModal } from '../components/AppModal';
+import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import type { KafalahRecord, UserAccount, UserRole } from '../types/sapadai';
 import {
   exportToCSV,
@@ -28,6 +30,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   const canManage = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
   const [periodFilter, setPeriodFilter] = useState('Semua');
   const [editing, setEditing] = useState<KafalahRecord | null>(null);
+  const [saveState, setSaveState] = useState<SaveVisualState>('idle');
 
   const periods = useMemo(
     () => ['Semua', ...Array.from(new Set(records.map((r) => r.periodeBulan)))],
@@ -113,18 +116,27 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
-    const total =
-      Number(editing.kafalahPokok || 0) +
-      Number(editing.tunjanganWilayah || 0) +
-      Number(editing.tunjanganKinerja || 0) -
-      Number(editing.potongan || 0);
-    await onSaveRecord({
-      ...editing,
-      predikatKinerja: getPredikatKinerja(Number(editing.nilaiKinerja || 0)),
-      totalDiterima: Math.max(0, total),
-    });
-    setEditing(null);
-    onToast('Data nilai kinerja & kafalah berhasil disimpan.');
+    setSaveState('saving');
+    try {
+      const total =
+        Number(editing.kafalahPokok || 0) +
+        Number(editing.tunjanganWilayah || 0) +
+        Number(editing.tunjanganKinerja || 0) -
+        Number(editing.potongan || 0);
+      await onSaveRecord({
+        ...editing,
+        predikatKinerja: getPredikatKinerja(Number(editing.nilaiKinerja || 0)),
+        totalDiterima: Math.max(0, total),
+      });
+      setSaveState('saved');
+      window.setTimeout(() => {
+        setSaveState('idle');
+        setEditing(null);
+      }, 450);
+      onToast('Data nilai kinerja & kafalah berhasil disimpan.');
+    } catch {
+      setSaveState('idle');
+    }
   };
 
   return (
@@ -303,27 +315,34 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
       </div>
 
       {/* Add / Edit Kafalah Modal */}
-      {editing && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-        >
-          <form onSubmit={handleSave} className="surface-card w-full max-w-xl p-6 my-6 space-y-4">
-            <div className="flex items-center justify-between">
-              <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
-                Kelola Nilai Kinerja & Kafalah
-              </h3>
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="p-1.5 rounded-lg cursor-pointer"
-                style={{ color: 'var(--text-muted)' }}
-              >
-                <X className="h-5 w-5" />
-              </button>
-            </div>
-
+      <AppModal
+        open={Boolean(editing)}
+        onClose={() => setEditing(null)}
+        maxWidthClass="max-w-xl"
+        title="Kelola Nilai Kinerja & Kafalah"
+        onSubmit={handleSave}
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setEditing(null)}
+              className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+            >
+              Batal
+            </button>
+            <SaveButton
+              type="submit"
+              state={saveState}
+              label="Simpan Data"
+              savingLabel="Menyimpan..."
+              savedLabel="Tersimpan!"
+            />
+          </div>
+        }
+      >
+        {editing && (
+          <div className="space-y-4">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div className="sm:col-span-2">
                 <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
@@ -437,27 +456,38 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                 />
               </div>
 
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
                   Status Penyaluran
                 </label>
-                <select
-                  value={editing.statusPenyaluran}
-                  onChange={(e) =>
-                    setEditing({
-                      ...editing,
-                      statusPenyaluran: e.target.value as KafalahRecord['statusPenyaluran'],
-                    })
-                  }
-                  className="input-field w-full px-3 py-2"
+                <div
+                  className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
                 >
-                  <option value="Tersalurkan">Tersalurkan</option>
-                  <option value="Diproses">Diproses</option>
-                  <option value="Ditunda">Ditunda</option>
-                </select>
+                  {(['Tersalurkan', 'Diproses', 'Ditunda'] as KafalahRecord['statusPenyaluran'][]).map((st) => {
+                    const active = editing.statusPenyaluran === st;
+                    return (
+                      <button
+                        key={st}
+                        type="button"
+                        onClick={() => setEditing({ ...editing, statusPenyaluran: st })}
+                        className="rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer transition-all"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
+                          color: active ? '#ffffff' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {st}
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
-              <div>
+              <div className="sm:col-span-2">
                 <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
                   Tanggal Transfer (Opsional)
                 </label>
@@ -484,26 +514,9 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                 )}
               </span>
             </div>
-
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setEditing(null)}
-                className="rounded-lg border px-4 py-2 text-xs font-semibold cursor-pointer"
-                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-              >
-                Batal
-              </button>
-              <button
-                type="submit"
-                className="btn-primary rounded-lg px-5 py-2 text-xs font-semibold cursor-pointer"
-              >
-                Simpan Data
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+          </div>
+        )}
+      </AppModal>
     </div>
   );
 };

@@ -25,10 +25,11 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
+import { AppModal } from '../components/AppModal';
 import { ROLE_LABELS } from '../components/AppShell';
 import { SyariAvatar } from '../components/BrandMark';
+import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
-import { SMOOTH_EASE } from '../components/SmoothTransition';
 import { SearchableSelect, WilayahPicker } from '../components/WilayahPicker';
 import {
   computePlacementIds,
@@ -257,6 +258,8 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
   });
   const [editingRolesUser, setEditingRolesUser] = useState<UserAccount | null>(null);
   const [selectedRoles, setSelectedRoles] = useState<AuthRole[]>([]);
+  const [savePlacementState, setSavePlacementState] = useState<SaveVisualState>('idle');
+  const [saveRolesState, setSaveRolesState] = useState<SaveVisualState>('idle');
 
   // Import CSV/Excel Modal (Super Admin)
   const [showImportModal, setShowImportModal] = useState(false);
@@ -630,6 +633,7 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
     }
 
     setSavingPlacement(true);
+    setSavePlacementState('saving');
     try {
       const normalizedRoles: AuthRole[] =
         formRoles.length > 0
@@ -649,8 +653,8 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
             statusPernikahan: 'Menikah',
             jumlahTanggungan: 0,
             pendidikanTerakhir: '',
-            almamater: formAsalAlumni.trim(),
-            tahunTugasMulai: formTahunAngkatan.trim(),
+            almamater: '',
+            tahunTugasMulai: '',
             alamatDomisili: finalKab || formWilayah.provinsi,
             kompetensiDakwah: '',
             kontakDaruratNama: '',
@@ -662,7 +666,7 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
         gender: formGender,
         role: primaryRole,
         roles: normalizedRoles,
-        whatsapp: normalizeWhatsApp(formWa),
+        whatsapp: editingBaseUser?.whatsapp || normalizeWhatsApp(formWa),
         email:
           formEmail.trim() ||
           editingBaseUser?.email ||
@@ -680,8 +684,6 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
         kelurahanPenempatan: formWilayah.kelurahan || '',
         skPenempatan: formSkPenempatan.trim(),
         tanggalMutasi: formTanggalMutasi,
-        tahunAngkatan: formTahunAngkatan.trim(),
-        asalAlumni: formAsalAlumni.trim(),
         kategoriWilayah: formKategoriWilayah,
         linkSKDrive: formLinkSkDrive.trim(),
         profil: {
@@ -699,8 +701,6 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
             kontakDaruratNama: '',
             kontakDaruratWa: '',
           }),
-          almamater: formAsalAlumni.trim() || editingBaseUser?.profil?.almamater || '',
-          tahunTugasMulai: formTahunAngkatan.trim() || editingBaseUser?.profil?.tahunTugasMulai || '',
         },
       };
 
@@ -710,12 +710,15 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
         recordHistory: formRecordHistory,
       });
 
-      setPlacementModalMode(null);
+      setSavePlacementState('saved');
       onToast(
         placementModalMode === 'create'
           ? `${formGender === 'P' ? 'Daiyah' : 'Dai'} baru ${cleanNama} (${cleanId}) berhasil ditambahkan.`
           : `Data penempatan & keaktifan ${cleanNama} (${cleanId}) berhasil diperbarui${formRecordHistory ? ' dan dicatat ke Riwayat' : ''}.`
       );
+      await new Promise((r) => setTimeout(r, 520));
+      setPlacementModalMode(null);
+      setSavePlacementState('idle');
     } finally {
       setSavingPlacement(false);
     }
@@ -888,9 +891,6 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
       SK_Penempatan: d.skPenempatan || d.nomorSK || '',
       TanggalMutasi: d.tanggalMutasi || d.tanggalSK || '',
       LastUpdate: d.lastUpdatePenempatan || '',
-      WA: d.whatsapp || '',
-      TahunAngkatan: d.tahunAngkatan || '',
-      AsalAlumni: d.asalAlumni || '',
     }));
     const ws = XLSX.utils.json_to_sheet(rowsToExport);
     const wb = XLSX.utils.book_new();
@@ -903,18 +903,23 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
   const openMultiRoleEditor = (u: UserAccount) => {
     setEditingRolesUser(u);
     setSelectedRoles(u.roles?.length ? [...u.roles] : [u.role]);
+    setSaveRolesState('idle');
   };
 
   const handleSaveMultiRoles = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editingRolesUser || selectedRoles.length === 0) return;
+    setSaveRolesState('saving');
     await onSaveUser({
       ...editingRolesUser,
       role: selectedRoles[0],
       roles: selectedRoles,
     });
-    setEditingRolesUser(null);
+    setSaveRolesState('saved');
     onToast(`Multi-role akun ${editingRolesUser.id} berhasil diperbarui (${selectedRoles.length} peran).`);
+    await new Promise((r) => setTimeout(r, 480));
+    setEditingRolesUser(null);
+    setSaveRolesState('idle');
   };
 
   const handleAddUnit = async (e: React.FormEvent) => {
@@ -1327,10 +1332,87 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
         <div className="space-y-4">
           {/* Search & Cascading Wilayah Filter Bar */}
           <div className="surface-card p-4 space-y-3">
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3">
+            {/* Direct-Click Segmented Filters (for 2-3 choice filters: Kategori & Status Keaktifan) */}
+            <div className="flex flex-wrap items-center gap-3 pb-1 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+              {isSuperAdmin && (
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    Kategori:
+                  </span>
+                  <div
+                    className="inline-flex items-center gap-1 p-1 rounded-xl border"
+                    style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}
+                  >
+                    {(
+                      [
+                        { v: 'ALL', label: 'Semua' },
+                        { v: 'L', label: 'Dai (L)' },
+                        { v: 'P', label: 'Daiyah (P)' },
+                      ] as const
+                    ).map((opt) => {
+                      const active = filterGender === opt.v;
+                      return (
+                        <button
+                          key={opt.v}
+                          type="button"
+                          onClick={() => setFilterGender(opt.v)}
+                          className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
+                          style={{
+                            backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
+                            color: active ? 'var(--accent-on-primary)' : 'var(--text-secondary)',
+                          }}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                  Status:
+                </span>
+                <div
+                  className="inline-flex items-center gap-1 p-1 rounded-xl border"
+                  style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}
+                >
+                  {(
+                    [
+                      { v: '', label: 'Semua' },
+                      { v: 'Aktif', label: 'Aktif' },
+                      { v: 'Tidak Aktif', label: 'Tidak Aktif' },
+                    ] as const
+                  ).map((opt) => {
+                    const active = filterStatus === opt.v;
+                    return (
+                      <button
+                        key={opt.label}
+                        type="button"
+                        onClick={() => setFilterStatus(opt.v)}
+                        className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-all cursor-pointer whitespace-nowrap"
+                        style={{
+                          backgroundColor: active
+                            ? opt.v === 'Tidak Aktif'
+                              ? 'var(--status-danger)'
+                              : 'var(--accent-primary)'
+                            : 'transparent',
+                          color: active ? '#ffffff' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
               <div className="sm:col-span-2">
                 <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                  Cari Nama, ID Dai, Kabupaten, SK, atau WA
+                  Cari Nama, ID Dai, Kabupaten, atau SK
                 </label>
                 <div className="relative">
                   <Search
@@ -1345,38 +1427,6 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
                     className="input-field w-full pl-8 pr-3 py-2 text-xs"
                   />
                 </div>
-              </div>
-
-              {isSuperAdmin && (
-                <div>
-                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                    Kategori
-                  </label>
-                  <select
-                    value={filterGender}
-                    onChange={(e) => setFilterGender(e.target.value as 'ALL' | 'L' | 'P')}
-                    className="input-field w-full px-3 py-2 text-xs"
-                  >
-                    <option value="ALL">Semua (Dai & Daiyah)</option>
-                    <option value="L">Dai (Laki-laki)</option>
-                    <option value="P">Daiyah (Perempuan)</option>
-                  </select>
-                </div>
-              )}
-
-              <div>
-                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                  Status Keaktifan
-                </label>
-                <select
-                  value={filterStatus}
-                  onChange={(e) => setFilterStatus(e.target.value)}
-                  className="input-field w-full px-3 py-2 text-xs"
-                >
-                  <option value="">Semua Status</option>
-                  <option value="Aktif">Aktif</option>
-                  <option value="Tidak Aktif">Tidak Aktif</option>
-                </select>
               </div>
 
               <div>
@@ -1408,37 +1458,22 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
                 />
               </div>
 
-              {!isSuperAdmin && (
-                <div>
-                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                    Unit
-                  </label>
-                  <SearchableSelect
-                    value={filterUnit}
-                    onChange={setFilterUnit}
-                    options={unitOptions}
-                    placeholder="Semua Unit"
-                  />
-                </div>
-              )}
+              <div>
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
+                  Unit Penempatan
+                </label>
+                <SearchableSelect
+                  value={filterUnit}
+                  onChange={setFilterUnit}
+                  options={unitOptions}
+                  placeholder="Semua Unit"
+                />
+              </div>
             </div>
 
-            {/* Extra Unit filter row for Super Admin + Quick Reset */}
-            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-              {isSuperAdmin ? (
-                <div className="w-full sm:w-64">
-                  <SearchableSelect
-                    value={filterUnit}
-                    onChange={setFilterUnit}
-                    options={unitOptions}
-                    placeholder="Filter Unit Penempatan (Semua)"
-                  />
-                </div>
-              ) : (
-                <div />
-              )}
-
-              {(searchQuery || filterStatus || filterPulau || filterProvinsi || filterUnit || filterGender !== 'ALL') && (
+            {/* Quick Reset */}
+            {(searchQuery || filterStatus || filterPulau || filterProvinsi || filterUnit || filterGender !== 'ALL') && (
+              <div className="flex justify-end pt-1">
                 <button
                   type="button"
                   onClick={() => {
@@ -1454,8 +1489,8 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
                 >
                   Reset semua filter
                 </button>
-              )}
-            </div>
+              </div>
+            )}
           </div>
 
           {/* Main Data Table */}
@@ -1886,792 +1921,630 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
       )}
 
       {/* =====================================================================
-          MODAL 1: TAMBAH / EDIT & MUTASI DAI / DAIYAH (SUPER ADMIN ONLY)
+          MODAL 1: TAMBAH / EDIT & MUTASI DAI / DAIYAH (COMPACT <= 88vh)
          ===================================================================== */}
-      <AnimatePresence>
-        {isSuperAdmin && placementModalMode && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: SMOOTH_EASE }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs overflow-y-auto"
-          >
-            <motion.form
-              initial={{ opacity: 0, y: 18, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.97 }}
-              transition={{ duration: 0.24, ease: SMOOTH_EASE }}
-              onSubmit={handleSubmitPlacement}
-              className="surface-card w-full max-w-2xl p-6 my-6 space-y-5 text-xs"
+      <AppModal
+        open={Boolean(isSuperAdmin && placementModalMode)}
+        onClose={() => {
+          setPlacementModalMode(null);
+          setSavePlacementState('idle');
+        }}
+        title={
+          placementModalMode === 'create'
+            ? 'Tambah Dai / Daiyah & Penempatan Baru'
+            : 'Pengaturan & Mutasi Penempatan Dai / Daiyah'
+        }
+        subtitle="Semua pilihan wilayah memakai Kode Wilayah resmi (JSON). Tekan Enter untuk simpan atau Esc untuk tutup."
+        maxWidthClass="max-w-2xl"
+        onSubmit={handleSubmitPlacement}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setPlacementModalMode(null);
+                setSavePlacementState('idle');
+              }}
+              className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
             >
-              <div className="flex items-center justify-between pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-                <div>
-                  <h3 className="text-base font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                    {placementModalMode === 'create'
-                      ? 'Tambah Dai / Daiyah & Penempatan Baru'
-                      : 'Pengaturan & Mutasi Penempatan Dai / Daiyah'}
-                  </h3>
-                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                    Semua pilihan wilayah menggunakan database Kode Wilayah resmi (JSON).
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setPlacementModalMode(null)}
-                  className="p-1 rounded-lg cursor-pointer"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
+              Batal
+            </button>
+            <SaveButton
+              type="submit"
+              state={savePlacementState}
+              disabled={savingPlacement}
+              label="Simpan Perubahan"
+            />
+          </>
+        }
+      >
+        <div className="space-y-4 text-xs">
+          {/* Identitas & Status Keaktifan (Ramping — tanpa WA, Tahun Angkatan & Asal/Almamater) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                ID Dai / Daiyah *
+              </label>
+              <input
+                type="text"
+                required
+                value={formIdDai}
+                onChange={(e) => setFormIdDai(e.target.value)}
+                placeholder="Contoh: SDI140420260912"
+                className="input-field w-full px-3 py-2 font-mono-code"
+              />
+            </div>
 
-              {/* Identitas & Status Keaktifan */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    ID Dai / Daiyah *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formIdDai}
-                    onChange={(e) => setFormIdDai(e.target.value)}
-                    placeholder="Contoh: SDI140420260912"
-                    className="input-field w-full px-3 py-2 font-mono-code"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Kategori (Gender) *
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(['L', 'P'] as GenderCode[]).map((g) => (
-                      <button
-                        key={g}
-                        type="button"
-                        onClick={() => {
-                          setFormGender(g);
-                          if (placementModalMode === 'create') {
-                            setFormIdDai(generateSdiId(allUsers, g));
-                            setFormRoles([g === 'P' ? 'daiyah' : 'dai']);
-                          }
-                        }}
-                        className="rounded-lg border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors"
-                        style={{
-                          borderColor: formGender === g ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                          backgroundColor: formGender === g ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
-                          color: formGender === g ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                        }}
-                      >
-                        {g === 'L' ? 'Dai (Laki-laki)' : 'Daiyah (Perempuan)'}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
-                <div className="sm:col-span-2">
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Nama Lengkap *
-                  </label>
-                  <input
-                    type="text"
-                    required
-                    value={formNama}
-                    onChange={(e) => setFormNama(e.target.value)}
-                    placeholder="Nama lengkap Dai / Daiyah"
-                    className="input-field w-full px-3 py-2"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Status Keaktifan *
-                  </label>
-                  <div className="grid grid-cols-2 gap-2">
-                    {(['Aktif', 'Tidak Aktif'] as KeaktifanStatus[]).map((st) => {
-                      const active = formStatus === st;
-                      return (
-                        <button
-                          key={st}
-                          type="button"
-                          onClick={() => setFormStatus(st)}
-                          className="rounded-lg border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors"
-                          style={{
-                            borderColor: active
-                              ? st === 'Aktif'
-                                ? 'var(--status-success)'
-                                : 'var(--status-danger)'
-                              : 'var(--border-subtle)',
-                            backgroundColor: active ? 'var(--bg-surface)' : 'var(--bg-surface-muted)',
-                            color:
-                              st === 'Aktif' ? 'var(--status-success)' : 'var(--status-danger)',
-                          }}
-                        >
-                          {st}
-                        </button>
-                      );
-                    })}
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Nomor WhatsApp (otomatis 628...)
-                  </label>
-                  <input
-                    type="text"
-                    value={formWa}
-                    onChange={(e) => setFormWa(e.target.value)}
-                    placeholder="0812xxxxxxxx"
-                    className="input-field w-full px-3 py-2 font-mono-code"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Tahun Angkatan / Mulai Tugas
-                  </label>
-                  <input
-                    type="text"
-                    value={formTahunAngkatan}
-                    onChange={(e) => setFormTahunAngkatan(e.target.value)}
-                    placeholder="2026"
-                    className="input-field w-full px-3 py-2 font-mono-code"
-                  />
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Asal / Almamater
-                  </label>
-                  <input
-                    type="text"
-                    value={formAsalAlumni}
-                    onChange={(e) => setFormAsalAlumni(e.target.value)}
-                    placeholder="IAI STIBA Makassar / Sekolah Dai Pusat"
-                    className="input-field w-full px-3 py-2"
-                  />
-                </div>
-              </div>
-
-              {/* Lokasi & SK Penempatan (Kode Wilayah JSON) */}
-              <div className="pt-3 border-t space-y-3.5" style={{ borderColor: 'var(--border-subtle)' }}>
-                <div className="text-xs font-bold" style={{ color: 'var(--accent-primary)' }}>
-                  Penempatan Wilayah & SK
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                  <div>
-                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Tanggal SK / Mutasi *
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={formTanggalMutasi}
-                      onChange={(e) => setFormTanggalMutasi(e.target.value)}
-                      className="input-field w-full px-3 py-2"
-                    />
-                  </div>
-                  <div className="sm:col-span-2">
-                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Teks SK Penempatan *
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={formSkPenempatan}
-                      onChange={(e) => setFormSkPenempatan(e.target.value)}
-                      placeholder="Contoh: Dewan Pimpinan Daerah Wahdah Islamiyah Kab. Merauke, Papua Selatan"
-                      className="input-field w-full px-3 py-2"
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Pilih Unit Penempatan *
-                  </label>
-                  <SearchableSelect
-                    value={formUnit}
-                    onChange={(val) => {
-                      setFormUnit(val);
-                      if (val === 'DPW') {
-                        setFormWilayah((prev) => ({
-                          ...prev,
-                          kabId: '',
-                          kabupaten: '',
-                          kecId: '',
-                          kecamatan: '',
-                          kelId: '',
-                          kelurahan: '',
-                        }));
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Kategori (Gender) *
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(['L', 'P'] as GenderCode[]).map((g) => (
+                  <button
+                    key={g}
+                    type="button"
+                    onClick={() => {
+                      setFormGender(g);
+                      if (placementModalMode === 'create') {
+                        setFormIdDai(generateSdiId(allUsers, g));
+                        setFormRoles([g === 'P' ? 'daiyah' : 'dai']);
                       }
                     }}
-                    options={unitOptions}
-                    placeholder="Pilih Unit..."
-                    clearable={false}
-                  />
-                </div>
+                    className="rounded-lg border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors"
+                    style={{
+                      borderColor: formGender === g ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                      backgroundColor: formGender === g ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                      color: formGender === g ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {g === 'L' ? 'Dai (Laki-laki)' : 'Daiyah (Perempuan)'}
+                  </button>
+                ))}
+              </div>
+            </div>
 
-                <WilayahPicker
-                  master={wilayahMaster}
-                  value={formWilayah}
-                  onChange={setFormWilayah}
-                  mode="unit_placement"
-                  unitName={formUnit}
-                  showDetailLevels
-                />
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Nama Lengkap *
+              </label>
+              <input
+                type="text"
+                required
+                value={formNama}
+                onChange={(e) => setFormNama(e.target.value)}
+                placeholder="Nama lengkap Dai / Daiyah"
+                className="input-field w-full px-3 py-2"
+              />
+            </div>
 
-                {/* Live Computed ID_Penempatan & ID_Wilayah Preview */}
-                <div
-                  className="surface-muted p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]"
-                >
-                  <div>
-                    <span style={{ color: 'var(--text-muted)' }}>ID Penempatan: </span>
-                    <span className="font-mono-code font-bold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
-                      {computedIds.idPenempatan || '-'}
-                    </span>
-                  </div>
-                  <div>
-                    <span style={{ color: 'var(--text-muted)' }}>ID Wilayah: </span>
-                    <span className="font-mono-code font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                      {computedIds.idWilayah || '-'}
-                    </span>
-                  </div>
-                </div>
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Status Keaktifan *
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {(['Aktif', 'Tidak Aktif'] as KeaktifanStatus[]).map((st) => {
+                  const active = formStatus === st;
+                  return (
+                    <button
+                      key={st}
+                      type="button"
+                      onClick={() => setFormStatus(st)}
+                      className="rounded-lg border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors"
+                      style={{
+                        borderColor: active
+                          ? st === 'Aktif'
+                            ? 'var(--status-success)'
+                            : 'var(--status-danger)'
+                          : 'var(--border-subtle)',
+                        backgroundColor: active ? 'var(--bg-surface)' : 'var(--bg-surface-muted)',
+                        color: st === 'Aktif' ? 'var(--status-success)' : 'var(--status-danger)',
+                      }}
+                    >
+                      {st}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
 
-                {/* Multi-role selection inside create/edit for Super Admin */}
-                <div className="surface-muted p-3 space-y-2">
-                  <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                    Hak Akses Multi-Role untuk ID ini
-                  </div>
-                  <div className="flex flex-wrap gap-3">
-                    {ALL_AUTH_ROLES.map((r) => (
-                      <label key={r} className="inline-flex items-center gap-1.5 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={formRoles.includes(r)}
-                          onChange={() =>
-                            setFormRoles((prev) =>
-                              prev.includes(r)
-                                ? prev.length > 1
-                                  ? prev.filter((x) => x !== r)
-                                  : prev
-                                : [...prev, r]
-                            )
-                          }
-                        />
-                        <span style={{ color: 'var(--text-secondary)' }}>{ROLE_LABELS[r]}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
+          {/* Lokasi & SK Penempatan (Kode Wilayah JSON) */}
+          <div className="pt-3 border-t space-y-3" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="text-xs font-bold" style={{ color: 'var(--accent-primary)' }}>
+              Penempatan Wilayah &amp; SK
+            </div>
 
-                <label className="inline-flex items-center gap-2 cursor-pointer">
-                  <input
-                    type="checkbox"
-                    checked={formRecordHistory}
-                    onChange={(e) => setFormRecordHistory(e.target.checked)}
-                  />
-                  <span style={{ color: 'var(--text-secondary)' }}>
-                    Catat otomatis ke Sheet <strong>Riwayat</strong> (arsip mutasi SK)
-                  </span>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                  Tanggal SK / Mutasi *
                 </label>
+                <input
+                  type="date"
+                  required
+                  value={formTanggalMutasi}
+                  onChange={(e) => setFormTanggalMutasi(e.target.value)}
+                  className="input-field w-full px-3 py-2"
+                />
               </div>
+              <div className="sm:col-span-2">
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                  Teks SK Penempatan *
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={formSkPenempatan}
+                  onChange={(e) => setFormSkPenempatan(e.target.value)}
+                  placeholder="Contoh: Dewan Pimpinan Daerah Wahdah Islamiyah Kab. Merauke"
+                  className="input-field w-full px-3 py-2"
+                />
+              </div>
+            </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                <button
-                  type="button"
-                  onClick={() => setPlacementModalMode(null)}
-                  className="rounded-xl border px-4 py-2 font-semibold cursor-pointer"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                >
-                  Batal
-                </button>
-                <button
-                  type="submit"
-                  disabled={savingPlacement}
-                  className="btn-primary rounded-xl px-5 py-2 font-semibold cursor-pointer disabled:opacity-60"
-                >
-                  {savingPlacement ? 'Menyimpan...' : 'Simpan Perubahan'}
-                </button>
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Pilih Unit Penempatan *
+              </label>
+              <SearchableSelect
+                value={formUnit}
+                onChange={(val) => {
+                  setFormUnit(val);
+                  if (val === 'DPW') {
+                    setFormWilayah((prev) => ({
+                      ...prev,
+                      kabId: '',
+                      kabupaten: '',
+                      kecId: '',
+                      kecamatan: '',
+                      kelId: '',
+                      kelurahan: '',
+                    }));
+                  }
+                }}
+                options={unitOptions}
+                placeholder="Pilih Unit..."
+                clearable={false}
+              />
+            </div>
+
+            <WilayahPicker
+              master={wilayahMaster}
+              value={formWilayah}
+              onChange={setFormWilayah}
+              mode="unit_placement"
+              unitName={formUnit}
+              showDetailLevels
+            />
+
+            {/* Live Computed ID_Penempatan & ID_Wilayah Preview */}
+            <div className="surface-muted p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+              <div>
+                <span style={{ color: 'var(--text-muted)' }}>ID Penempatan: </span>
+                <span className="font-mono-code font-bold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
+                  {computedIds.idPenempatan || '-'}
+                </span>
               </div>
-            </motion.form>
-          </motion.div>
-        )}
-      </AnimatePresence>
+              <div>
+                <span style={{ color: 'var(--text-muted)' }}>ID Wilayah: </span>
+                <span className="font-mono-code font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                  {computedIds.idWilayah || '-'}
+                </span>
+              </div>
+            </div>
+
+            {/* Multi-role selection */}
+            <div className="surface-muted p-2.5 space-y-1.5">
+              <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                Hak Akses Multi-Role untuk ID ini
+              </div>
+              <div className="flex flex-wrap gap-3">
+                {ALL_AUTH_ROLES.map((r) => (
+                  <label key={r} className="inline-flex items-center gap-1.5 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formRoles.includes(r)}
+                      onChange={() =>
+                        setFormRoles((prev) =>
+                          prev.includes(r)
+                            ? prev.length > 1
+                              ? prev.filter((x) => x !== r)
+                              : prev
+                            : [...prev, r]
+                        )
+                      }
+                    />
+                    <span style={{ color: 'var(--text-secondary)' }}>{ROLE_LABELS[r]}</span>
+                  </label>
+                ))}
+              </div>
+            </div>
+
+            <label className="inline-flex items-center gap-2 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={formRecordHistory}
+                onChange={(e) => setFormRecordHistory(e.target.checked)}
+              />
+              <span style={{ color: 'var(--text-secondary)' }}>
+                Catat otomatis ke Sheet <strong>Riwayat</strong> (arsip mutasi SK)
+              </span>
+            </label>
+          </div>
+        </div>
+      </AppModal>
 
       {/* =====================================================================
           MODAL 2: REKAPITULASI DATA (UNIT, PULAU, PROVINSI, KABUPATEN)
          ===================================================================== */}
-      <AnimatePresence>
-        {showRekapModal && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: SMOOTH_EASE }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 18, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.97 }}
-              transition={{ duration: 0.24, ease: SMOOTH_EASE }}
-              className="surface-card w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden text-xs"
-            >
-              <div className="px-6 py-4 border-b flex items-center justify-between" style={{ borderColor: 'var(--border-subtle)' }}>
-                <div className="flex items-center gap-2">
-                  <BarChart3 className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                  <h3 className="text-base font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                    Rekapitulasi Penempatan
-                  </h3>
-                </div>
+      <AppModal
+        open={showRekapModal}
+        onClose={() => setShowRekapModal(false)}
+        title={
+          <span className="inline-flex items-center gap-2">
+            <BarChart3 className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+            <span>Rekapitulasi Penempatan</span>
+          </span>
+        }
+        maxWidthClass="max-w-2xl"
+      >
+        <div className="space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
+              {(['Unit', 'Pulau', 'Provinsi', 'Kabupaten'] as RekapTab[]).map((t) => (
                 <button
+                  key={t}
                   type="button"
-                  onClick={() => setShowRekapModal(false)}
-                  className="p-1 cursor-pointer"
-                  style={{ color: 'var(--text-muted)' }}
+                  onClick={() => {
+                    setRekapTab(t);
+                    setRekapSort({ key: 'originalIndex', asc: true });
+                  }}
+                  className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: rekapTab === t ? 'var(--accent-primary)' : 'transparent',
+                    color: rekapTab === t ? 'var(--accent-on-primary)' : 'var(--text-secondary)',
+                  }}
                 >
-                  <X className="h-5 w-5" />
+                  {t}
                 </button>
+              ))}
+            </div>
+            {rekapTab === 'Kabupaten' && (
+              <div className="w-full sm:w-56">
+                <SearchableSelect
+                  value={rekapProvFilter}
+                  onChange={setRekapProvFilter}
+                  options={
+                    wilayahMaster?.provinsi.map((p) => ({
+                      value: p.nama,
+                      label: p.nama,
+                      sublabel: p.id,
+                    })) || []
+                  }
+                  placeholder="-- Pilih Provinsi --"
+                />
               </div>
+            )}
+          </div>
 
-              <div className="px-6 pt-3 pb-2 border-b flex flex-wrap items-center justify-between gap-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                <div className="flex items-center gap-1">
-                  {(['Unit', 'Pulau', 'Provinsi', 'Kabupaten'] as RekapTab[]).map((t) => (
+          <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr
+                  className="border-b"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  <th className="py-2.5 px-4 font-semibold">
                     <button
-                      key={t}
                       type="button"
-                      onClick={() => {
-                        setRekapTab(t);
-                        setRekapSort({ key: 'originalIndex', asc: true });
-                      }}
-                      className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-colors"
-                      style={{
-                        backgroundColor: rekapTab === t ? 'var(--bg-surface)' : 'transparent',
-                        color: rekapTab === t ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                      }}
+                      onClick={() => handleRekapSort('originalIndex')}
+                      className="inline-flex items-center gap-1 font-semibold cursor-pointer"
                     >
-                      {t}
+                      <span>Nama {rekapTab}</span>
+                      <ArrowDownUp className="h-3 w-3 opacity-60" />
                     </button>
-                  ))}
-                </div>
-                {rekapTab === 'Kabupaten' && (
-                  <div className="w-full sm:w-56">
-                    <SearchableSelect
-                      value={rekapProvFilter}
-                      onChange={setRekapProvFilter}
-                      options={
-                        wilayahMaster?.provinsi.map((p) => ({
-                          value: p.nama,
-                          label: p.nama,
-                          sublabel: p.id,
-                        })) || []
-                      }
-                      placeholder="-- Pilih Provinsi --"
-                    />
-                  </div>
-                )}
-              </div>
-
-              <div className="flex-1 overflow-y-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr
-                      className="border-b sticky top-0"
-                      style={{
-                        borderColor: 'var(--border-subtle)',
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        color: 'var(--text-muted)',
-                      }}
+                  </th>
+                  <th className="py-2.5 px-3 font-semibold text-center w-24">
+                    <button
+                      type="button"
+                      onClick={() => handleRekapSort('aktif')}
+                      className="inline-flex items-center gap-1 font-semibold cursor-pointer"
                     >
-                      <th className="py-3 px-5 font-semibold">
-                        <button
-                          type="button"
-                          onClick={() => handleRekapSort('originalIndex')}
-                          className="inline-flex items-center gap-1 font-semibold cursor-pointer"
-                        >
-                          <span>Nama {rekapTab}</span>
-                          <ArrowDownUp className="h-3 w-3 opacity-60" />
-                        </button>
-                      </th>
-                      <th className="py-3 px-4 font-semibold text-center w-24">
-                        <button
-                          type="button"
-                          onClick={() => handleRekapSort('aktif')}
-                          className="inline-flex items-center gap-1 font-semibold cursor-pointer"
-                        >
-                          <span>Aktif</span>
-                          <ArrowDownUp className="h-3 w-3 opacity-60" />
-                        </button>
-                      </th>
-                      <th className="py-3 px-4 font-semibold text-center w-28">
-                        <button
-                          type="button"
-                          onClick={() => handleRekapSort('tidakAktif')}
-                          className="inline-flex items-center gap-1 font-semibold cursor-pointer"
-                        >
-                          <span>Tdk Aktif</span>
-                          <ArrowDownUp className="h-3 w-3 opacity-60" />
-                        </button>
-                      </th>
-                      <th className="py-3 px-5 font-semibold text-center w-24">
-                        <button
-                          type="button"
-                          onClick={() => handleRekapSort('total')}
-                          className="inline-flex items-center gap-1 font-semibold cursor-pointer"
-                        >
-                          <span>Total</span>
-                          <ArrowDownUp className="h-3 w-3 opacity-60" />
-                        </button>
-                      </th>
+                      <span>Aktif</span>
+                      <ArrowDownUp className="h-3 w-3 opacity-60" />
+                    </button>
+                  </th>
+                  <th className="py-2.5 px-3 font-semibold text-center w-28">
+                    <button
+                      type="button"
+                      onClick={() => handleRekapSort('tidakAktif')}
+                      className="inline-flex items-center gap-1 font-semibold cursor-pointer"
+                    >
+                      <span>Tdk Aktif</span>
+                      <ArrowDownUp className="h-3 w-3 opacity-60" />
+                    </button>
+                  </th>
+                  <th className="py-2.5 px-4 font-semibold text-center w-24">
+                    <button
+                      type="button"
+                      onClick={() => handleRekapSort('total')}
+                      className="inline-flex items-center gap-1 font-semibold cursor-pointer"
+                    >
+                      <span>Total</span>
+                      <ArrowDownUp className="h-3 w-3 opacity-60" />
+                    </button>
+                  </th>
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                {rekapTab === 'Kabupaten' && !rekapProvFilter ? (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                      Silakan pilih provinsi untuk melihat rekapitulasi kabupaten/kota.
+                    </td>
+                  </tr>
+                ) : rekapRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={4} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                      Belum ada data rekapitulasi.
+                    </td>
+                  </tr>
+                ) : (
+                  <>
+                    {rekapRows.map((r) => (
+                      <tr key={r.name}>
+                        <td className="py-2 px-4 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {r.name}
+                        </td>
+                        <td className="py-2 px-3 text-center font-semibold tabular-nums" style={{ color: 'var(--status-success)' }}>
+                          {r.aktif.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2 px-3 text-center font-semibold tabular-nums" style={{ color: 'var(--status-danger)' }}>
+                          {r.tidakAktif.toLocaleString('id-ID')}
+                        </td>
+                        <td className="py-2 px-4 text-center font-bold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
+                          {r.total.toLocaleString('id-ID')}
+                        </td>
+                      </tr>
+                    ))}
+                    <tr style={{ backgroundColor: 'var(--accent-soft)' }}>
+                      <td className="py-2.5 px-4 font-extrabold" style={{ color: 'var(--accent-primary)' }}>
+                        TOTAL KESELURUHAN
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-extrabold tabular-nums" style={{ color: 'var(--status-success)' }}>
+                        {rekapTotals.aktif.toLocaleString('id-ID')}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-extrabold tabular-nums" style={{ color: 'var(--status-danger)' }}>
+                        {rekapTotals.tidakAktif.toLocaleString('id-ID')}
+                      </td>
+                      <td className="py-2.5 px-4 text-center font-extrabold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
+                        {rekapTotals.total.toLocaleString('id-ID')}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {rekapTab === 'Kabupaten' && !rekapProvFilter ? (
-                      <tr>
-                        <td colSpan={4} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
-                          Silakan pilih provinsi untuk melihat rekapitulasi kabupaten/kota.
-                        </td>
-                      </tr>
-                    ) : rekapRows.length === 0 ? (
-                      <tr>
-                        <td colSpan={4} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
-                          Belum ada data rekapitulasi.
-                        </td>
-                      </tr>
-                    ) : (
-                      <>
-                        {rekapRows.map((r) => (
-                          <tr key={r.name}>
-                            <td className="py-2.5 px-5 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                              {r.name}
-                            </td>
-                            <td className="py-2.5 px-4 text-center font-semibold tabular-nums" style={{ color: 'var(--status-success)' }}>
-                              {r.aktif.toLocaleString('id-ID')}
-                            </td>
-                            <td className="py-2.5 px-4 text-center font-semibold tabular-nums" style={{ color: 'var(--status-danger)' }}>
-                              {r.tidakAktif.toLocaleString('id-ID')}
-                            </td>
-                            <td className="py-2.5 px-5 text-center font-bold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
-                              {r.total.toLocaleString('id-ID')}
-                            </td>
-                          </tr>
-                        ))}
-                        <tr style={{ backgroundColor: 'var(--accent-soft)' }}>
-                          <td className="py-3 px-5 font-extrabold" style={{ color: 'var(--accent-primary)' }}>
-                            TOTAL KESELURUHAN
-                          </td>
-                          <td className="py-3 px-4 text-center font-extrabold tabular-nums" style={{ color: 'var(--status-success)' }}>
-                            {rekapTotals.aktif.toLocaleString('id-ID')}
-                          </td>
-                          <td className="py-3 px-4 text-center font-extrabold tabular-nums" style={{ color: 'var(--status-danger)' }}>
-                            {rekapTotals.tidakAktif.toLocaleString('id-ID')}
-                          </td>
-                          <td className="py-3 px-5 text-center font-extrabold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
-                            {rekapTotals.total.toLocaleString('id-ID')}
-                          </td>
-                        </tr>
-                      </>
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                  </>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </AppModal>
 
       {/* =====================================================================
           MODAL 3: RIWAYAT MUTASI SK PER DAI / DAIYAH
          ===================================================================== */}
-      <AnimatePresence>
-        {riwayatTarget && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: SMOOTH_EASE }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 18, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.97 }}
-              transition={{ duration: 0.24, ease: SMOOTH_EASE }}
-              className="surface-card w-full max-w-2xl max-h-[82vh] flex flex-col overflow-hidden text-xs"
-            >
-              <div className="px-6 py-4 border-b flex items-center justify-between" style={{ borderColor: 'var(--border-subtle)' }}>
-                <div>
-                  <h3 className="text-base font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                    Riwayat SK & Mutasi: {riwayatTarget.nama}
-                  </h3>
-                  <div className="font-mono-code text-[11px]" style={{ color: 'var(--accent-primary)' }}>
-                    ID: {riwayatTarget.id}
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setRiwayatTarget(null)}
-                  className="p-1 cursor-pointer"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-              <div className="flex-1 overflow-y-auto">
-                <table className="w-full text-left border-collapse text-xs">
-                  <thead>
-                    <tr
-                      className="border-b"
-                      style={{
-                        borderColor: 'var(--border-subtle)',
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        color: 'var(--text-muted)',
-                      }}
-                    >
-                      <th className="py-3 px-5 font-semibold">Tanggal SK</th>
-                      <th className="py-3 px-4 font-semibold">SK Penempatan</th>
-                      <th className="py-3 px-5 font-semibold">Unit & Lokasi</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {riwayatModalList.length === 0 ? (
-                      <tr>
-                        <td colSpan={3} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
-                          Belum ada riwayat mutasi tercatat di Sheet Riwayat.
-                        </td>
-                      </tr>
-                    ) : (
-                      riwayatModalList.map((log, idx) => (
-                        <tr
-                          key={log.idRiwayat}
-                          style={{ backgroundColor: idx === 0 ? 'var(--accent-soft)' : 'transparent' }}
-                        >
-                          <td className="py-3 px-5 whitespace-nowrap">
-                            <div className="font-bold tabular-nums" style={{ color: idx === 0 ? 'var(--accent-primary)' : 'var(--text-primary)' }}>
-                              {formatDateId(log.tanggalMutasi)}
-                            </div>
-                            {idx === 0 && (
-                              <div className="text-[10px] font-bold" style={{ color: 'var(--status-success)' }}>
-                                SK SAAT INI
-                              </div>
-                            )}
-                          </td>
-                          <td className="py-3 px-4 font-medium" style={{ color: 'var(--text-primary)' }}>
-                            {log.skPenempatan}
-                          </td>
-                          <td className="py-3 px-5">
-                            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                              {log.unit} · {log.kabupaten || log.provinsi || '-'}
-                            </div>
-                            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                              {[log.pulau, log.provinsi, log.kecamatan, log.kelurahan].filter(Boolean).join(' › ')}
-                            </div>
-                            <div className="font-mono-code text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                              {log.idPenempatan || log.idWilayah}
-                            </div>
-                          </td>
-                        </tr>
-                      ))
-                    )}
-                  </tbody>
-                </table>
-              </div>
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      <AppModal
+        open={Boolean(riwayatTarget)}
+        onClose={() => setRiwayatTarget(null)}
+        title={riwayatTarget ? `Riwayat SK & Mutasi: ${riwayatTarget.nama}` : 'Riwayat SK'}
+        subtitle={riwayatTarget ? `ID: ${riwayatTarget.id}` : undefined}
+        maxWidthClass="max-w-2xl"
+      >
+        <div className="overflow-x-auto rounded-xl border text-xs" style={{ borderColor: 'var(--border-subtle)' }}>
+          <table className="w-full text-left border-collapse">
+            <thead>
+              <tr
+                className="border-b"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <th className="py-2.5 px-4 font-semibold">Tanggal SK</th>
+                <th className="py-2.5 px-4 font-semibold">SK Penempatan</th>
+                <th className="py-2.5 px-4 font-semibold">Unit &amp; Lokasi</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              {riwayatModalList.length === 0 ? (
+                <tr>
+                  <td colSpan={3} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                    Belum ada riwayat mutasi tercatat di Sheet Riwayat.
+                  </td>
+                </tr>
+              ) : (
+                riwayatModalList.map((log, idx) => (
+                  <tr
+                    key={log.idRiwayat}
+                    style={{ backgroundColor: idx === 0 ? 'var(--accent-soft)' : 'transparent' }}
+                  >
+                    <td className="py-2.5 px-4 whitespace-nowrap">
+                      <div className="font-bold tabular-nums" style={{ color: idx === 0 ? 'var(--accent-primary)' : 'var(--text-primary)' }}>
+                        {formatDateId(log.tanggalMutasi)}
+                      </div>
+                      {idx === 0 && (
+                        <div className="text-[10px] font-bold" style={{ color: 'var(--status-success)' }}>
+                          SK SAAT INI
+                        </div>
+                      )}
+                    </td>
+                    <td className="py-2.5 px-4 font-medium" style={{ color: 'var(--text-primary)' }}>
+                      {log.skPenempatan}
+                    </td>
+                    <td className="py-2.5 px-4">
+                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {log.unit} · {log.kabupaten || log.provinsi || '-'}
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {[log.pulau, log.provinsi, log.kecamatan, log.kelurahan].filter(Boolean).join(' › ')}
+                      </div>
+                      <div className="font-mono-code text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {log.idPenempatan || log.idWilayah}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+      </AppModal>
 
       {/* =====================================================================
           MODAL 4: IMPORT CSV / EXCEL PENEMPATAN (SUPER ADMIN ONLY)
          ===================================================================== */}
-      <AnimatePresence>
-        {isSuperAdmin && showImportModal && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: SMOOTH_EASE }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-          >
-            <motion.div
-              initial={{ opacity: 0, y: 18, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.97 }}
-              transition={{ duration: 0.24, ease: SMOOTH_EASE }}
-              className="surface-card w-full max-w-lg p-6 space-y-4 text-xs"
-            >
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                  Import CSV / Excel Database Penempatan
-                </h3>
+      <AppModal
+        open={Boolean(isSuperAdmin && showImportModal)}
+        onClose={() => setShowImportModal(false)}
+        title="Import CSV / Excel Database Penempatan"
+        maxWidthClass="max-w-lg"
+      >
+        <div className="space-y-4 text-xs">
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Unggah file <span className="font-mono-code">.csv</span> atau <span className="font-mono-code">.xlsx</span> dari sheet <strong>Penempatan</strong> (kolom <span className="font-mono-code">ID_Dai, Nama, Status, ID_Penempatan, Unit, ID_Wilayah, Pulau, Provinsi, Kabupaten, SK_Penempatan, TanggalMutasi, LastUpdate</span>). Data digabung otomatis berdasarkan <span className="font-mono-code">ID_Dai</span> tanpa duplikat.
+          </p>
+
+          <div>
+            <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+              Kategori Default (jika file tidak memiliki kolom Gender)
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {(['L', 'P'] as GenderCode[]).map((g) => (
                 <button
+                  key={g}
                   type="button"
-                  onClick={() => setShowImportModal(false)}
-                  className="cursor-pointer"
-                  style={{ color: 'var(--text-muted)' }}
+                  onClick={() => setImportGenderDefault(g)}
+                  className="rounded-lg border px-3 py-2 font-semibold cursor-pointer"
+                  style={{
+                    borderColor: importGenderDefault === g ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                    backgroundColor: importGenderDefault === g ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                    color: importGenderDefault === g ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                  }}
                 >
-                  <X className="h-5 w-5" />
+                  {g === 'L' ? 'Dai (Laki-laki)' : 'Daiyah (Perempuan)'}
                 </button>
-              </div>
-              <p style={{ color: 'var(--text-secondary)' }}>
-                Unggah file <span className="font-mono-code">.csv</span> atau <span className="font-mono-code">.xlsx</span> dari sheet <strong>Penempatan</strong> (kolom <span className="font-mono-code">ID_Dai, Nama, Status, ID_Penempatan, Unit, ID_Wilayah, Pulau, Provinsi, Kabupaten, SK_Penempatan, TanggalMutasi, LastUpdate, WA</span>). Nomor WA otomatis dinormalisasi ke <span className="font-mono-code">628...</span> dan data digabung berdasarkan <span className="font-mono-code">ID_Dai</span> tanpa duplikat.
-              </p>
+              ))}
+            </div>
+          </div>
 
-              <div>
-                <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
-                  Kategori Default (jika file tidak memiliki kolom Gender)
-                </label>
-                <div className="grid grid-cols-2 gap-2">
-                  {(['L', 'P'] as GenderCode[]).map((g) => (
-                    <button
-                      key={g}
-                      type="button"
-                      onClick={() => setImportGenderDefault(g)}
-                      className="rounded-lg border px-3 py-2 font-semibold cursor-pointer"
-                      style={{
-                        borderColor: importGenderDefault === g ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                        backgroundColor: importGenderDefault === g ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
-                        color: importGenderDefault === g ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {g === 'L' ? 'Dai (Laki-laki)' : 'Daiyah (Perempuan)'}
-                    </button>
-                  ))}
-                </div>
+          {importingBusy ? (
+            <div className="py-6 flex justify-center">
+              <SmartLoader
+                userId={currentUser.id}
+                context="network"
+                size="md"
+                label="Memproses & menyinkronkan data CSV Penempatan..."
+              />
+            </div>
+          ) : (
+            <div className="surface-muted p-4 text-center space-y-3 border border-dashed" style={{ borderColor: 'var(--border-subtle)' }}>
+              <Download className="h-6 w-6 mx-auto" style={{ color: 'var(--accent-primary)' }} />
+              <div style={{ color: 'var(--text-secondary)' }}>
+                Pilih file <strong>Penempatan (.csv / .xlsx)</strong> dari perangkat Anda
               </div>
-
-              {importingBusy ? (
-                <div className="py-6 flex justify-center">
-                  <SmartLoader
-                    userId={currentUser.id}
-                    context="network"
-                    size="md"
-                    label="Memproses & menyinkronkan data CSV Penempatan..."
-                  />
-                </div>
-              ) : (
-                <div className="surface-muted p-4 text-center space-y-3 border border-dashed" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <Download className="h-6 w-6 mx-auto" style={{ color: 'var(--accent-primary)' }} />
-                  <div style={{ color: 'var(--text-secondary)' }}>
-                    Pilih file <strong>Penempatan (.csv / .xlsx)</strong> dari perangkat Anda
-                  </div>
-                  <input
-                    ref={fileInputRef}
-                    type="file"
-                    accept=".csv,.xlsx,.xls"
-                    onChange={handleFileImport}
-                    className="hidden"
-                  />
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="btn-primary rounded-xl px-5 py-2 font-semibold cursor-pointer"
-                  >
-                    Pilih File & Import
-                  </button>
-                </div>
-              )}
-            </motion.div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".csv,.xlsx,.xls"
+                onChange={handleFileImport}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="btn-primary rounded-xl px-5 py-2 font-semibold cursor-pointer"
+              >
+                Pilih File &amp; Import
+              </button>
+            </div>
+          )}
+        </div>
+      </AppModal>
 
       {/* =====================================================================
           MODAL 5: MULTI-ROLE EDITOR (SUPER ADMIN ONLY)
          ===================================================================== */}
-      <AnimatePresence>
-        {isSuperAdmin && editingRolesUser && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2, ease: SMOOTH_EASE }}
-            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs"
-          >
-            <motion.form
-              initial={{ opacity: 0, y: 18, scale: 0.97 }}
-              animate={{ opacity: 1, y: 0, scale: 1 }}
-              exit={{ opacity: 0, y: 12, scale: 0.97 }}
-              transition={{ duration: 0.24, ease: SMOOTH_EASE }}
-              onSubmit={handleSaveMultiRoles}
-              className="surface-card w-full max-w-md p-6 space-y-4 text-xs"
+      <AppModal
+        open={Boolean(isSuperAdmin && editingRolesUser)}
+        onClose={() => {
+          setEditingRolesUser(null);
+          setSaveRolesState('idle');
+        }}
+        title="Atur Multi-Role Akun"
+        subtitle={editingRolesUser ? `${editingRolesUser.id} · ${editingRolesUser.namaLengkap}` : undefined}
+        maxWidthClass="max-w-md"
+        onSubmit={handleSaveMultiRoles}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingRolesUser(null);
+                setSaveRolesState('idle');
+              }}
+              className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
             >
-              <div className="flex items-center justify-between">
-                <div>
-                  <h3 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Atur Multi-Role Akun
-                  </h3>
-                  <p className="font-mono-code text-[11px]" style={{ color: 'var(--accent-primary)' }}>
-                    {editingRolesUser.id} · {editingRolesUser.namaLengkap}
-                  </p>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEditingRolesUser(null)}
-                  className="cursor-pointer"
-                  style={{ color: 'var(--text-muted)' }}
+              Batal
+            </button>
+            <SaveButton type="submit" state={saveRolesState} label="Simpan Peran" />
+          </>
+        }
+      >
+        <div className="space-y-3 text-xs">
+          <p style={{ color: 'var(--text-secondary)' }}>
+            Centang satu atau beberapa peran untuk ID ini agar mudah berpindah akses tanpa logout.
+          </p>
+          <div className="space-y-2">
+            {ALL_AUTH_ROLES.map((r) => {
+              const checked = selectedRoles.includes(r);
+              return (
+                <label
+                  key={r}
+                  className="flex items-center justify-between rounded-xl border px-3.5 py-2.5 cursor-pointer"
+                  style={{
+                    borderColor: checked ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                    backgroundColor: checked ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                  }}
                 >
-                  <X className="h-5 w-5" />
-                </button>
-              </div>
-              <p style={{ color: 'var(--text-secondary)' }}>
-                Centang satu atau beberapa peran untuk ID ini agar mudah berpindah akses tanpa logout.
-              </p>
-              <div className="space-y-2">
-                {ALL_AUTH_ROLES.map((r) => {
-                  const checked = selectedRoles.includes(r);
-                  return (
-                    <label
-                      key={r}
-                      className="flex items-center justify-between rounded-xl border px-3.5 py-2.5 cursor-pointer"
-                      style={{
-                        borderColor: checked ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                        backgroundColor: checked ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
-                      }}
-                    >
-                      <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        {ROLE_LABELS[r]}
-                      </span>
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() =>
-                          setSelectedRoles((prev) =>
-                            prev.includes(r)
-                              ? prev.length > 1
-                                ? prev.filter((x) => x !== r)
-                                : prev
-                              : [...prev, r]
-                          )
-                        }
-                      />
-                    </label>
-                  );
-                })}
-              </div>
-              <div className="flex justify-end gap-2 pt-2">
-                <button
-                  type="button"
-                  onClick={() => setEditingRolesUser(null)}
-                  className="rounded-lg border px-4 py-2 font-semibold cursor-pointer"
-                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                >
-                  Batal
-                </button>
-                <button type="submit" className="btn-primary rounded-lg px-5 py-2 font-semibold cursor-pointer">
-                  Simpan Peran
-                </button>
-              </div>
-            </motion.form>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    {ROLE_LABELS[r]}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() =>
+                      setSelectedRoles((prev) =>
+                        prev.includes(r)
+                          ? prev.length > 1
+                            ? prev.filter((x) => x !== r)
+                            : prev
+                          : [...prev, r]
+                      )
+                    }
+                  />
+                </label>
+              );
+            })}
+          </div>
+        </div>
+      </AppModal>
     </div>
   );
 };

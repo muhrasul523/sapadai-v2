@@ -4,9 +4,9 @@ import {
   ExternalLink,
   Eye,
   Search,
-  Send,
-  X,
 } from 'lucide-react';
+import { AppModal } from '../components/AppModal';
+import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import {
   REPORT_FORM_SCHEMA,
   type MonthlyReport,
@@ -46,6 +46,7 @@ export const ReportSubmitView: React.FC<ReportSubmitProps> = ({
     lampiranDriveUrl: '',
   });
   const [submitted, setSubmitted] = useState(false);
+  const [submitState, setSubmitState] = useState<SaveVisualState>('idle');
 
   const sections = useMemo(() => {
     const names = Array.from(new Set(REPORT_FORM_SCHEMA.map((f) => f.section)));
@@ -57,31 +58,40 @@ export const ReportSubmitView: React.FC<ReportSubmitProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const id = `LAP-${periodeBulan.replace('-', '')}-${Date.now().toString().slice(-3)}`;
-    const newReport: MonthlyReport = {
-      id,
-      userId: currentUser.id,
-      namaPengirim: currentUser.namaLengkap,
-      gender: currentUser.gender,
-      wilayahPenempatan: `${currentUser.kabupatenPenempatan}, ${currentUser.provinsiPenempatan}`,
-      periodeBulan,
-      tanggalKirim: new Date().toISOString().slice(0, 10),
-      status: 'Menunggu Verifikasi',
-      nilaiKinerja: null,
-      catatanVerifikator: '',
-      jumlahHalaqah: Number(values.jumlahHalaqah || 0),
-      jumlahBinaanAktif: Number(values.jumlahBinaanAktif || 0),
-      jumlahKajianUmum: Number(values.jumlahKajianUmum || 0),
-      jumlahKhutbahAtauTaklim: Number(values.jumlahKhutbahAtauTaklim || 0),
-      programSosial: String(values.programSosial || ''),
-      ringkasanCapaian: String(values.ringkasanCapaian || ''),
-      kendalaLapangan: String(values.kendalaLapangan || ''),
-      usulanProgram: String(values.usulanProgram || ''),
-      lampiranDriveUrl: String(values.lampiranDriveUrl || ''),
-    };
-    await onSubmitReport(newReport);
-    setSubmitted(true);
-    onToast(`Laporan kinerja periode ${formatPeriodLabel(periodeBulan)} berhasil dikirim.`);
+    setSubmitState('saving');
+    try {
+      const id = `LAP-${periodeBulan.replace('-', '')}-${Date.now().toString().slice(-3)}`;
+      const newReport: MonthlyReport = {
+        id,
+        userId: currentUser.id,
+        namaPengirim: currentUser.namaLengkap,
+        gender: currentUser.gender,
+        wilayahPenempatan: `${currentUser.kabupatenPenempatan}, ${currentUser.provinsiPenempatan}`,
+        periodeBulan,
+        tanggalKirim: new Date().toISOString().slice(0, 10),
+        status: 'Menunggu Verifikasi',
+        nilaiKinerja: null,
+        catatanVerifikator: '',
+        jumlahHalaqah: Number(values.jumlahHalaqah || 0),
+        jumlahBinaanAktif: Number(values.jumlahBinaanAktif || 0),
+        jumlahKajianUmum: Number(values.jumlahKajianUmum || 0),
+        jumlahKhutbahAtauTaklim: Number(values.jumlahKhutbahAtauTaklim || 0),
+        programSosial: String(values.programSosial || ''),
+        ringkasanCapaian: String(values.ringkasanCapaian || ''),
+        kendalaLapangan: String(values.kendalaLapangan || ''),
+        usulanProgram: String(values.usulanProgram || ''),
+        lampiranDriveUrl: String(values.lampiranDriveUrl || ''),
+      };
+      await onSubmitReport(newReport);
+      setSubmitState('saved');
+      window.setTimeout(() => {
+        setSubmitState('idle');
+        setSubmitted(true);
+      }, 450);
+      onToast(`Laporan kinerja periode ${formatPeriodLabel(periodeBulan)} berhasil dikirim.`);
+    } catch {
+      setSubmitState('idle');
+    }
   };
 
   if (submitted) {
@@ -219,13 +229,14 @@ export const ReportSubmitView: React.FC<ReportSubmitProps> = ({
         ))}
 
         <div className="flex justify-end">
-          <button
+          <SaveButton
             type="submit"
-            className="btn-primary inline-flex items-center gap-2 rounded-xl px-6 py-3 text-xs font-semibold cursor-pointer"
-          >
-            <Send className="h-4 w-4" />
-            <span>Kirim Laporan Kinerja</span>
-          </button>
+            state={submitState}
+            label="Kirim Laporan Kinerja"
+            savingLabel="Mengirim Laporan..."
+            savedLabel="Laporan Terkirim!"
+            className="px-6 py-3"
+          />
         </div>
       </form>
     </div>
@@ -266,6 +277,7 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
   const [reviewStatus, setReviewStatus] = useState<ReportStatus>('Diverifikasi');
   const [reviewScore, setReviewScore] = useState<string>('90');
   const [reviewNotes, setReviewNotes] = useState('');
+  const [verifySaveState, setVerifySaveState] = useState<SaveVisualState>('idle');
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -294,18 +306,27 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
   const handleSaveVerification = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selected) return;
-    const numericScore =
-      reviewStatus === 'Ditolak' ? 0 : Math.min(100, Math.max(0, Number(reviewScore || 0)));
+    setVerifySaveState('saving');
+    try {
+      const numericScore =
+        reviewStatus === 'Ditolak' ? 0 : Math.min(100, Math.max(0, Number(reviewScore || 0)));
 
-    await onVerifyReport({
-      ...selected,
-      status: reviewStatus,
-      nilaiKinerja: numericScore,
-      catatanVerifikator: reviewNotes.trim(),
-      verifikatorNama: currentUser.namaLengkap,
-    });
-    setSelected(null);
-    onToast(`Laporan ${selected.id} diperbarui menjadi "${reviewStatus}" (Nilai: ${numericScore}).`);
+      await onVerifyReport({
+        ...selected,
+        status: reviewStatus,
+        nilaiKinerja: numericScore,
+        catatanVerifikator: reviewNotes.trim(),
+        verifikatorNama: currentUser.namaLengkap,
+      });
+      setVerifySaveState('saved');
+      window.setTimeout(() => {
+        setVerifySaveState('idle');
+        setSelected(null);
+      }, 450);
+      onToast(`Laporan ${selected.id} diperbarui menjadi "${reviewStatus}" (Nilai: ${numericScore}).`);
+    } catch {
+      setVerifySaveState('idle');
+    }
   };
 
   return (
@@ -436,35 +457,57 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
       </div>
 
       {/* Report Detail + Verification Modal */}
-      {selected && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="surface-card w-full max-w-2xl p-6 my-6 space-y-5">
-            <div className="flex items-start justify-between gap-4">
+      <AppModal
+        open={Boolean(selected)}
+        onClose={() => setSelected(null)}
+        maxWidthClass="max-w-2xl"
+        title={selected?.namaPengirim || 'Detail Laporan'}
+        subtitle={
+          selected
+            ? `${selected.id} · ${formatPeriodLabel(selected.periodeBulan)} · ${selected.wilayahPenempatan} · Dikirim ${formatDateId(selected.tanggalKirim)}`
+            : undefined
+        }
+        onSubmit={canVerify ? handleSaveVerification : undefined}
+        footer={
+          canVerify ? (
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setSelected(null)}
+                className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+              >
+                Batal
+              </button>
+              <SaveButton
+                type="submit"
+                state={verifySaveState}
+                label="Simpan Verifikasi"
+                savingLabel="Menyimpan..."
+                savedLabel="Tersimpan!"
+              />
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3 text-xs w-full">
               <div>
-                <p className="font-mono-code text-xs font-semibold" style={{ color: 'var(--accent-primary)' }}>
-                  {selected.id} · {formatPeriodLabel(selected.periodeBulan)}
-                </p>
-                <h3 className="text-lg font-bold mt-0.5" style={{ color: 'var(--text-primary)' }}>
-                  {selected.namaPengirim}
-                </h3>
-                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                  {selected.wilayahPenempatan} · Dikirim {formatDateId(selected.tanggalKirim)}
-                </p>
+                <span style={{ color: 'var(--text-muted)' }}>Catatan Verifikator: </span>
+                <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
+                  {selected?.catatanVerifikator || 'Belum ada catatan.'}
+                </span>
               </div>
               <button
                 type="button"
                 onClick={() => setSelected(null)}
-                className="p-1.5 rounded-lg hover:opacity-75 cursor-pointer"
-                style={{ color: 'var(--text-muted)' }}
+                className="btn-primary rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer shrink-0"
               >
-                <X className="h-5 w-5" />
+                Tutup
               </button>
             </div>
-
+          )
+        }
+      >
+        {selected && (
+          <div className="space-y-5">
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-center">
               {[
                 ['Halaqah', selected.jumlahHalaqah],
@@ -532,9 +575,8 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
               )}
             </div>
 
-            {canVerify ? (
-              <form
-                onSubmit={handleSaveVerification}
+            {canVerify && (
+              <div
                 className="pt-4 border-t space-y-4"
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
@@ -584,46 +626,11 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
                     className="input-field w-full px-3 py-2 text-xs"
                   />
                 </div>
-                <div className="flex justify-end gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setSelected(null)}
-                    className="rounded-lg border px-4 py-2 text-xs font-semibold cursor-pointer"
-                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                  >
-                    Batal
-                  </button>
-                  <button
-                    type="submit"
-                    className="btn-primary rounded-lg px-5 py-2 text-xs font-semibold cursor-pointer"
-                  >
-                    Simpan Verifikasi
-                  </button>
-                </div>
-              </form>
-            ) : (
-              <div
-                className="pt-4 border-t flex items-center justify-between text-xs"
-                style={{ borderColor: 'var(--border-subtle)' }}
-              >
-                <div>
-                  <span style={{ color: 'var(--text-muted)' }}>Catatan Verifikator: </span>
-                  <span className="font-medium" style={{ color: 'var(--text-primary)' }}>
-                    {selected.catatanVerifikator || 'Belum ada catatan.'}
-                  </span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setSelected(null)}
-                  className="btn-primary rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer"
-                >
-                  Tutup
-                </button>
               </div>
             )}
           </div>
-        </div>
-      )}
+        )}
+      </AppModal>
     </div>
   );
 };
