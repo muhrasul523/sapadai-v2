@@ -1,4 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { SMOOTH_EASE } from './SmoothTransition';
 import {
   Activity,
   ArrowLeftRight,
@@ -425,19 +427,31 @@ export const AppShell: React.FC<AppShellProps> = ({
         {renderSidebarBody(false)}
       </aside>
 
-      {/* Mobile Slide-Out Drawer */}
-      {mobileOpen && (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
-          <div
-            className="fixed inset-0 bg-black/55 backdrop-blur-xs"
-            onClick={() => setMobileOpen(false)}
-            aria-hidden="true"
-          />
-          <aside className="relative z-10 w-[280px] max-w-[85vw] h-full surface-sidebar shadow-2xl">
-            {renderSidebarBody(true)}
-          </aside>
-        </div>
-      )}
+      {/* Mobile Slide-Out Drawer (Smooth Glide) */}
+      <AnimatePresence>
+        {mobileOpen && (
+          <div className="fixed inset-0 z-50 lg:hidden flex">
+            <motion.div
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.22, ease: SMOOTH_EASE }}
+              className="fixed inset-0 bg-black/55 backdrop-blur-xs"
+              onClick={() => setMobileOpen(false)}
+              aria-hidden="true"
+            />
+            <motion.aside
+              initial={{ x: -290 }}
+              animate={{ x: 0 }}
+              exit={{ x: -290 }}
+              transition={{ duration: 0.28, ease: SMOOTH_EASE }}
+              className="relative z-10 w-[280px] max-w-[85vw] h-full surface-sidebar shadow-2xl"
+            >
+              {renderSidebarBody(true)}
+            </motion.aside>
+          </div>
+        )}
+      </AnimatePresence>
 
       {/* Main Content Area */}
       <div className="flex-1 flex flex-col min-w-0">
@@ -510,89 +524,103 @@ export const AppShell: React.FC<AppShellProps> = ({
                 )}
               </button>
 
-              {roleMenuOpen && (
-                <div className="surface-card absolute right-0 mt-2 w-64 p-2.5 z-50 shadow-xl space-y-2">
-                  <div className="px-2 py-1 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <div className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-                      {currentUser.namaLengkap}
+              <AnimatePresence>
+                {roleMenuOpen && (
+                  <motion.div
+                    initial={{ opacity: 0, y: -8, scale: 0.97 }}
+                    animate={{ opacity: 1, y: 0, scale: 1 }}
+                    exit={{ opacity: 0, y: -6, scale: 0.97 }}
+                    transition={{ duration: 0.18, ease: SMOOTH_EASE }}
+                    className="surface-card absolute right-0 mt-2 w-64 p-2.5 z-50 shadow-xl space-y-2"
+                  >
+                    <div className="px-2 py-1 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <div className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                        {currentUser.namaLengkap}
+                      </div>
+                      <div className="font-mono-code text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        ID: {currentUser.id}
+                      </div>
                     </div>
-                    <div className="font-mono-code text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      ID: {currentUser.id}
-                    </div>
-                  </div>
 
-                  <div>
-                    <div className="px-2 pb-1 text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                      Pindah Akses Role ID Ini
+                    <div>
+                      <div className="px-2 pb-1 text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        Pindah Akses Role ID Ini
+                      </div>
+                      <div className="space-y-1">
+                        {ownRoles.map((r) => (
+                          <button
+                            key={r}
+                            type="button"
+                            onClick={() => {
+                              onSwitchOwnRole(r);
+                              setRoleMenuOpen(false);
+                            }}
+                            className="w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer text-left transition-colors"
+                            style={{
+                              backgroundColor: role === r ? 'var(--accent-soft)' : 'transparent',
+                              color: role === r ? 'var(--accent-primary)' : 'var(--text-primary)',
+                            }}
+                          >
+                            <span>{ROLE_LABELS[r]}</span>
+                            {role === r && <span className="text-[10px]">Aktif</span>}
+                          </button>
+                        ))}
+                      </div>
                     </div>
-                    <div className="space-y-1">
-                      {ownRoles.map((r) => (
-                        <button
-                          key={r}
-                          type="button"
-                          onClick={() => {
-                            onSwitchOwnRole(r);
-                            setRoleMenuOpen(false);
-                          }}
-                          className="w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer text-left"
-                          style={{
-                            backgroundColor: role === r ? 'var(--accent-soft)' : 'transparent',
-                            color: role === r ? 'var(--accent-primary)' : 'var(--text-primary)',
-                          }}
-                        >
-                          <span>{ROLE_LABELS[r]}</span>
-                          {role === r && <span className="text-[10px]">Aktif</span>}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
 
-                  <div className="pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setRoleMenuOpen(false);
-                        onOpenRoleSwitcher();
-                      }}
-                      className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer hover:opacity-80"
-                      style={{ color: 'var(--text-secondary)' }}
-                    >
-                      <ArrowLeftRight className="h-3.5 w-3.5" />
-                      <span>Ganti Akun / Portal Login</span>
-                    </button>
-                  </div>
-                </div>
-              )}
+                    <div className="pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoleMenuOpen(false);
+                          onOpenRoleSwitcher();
+                        }}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer hover:opacity-80"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        <ArrowLeftRight className="h-3.5 w-3.5" />
+                        <span>Ganti Akun / Portal Login</span>
+                      </button>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
             </div>
           </div>
         </header>
 
-        {/* Live Background Group Creation Progress Banner (when navigating away from Grup WA tab) */}
-        {role === 'super_admin' && activeGroupJob?.running && activeMenu !== 'grup_wa' && (
-          <div
-            className="border-b px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
-            style={{
-              backgroundColor: 'var(--accent-soft)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <div className="flex items-center gap-2.5 min-w-0">
-              <UsersRound className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-              <span className="font-semibold truncate">
-                Pembuatan Grup &quot;{activeGroupJob.groupName}&quot; berjalan: {activeGroupJob.processed}/
-                {activeGroupJob.total} diproses ({activeGroupJob.added} masuk, {activeGroupJob.invited} link undangan)
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => onSelectMenu('grup_wa')}
-              className="btn-primary rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+        {/* Live Background Group Creation Progress Banner (smooth glide) */}
+        <AnimatePresence>
+          {role === 'super_admin' && activeGroupJob?.running && activeMenu !== 'grup_wa' && (
+            <motion.div
+              initial={{ opacity: 0, y: -10 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -10 }}
+              transition={{ duration: 0.24, ease: SMOOTH_EASE }}
+              className="border-b px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
             >
-              Lihat Progres
-            </button>
-          </div>
-        )}
+              <div className="flex items-center gap-2.5 min-w-0">
+                <UsersRound className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                <span className="font-semibold truncate">
+                  Pembuatan Grup &quot;{activeGroupJob.groupName}&quot; berjalan: {activeGroupJob.processed}/
+                  {activeGroupJob.total} diproses ({activeGroupJob.added} masuk, {activeGroupJob.invited} link undangan)
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => onSelectMenu('grup_wa')}
+                className="btn-primary rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              >
+                Lihat Progres
+              </button>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
         {/* Active Module Viewport (wide full desktop canvas ~97%) */}
         <main className="flex-1 p-4 sm:p-6 pb-20 lg:pb-8 w-full max-w-[1440px] mx-auto">

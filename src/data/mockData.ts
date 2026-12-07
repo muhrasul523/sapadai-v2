@@ -813,6 +813,14 @@ export const INITIAL_SUPERADMIN_SUITE: SuperAdminSuiteState = {
     quotaExhaustedMessage:
       'Afwan, layanan AI SAPADAI sedang beristirahat sementara karena kuota harian penuh. Layanan akan aktif otomatis kembali pada {reset_wita} WITA.',
 
+    emailNotificationEnabled: true,
+    emailSenderAlias: 'lajnahdai.dpp@gmail.com',
+    emailSenderName: 'SAPADAI — Lajnah Dai Utusan DPP Wahdah Islamiyah',
+    passwordTokenTtlMinutes: 5,
+    notifyEmailOnReport: true,
+    notifyEmailOnLeave: true,
+    notifyEmailOnKafalah: true,
+
     accessRestrictionEnabled: false,
     superAdminNumbers: '628114410001',
     adminNumbers: '628124120010, 628134250020',

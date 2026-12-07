@@ -14,6 +14,8 @@ import {
   getNowWitaString,
   runRagBotQuery,
 } from '../../services/superAdminService';
+import { SmartLoader } from '../../components/SmartLoader';
+import { SmoothTabPanel } from '../../components/SmoothTransition';
 import type {
   BotChatLog,
   RagDocument,
@@ -417,6 +419,7 @@ export const AiRagBotModule: React.FC<AiRagBotModuleProps> = ({
         </div>
       </div>
 
+      <SmoothTabPanel tabKey={subTab}>
       {subTab === 'docs' && (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Add RAG Document Form */}
@@ -755,8 +758,14 @@ export const AiRagBotModule: React.FC<AiRagBotModuleProps> = ({
                 </div>
               ))}
               {testing && (
-                <div className="text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
-                  Mencocokkan dokumen RAG dan menyusun jawaban...
+                <div className="py-1">
+                  <SmartLoader
+                    userId="SUP-001"
+                    context="ai"
+                    stepSeed={messages.length}
+                    size="sm"
+                    label="Mencocokkan dokumen RAG dan menyusun jawaban..."
+                  />
                 </div>
               )}
             </div>
@@ -832,6 +841,7 @@ export const AiRagBotModule: React.FC<AiRagBotModuleProps> = ({
           </div>
         </div>
       )}
+      </SmoothTabPanel>
     </div>
   );
 };

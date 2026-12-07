@@ -521,6 +521,15 @@ function doPost(e) {
   if (action === 'groupDetail') {
     return jsonOut_(getWapisenderGroupDetail_((body.payload || {}).groupJid));
   }
+  if (action === 'requestPasswordToken') {
+    return jsonOut_(requestPasswordToken_(body.payload || {}));
+  }
+  if (action === 'verifyPasswordToken') {
+    return jsonOut_(verifyPasswordToken_(body.payload || {}));
+  }
+  if (action === 'sendDualNotification') {
+    return jsonOut_(sendDualNotification_(body.payload || {}));
+  }
   if (action === 'testQuery') {
     var q = String((body.payload || {}).question || '').trim();
     var matched = searchRagChunks_(q, 3);
@@ -543,6 +552,126 @@ function doPost(e) {
   }
 
   return jsonOut_({ ok: false, error: 'Action POST tidak dikenal: ' + action });
+}
+
+/* ============================================================================
+   EMAIL NOTIFICATION (ALIAS lajnahdai.dpp@gmail.com) & 5-MINUTE OTP TOKEN
+   ============================================================================ */
+
+function sendSapadaiEmail_(toEmail, subject, plainText, htmlBody, aliasOverride, senderNameOverride) {
+  if (!toEmail || String(toEmail).indexOf('@') === -1) {
+    return { ok: false, error: 'Alamat email penerima tidak valid' };
+  }
+  var alias = aliasOverride || getProp_('EMAIL_SENDER_ALIAS', 'lajnahdai.dpp@gmail.com');
+  var senderName = senderNameOverride || getProp_('EMAIL_SENDER_NAME', 'SAPADAI — Lajnah Dai Utusan DPP Wahdah Islamiyah');
+  var options = {
+    name: senderName,
+    replyTo: alias,
+    htmlBody: htmlBody || plainText.replace(/\n/g, '<br>')
+  };
+  try {
+    // Coba kirim menggunakan alias Send-As Gmail (lajnahdai.dpp@gmail.com)
+    var aliases = GmailApp.getAliases();
+    if (aliases.indexOf(alias) !== -1) {
+      options.from = alias;
+    }
+    GmailApp.sendEmail(toEmail, subject, plainText, options);
+    return { ok: true, usedAlias: options.from || alias };
+  } catch (err) {
+    try {
+      MailApp.sendEmail({
+        to: toEmail,
+        subject: subject,
+        body: plainText,
+        htmlBody: options.htmlBody,
+        name: senderName,
+        replyTo: alias
+      });
+      return { ok: true, usedAlias: alias, fallbackMailApp: true };
+    } catch (err2) {
+      return { ok: false, error: String(err2) };
+    }
+  }
+}
+
+function requestPasswordToken_(payload) {
+  var userId = String(payload.userId || '').trim();
+  var wa = normalizeWhatsApp_(payload.whatsapp || '');
+  var email = String(payload.email || '').trim();
+  var nama = String(payload.namaLengkap || 'Dai Utusan');
+  var ttlMinutes = Math.max(1, Number(payload.ttlMinutes || 5));
+  var ttlSeconds = ttlMinutes * 60; // Default 300 detik = 5 menit
+  if (!userId) return { ok: false, error: 'userId wajib diisi' };
+
+  var code = String(Math.floor(100000 + Math.random() * 900000));
+  var cache = CacheService.getScriptCache();
+  cache.put('OTP_' + userId, JSON.stringify({
+    code: code,
+    expiresAtMs: Date.now() + ttlSeconds * 1000,
+    wa: wa,
+    email: email
+  }), ttlSeconds);
+
+  var waMsg =
+    '*[SAPADAI — KODE KEAMANAN]*\n' +
+    'Assalamualaikum ' + nama + ',\n\n' +
+    'Kode Token Ganti/Reset Kata Sandi Anda:\n' +
+    '*' + code + '*\n\n' +
+    'Berlaku selama *' + ttlMinutes + ' menit* saja (sekali pakai).\n' +
+    'Jangan berikan kode ini kepada siapa pun.';
+
+  var subject = '[SAPADAI] Kode Token Keamanan Kata Sandi (Berlaku ' + ttlMinutes + ' Menit)';
+  var htmlBody =
+    '<div style="font-family:Montserrat,Arial,sans-serif;max-width:520px;padding:24px;border:1px solid #d5e2df;border-radius:14px;">' +
+    '<h2 style="color:#016a5c;margin:0 0 12px;">SAPADAI — Verifikasi Kata Sandi</h2>' +
+    '<p style="color:#334155;font-size:14px;">Assalamualaikum <strong>' + nama + '</strong>,</p>' +
+    '<p style="color:#334155;font-size:14px;">Gunakan kode token berikut untuk menyelesaikan pergantian kata sandi akun Anda:</p>' +
+    '<div style="font-size:28px;font-weight:800;letter-spacing:6px;color:#016a5c;background:#f0f7f6;padding:14px;text-align:center;border-radius:10px;margin:16px 0;">' + code + '</div>' +
+    '<p style="color:#64748b;font-size:12px;">Token ini <strong>hanya berlaku selama ' + ttlMinutes + ' menit</strong> dan otomatis hangus setelah digunakan. Dikirim resmi oleh Lajnah Dai Utusan DPP Wahdah Islamiyah.</p>' +
+    '</div>';
+
+  var waRes = wa ? sendWapisenderMessage_(wa, waMsg) : { ok: false };
+  var emailRes = email ? sendSapadaiEmail_(email, subject, waMsg, htmlBody, payload.emailAlias, payload.senderName) : { ok: false };
+
+  return {
+    ok: true,
+    ttlSeconds: ttlSeconds,
+    waSent: waRes.ok,
+    emailSent: emailRes.ok
+  };
+}
+
+function verifyPasswordToken_(payload) {
+  var userId = String(payload.userId || '').trim();
+  var token = String(payload.token || '').trim();
+  if (!userId || !token) return { ok: false, error: 'userId dan token wajib diisi' };
+
+  var cache = CacheService.getScriptCache();
+  var raw = cache.get('OTP_' + userId);
+  if (!raw) {
+    return { ok: false, expired: true, error: 'Token tidak ditemukan atau sudah kedaluwarsa (batas 5 menit).' };
+  }
+  var parsed = JSON.parse(raw);
+  if (Date.now() > Number(parsed.expiresAtMs || 0)) {
+    cache.remove('OTP_' + userId);
+    return { ok: false, expired: true, error: 'Token sudah kedaluwarsa setelah 5 menit.' };
+  }
+  if (String(parsed.code) !== token) {
+    return { ok: false, error: 'Kode token tidak cocok.' };
+  }
+  // Sekali pakai: hapus segera dari cache
+  cache.remove('OTP_' + userId);
+  return { ok: true, verifiedAt: nowWita_() };
+}
+
+function sendDualNotification_(payload) {
+  var wa = normalizeWhatsApp_(payload.recipientWa || '');
+  var email = String(payload.recipientEmail || '').trim();
+  var subject = String(payload.subject || '[SAPADAI] Notifikasi Resmi');
+  var bodyText = String(payload.bodyText || '');
+  var waRes = wa ? sendWapisenderMessage_(wa, '*' + subject + '*\n\n' + bodyText) : { ok: false };
+  var emailRes = email ? sendSapadaiEmail_(email, subject, bodyText, '', payload.emailAlias, payload.senderName) : { ok: false };
+  return { ok: waRes.ok || emailRes.ok, waSent: waRes.ok, emailSent: emailRes.ok };
 }
 
 function handleWapisenderWebhook_(payload) {

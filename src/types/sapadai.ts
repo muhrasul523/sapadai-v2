@@ -229,6 +229,15 @@ export interface WaGatewaySettings {
   rateLimitMessage: string;
   quotaExhaustedMessage: string;
 
+  // Email Notification & 5-Minute Security Token (WA + Email)
+  emailNotificationEnabled: boolean;
+  emailSenderAlias: string;
+  emailSenderName: string;
+  passwordTokenTtlMinutes: number;
+  notifyEmailOnReport: boolean;
+  notifyEmailOnLeave: boolean;
+  notifyEmailOnKafalah: boolean;
+
   // WhatsApp RBAC & Rate Limits
   accessRestrictionEnabled: boolean;
   superAdminNumbers: string;
@@ -400,6 +409,19 @@ export interface ActiveGroupJobBanner {
   statusText: string;
 }
 
+export interface NotificationLogEntry {
+  id: string;
+  timestampWita: string;
+  channel: 'WA + Email' | 'Email' | 'WhatsApp';
+  recipientName: string;
+  recipientEmail: string;
+  recipientWa: string;
+  senderAlias: string;
+  subject: string;
+  category: 'Token Sandi (5 Menit)' | 'Laporan Kinerja' | 'Kafalah' | 'Perizinan' | 'Uji Notifikasi';
+  status: 'Terkirim' | 'Simulasi Lokal' | 'Gagal';
+}
+
 export interface SuperAdminSuiteState {
   gateway: WaGatewaySettings;
   ragDocuments: RagDocument[];
@@ -409,6 +431,7 @@ export interface SuperAdminSuiteState {
   diagnostics: WebhookDiagnostics;
   groups: WaGroupInfo[];
   groupHistory: GroupCreationHistoryItem[];
+  notificationLogs?: NotificationLogEntry[];
 }
 
 // Modular Form Schema definitions so individual fields can be appended easily

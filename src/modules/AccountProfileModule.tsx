@@ -1,20 +1,33 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
 import {
   CheckCircle2,
+  Clock,
   Eye,
   KeyRound,
   Lock,
+  Mail,
   MessageCircle,
   Save,
   Search,
+  Send,
   ShieldCheck,
   X,
 } from 'lucide-react';
 import { SyariAvatar } from '../components/BrandMark';
+import { SmartLoader } from '../components/SmartLoader';
+import { SMOOTH_EASE, SmoothTabPanel } from '../components/SmoothTransition';
+import {
+  DEFAULT_EMAIL_ALIAS,
+  requestPasswordOtpToken,
+  verifyPasswordOtpToken,
+} from '../services/notificationService';
 import {
   PROFILE_FORM_SCHEMA,
+  type NotificationLogEntry,
   type UserAccount,
   type UserRole,
+  type WaGatewaySettings,
 } from '../types/sapadai';
 import {
   formatDateId,
@@ -24,29 +37,73 @@ import {
 } from '../utils/formatters';
 import { StatusText } from './DashboardModule';
 
+function formatCountdown(seconds: number): string {
+  const safe = Math.max(0, seconds);
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
+}
+
 /* ============================================================================
-   1. MANAJEMEN AKUN (Kata Sandi, Lupa Sandi, Ganti WA 628..., Status Akun)
+   1. MANAJEMEN AKUN (Ganti Sandi Token 5 Menit WA + Email, Ganti WA 628...)
    ============================================================================ */
 interface AccountManagementProps {
   currentUser: UserAccount;
+  gateway?: Partial<WaGatewaySettings>;
   onUpdateUser: (updated: UserAccount) => Promise<void>;
+  onNotificationLogged?: (entry: NotificationLogEntry) => void;
   onToast: (msg: string) => void;
 }
 
 export const AccountManagementView: React.FC<AccountManagementProps> = ({
   currentUser,
+  gateway,
   onUpdateUser,
+  onNotificationLogged,
   onToast,
 }) => {
   const [waInput, setWaInput] = useState(currentUser.whatsapp);
   const [emailInput, setEmailInput] = useState(currentUser.email);
+  const [savingContact, setSavingContact] = useState(false);
+
+  // 5-Minute OTP Token Password Change State
   const [oldPass, setOldPass] = useState('');
   const [newPass, setNewPass] = useState('');
   const [confirmPass, setConfirmPass] = useState('');
+  const [otpInput, setOtpInput] = useState('');
+  const [sendingOtp, setSendingOtp] = useState(false);
+  const [verifyingPass, setVerifyingPass] = useState(false);
+  const [otpExpiresAtMs, setOtpExpiresAtMs] = useState<number | null>(null);
+  const [remainingSec, setRemainingSec] = useState(0);
+  const [previewOtp, setPreviewOtp] = useState<string | null>(null);
+  const [sentToAlias, setSentToAlias] = useState(gateway?.emailSenderAlias || DEFAULT_EMAIL_ALIAS);
   const [passError, setPassError] = useState('');
-  const [resetRequested, setResetRequested] = useState(false);
+  const [otpStepSeed, setOtpStepSeed] = useState(0);
+
+  useEffect(() => {
+    setWaInput(currentUser.whatsapp);
+    setEmailInput(currentUser.email);
+  }, [currentUser.id, currentUser.whatsapp, currentUser.email]);
+
+  useEffect(() => {
+    if (!otpExpiresAtMs) {
+      setRemainingSec(0);
+      return;
+    }
+    const tick = () => {
+      const left = Math.max(0, Math.ceil((otpExpiresAtMs - Date.now()) / 1000));
+      setRemainingSec(left);
+      if (left === 0) {
+        setPreviewOtp(null);
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 1000);
+    return () => window.clearInterval(timer);
+  }, [otpExpiresAtMs]);
 
   const normalizedPreview = normalizeWhatsApp(waInput);
+  const senderAlias = gateway?.emailSenderAlias || DEFAULT_EMAIL_ALIAS;
 
   const handleSaveContact = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -54,18 +111,51 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
       onToast('Nomor WhatsApp tidak valid. Masukkan minimal 10 digit.');
       return;
     }
+    setSavingContact(true);
     await onUpdateUser({
       ...currentUser,
       whatsapp: normalizedPreview,
       email: emailInput.trim(),
     });
     setWaInput(normalizedPreview);
-    onToast(`Nomor WhatsApp diperbarui menjadi ${normalizedPreview} (format teks Google Sheets).`);
+    setSavingContact(false);
+    onToast(`Kontak diperbarui (WA: ${normalizedPreview}, Email: ${emailInput.trim()}).`);
+  };
+
+  const handleRequestOtp = async (purpose: 'ganti_sandi' | 'lupa_sandi') => {
+    setPassError('');
+    setSendingOtp(true);
+    setOtpStepSeed((s) => s + 1);
+    const res = await requestPasswordOtpToken(
+      {
+        id: currentUser.id,
+        namaLengkap: currentUser.namaLengkap,
+        whatsapp: normalizedPreview || currentUser.whatsapp,
+        email: emailInput.trim() || currentUser.email,
+      },
+      purpose,
+      gateway
+    );
+    setSendingOtp(false);
+    setOtpExpiresAtMs(res.expiresAtMs);
+    setPreviewOtp(res.previewCode || null);
+    setSentToAlias(res.senderAlias);
+    onNotificationLogged?.(res.logEntry);
+    onToast(res.message);
   };
 
   const handleChangePassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setPassError('');
+
+    if (!otpExpiresAtMs || remainingSec <= 0) {
+      setPassError('Minta kode token 5 menit terlebih dahulu (dikirim ke WhatsApp & Email Anda).');
+      return;
+    }
+    if (otpInput.trim().length !== 6) {
+      setPassError('Masukkan 6 digit kode token yang dikirim ke WhatsApp / Email Anda.');
+      return;
+    }
     if (newPass.length < 8) {
       setPassError('Kata sandi baru minimal 8 karakter.');
       return;
@@ -74,14 +164,28 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
       setPassError('Konfirmasi kata sandi baru tidak cocok.');
       return;
     }
+
+    setVerifyingPass(true);
+    const check = await verifyPasswordOtpToken(currentUser.id, otpInput, newPass);
+    if (!check.ok) {
+      setVerifyingPass(false);
+      setPassError(check.message);
+      return;
+    }
+
     await onUpdateUser({
       ...currentUser,
       passwordUpdatedAt: new Date().toISOString().slice(0, 10),
     });
+
+    setVerifyingPass(false);
     setOldPass('');
     setNewPass('');
     setConfirmPass('');
-    onToast('Kata sandi berhasil diperbarui.');
+    setOtpInput('');
+    setOtpExpiresAtMs(null);
+    setPreviewOtp(null);
+    onToast(check.message);
   };
 
   return (
@@ -91,7 +195,8 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
           Manajemen Akun
         </h1>
         <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-          Kelola keamanan kata sandi, nomor WhatsApp resmi (format 628...), dan pantau status verifikasi akun.
+          Kelola keamanan kata sandi dengan verifikasi token 5 menit (terkirim ke WhatsApp &amp; Email resmi{' '}
+          <span className="font-mono-code font-semibold">{senderAlias}</span>) serta pembaruan nomor WhatsApp 628.
         </p>
       </div>
 
@@ -136,7 +241,7 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
           <div className="flex items-center gap-2">
             <ShieldCheck className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
             <h3 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-              Ubah Nomor WhatsApp & Email Akun
+              Ubah Nomor WhatsApp &amp; Email Notifikasi
             </h3>
           </div>
 
@@ -162,7 +267,7 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
 
           <div>
             <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
-              Alamat Email
+              Alamat Email Penerima Notifikasi &amp; Token
             </label>
             <input
               type="email"
@@ -171,39 +276,154 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
               className="input-field w-full px-3.5 py-2.5 text-sm"
               required
             />
+            <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Notifikasi email dikirim atas nama alias{' '}
+              <span className="font-mono-code font-semibold">{senderAlias}</span>.
+            </p>
           </div>
 
           <button
             type="submit"
-            className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer"
+            disabled={savingContact}
+            className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
           >
-            <Save className="h-4 w-4" />
-            <span>Simpan Perubahan Kontak</span>
+            {savingContact ? (
+              <SmartLoader userId={currentUser.id} context="save" size="sm" label="Menyimpan..." />
+            ) : (
+              <>
+                <Save className="h-4 w-4" />
+                <span>Simpan Perubahan Kontak</span>
+              </>
+            )}
           </button>
         </form>
 
-        {/* Change Password & Forgot Password */}
-        <div className="surface-card p-6 space-y-5">
+        {/* Change Password with 5-Minute Dual-Channel Token (WA + Email) */}
+        <div className="surface-card p-6 space-y-4">
           <form onSubmit={handleChangePassword} className="space-y-4">
-            <div className="flex items-center gap-2">
-              <Lock className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-              <h3 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                Buat / Ganti Kata Sandi
-              </h3>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Lock className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                <h3 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Ganti Kata Sandi (Token 5 Menit WA &amp; Email)
+                </h3>
+              </div>
+              {remainingSec > 0 && (
+                <span
+                  className="inline-flex items-center gap-1 text-xs font-bold tabular-nums"
+                  style={{ color: remainingSec <= 60 ? 'var(--status-danger)' : 'var(--accent-primary)' }}
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  <span>Berlaku {formatCountdown(remainingSec)}</span>
+                </span>
+              )}
             </div>
 
-            <div>
-              <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
-                Kata Sandi Saat Ini
-              </label>
-              <input
-                type="password"
-                value={oldPass}
-                onChange={(e) => setOldPass(e.target.value)}
-                placeholder="Masukkan kata sandi lama"
-                className="input-field w-full px-3.5 py-2 text-sm"
-                required
-              />
+            {/* Step 1: Request 5-Minute Token */}
+            <div className="surface-muted p-3.5 space-y-2.5 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div style={{ color: 'var(--text-secondary)' }}>
+                  <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    Langkah 1 · Kirim Token Verifikasi (Berlaku 5 Menit)
+                  </div>
+                  <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    WA: <span className="font-mono-code">{normalizedPreview}</span> · Email:{' '}
+                    <span className="font-mono-code">{emailInput}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  disabled={sendingOtp}
+                  onClick={() => handleRequestOtp('ganti_sandi')}
+                  className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap disabled:opacity-60"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  <span>{remainingSec > 0 ? 'Kirim Ulang Token' : 'Kirim Token 5 Menit'}</span>
+                </button>
+              </div>
+
+              {sendingOtp && (
+                <div className="pt-1">
+                  <SmartLoader
+                    userId={currentUser.id}
+                    context="otp"
+                    stepSeed={otpStepSeed}
+                    size="sm"
+                    label={`Mengirim token ke WA & Email (${senderAlias})...`}
+                  />
+                </div>
+              )}
+
+              <AnimatePresence>
+                {otpExpiresAtMs && remainingSec > 0 && (
+                  <motion.div
+                    initial={{ opacity: 0, y: 6 }}
+                    animate={{ opacity: 1, y: 0 }}
+                    exit={{ opacity: 0, y: -4 }}
+                    transition={{ duration: 0.22, ease: SMOOTH_EASE }}
+                    className="rounded-lg border p-3 space-y-1.5"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--status-success)' }}>
+                        <MessageCircle className="h-3.5 w-3.5" />
+                        WA Terkirim
+                      </span>
+                      <span>·</span>
+                      <span className="inline-flex items-center gap-1 font-semibold" style={{ color: 'var(--status-success)' }}>
+                        <Mail className="h-3.5 w-3.5" />
+                        Email Terkirim ({sentToAlias})
+                      </span>
+                    </div>
+                    {previewOtp && (
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        Pratinjau Kode Simulasi Lokal:{' '}
+                        <span
+                          className="font-mono-code font-extrabold text-sm tracking-widest"
+                          style={{ color: 'var(--accent-primary)' }}
+                        >
+                          {previewOtp}
+                        </span>{' '}
+                        (hangus otomatis dalam {formatCountdown(remainingSec)})
+                      </div>
+                    )}
+                  </motion.div>
+                )}
+              </AnimatePresence>
+            </div>
+
+            {/* Step 2: Enter Token + New Password */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                  Kode Token 6 Digit (WA / Email)
+                </label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={6}
+                  value={otpInput}
+                  onChange={(e) => setOtpInput(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                  placeholder="6 digit token"
+                  className="input-field w-full px-3.5 py-2 text-sm font-mono-code tracking-widest"
+                  required
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                  Kata Sandi Saat Ini (Opsional jika lupa)
+                </label>
+                <input
+                  type="password"
+                  value={oldPass}
+                  onChange={(e) => setOldPass(e.target.value)}
+                  placeholder="Kosongkan jika reset"
+                  className="input-field w-full px-3.5 py-2 text-sm"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -240,32 +460,30 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <button
                 type="submit"
-                className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer"
+                disabled={verifyingPass}
+                className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
               >
-                <KeyRound className="h-4 w-4" />
-                <span>Perbarui Kata Sandi</span>
+                {verifyingPass ? (
+                  <SmartLoader userId={currentUser.id} context="otp" size="sm" label="Memverifikasi token..." />
+                ) : (
+                  <>
+                    <KeyRound className="h-4 w-4" />
+                    <span>Verifikasi Token &amp; Perbarui Sandi</span>
+                  </>
+                )}
               </button>
 
               <button
                 type="button"
-                onClick={() => {
-                  setResetRequested(true);
-                  onToast('Permintaan tautan pemulihan sandi dicatat untuk nomor WhatsApp terdaftar.');
-                }}
+                disabled={sendingOtp}
+                onClick={() => handleRequestOtp('lupa_sandi')}
                 className="text-xs font-semibold hover:underline cursor-pointer"
                 style={{ color: 'var(--accent-primary)' }}
               >
-                Lupa Kata Sandi? Ajukan Reset
+                Lupa Sandi? Kirim Token Reset
               </button>
             </div>
           </form>
-
-          {resetRequested && (
-            <div className="surface-muted p-3.5 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              Permintaan reset sandi telah dikirimkan ke antrean verifikasi WhatsApp{' '}
-              <span className="font-mono-code font-semibold">{currentUser.whatsapp}</span>.
-            </div>
-          )}
         </div>
       </div>
     </div>
@@ -421,6 +639,7 @@ export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
         )}
       </div>
 
+      <SmoothTabPanel tabKey={activeTab}>
       {activeTab === 'directory' && isAdminRole ? (
         <div className="space-y-4">
           <div className="relative max-w-md">
@@ -595,15 +814,30 @@ export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
           </div>
         </form>
       )}
+      </SmoothTabPanel>
 
       {/* Detail Inspector Modal for Admin / Admin Muslimah / Super Admin */}
-      {inspectUser && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs overflow-y-auto"
-          role="dialog"
-          aria-modal="true"
-        >
-          <div className="surface-card w-full max-w-2xl p-6 my-6 space-y-5">
+      <AnimatePresence>
+        {inspectUser && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.2, ease: SMOOTH_EASE }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs overflow-y-auto"
+            role="dialog"
+            aria-modal="true"
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setInspectUser(null);
+            }}
+          >
+            <motion.div
+              initial={{ opacity: 0, y: 18, scale: 0.97 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.97 }}
+              transition={{ duration: 0.24, ease: SMOOTH_EASE }}
+              className="surface-card w-full max-w-2xl p-6 my-6 space-y-5"
+            >
             <div className="flex items-start justify-between gap-4">
               <div className="flex items-center gap-3.5">
                 <SyariAvatar name={inspectUser.namaLengkap} gender={inspectUser.gender} size="lg" />
@@ -677,9 +911,10 @@ export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
                 Tutup
               </button>
             </div>
-          </div>
-        </div>
-      )}
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 };

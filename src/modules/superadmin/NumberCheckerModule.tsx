@@ -18,6 +18,7 @@ import {
   parseContactsFromSpreadsheet,
   validatePhoneBatch,
 } from '../../services/superAdminService';
+import { SmartLoader } from '../../components/SmartLoader';
 import type {
   NumberCheckEntry,
   UserAccount,
@@ -394,20 +395,12 @@ export const NumberCheckerModule: React.FC<NumberCheckerModuleProps> = ({
             </div>
 
             {progress.total > 0 && (
-              <div className="space-y-1">
-                <div className="flex justify-between text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                  <span>Progres validasi batch: {progress.done} / {progress.total}</span>
-                  <span>{Math.round((progress.done / progress.total) * 100)}%</span>
-                </div>
-                <div className="h-1.5 rounded-full overflow-hidden" style={{ backgroundColor: 'var(--border-subtle)' }}>
-                  <div
-                    className="h-full transition-all"
-                    style={{
-                      width: `${Math.round((progress.done / progress.total) * 100)}%`,
-                      backgroundColor: 'var(--accent-primary)',
-                    }}
-                  />
-                </div>
+              <div className="pt-1">
+                <SmartLoader
+                  variant="percent"
+                  percent={Math.round((progress.done / progress.total) * 100)}
+                  label={`Validasi batch WA (${progress.done}/${progress.total})`}
+                />
               </div>
             )}
 

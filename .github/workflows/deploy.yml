@@ -2,7 +2,7 @@ name: Deploy SAPADAI ke GitHub Pages
 
 on:
   push:
-    branches: ["main"]
+    branches: ["main", "master"]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,18 @@ jobs:
 
       - name: Build Vite frontend
         run: npm run build
+
+      - name: Pastikan CNAME & .nojekyll & 404.html ada di dist
+        run: |
+          if [ ! -f dist/index.html ]; then
+            echo "ERROR: dist/index.html tidak ditemukan!"
+            exit 1
+          fi
+          if [ ! -f dist/CNAME ]; then
+            echo "sapadai.duwd.web.id" > dist/CNAME
+          fi
+          touch dist/.nojekyll
+          ls -la dist/
 
       - name: Setup GitHub Pages
         uses: actions/configure-pages@v5
