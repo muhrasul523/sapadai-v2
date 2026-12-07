@@ -48,6 +48,7 @@ import type {
   MonthlyReport,
   NotificationLogEntry,
   NumberCheckEntry,
+  PlacementUnitItem,
   SapadaiStateSnapshot,
   SuperAdminSuiteState,
   UserAccount,
@@ -293,6 +294,36 @@ export default function App() {
     setSnapshot(next);
   };
 
+  const handleSavePlacement = async (params: {
+    user: UserAccount;
+    previousId?: string;
+    recordHistory: boolean;
+  }) => {
+    const next = await apiService.savePlacementMutation(params);
+    setSnapshot(next);
+    if (params.previousId && params.previousId === session.userId && params.previousId !== params.user.id) {
+      setSession((prev) => ({ ...prev, userId: params.user.id }));
+    }
+  };
+
+  const handleBatchImportPlacements = async (
+    rows: UserAccount[]
+  ): Promise<{ added: number; updated: number }> => {
+    const res = await apiService.batchImportPlacements(rows);
+    setSnapshot(res.snapshot);
+    return { added: res.added, updated: res.updated };
+  };
+
+  const handleSaveUnit = async (unit: PlacementUnitItem) => {
+    const next = await apiService.upsertUnit(unit);
+    setSnapshot(next);
+  };
+
+  const handleDeleteUnit = async (unitName: string) => {
+    const next = await apiService.deleteUnit(unitName);
+    setSnapshot(next);
+  };
+
   const handleSaveReport = async (report: MonthlyReport) => {
     const next = await apiService.upsertReport(report);
     setSnapshot(next);
@@ -521,9 +552,16 @@ export default function App() {
         return (
           <RoleAndSKModule
             role={session.role}
+            currentUser={currentUser}
             allUsers={snapshot.users}
             scopedUsers={scopedUsers}
+            units={snapshot.units || []}
+            placementHistory={snapshot.placementHistory || []}
             onSaveUser={handleSaveUser}
+            onSavePlacement={handleSavePlacement}
+            onBatchImportPlacements={handleBatchImportPlacements}
+            onSaveUnit={handleSaveUnit}
+            onDeleteUnit={handleDeleteUnit}
             onToast={showToast}
           />
         );

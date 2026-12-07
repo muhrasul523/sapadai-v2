@@ -1,4 +1,5 @@
 import { INITIAL_MOCK_DATA } from '../data/mockData';
+import { OFFICIAL_UNITS } from './wilayahService';
 import type {
   BackendConfig,
   ContactPerson,
@@ -6,6 +7,8 @@ import type {
   KafalahRecord,
   LeaveRequest,
   MonthlyReport,
+  PlacementHistoryItem,
+  PlacementUnitItem,
   SapadaiStateSnapshot,
   UserAccount,
   UserRole,
@@ -25,6 +28,17 @@ const DEFAULT_CONFIG: BackendConfig = {
 
 function cloneInitialData(): SapadaiStateSnapshot {
   return JSON.parse(JSON.stringify(INITIAL_MOCK_DATA));
+}
+
+function nowTimestampWita(): string {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  const ss = String(d.getSeconds()).padStart(2, '0');
+  return `${y}-${m}-${day} ${hh}:${mm}:${ss}`;
 }
 
 export const apiService = {
@@ -57,6 +71,7 @@ export const apiService = {
         return init;
       }
       const parsed = JSON.parse(raw) as SapadaiStateSnapshot;
+      const fallback = cloneInitialData();
       if (Array.isArray(parsed.users)) {
         parsed.users = parsed.users.map((u) => ({
           ...u,
@@ -71,6 +86,12 @@ export const apiService = {
                     ? ['admin_muslimah', 'daiyah']
                     : [u.role],
         }));
+      }
+      if (!Array.isArray(parsed.units) || parsed.units.length === 0) {
+        parsed.units = OFFICIAL_UNITS.map((u) => ({ ...u }));
+      }
+      if (!Array.isArray(parsed.placementHistory)) {
+        parsed.placementHistory = fallback.placementHistory || [];
       }
       return parsed;
     } catch {
@@ -130,6 +151,10 @@ export const apiService = {
             const localFallback = this.loadLocalSnapshot();
             const merged: SapadaiStateSnapshot = {
               users: json.data.users?.length ? json.data.users : localFallback.users,
+              units: json.data.units?.length ? json.data.units : localFallback.units || OFFICIAL_UNITS,
+              placementHistory: Array.isArray(json.data.placementHistory)
+                ? json.data.placementHistory
+                : localFallback.placementHistory || [],
               reports: json.data.reports?.length ? json.data.reports : localFallback.reports,
               kafalah: json.data.kafalah?.length ? json.data.kafalah : localFallback.kafalah,
               leaves: json.data.leaves?.length ? json.data.leaves : localFallback.leaves,
@@ -184,6 +209,145 @@ export const apiService = {
     else snap.users.unshift(normalized);
     this.saveLocalSnapshot(snap);
     await this.postToGasIfEnabled('upsertUser', normalized);
+    return snap;
+  },
+
+  async savePlacementMutation(params: {
+    user: UserAccount;
+    previousId?: string;
+    recordHistory: boolean;
+  }): Promise<SapadaiStateSnapshot> {
+    const { user, previousId, recordHistory } = params;
+    const timestamp = nowTimestampWita();
+    const normalized: UserAccount = {
+      ...user,
+      whatsapp: normalizeWhatsApp(user.whatsapp),
+      lastUpdatePenempatan: timestamp,
+      profil: {
+        ...user.profil,
+        kontakDaruratWa: normalizeWhatsApp(user.profil.kontakDaruratWa),
+      },
+    };
+
+    const snap = this.loadLocalSnapshot();
+    const matchId = previousId || normalized.id;
+    const idx = snap.users.findIndex((u) => u.id === matchId);
+    if (idx >= 0) snap.users[idx] = normalized;
+    else snap.users.unshift(normalized);
+
+    // If ID_Dai was edited by Super Admin, update references in placementHistory too
+    const history = Array.isArray(snap.placementHistory) ? [...snap.placementHistory] : [];
+    if (previousId && previousId !== normalized.id) {
+      for (let i = 0; i < history.length; i++) {
+        if (history[i].idDai === previousId) {
+          history[i] = { ...history[i], idDai: normalized.id, nama: normalized.namaLengkap };
+        }
+      }
+    }
+
+    let newHistoryEntry: PlacementHistoryItem | null = null;
+    if (recordHistory) {
+      newHistoryEntry = {
+        idRiwayat: `RWY-${Date.now()}`,
+        idDai: normalized.id,
+        nama: normalized.namaLengkap,
+        gender: normalized.gender,
+        status: normalized.statusKeaktifan,
+        idPenempatan: normalized.idPenempatan || '',
+        unit: normalized.unitPenempatan || '',
+        idWilayah: normalized.idWilayah || '',
+        pulau: normalized.pulauPenempatan || '',
+        provinsi: normalized.provinsiPenempatan || '',
+        kabupaten: normalized.kabupatenPenempatan || '',
+        kecamatan: normalized.kecamatanPenempatan || '',
+        kelurahan: normalized.kelurahanPenempatan || '',
+        skPenempatan: normalized.skPenempatan || normalized.nomorSK || '',
+        tanggalMutasi: normalized.tanggalMutasi || normalized.tanggalSK || new Date().toISOString().slice(0, 10),
+      };
+      history.unshift(newHistoryEntry);
+    }
+
+    snap.placementHistory = history;
+    this.saveLocalSnapshot(snap);
+
+    await this.postToGasIfEnabled('saveMutasi', {
+      previousId: previousId || normalized.id,
+      user: normalized,
+      historyEntry: newHistoryEntry,
+      recordHistory,
+    });
+    return snap;
+  },
+
+  async batchImportPlacements(importedUsers: UserAccount[]): Promise<{
+    snapshot: SapadaiStateSnapshot;
+    added: number;
+    updated: number;
+  }> {
+    const snap = this.loadLocalSnapshot();
+    const byId = new Map<string, number>();
+    snap.users.forEach((u, i) => byId.set(u.id, i));
+
+    let added = 0;
+    let updated = 0;
+    const timestamp = nowTimestampWita();
+
+    for (const incoming of importedUsers) {
+      const cleanId = incoming.id.trim();
+      if (!cleanId) continue;
+      const normIncoming: UserAccount = {
+        ...incoming,
+        id: cleanId,
+        whatsapp: normalizeWhatsApp(incoming.whatsapp),
+        lastUpdatePenempatan: incoming.lastUpdatePenempatan || timestamp,
+      };
+      const existingIdx = byId.get(cleanId);
+      if (existingIdx !== undefined) {
+        const existing = snap.users[existingIdx];
+        snap.users[existingIdx] = {
+          ...existing,
+          ...normIncoming,
+          // Preserve existing multi-roles & detailed profile fields if already filled
+          role: existing.role,
+          roles: existing.roles?.length ? existing.roles : normIncoming.roles,
+          profil: {
+            ...normIncoming.profil,
+            ...existing.profil,
+            almamater: existing.profil.almamater || normIncoming.profil.almamater,
+            tahunTugasMulai: existing.profil.tahunTugasMulai || normIncoming.profil.tahunTugasMulai,
+          },
+        };
+        updated++;
+      } else {
+        snap.users.push(normIncoming);
+        byId.set(cleanId, snap.users.length - 1);
+        added++;
+      }
+    }
+
+    this.saveLocalSnapshot(snap);
+    await this.postToGasIfEnabled('batchImportPenempatan', { rows: importedUsers });
+    return { snapshot: snap, added, updated };
+  },
+
+  async upsertUnit(unit: PlacementUnitItem): Promise<SapadaiStateSnapshot> {
+    const snap = this.loadLocalSnapshot();
+    const list = Array.isArray(snap.units) ? [...snap.units] : OFFICIAL_UNITS.map((u) => ({ ...u }));
+    const idx = list.findIndex((u) => u.unit.toLowerCase() === unit.unit.trim().toLowerCase());
+    const clean = { kode: unit.kode.trim(), unit: unit.unit.trim() };
+    if (idx >= 0) list[idx] = clean;
+    else list.push(clean);
+    snap.units = list;
+    this.saveLocalSnapshot(snap);
+    await this.postToGasIfEnabled('upsertUnit', clean);
+    return snap;
+  },
+
+  async deleteUnit(unitName: string): Promise<SapadaiStateSnapshot> {
+    const snap = this.loadLocalSnapshot();
+    snap.units = (snap.units || OFFICIAL_UNITS).filter((u) => u.unit !== unitName);
+    this.saveLocalSnapshot(snap);
+    await this.postToGasIfEnabled('deleteUnit', { unit: unitName });
     return snap;
   },
 
@@ -251,10 +415,10 @@ export const apiService = {
 
 /**
  * RBAC Data-Scoping Helper:
- * Ensures Admin Muslimah ONLY sees Daiyah (gender === 'P'),
- * Admin (Ikhwan) manages Dai (gender === 'L'),
- * Dai/Daiyah only see their own records,
- * and Super Admin has complete visibility.
+ * - Super Admin: sees ALL (Laki-laki & Perempuan)
+ * - Admin (Ikhwan): sees all Dai (gender === 'L', role/roles includes 'dai')
+ * - Admin Muslimah: sees all Daiyah (gender === 'P', role/roles includes 'daiyah')
+ * - Dai / Daiyah: sees ONLY their own record (id === currentUserId)
  */
 export function filterUsersByRole(
   users: UserAccount[],
@@ -262,9 +426,19 @@ export function filterUsersByRole(
   currentUserId: string
 ): UserAccount[] {
   if (role === 'super_admin') return users;
-  if (role === 'admin') return users.filter((u) => u.role === 'dai');
-  if (role === 'admin_muslimah') return users.filter((u) => u.role === 'daiyah');
-  if (role === 'dai' || role === 'daiyah') return users.filter((u) => u.id === currentUserId);
+  if (role === 'admin') {
+    return users.filter(
+      (u) => u.gender === 'L' && (u.role === 'dai' || u.roles?.includes('dai'))
+    );
+  }
+  if (role === 'admin_muslimah') {
+    return users.filter(
+      (u) => u.gender === 'P' && (u.role === 'daiyah' || u.roles?.includes('daiyah'))
+    );
+  }
+  if (role === 'dai' || role === 'daiyah') {
+    return users.filter((u) => u.id === currentUserId);
+  }
   return [];
 }
 

@@ -90,6 +90,20 @@ export default defineConfig(() => {
                 },
               },
             },
+            {
+              urlPattern: /\/data\/wilayah\/.*\.json$/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'sapadai-wilayah-json-cache',
+                expiration: {
+                  maxEntries: 45,
+                  maxAgeSeconds: 60 * 60 * 24 * 90,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
           ],
         },
         devOptions: {

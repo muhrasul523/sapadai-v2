@@ -17,11 +17,17 @@ import {
 import { SyariAvatar } from '../components/BrandMark';
 import { SmartLoader } from '../components/SmartLoader';
 import { SMOOTH_EASE, SmoothTabPanel } from '../components/SmoothTransition';
+import { WilayahPicker } from '../components/WilayahPicker';
 import {
   DEFAULT_EMAIL_ALIAS,
   requestPasswordOtpToken,
   verifyPasswordOtpToken,
 } from '../services/notificationService';
+import {
+  wilayahService,
+  type WilayahMaster,
+  type WilayahSelection,
+} from '../services/wilayahService';
 import {
   PROFILE_FORM_SCHEMA,
   type NotificationLogEntry,
@@ -529,6 +535,26 @@ export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
     ...(profil.customFields || {}),
   });
 
+  const [wilayahMaster, setWilayahMaster] = useState<WilayahMaster | null>(null);
+  const [domisiliWilayah, setDomisiliWilayah] = useState<WilayahSelection>({
+    provId: currentUser.profil.domisiliProvId || '',
+    provinsi: currentUser.profil.domisiliProvinsi || '',
+    pulau: '',
+    kabId: currentUser.profil.domisiliKabId || '',
+    kabupaten: currentUser.profil.domisiliKabupaten || '',
+    kecId: currentUser.profil.domisiliKecId || '',
+    kecamatan: currentUser.profil.domisiliKecamatan || '',
+    kelId: currentUser.profil.domisiliKelId || '',
+    kelurahan: currentUser.profil.domisiliKelurahan || '',
+  });
+
+  useEffect(() => {
+    wilayahService
+      .loadMaster()
+      .then((m) => setWilayahMaster(m))
+      .catch(() => {});
+  }, []);
+
   const [formValues, setFormValues] = useState<Record<string, string | number>>(() =>
     toFormRecord(currentUser.profil)
   );
@@ -536,9 +562,20 @@ export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
   // Sync when switching role/user
   React.useEffect(() => {
     setFormValues(toFormRecord(currentUser.profil));
+    setDomisiliWilayah({
+      provId: currentUser.profil.domisiliProvId || '',
+      provinsi: currentUser.profil.domisiliProvinsi || '',
+      pulau: '',
+      kabId: currentUser.profil.domisiliKabId || '',
+      kabupaten: currentUser.profil.domisiliKabupaten || '',
+      kecId: currentUser.profil.domisiliKecId || '',
+      kecamatan: currentUser.profil.domisiliKecamatan || '',
+      kelId: currentUser.profil.domisiliKelId || '',
+      kelurahan: currentUser.profil.domisiliKelurahan || '',
+    });
     setActiveTab(isAdminRole ? 'directory' : 'own');
     setInspectUser(null);
-  }, [currentUser.id, isAdminRole]);
+  }, [currentUser.id, currentUser.profil, isAdminRole]);
 
   const sections = useMemo(() => {
     const names = Array.from(new Set(PROFILE_FORM_SCHEMA.map((f) => f.section)));
@@ -578,13 +615,21 @@ export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
         almamater: String(formValues.almamater || ''),
         tahunTugasMulai: String(formValues.tahunTugasMulai || ''),
         alamatDomisili: String(formValues.alamatDomisili || ''),
+        domisiliProvId: domisiliWilayah.provId || undefined,
+        domisiliProvinsi: domisiliWilayah.provinsi || undefined,
+        domisiliKabId: domisiliWilayah.kabId || undefined,
+        domisiliKabupaten: domisiliWilayah.kabupaten || undefined,
+        domisiliKecId: domisiliWilayah.kecId || undefined,
+        domisiliKecamatan: domisiliWilayah.kecamatan || undefined,
+        domisiliKelId: domisiliWilayah.kelId || undefined,
+        domisiliKelurahan: domisiliWilayah.kelurahan || undefined,
         kompetensiDakwah: String(formValues.kompetensiDakwah || ''),
         kontakDaruratNama: String(formValues.kontakDaruratNama || ''),
         kontakDaruratWa: normalizeWhatsApp(String(formValues.kontakDaruratWa || '')),
       },
     };
     await onUpdateUser(updated);
-    onToast('Profil berhasil disimpan dan disinkronkan.');
+    onToast('Profil & Kode Wilayah domisili berhasil disimpan dan disinkronkan.');
   };
 
   return (
@@ -738,6 +783,22 @@ export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
               <h2 className="text-sm font-bold mb-4" style={{ color: 'var(--text-primary)' }}>
                 {section.name}
               </h2>
+              {section.name.toLowerCase().includes('domisili') && (
+                <div className="mb-4">
+                  <div className="text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                    Wilayah Domisili Resmi (Kode Wilayah Kemendagri)
+                  </div>
+                  <p className="text-[11px] mb-2.5" style={{ color: 'var(--text-muted)' }}>
+                    Pilih Provinsi, Kabupaten/Kota, Kecamatan, hingga Kelurahan/Desa domisili sesuai kode wilayah nasional.
+                  </p>
+                  <WilayahPicker
+                    master={wilayahMaster}
+                    mode="full"
+                    value={domisiliWilayah}
+                    onChange={setDomisiliWilayah}
+                  />
+                </div>
+              )}
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {section.fields.map((field) => (
                   <div
@@ -889,6 +950,26 @@ export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
                 <div className="mt-0.5 font-semibold" style={{ color: 'var(--text-primary)' }}>
                   {inspectUser.profil.alamatDomisili || '-'}
                 </div>
+                {(inspectUser.profil.domisiliKelurahan ||
+                  inspectUser.profil.domisiliKecamatan ||
+                  inspectUser.profil.domisiliKabupaten ||
+                  inspectUser.profil.domisiliProvinsi) && (
+                  <div className="mt-1 text-[11px] font-mono-code" style={{ color: 'var(--accent-primary)' }}>
+                    {[
+                      inspectUser.profil.domisiliKelurahan,
+                      inspectUser.profil.domisiliKecamatan,
+                      inspectUser.profil.domisiliKabupaten,
+                      inspectUser.profil.domisiliProvinsi,
+                    ]
+                      .filter(Boolean)
+                      .join(', ')}
+                    {inspectUser.profil.domisiliKelId ||
+                    inspectUser.profil.domisiliKecId ||
+                    inspectUser.profil.domisiliKabId
+                      ? ` (${inspectUser.profil.domisiliKelId || inspectUser.profil.domisiliKecId || inspectUser.profil.domisiliKabId})`
+                      : ''}
+                  </div>
+                )}
               </div>
             </div>
 

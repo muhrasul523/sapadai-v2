@@ -25,8 +25,21 @@ var SAPADAI_SHEETS = {
     'id', 'namaLengkap', 'gelarDepan', 'gelarBelakang', 'role', 'roles', 'gender',
     'whatsapp', 'email', 'statusKeaktifan', 'akunTerverifikasi', 'passwordUpdatedAt',
     'nomorSK', 'tanggalSK', 'provinsiPenempatan', 'kabupatenPenempatan', 'kategoriWilayah',
-    'linkSKDrive', 'profilJson'
+    'linkSKDrive', 'idPenempatan', 'unitPenempatan', 'idWilayah', 'pulauPenempatan',
+    'kecamatanPenempatan', 'kelurahanPenempatan', 'skPenempatan', 'tanggalMutasi',
+    'lastUpdatePenempatan', 'tahunAngkatan', 'asalAlumni', 'profilJson'
   ],
+  Penempatan: [
+    'ID_Dai', 'Nama', 'Gender', 'Status', 'ID_Penempatan', 'Unit', 'ID_Wilayah',
+    'Pulau', 'Provinsi', 'Kabupaten', 'Kecamatan', 'Kelurahan',
+    'SK_Penempatan', 'TanggalMutasi', 'LastUpdate', 'WA', 'TahunAngkatan', 'AsalAlumni'
+  ],
+  Riwayat: [
+    'ID_Riwayat', 'ID_Dai', 'Nama', 'Gender', 'Status', 'ID_Penempatan', 'Unit',
+    'ID_Wilayah', 'Pulau', 'Provinsi', 'Kabupaten', 'Kecamatan', 'Kelurahan',
+    'SK_Penempatan', 'TanggalMutasi'
+  ],
+  Unit: ['Kode', 'Unit'],
   LaporanKinerja: [
     'id', 'userId', 'namaPengirim', 'gender', 'wilayahPenempatan', 'periodeBulan',
     'tanggalKirim', 'status', 'nilaiKinerja', 'catatanVerifikator', 'verifikatorNama',
@@ -144,11 +157,35 @@ function ensureSheetWithHeaders_(ss, sheetName, expectedHeaders) {
   return sheet;
 }
 
+var OFFICIAL_UNITS_SEED = [
+  ['102', 'DPW'],
+  ['103', 'DPD'],
+  ['104', 'DPC'],
+  ['105', 'DPR'],
+  ['106', 'Pendidikan/Ponpes WI'],
+  ['106', 'Internal lainnya'],
+  ['191', 'STIBA'],
+  ['192', 'Sekolah Dai'],
+  ['192', 'Sekolah Daiyah'],
+  ['193', 'DPP'],
+  ['193', 'MWP'],
+  ['198', 'Lainnya'],
+  ['199', 'Eksternal'],
+  ['196', 'WIZ'],
+  ['197', 'Sekolah Pusat'],
+  ['194', 'DPP lainnya'],
+  ['195', 'Lajnah Dai']
+];
+
 function setupSheets() {
   var ss = getSpreadsheet_();
   Object.keys(SAPADAI_SHEETS).forEach(function(name) {
     ensureSheetWithHeaders_(ss, name, SAPADAI_SHEETS[name]);
   });
+  var unitSheet = ss.getSheetByName('Unit');
+  if (unitSheet && unitSheet.getLastRow() < 2) {
+    unitSheet.getRange(2, 1, OFFICIAL_UNITS_SEED.length, 2).setValues(OFFICIAL_UNITS_SEED);
+  }
   return { ok: true, sheets: Object.keys(SAPADAI_SHEETS).length, timestamp: nowWita_() };
 }
 
@@ -232,6 +269,406 @@ function upsertById_(sheetName, idKey, payload) {
       sheet.appendRow(rowValues);
     }
     return { ok: true, id: targetId };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ============================================================================
+   PENGATURAN DAI, PENEMPATAN, RIWAYAT SK & MASTER UNIT
+   ============================================================================ */
+
+function formatDateIso_(val) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, 'Asia/Makassar', 'yyyy-MM-dd');
+  }
+  return String(val).trim();
+}
+
+function readUnitsForApp_() {
+  var rows = readSheetObjects_('Unit');
+  var out = [];
+  rows.forEach(function(r) {
+    var kode = String(r.Kode || r.kode || '').trim();
+    var unit = String(r.Unit || r.unit || '').trim();
+    if (kode && unit) out.push({ kode: kode, unit: unit });
+  });
+  if (out.length === 0) {
+    return OFFICIAL_UNITS_SEED.map(function(pair) {
+      return { kode: pair[0], unit: pair[1] };
+    });
+  }
+  return out;
+}
+
+function readPlacementHistoryForApp_() {
+  var rows = readSheetObjects_('Riwayat');
+  return rows.map(function(r, idx) {
+    var rawGender = String(r.Gender || r.gender || '').toUpperCase();
+    var idDai = String(r.ID_Dai || r.idDai || '').trim();
+    var inferredGender = rawGender === 'P' || idDai.indexOf('SDY') === 0 || idDai.indexOf('DYH') === 0 ? 'P' : 'L';
+    return {
+      idRiwayat: String(r.ID_Riwayat || r.idRiwayat || ('RWY-' + (idx + 1))),
+      idDai: idDai,
+      nama: String(r.Nama || r.nama || '').trim(),
+      gender: inferredGender,
+      status: String(r.Status || r.status || 'Aktif').trim() || 'Aktif',
+      idPenempatan: String(r.ID_Penempatan || r.idPenempatan || '').trim(),
+      unit: String(r.Unit || r.unit || '').trim(),
+      idWilayah: String(r.ID_Wilayah || r.idWilayah || '').trim(),
+      pulau: String(r.Pulau || r.pulau || '').trim(),
+      provinsi: String(r.Provinsi || r.provinsi || '').trim(),
+      kabupaten: String(r.Kabupaten || r.kabupaten || '').trim(),
+      kecamatan: String(r.Kecamatan || r.kecamatan || '').trim(),
+      kelurahan: String(r.Kelurahan || r.kelurahan || '').trim(),
+      skPenempatan: String(r.SK_Penempatan || r.skPenempatan || '').trim(),
+      tanggalMutasi: formatDateIso_(r.TanggalMutasi || r.tanggalMutasi)
+    };
+  }).filter(function(item) { return Boolean(item.idDai); });
+}
+
+function mergeUsersAndPenempatan_() {
+  var users = readSheetObjects_('Users');
+  var penempatan = readSheetObjects_('Penempatan');
+  var byId = {};
+  var merged = [];
+
+  users.forEach(function(u) {
+    var uid = String(u.id || '').trim();
+    if (!uid) return;
+    if (!u.profil || typeof u.profil !== 'object') {
+      u.profil = {
+        tempatLahir: '', tanggalLahir: '', nik: '', statusPernikahan: 'Menikah',
+        jumlahTanggungan: 0, pendidikanTerakhir: '', almamater: String(u.asalAlumni || ''),
+        tahunTugasMulai: String(u.tahunAngkatan || ''), alamatDomisili: '',
+        kompetensiDakwah: '', kontakDaruratNama: '', kontakDaruratWa: ''
+      };
+    }
+    byId[uid] = u;
+    merged.push(u);
+  });
+
+  penempatan.forEach(function(p) {
+    var pid = String(p.ID_Dai || p.id || '').trim();
+    if (!pid) return;
+    var nama = String(p.Nama || '').trim();
+    var rawStatus = String(p.Status || 'Aktif').trim() || 'Aktif';
+    var wa = normalizeWhatsApp_(p.WA || p.whatsapp || '');
+    var rawGender = String(p.Gender || '').trim().toUpperCase();
+    var gender = rawGender === 'P' || pid.indexOf('SDY') === 0 || pid.indexOf('DYH') === 0 ? 'P' : 'L';
+    var sk = String(p.SK_Penempatan || '').trim();
+    var tglMutasi = formatDateIso_(p.TanggalMutasi);
+    var lastUpd = String(p.LastUpdate || '').trim();
+    var tahunAngkatan = String(p.TahunAngkatan || '').trim();
+    var asalAlumni = String(p.AsalAlumni || '').trim();
+
+    if (byId[pid]) {
+      var u = byId[pid];
+      if (nama) u.namaLengkap = nama;
+      if (rawStatus) u.statusKeaktifan = rawStatus;
+      if (wa && !u.whatsapp) u.whatsapp = wa;
+      u.idPenempatan = String(p.ID_Penempatan || u.idPenempatan || '').trim();
+      u.unitPenempatan = String(p.Unit || u.unitPenempatan || '').trim();
+      u.idWilayah = String(p.ID_Wilayah || u.idWilayah || '').trim();
+      u.pulauPenempatan = String(p.Pulau || u.pulauPenempatan || '').trim();
+      u.provinsiPenempatan = String(p.Provinsi || u.provinsiPenempatan || '').trim();
+      u.kabupatenPenempatan = String(p.Kabupaten || u.kabupatenPenempatan || '').trim();
+      u.kecamatanPenempatan = String(p.Kecamatan || u.kecamatanPenempatan || '').trim();
+      u.kelurahanPenempatan = String(p.Kelurahan || u.kelurahanPenempatan || '').trim();
+      u.skPenempatan = sk || u.skPenempatan || u.nomorSK || '';
+      if (sk) u.nomorSK = sk;
+      u.tanggalMutasi = tglMutasi || u.tanggalMutasi || '';
+      if (tglMutasi) u.tanggalSK = tglMutasi;
+      u.lastUpdatePenempatan = lastUpd || u.lastUpdatePenempatan || '';
+      if (tahunAngkatan) u.tahunAngkatan = tahunAngkatan;
+      if (asalAlumni) u.asalAlumni = asalAlumni;
+    } else {
+      var defaultRole = gender === 'P' ? 'daiyah' : 'dai';
+      var created = {
+        id: pid,
+        namaLengkap: nama || pid,
+        gelarDepan: '',
+        gelarBelakang: '',
+        role: defaultRole,
+        roles: [defaultRole],
+        gender: gender,
+        whatsapp: wa,
+        email: '',
+        statusKeaktifan: rawStatus,
+        akunTerverifikasi: true,
+        passwordUpdatedAt: tglMutasi || todayWita_(),
+        nomorSK: sk,
+        tanggalSK: tglMutasi,
+        provinsiPenempatan: String(p.Provinsi || '').trim(),
+        kabupatenPenempatan: String(p.Kabupaten || '').trim(),
+        kategoriWilayah: 'Reguler',
+        linkSKDrive: '',
+        idPenempatan: String(p.ID_Penempatan || '').trim(),
+        unitPenempatan: String(p.Unit || '').trim(),
+        idWilayah: String(p.ID_Wilayah || '').trim(),
+        pulauPenempatan: String(p.Pulau || '').trim(),
+        kecamatanPenempatan: String(p.Kecamatan || '').trim(),
+        kelurahanPenempatan: String(p.Kelurahan || '').trim(),
+        skPenempatan: sk,
+        tanggalMutasi: tglMutasi,
+        lastUpdatePenempatan: lastUpd,
+        tahunAngkatan: tahunAngkatan,
+        asalAlumni: asalAlumni,
+        profil: {
+          tempatLahir: '',
+          tanggalLahir: '',
+          nik: '',
+          statusPernikahan: 'Menikah',
+          jumlahTanggungan: 0,
+          pendidikanTerakhir: '',
+          almamater: asalAlumni,
+          tahunTugasMulai: tahunAngkatan,
+          alamatDomisili: '',
+          kompetensiDakwah: '',
+          kontakDaruratNama: '',
+          kontakDaruratWa: ''
+        }
+      };
+      byId[pid] = created;
+      merged.push(created);
+    }
+  });
+
+  return merged;
+}
+
+function buildPenempatanRowObj_(user) {
+  return {
+    ID_Dai: String(user.id || '').trim(),
+    Nama: String(user.namaLengkap || '').trim(),
+    Gender: user.gender === 'P' ? 'P' : 'L',
+    Status: String(user.statusKeaktifan || 'Aktif').trim(),
+    ID_Penempatan: String(user.idPenempatan || '').trim(),
+    Unit: String(user.unitPenempatan || '').trim(),
+    ID_Wilayah: String(user.idWilayah || '').trim(),
+    Pulau: String(user.pulauPenempatan || '').trim(),
+    Provinsi: String(user.provinsiPenempatan || '').trim(),
+    Kabupaten: String(user.kabupatenPenempatan || '').trim(),
+    Kecamatan: String(user.kecamatanPenempatan || '').trim(),
+    Kelurahan: String(user.kelurahanPenempatan || '').trim(),
+    SK_Penempatan: String(user.skPenempatan || user.nomorSK || '').trim(),
+    TanggalMutasi: String(user.tanggalMutasi || user.tanggalSK || '').trim(),
+    LastUpdate: String(user.lastUpdatePenempatan || nowWita_()).trim(),
+    WA: asSheetTextPhone_(user.whatsapp || ''),
+    TahunAngkatan: String(user.tahunAngkatan || (user.profil && user.profil.tahunTugasMulai) || '').trim(),
+    AsalAlumni: String(user.asalAlumni || (user.profil && user.profil.almamater) || '').trim()
+  };
+}
+
+function writeRowByHeaderMap_(sheet, hm, rowNumber, dataObj) {
+  var rowValues = hm.headers.map(function(h) {
+    var k = String(h || '').trim();
+    var v = dataObj[k];
+    return v === undefined || v === null ? '' : v;
+  });
+  if (rowNumber > 0) {
+    sheet.getRange(rowNumber, 1, 1, rowValues.length).setValues([rowValues]);
+  } else {
+    sheet.appendRow(rowValues);
+  }
+}
+
+function saveMutasi_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var user = payload.user || {};
+    var newId = String(user.id || '').trim();
+    var prevId = String(payload.previousId || newId).trim();
+    if (!newId) return { ok: false, error: 'ID_Dai wajib diisi' };
+
+    var ss = getSpreadsheet_();
+    var penSheet = ensureSheetWithHeaders_(ss, 'Penempatan', SAPADAI_SHEETS.Penempatan);
+    var penHm = getHeaderMap_(penSheet);
+    var idColPen = penHm.map.ID_Dai;
+    var foundPenRow = -1;
+    var penLast = penSheet.getLastRow();
+    if (penLast >= 2 && idColPen !== undefined) {
+      var penIds = penSheet.getRange(2, idColPen + 1, penLast - 1, 1).getValues();
+      for (var r = 0; r < penIds.length; r++) {
+        var cur = String(penIds[r][0] || '').trim();
+        if (cur === prevId || cur === newId) {
+          foundPenRow = r + 2;
+          break;
+        }
+      }
+    }
+    writeRowByHeaderMap_(penSheet, penHm, foundPenRow, buildPenempatanRowObj_(user));
+
+    // Sync Users sheet (preserve ID rename if previousId !== newId)
+    var userSheet = ensureSheetWithHeaders_(ss, 'Users', SAPADAI_SHEETS.Users);
+    var userHm = getHeaderMap_(userSheet);
+    var idColUser = userHm.map.id;
+    var foundUserRow = -1;
+    var userLast = userSheet.getLastRow();
+    if (userLast >= 2 && idColUser !== undefined) {
+      var userIds = userSheet.getRange(2, idColUser + 1, userLast - 1, 1).getValues();
+      for (var uIdx = 0; uIdx < userIds.length; uIdx++) {
+        var uCur = String(userIds[uIdx][0] || '').trim();
+        if (uCur === prevId || uCur === newId) {
+          foundUserRow = uIdx + 2;
+          break;
+        }
+      }
+    }
+    var preparedUser = Object.assign({}, user);
+    if (preparedUser.whatsapp) preparedUser.whatsapp = asSheetTextPhone_(preparedUser.whatsapp);
+    if (Array.isArray(preparedUser.roles)) preparedUser.roles = JSON.stringify(preparedUser.roles);
+    if (preparedUser.profil) preparedUser.profilJson = JSON.stringify(preparedUser.profil);
+    writeRowByHeaderMap_(userSheet, userHm, foundUserRow, preparedUser);
+
+    // Update Riwayat sheet if ID_Dai was renamed and/or recordHistory is true
+    var riwSheet = ensureSheetWithHeaders_(ss, 'Riwayat', SAPADAI_SHEETS.Riwayat);
+    var riwHm = getHeaderMap_(riwSheet);
+    if (prevId !== newId && riwSheet.getLastRow() >= 2 && riwHm.map.ID_Dai !== undefined) {
+      var riwRange = riwSheet.getRange(2, riwHm.map.ID_Dai + 1, riwSheet.getLastRow() - 1, 1);
+      var riwVals = riwRange.getValues();
+      var changed = false;
+      for (var k = 0; k < riwVals.length; k++) {
+        if (String(riwVals[k][0] || '').trim() === prevId) {
+          riwVals[k][0] = newId;
+          changed = true;
+        }
+      }
+      if (changed) riwRange.setValues(riwVals);
+    }
+
+    if (payload.recordHistory) {
+      var h = payload.historyEntry || {};
+      writeRowByHeaderMap_(riwSheet, riwHm, -1, {
+        ID_Riwayat: String(h.idRiwayat || ('RWY-' + Date.now())),
+        ID_Dai: newId,
+        Nama: String(user.namaLengkap || '').trim(),
+        Gender: user.gender === 'P' ? 'P' : 'L',
+        Status: String(user.statusKeaktifan || 'Aktif').trim(),
+        ID_Penempatan: String(user.idPenempatan || '').trim(),
+        Unit: String(user.unitPenempatan || '').trim(),
+        ID_Wilayah: String(user.idWilayah || '').trim(),
+        Pulau: String(user.pulauPenempatan || '').trim(),
+        Provinsi: String(user.provinsiPenempatan || '').trim(),
+        Kabupaten: String(user.kabupatenPenempatan || '').trim(),
+        Kecamatan: String(user.kecamatanPenempatan || '').trim(),
+        Kelurahan: String(user.kelurahanPenempatan || '').trim(),
+        SK_Penempatan: String(user.skPenempatan || user.nomorSK || '').trim(),
+        TanggalMutasi: String(user.tanggalMutasi || user.tanggalSK || todayWita_()).trim()
+      });
+    }
+
+    return { ok: true, id: newId, timestamp: nowWita_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function batchImportPenempatan_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var rows = Array.isArray(payload.rows) ? payload.rows : [];
+    if (rows.length === 0) return { ok: true, added: 0, updated: 0 };
+
+    var ss = getSpreadsheet_();
+    var penSheet = ensureSheetWithHeaders_(ss, 'Penempatan', SAPADAI_SHEETS.Penempatan);
+    var penHm = getHeaderMap_(penSheet);
+    var idCol = penHm.map.ID_Dai;
+    var existingMap = {};
+    var lastRow = penSheet.getLastRow();
+    if (lastRow >= 2 && idCol !== undefined) {
+      var ids = penSheet.getRange(2, idCol + 1, lastRow - 1, 1).getValues();
+      for (var i = 0; i < ids.length; i++) {
+        var key = String(ids[i][0] || '').trim();
+        if (key) existingMap[key] = i + 2;
+      }
+    }
+
+    var added = 0;
+    var updated = 0;
+    var toAppend = [];
+
+    rows.forEach(function(u) {
+      var uid = String(u.id || '').trim();
+      if (!uid) return;
+      var rowObj = buildPenempatanRowObj_(u);
+      var rowArr = penHm.headers.map(function(h) {
+        var k = String(h || '').trim();
+        var v = rowObj[k];
+        return v === undefined || v === null ? '' : v;
+      });
+      if (existingMap[uid]) {
+        penSheet.getRange(existingMap[uid], 1, 1, rowArr.length).setValues([rowArr]);
+        updated++;
+      } else {
+        toAppend.push(rowArr);
+        existingMap[uid] = lastRow + toAppend.length;
+        added++;
+      }
+    });
+
+    if (toAppend.length > 0) {
+      penSheet.getRange(penSheet.getLastRow() + 1, 1, toAppend.length, penHm.headers.length).setValues(toAppend);
+    }
+
+    return { ok: true, added: added, updated: updated, timestamp: nowWita_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function upsertUnit_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var kode = String(payload.kode || '').trim();
+    var unit = String(payload.unit || '').trim();
+    if (!kode || !unit) return { ok: false, error: 'Kode dan Nama Unit wajib diisi' };
+
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'Unit', SAPADAI_SHEETS.Unit);
+    var hm = getHeaderMap_(sheet);
+    var unitCol = hm.map.Unit;
+    var foundRow = -1;
+    if (sheet.getLastRow() >= 2 && unitCol !== undefined) {
+      var vals = sheet.getRange(2, unitCol + 1, sheet.getLastRow() - 1, 1).getValues();
+      for (var i = 0; i < vals.length; i++) {
+        if (String(vals[i][0] || '').trim().toLowerCase() === unit.toLowerCase()) {
+          foundRow = i + 2;
+          break;
+        }
+      }
+    }
+    writeRowByHeaderMap_(sheet, hm, foundRow, { Kode: kode, Unit: unit });
+    return { ok: true, kode: kode, unit: unit };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteUnit_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var unit = String(payload.unit || '').trim();
+    if (!unit) return { ok: false, error: 'Nama Unit wajib diisi' };
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'Unit', SAPADAI_SHEETS.Unit);
+    var hm = getHeaderMap_(sheet);
+    var unitCol = hm.map.Unit;
+    if (sheet.getLastRow() >= 2 && unitCol !== undefined) {
+      var vals = sheet.getRange(2, unitCol + 1, sheet.getLastRow() - 1, 1).getValues();
+      for (var i = vals.length - 1; i >= 0; i--) {
+        if (String(vals[i][0] || '').trim().toLowerCase() === unit.toLowerCase()) {
+          sheet.deleteRow(i + 2);
+          return { ok: true, deleted: unit };
+        }
+      }
+    }
+    return { ok: true, deleted: '' };
   } finally {
     lock.releaseLock();
   }
@@ -474,7 +911,9 @@ function doGet(e) {
     return jsonOut_({
       ok: true,
       data: {
-        users: readSheetObjects_('Users'),
+        users: mergeUsersAndPenempatan_(),
+        units: readUnitsForApp_(),
+        placementHistory: readPlacementHistoryForApp_(),
         reports: readSheetObjects_('LaporanKinerja'),
         kafalah: readSheetObjects_('Kafalah'),
         leaves: readSheetObjects_('Perizinan'),
@@ -509,6 +948,10 @@ function doPost(e) {
 
   if (action === 'setupSheets') return jsonOut_(setupSheets());
   if (action === 'upsertUser') return jsonOut_(upsertById_('Users', 'id', body.payload));
+  if (action === 'saveMutasi') return jsonOut_(saveMutasi_(body.payload || {}));
+  if (action === 'batchImportPenempatan') return jsonOut_(batchImportPenempatan_(body.payload || {}));
+  if (action === 'upsertUnit') return jsonOut_(upsertUnit_(body.payload || {}));
+  if (action === 'deleteUnit') return jsonOut_(deleteUnit_(body.payload || {}));
   if (action === 'upsertReport') return jsonOut_(upsertById_('LaporanKinerja', 'id', body.payload));
   if (action === 'upsertKafalah') return jsonOut_(upsertById_('Kafalah', 'id', body.payload));
   if (action === 'upsertLeave') return jsonOut_(upsertById_('Perizinan', 'id', body.payload));

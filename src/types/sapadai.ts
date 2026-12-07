@@ -13,7 +13,7 @@ export type ColorMode = 'light' | 'dark';
 
 export type GenderCode = 'L' | 'P';
 
-export type KeaktifanStatus = 'Aktif' | 'Cuti' | 'Mutasi' | 'Nonaktif';
+export type KeaktifanStatus = 'Aktif' | 'Tidak Aktif' | 'Cuti' | 'Mutasi' | 'Nonaktif';
 
 export type ReportStatus =
   | 'Menunggu Verifikasi'
@@ -48,8 +48,31 @@ export type MenuKey =
   | 'riwayat_log'
   | 'konfigurasi_gas';
 
+export interface PlacementUnitItem {
+  kode: string;
+  unit: string;
+}
+
+export interface PlacementHistoryItem {
+  idRiwayat: string;
+  idDai: string;
+  nama: string;
+  gender: GenderCode;
+  status: KeaktifanStatus;
+  idPenempatan: string;
+  unit: string;
+  idWilayah: string;
+  pulau: string;
+  provinsi: string;
+  kabupaten: string;
+  kecamatan?: string;
+  kelurahan?: string;
+  skPenempatan: string;
+  tanggalMutasi: string;
+}
+
 export interface UserAccount {
-  id: string; // e.g., DAI-2024-001, DYT-2024-001, ADM-001, SUP-001
+  id: string; // e.g., SDI140420260101, DAI-2024-001, DYT-2024-001, ADM-001, SUP-001
   namaLengkap: string;
   gelarDepan?: string;
   gelarBelakang?: string;
@@ -61,11 +84,22 @@ export interface UserAccount {
   statusKeaktifan: KeaktifanStatus;
   akunTerverifikasi: boolean;
   passwordUpdatedAt: string;
-  // Penempatan & SK
+  // Penempatan & SK (Terhubung ke Kode Wilayah Resmi & Sheet Penempatan)
   nomorSK: string;
   tanggalSK: string;
+  idPenempatan?: string;
+  unitPenempatan?: string;
+  idWilayah?: string;
+  pulauPenempatan?: string;
   provinsiPenempatan: string;
   kabupatenPenempatan: string;
+  kecamatanPenempatan?: string;
+  kelurahanPenempatan?: string;
+  skPenempatan?: string;
+  tanggalMutasi?: string;
+  lastUpdatePenempatan?: string;
+  tahunAngkatan?: string;
+  asalAlumni?: string;
   kategoriWilayah: 'Reguler' | 'Khusus' | '3T / Pedalaman';
   linkSKDrive?: string;
   // Profil detail (modular extensible fields)
@@ -79,6 +113,14 @@ export interface UserAccount {
     almamater: string;
     tahunTugasMulai: string;
     alamatDomisili: string;
+    domisiliProvId?: string;
+    domisiliProvinsi?: string;
+    domisiliKabId?: string;
+    domisiliKabupaten?: string;
+    domisiliKecId?: string;
+    domisiliKecamatan?: string;
+    domisiliKelId?: string;
+    domisiliKelurahan?: string;
     kompetensiDakwah: string;
     kontakDaruratNama: string;
     kontakDaruratWa: string;
@@ -187,6 +229,8 @@ export interface BackendConfig {
 
 export interface SapadaiStateSnapshot {
   users: UserAccount[];
+  units?: PlacementUnitItem[];
+  placementHistory?: PlacementHistoryItem[];
   reports: MonthlyReport[];
   kafalah: KafalahRecord[];
   leaves: LeaveRequest[];

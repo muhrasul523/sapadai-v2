@@ -1,0 +1,358 @@
+/**
+ * === BACKEND (Code.gs) ===
+ * Google Apps Script Backend for SAPADAI
+ */
+
+const WILAYAH_SS_ID = '1IKs1m6hnUjrVt44aeYrPXJLS2vQjmz6Djj5BxPOh4M8';
+const WILAYAH_SHEET_NAME = 'gabungan';
+
+function doGet(e) {
+  if (e && e.parameter.api === 'true') {
+    const action = e.parameter.action;
+    
+    if (action === 'getWilayah') {
+      return ContentService.createTextOutput(JSON.stringify(getWilayahMaster()))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    return ContentService.createTextOutput(JSON.stringify({ status: 'success', data: getAllData() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+
+  return HtmlService.createTemplateFromFile('Index')
+    .evaluate()
+    .setTitle('SAPADAI - Manajemen Penempatan')
+    .setFaviconUrl('../../logo_sapadai_1.png')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+function doPost(e) {
+  try {
+    const payload = JSON.parse(e.postData.contents);
+    
+    if (payload.action === 'saveMutasi') {
+      const result = saveMutasi(payload.data);
+      return ContentService.createTextOutput(JSON.stringify(result))
+        .setMimeType(ContentService.MimeType.JSON);
+        
+    } else if (payload.action === 'getWilayah') {
+      const result = getWilayahMaster();
+      return ContentService.createTextOutput(JSON.stringify(result))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+    
+    return ContentService.createTextOutput(JSON.stringify({ status: "error", message: "Action not found" }))
+      .setMimeType(ContentService.MimeType.JSON);
+      
+  } catch (err) {
+    return ContentService.createTextOutput(JSON.stringify({ status: "error", message: err.toString() }))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+/**
+ * Setup Database & Auto-Generate Dummy Data + History
+ * HANYA JALANKAN SATU KALI SAJA
+ */
+function setupDatabase() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  
+  // 1. Setup Sheet Akses
+  let sheetAkses = ss.getSheetByName('Akses');
+  if (!sheetAkses) {
+    sheetAkses = ss.insertSheet('Akses');
+    sheetAkses.appendRow(['KodeAkses', 'Role', 'Status']);
+    sheetAkses.appendRow(['ADMIN123', 'Administrator', 'Aktif']);
+    sheetAkses.getRange("A1:C1").setFontWeight("bold").setBackground("#0f4c81").setFontColor("white");
+  }
+
+  // 2. Setup Sheet Unit (BARU)
+  let sheetUnit = ss.getSheetByName('Unit');
+  if (!sheetUnit) {
+    sheetUnit = ss.insertSheet('Unit');
+    sheetUnit.appendRow(['Kode', 'Unit']);
+    const units = [
+      [102, 'DPW'], 
+      [103, 'DPD'], 
+      [104, 'DPC'], 
+      [105, 'DPR'], 
+      [106, 'Pendidikan/Ponpes WI'],
+      [106, 'Internal lainnya'], 
+      [191, 'STIBA'], 
+      [192, 'Sekolah Dai'], 
+      [192, 'Sekolah Daiyah'],
+      [193, 'DPP'], 
+      [193, 'MWP'], 
+      [198, 'Lainnya'], 
+      [199, 'Eksternal'], 
+      [196, 'WIZ'],
+      [197, 'Sekolah Pusat'], 
+      [194, 'DPP lainnya']
+    ];
+    sheetUnit.getRange(2, 1, units.length, 2).setValues(units);
+    sheetUnit.getRange("A1:B1").setFontWeight("bold").setBackground("#0f4c81").setFontColor("white");
+  }
+
+  // 3. Setup Sheet Penempatan
+  let sheetPenempatan = ss.getSheetByName('Penempatan');
+  if (sheetPenempatan) { 
+    ss.deleteSheet(sheetPenempatan); 
+  }
+  sheetPenempatan = ss.insertSheet('Penempatan');
+  sheetPenempatan.appendRow([
+    'ID_Dai', 'Nama', 'Status', 'ID_Penempatan', 'Unit', 
+    'ID_Wilayah', 'Pulau', 'Provinsi', 'Kabupaten', 
+    'SK_Penempatan', 'TanggalMutasi', 'LastUpdate'
+  ]);
+  sheetPenempatan.getRange("A1:L1").setFontWeight("bold").setBackground("#0f4c81").setFontColor("white");
+
+  // 4. Setup Sheet Riwayat
+  let sheetRiwayat = ss.getSheetByName('Riwayat');
+  if (sheetRiwayat) { 
+    ss.deleteSheet(sheetRiwayat); 
+  }
+  sheetRiwayat = ss.insertSheet('Riwayat');
+  sheetRiwayat.appendRow([
+    'ID_Riwayat', 'ID_Dai', 'Nama', 'Status', 'ID_Penempatan', 'Unit', 
+    'ID_Wilayah', 'Pulau', 'Provinsi', 'Kabupaten', 
+    'SK_Penempatan', 'TanggalMutasi'
+  ]);
+  sheetRiwayat.getRange("A1:L1").setFontWeight("bold").setBackground("#0f4c81").setFontColor("white");
+
+  // --- GENERATE DUMMY DATA ---
+  const dummyRegions = [
+    { id: '11.01', p: 'Sumatera', pr: 'Aceh', k: 'Kab. Aceh Selatan' },
+    { id: '12.71', p: 'Sumatera', pr: 'Sumatera Utara', k: 'Kota Medan' },
+    { id: '31.71', p: 'Jawa', pr: 'DKI Jakarta', k: 'Kota Jakarta Pusat' },
+    { id: '32.01', p: 'Jawa', pr: 'Jawa Barat', k: 'Kab. Bogor' },
+    { id: '33.74', p: 'Jawa', pr: 'Jawa Tengah', k: 'Kota Semarang' },
+    { id: '73.71', p: 'Sulawesi', pr: 'Sulawesi Selatan', k: 'Kota Makassar' },
+    { id: '73.06', p: 'Sulawesi', pr: 'Sulawesi Selatan', k: 'Kab. Gowa' },
+    { id: '73.02', p: 'Sulawesi', pr: 'Sulawesi Selatan', k: 'Kab. Bulukumba' }
+  ];
+
+  const firstNames = ["Ahmad", "Budi", "Cahyo", "Dani", "Eko", "Fajar", "Gunawan", "Hadi"];
+  const lastNames = ["Santoso", "Hidayat", "Pratama", "Wijaya", "Kurniawan", "Saputra"];
+
+  const penempatanData = [];
+  const riwayatData = [];
+
+  for (let i = 1; i <= 20; i++) {
+    const idDai = "DAI-" + String(i).padStart(3, '0');
+    const nama = firstNames[Math.floor(Math.random() * firstNames.length)] + " " + lastNames[Math.floor(Math.random() * lastNames.length)];
+    const status = Math.random() > 0.15 ? "Aktif" : "Tidak Aktif";
+    
+    const reg = dummyRegions[Math.floor(Math.random() * dummyRegions.length)];
+    const sk = `DPD Wahdah Islamiyah ${reg.k.replace('Kota ', '').replace('Kab. ', '')}`;
+    const date = new Date().toISOString().split('T')[0];
+    const timestamp = Utilities.formatDate(new Date(), "GMT+8", "yyyy-MM-dd HH:mm:ss");
+    
+    // Set dummy default as DPD (Cat 2)
+    const unitKode = "103";
+    const unitName = "DPD";
+    const idWilayah = reg.id + ".00.0000";
+    const idPenempatan = unitKode + "." + idWilayah;
+    
+    const idRiwayat = "RWY-" + new Date().getTime() + Math.floor(Math.random()*1000);
+    
+    riwayatData.push([
+      idRiwayat, idDai, nama, status, idPenempatan, unitName, 
+      idWilayah, reg.p, reg.pr, reg.k, sk, date
+    ]);
+    
+    penempatanData.push([
+      idDai, nama, status, idPenempatan, unitName, 
+      idWilayah, reg.p, reg.pr, reg.k, sk, date, timestamp
+    ]);
+  }
+
+  sheetPenempatan.getRange(2, 1, penempatanData.length, penempatanData[0].length).setValues(penempatanData);
+  sheetRiwayat.getRange(2, 1, riwayatData.length, riwayatData[0].length).setValues(riwayatData);
+}
+
+function getAllData() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let penempatan = cleanData(ss.getSheetByName('Penempatan'));
+  const riwayat = cleanData(ss.getSheetByName('Riwayat'));
+  
+  // Memfilter baris kosong: Hanya memproses data yang memiliki ID_Dai valid
+  penempatan = penempatan.filter(p => p.ID_Dai && p.ID_Dai.toString().trim() !== "");
+
+  const historyCounts = {};
+  riwayat.forEach(r => { 
+    if(r.ID_Dai) {
+       historyCounts[r.ID_Dai] = (historyCounts[r.ID_Dai] || 0) + 1; 
+    }
+  });
+
+  penempatan.forEach(p => { 
+    p.Jumlah_Riwayat = historyCounts[p.ID_Dai] || 0; 
+  });
+
+  return {
+    akses: cleanData(ss.getSheetByName('Akses')),
+    unit: cleanData(ss.getSheetByName('Unit')),
+    dai: penempatan,
+    riwayat: riwayat
+  };
+}
+
+function cleanData(sheet) {
+  if (!sheet) return [];
+  const data = sheet.getDataRange().getDisplayValues();
+  if (data.length < 2) return [];
+  
+  const headers = data[0];
+  const result = [];
+  
+  for (let i = 1; i < data.length; i++) {
+    const obj = {};
+    for (let j = 0; j < headers.length; j++) { 
+      obj[headers[j]] = data[i][j] || ""; 
+    }
+    result.push(obj);
+  }
+  
+  return result;
+}
+
+/**
+ * Super-Fast Wilayah Compression (Only Pulau, Prov, Kab)
+ * MENGAMBIL BERDASARKAN URUTAN ASLI SHEET KODE WILAYAH
+ */
+function getWilayahMaster() {
+  try {
+    const ss = SpreadsheetApp.openById(WILAYAH_SS_ID);
+    const sheet = ss.getSheetByName(WILAYAH_SHEET_NAME);
+    if (!sheet) throw new Error("Sheet wilayah tidak ditemukan");
+    
+    // Fetch only what's needed (Col A=id, B=pulau, D=prov, F=kab)
+    const data = sheet.getRange("A2:F").getValues(); 
+    const uniqueMap = new Map();
+    
+    let indexCounter = 0;
+    for (let i = 0; i < data.length; i++) {
+      const row = data[i];
+      let id = row[0];
+      
+      if (id) {
+          id = String(id).split('.').slice(0, 2).join('.');
+      }
+      
+      const pulau = row[1];
+      const prov = row[3];
+      const kab = row[5];
+      
+      if (pulau && prov && kab) {
+        const key = kab; // Group by Kabupaten
+        if (!uniqueMap.has(key)) {
+          uniqueMap.set(key, { 
+            id: id, 
+            pulau: pulau, 
+            prov: prov, 
+            kab: kab, 
+            originalIndex: indexCounter++ 
+          });
+        }
+      }
+    }
+    
+    const result = Array.from(uniqueMap.values());
+    return { status: 'success', data: result };
+    
+  } catch (e) {
+    return { status: 'error', message: e.toString() };
+  }
+}
+
+/**
+ * Update logic: Membaca dan menulis secara dinamis berdasarkan Nama Header
+ * Tidak akan error meskipun posisi kolom diubah di Spreadsheet.
+ */
+function saveMutasi(payload) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sheetPenempatan = ss.getSheetByName('Penempatan');
+    let sheetRiwayat = ss.getSheetByName('Riwayat');
+    const timestamp = Utilities.formatDate(new Date(), "GMT+8", "yyyy-MM-dd HH:mm:ss");
+    
+    if (!sheetPenempatan) throw new Error("Sheet 'Penempatan' tidak ditemukan!");
+    
+    // AUTO-REPAIR: Buat ulang sheet Riwayat jika tidak sengaja terhapus/terganti namanya
+    if (!sheetRiwayat) {
+      sheetRiwayat = ss.insertSheet('Riwayat');
+    }
+    
+    // --- 1. PROSES SHEET PENEMPATAN ---
+    const dataP = sheetPenempatan.getDataRange().getValues();
+    const headersP = dataP[0];
+    
+    let rowIndexP = -1;
+    for (let i = 1; i < dataP.length; i++) {
+      if (dataP[i][headersP.indexOf('ID_Dai')] === payload.idDai) { 
+        rowIndexP = i + 1; 
+        break; 
+      }
+    }
+    
+    // Data map untuk pencocokan header
+    const mapData = {
+      'ID_Dai': payload.idDai,
+      'Nama': payload.nama,
+      'Status': payload.status,
+      'ID_Penempatan': payload.idPenempatan,
+      'Unit': payload.unit,
+      'ID_Wilayah': payload.idWilayah,
+      'Pulau': payload.pulau,
+      'Provinsi': payload.provinsi,
+      'Kabupaten': payload.kabupaten,
+      'SK_Penempatan': payload.skPenempatan,
+      'TanggalMutasi': payload.tanggalMutasi,
+      'LastUpdate': timestamp
+    };
+    
+    let newRowP = new Array(headersP.length).fill("");
+    if (rowIndexP !== -1) {
+      newRowP = dataP[rowIndexP - 1].slice(); // copy data lama jika update
+    }
+    
+    headersP.forEach((h, idx) => {
+      if (mapData[h] !== undefined) {
+        newRowP[idx] = mapData[h];
+      }
+    });
+    
+    if (rowIndexP !== -1) {
+      sheetPenempatan.getRange(rowIndexP, 1, 1, newRowP.length).setValues([newRowP]);
+    } else {
+      sheetPenempatan.appendRow(newRowP);
+    }
+    
+    // --- 2. PROSES SHEET RIWAYAT ---
+    // AUTO-REPAIR: Cegah getRange of null dengan memastikan Sheet Riwayat tidak kosong melompong
+    let lastColR = sheetRiwayat.getLastColumn();
+    if (lastColR === 0) {
+      const defaultHeaders = ['ID_Riwayat', 'ID_Dai', 'Nama', 'Status', 'ID_Penempatan', 'Unit', 'ID_Wilayah', 'Pulau', 'Provinsi', 'Kabupaten', 'SK_Penempatan', 'TanggalMutasi'];
+      sheetRiwayat.appendRow(defaultHeaders);
+      lastColR = defaultHeaders.length;
+    }
+
+    const headersR = sheetRiwayat.getRange(1, 1, 1, lastColR).getValues()[0];
+    let newRowR = new Array(headersR.length).fill("");
+    mapData['ID_Riwayat'] = "RWY-" + new Date().getTime();
+    
+    headersR.forEach((h, idx) => {
+      if (mapData[h] !== undefined) {
+        newRowR[idx] = mapData[h];
+      }
+    });
+    
+    sheetRiwayat.appendRow(newRowR);
+    
+    return { status: "success", message: "Data mutasi berhasil disimpan." };
+    
+  } catch (err) {
+    return { status: "error", message: err.toString() };
+  }
+}

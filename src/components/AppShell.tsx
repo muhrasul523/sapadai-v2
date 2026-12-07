@@ -113,9 +113,9 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
   },
   {
     key: 'manajemen_role_sk',
-    label: 'Manajemen Role, Dai & SK',
+    label: 'Pengaturan Dai & Penempatan',
     icon: ShieldCheck,
-    roles: ['super_admin', 'admin', 'admin_muslimah'],
+    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
     group: 'Tata Kelola',
   },
   // ==== SUPER ADMIN EXCLUSIVE CONTROL CENTER ====
@@ -225,6 +225,19 @@ export const AppShell: React.FC<AppShellProps> = ({
     'Tata Kelola',
     'Pusat Kendali Super Admin',
   ];
+
+  const getRoleNavLabel = (item: NavItem): string => {
+    if (item.key === 'profil' && (role === 'super_admin' || role === 'admin' || role === 'admin_muslimah')) {
+      return role === 'admin_muslimah' ? 'Profil Daiyah' : 'Profil Dai & Pribadi';
+    }
+    if (item.key === 'manajemen_role_sk') {
+      if (role === 'super_admin') return 'Pengaturan Dai & Penempatan';
+      if (role === 'admin') return 'Daftar Dai & Penempatan';
+      if (role === 'admin_muslimah') return 'Daftar Daiyah & Penempatan';
+      return 'Penempatan & SK Saya';
+    }
+    return item.label;
+  };
 
   const activeNav = visibleItems.find((i) => i.key === activeMenu) || visibleItems[0];
   const ownRoles =
@@ -346,13 +359,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   {grpItems.map((item) => {
                     const Icon = item.icon;
                     const active = activeMenu === item.key;
-                    const labelOverride =
-                      item.key === 'profil' &&
-                      (role === 'super_admin' || role === 'admin' || role === 'admin_muslimah')
-                        ? role === 'admin_muslimah'
-                          ? 'Profil Daiyah'
-                          : 'Profil Dai & Pribadi'
-                        : item.label;
+                    const labelOverride = getRoleNavLabel(item);
 
                     return (
                       <button
@@ -481,7 +488,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <span>SAPADAI</span>
                 <span>/</span>
                 <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                  {activeNav?.label || 'Beranda'}
+                  {activeNav ? getRoleNavLabel(activeNav) : 'Beranda'}
                 </span>
               </div>
               <p className="hidden sm:block text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
