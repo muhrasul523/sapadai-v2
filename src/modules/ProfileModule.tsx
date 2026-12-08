@@ -763,13 +763,9 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
       setSaveState('saved');
       window.setTimeout(() => setSaveState('idle'), 2200);
       if (res.error) {
-        onToast(`Profil disimpan lokal, namun sinkronisasi GAS gagal: ${res.error}`);
+        onToast(`Sinkronisasi ke Google Sheets gagal: ${res.error}`);
       } else {
-        onToast(
-          res.synced
-            ? `Profil ${updatedUser.id} berhasil disimpan ke Google Sheets & Drive.`
-            : `Profil ${updatedUser.id} berhasil disimpan di cache lokal.`
-        );
+        onToast(`Profil ${updatedUser.id} berhasil disimpan ke Google Sheets & Drive.`);
       }
     } catch {
       setSaveState('idle');

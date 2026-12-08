@@ -574,17 +574,7 @@ export default function App() {
     if (res.data.branding) setBranding(res.data.branding);
     setSyncingOverlay((prev) => ({ ...prev, active: false }));
     showToast(
-      res.source === 'gas'
-        ? 'Data berhasil disinkronkan dari Google Apps Script.'
-        : res.notice || 'Data lokal dimuat ulang.'
-    );
-  };
-
-  const handleClearDummyData = () => {
-    const empty = apiService.clearMockDataForLiveMode();
-    setSnapshot(empty);
-    showToast(
-      'Seluruh data dummy lokal dibersihkan. Siap menyinkronkan data live dari Spreadsheet.'
+      res.notice || 'Data berhasil disinkronkan dari Google Apps Script.'
     );
   };
 
@@ -805,7 +795,6 @@ export default function App() {
             onSaveBranding={handleSaveBranding}
             onUpdateSuite={handleUpdateSuite}
             onReloadData={handleReloadData}
-            onClearDummyData={handleClearDummyData}
             onResetSuperAdminSuite={handleResetSuperAdminSuite}
             onToast={showToast}
           />

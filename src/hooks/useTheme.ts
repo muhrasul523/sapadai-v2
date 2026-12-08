@@ -38,7 +38,7 @@ export function useTheme() {
     } catch {
       // ignore
     }
-    return 'emerald';
+    return 'glass';
   });
 
   const [mode, setMode] = useState<ColorMode>(() => {

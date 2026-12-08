@@ -88,9 +88,13 @@ const DATA_STORAGE_KEY = 'sapadai_data_v1';
 const DATA_SOURCE_KEY = 'sapadai_data_source_v1';
 const CONFIG_STORAGE_KEY = 'sapadai_backend_config_v1';
 
+export const DEFAULT_GAS_ENDPOINT_URL =
+  import.meta.env.VITE_GAS_ENDPOINT_URL ||
+  'https://script.google.com/macros/s/AKfycbw6NpiLmPCSBwo7XB0tMrOArrRlvGjQsh_Ecd2syjxrJF1kAOGkdyCyBxGCb2cE-56M7PA/exec';
+
 const DEFAULT_CONFIG: BackendConfig = {
   mode: 'gas',
-  gasEndpointUrl: '',
+  gasEndpointUrl: DEFAULT_GAS_ENDPOINT_URL,
   apiToken: '',
   driveFolderId: '',
   lastSyncedAt: null,
@@ -155,7 +159,12 @@ export const apiService = {
       const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
       if (!raw) return { ...DEFAULT_CONFIG };
       const parsed = JSON.parse(raw) as Partial<BackendConfig>;
-      return { ...DEFAULT_CONFIG, ...parsed, mode: 'gas' };
+      return {
+        ...DEFAULT_CONFIG,
+        ...parsed,
+        gasEndpointUrl: String(parsed.gasEndpointUrl || '').trim() || DEFAULT_GAS_ENDPOINT_URL,
+        mode: 'gas',
+      };
     } catch {
       return { ...DEFAULT_CONFIG };
     }
@@ -163,7 +172,13 @@ export const apiService = {
 
   saveConfig(next: Partial<BackendConfig>): BackendConfig {
     const prev = this.getConfig();
-    const merged: BackendConfig = { ...prev, ...next, mode: 'gas' };
+    const merged: BackendConfig = {
+      ...prev,
+      ...next,
+      gasEndpointUrl:
+        String(next.gasEndpointUrl ?? prev.gasEndpointUrl ?? '').trim() || DEFAULT_GAS_ENDPOINT_URL,
+      mode: 'gas',
+    };
     try {
       localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(merged));
       if (localStorage.getItem(DATA_SOURCE_KEY) !== 'gas') {
@@ -447,13 +462,13 @@ export const apiService = {
         return {
           branding: saved,
           synced: true,
-          message: 'Identitas aplikasi, logo, favicon & preview link tersimpan ke perangkat dan Google Sheets.',
+          message: 'Identitas aplikasi, logo, favicon & preview link tersimpan ke Google Sheets.',
         };
       }
       return {
         branding: saved,
         synced: false,
-        message: `Tersimpan lokal, namun sinkronisasi GAS gagal: ${res.error || 'Periksa endpoint GAS.'}`,
+        message: `Sinkronisasi GAS gagal: ${res.error || 'Periksa endpoint GAS.'}`,
       };
     }
     return {

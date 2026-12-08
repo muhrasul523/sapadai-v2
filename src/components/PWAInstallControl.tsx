@@ -189,7 +189,7 @@ export const OfflineIndicator: React.FC = () => {
       }}
     >
       <WifiOff className="h-4 w-4 shrink-0" />
-      <span>Mode Offline — Data tersimpan lokal tetap dapat diakses</span>
+      <span>Koneksi terputus — Aplikasi sedang dalam mode offline</span>
     </div>
   );
 };

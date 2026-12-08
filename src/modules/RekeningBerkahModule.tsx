@@ -159,7 +159,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
         setEditSaveState('idle');
       }, 450);
       if (res.error) {
-        onToast(`Tersimpan lokal, namun sinkronisasi GAS gagal: ${res.error}`);
+        onToast(`Sinkronisasi ke Google Sheets gagal: ${res.error}`);
       } else {
         onToast(
           cleanNumber

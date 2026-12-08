@@ -63,7 +63,6 @@ interface BackendConfigModuleProps {
   ) => Promise<{ branding: AppBrandingSettings; synced: boolean; message: string }>;
   onUpdateSuite: (updater: (prev: SuperAdminSuiteState) => SuperAdminSuiteState) => void;
   onReloadData: () => Promise<void>;
-  onClearDummyData: () => void;
   onResetSuperAdminSuite: () => void;
   onToast: (msg: string) => void;
 }
@@ -74,7 +73,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   onSaveBranding,
   onUpdateSuite,
   onReloadData,
-  onClearDummyData,
   onToast,
 }) => {
   const [config, setConfig] = useState<BackendConfig>(() => apiService.getConfig());
@@ -231,8 +229,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       });
       setConfig(savedGas);
 
-      // Segera bersihkan data dummy agar tidak pernah muncul di mode live, lalu tarik data Spreadsheet live
-      onClearDummyData();
       // Sinkronkan juga konfigurasi gateway jika sudah diisi
       if (
         gateway.wapisenderApiKey?.trim() ||
@@ -294,14 +290,14 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         });
         if (!pushRes.ok) {
           setNotifSaveState('idle');
-          onToast(`Tersimpan di browser, tetapi gagal sinkron ke Script Properties GAS: ${pushRes.message}`);
+          onToast(`Gagal sinkronisasi ke Script Properties GAS: ${pushRes.message}`);
           return;
         }
         flashSaved(setNotifSaveState);
-        onToast('Pengaturan Wapisender & Email resmi tersimpan sekaligus disinkronkan ke server Code.gs.');
+        onToast('Pengaturan Wapisender & Email resmi tersimpan di server Code.gs.');
       } else {
-        flashSaved(setNotifSaveState);
-        onToast('Pengaturan tersimpan di browser. Isi URL GAS di tab Backend & Data Live untuk sinkronisasi server.');
+        setNotifSaveState('idle');
+        onToast('Isi URL Web App GAS di tab Backend & Data Live untuk menyimpan ke server.');
       }
     } catch {
       setNotifSaveState('idle');
@@ -961,16 +957,19 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
 
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      ID Folder Google Drive Lampiran
+                      ID Folder Drive Foto KTP &amp; Wajah (Opsional — Override <span className="font-mono-code">Code.gs</span>)
                     </label>
                     <input
                       type="text"
                       value={config.driveFolderId}
                       onChange={(e) => setConfig((prev) => ({ ...prev, driveFolderId: e.target.value }))}
-                      placeholder="1AbCdEfGhIjKlMn..."
+                      placeholder="Default Code.gs: 19N_E9c50XxvwDqnAGXZ8l2-69pKaeu2x"
                       className="w-full rounded-xl border px-3.5 py-2.5 font-mono-code"
                       style={inputStyle}
                     />
+                    <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Kosongkan jika sudah memakai folder tujuan di <span className="font-mono-code">Code.gs</span> (Foto Utama &amp; Arsip). Isi hanya bila ingin mengganti folder upload.
+                    </p>
                   </div>
                 </div>
               </div>
@@ -1023,18 +1022,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                   >
                     <RefreshCw className={`h-3.5 w-3.5 ${syncingLive ? 'animate-spin' : ''}`} />
                     <span>{syncingLive ? 'Menyinkronkan...' : 'Tarik Data Live'}</span>
-                  </button>
-                </div>
-
-                <div className="flex flex-wrap items-center gap-2">
-                  <button
-                    type="button"
-                    onClick={onClearDummyData}
-                    className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
-                    style={{ color: 'var(--status-danger)' }}
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>Bersihkan Cache Lokal</span>
                   </button>
                 </div>
               </div>
