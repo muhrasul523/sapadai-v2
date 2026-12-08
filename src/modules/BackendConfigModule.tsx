@@ -1135,16 +1135,19 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
 
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Base URL Wapisender
+                      Base URL Wapisender (API v5)
                     </label>
                     <input
                       type="url"
                       value={gateway.wapisenderBaseUrl}
                       onChange={(e) => setGateway((g) => ({ ...g, wapisenderBaseUrl: e.target.value }))}
-                      placeholder="https://wapisender.id/api"
+                      placeholder="https://wapisender.id/api/v5"
                       className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
                       style={inputStyle}
                     />
+                    <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Standar resmi Wapisender v5: <span className="font-mono-code">https://wapisender.id/api/v5</span> (endpoint kirim pesan teks: <span className="font-mono-code">/message/text</span>).
+                    </p>
                   </div>
 
                   <div>

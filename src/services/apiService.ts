@@ -2,6 +2,8 @@ import { INITIAL_MOCK_DATA } from '../data/mockData';
 import { loadBranding, saveBrandingLocal } from './brandingService';
 import { OFFICIAL_UNITS } from './wilayahService';
 import type {
+  AccountCredentialRow,
+  ActivityLogItem,
   AppBrandingSettings,
   AuthRole,
   BackendConfig,
@@ -17,12 +19,91 @@ import type {
   SapadaiStateSnapshot,
   UserAccount,
   UserRole,
+  WaGatewaySettings,
 } from '../types/sapadai';
 import { normalizeWhatsApp } from '../utils/formatters';
 import {
   buildProfileFlatRecord,
   mergeFlatProfileIntoUser,
 } from '../utils/profileHelpers';
+
+const MOCK_PASSWORDS_KEY = 'sapadai_mock_passwords_v1';
+const DEFAULT_PLACEHOLDER_PASS = '*Silakan ganti kata sandi sekarang*';
+
+interface LocalOtpEntry {
+  otp: string;
+  expiresAt: number;
+  userId: string;
+  nama: string;
+  waLama?: string;
+  waBaru?: string;
+  email?: string;
+}
+
+const LOCAL_ACCOUNT_OTP_CACHE = new Map<string, LocalOtpEntry>();
+
+function loadMockPasswords(): Record<string, string> {
+  try {
+    const raw = localStorage.getItem(MOCK_PASSWORDS_KEY);
+    return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveMockPasswords(map: Record<string, string>): void {
+  try {
+    localStorage.setItem(MOCK_PASSWORDS_KEY, JSON.stringify(map));
+  } catch {
+    // ignore
+  }
+}
+
+function generateLocalOtp6(): string {
+  try {
+    const arr = new Uint32Array(1);
+    crypto.getRandomValues(arr);
+    return String(100000 + (arr[0] % 900000));
+  } catch {
+    return String(Math.floor(100000 + Math.random() * 900000));
+  }
+}
+
+function readCurrentActorMeta(snap: SapadaiStateSnapshot): {
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+} {
+  try {
+    const raw = localStorage.getItem('sapadai_session_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw) as { userId?: string; role?: string };
+      const u = snap.users.find((x) => x.id === parsed.userId);
+      return {
+        actorId: parsed.userId || u?.id || 'SYSTEM',
+        actorName: u?.namaLengkap || parsed.userId || 'Sistem',
+        actorRole: parsed.role || u?.role || 'public',
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { actorId: 'SYSTEM', actorName: 'Sistem', actorRole: 'public' };
+}
+
+function pushLocalActivity(
+  snap: SapadaiStateSnapshot,
+  entry: Omit<ActivityLogItem, 'id' | 'timestamp'>
+): ActivityLogItem {
+  const item: ActivityLogItem = {
+    id: `ACT-${Date.now().toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`,
+    timestamp: `${nowTimestampWita()} WITA`,
+    ...entry,
+  };
+  const existing = Array.isArray(snap.activityLogs) ? snap.activityLogs : [];
+  snap.activityLogs = [item, ...existing].slice(0, 600);
+  return item;
+}
 
 const DATA_STORAGE_KEY = 'sapadai_data_v1';
 const DATA_SOURCE_KEY = 'sapadai_data_source_v1';
@@ -50,6 +131,7 @@ export function createEmptyLiveSnapshot(): SapadaiStateSnapshot {
     leaves: [],
     documents: [],
     contacts: [],
+    activityLogs: [],
   };
 }
 
@@ -136,11 +218,13 @@ export const apiService = {
           documents: Array.isArray(parsedLive.documents) ? parsedLive.documents : [],
           contacts: Array.isArray(parsedLive.contacts) ? parsedLive.contacts : [],
           branding: parsedLive.branding || loadBranding(),
+          activityLogs: Array.isArray(parsedLive.activityLogs) ? parsedLive.activityLogs : [],
         };
       }
 
       if (!raw || source === 'gas') {
         const init = cloneInitialData();
+        init.activityLogs = init.activityLogs || [];
         localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(init));
         localStorage.setItem(DATA_SOURCE_KEY, 'mock');
         return init;
@@ -155,6 +239,9 @@ export const apiService = {
       }
       if (!Array.isArray(parsed.placementHistory)) {
         parsed.placementHistory = fallback.placementHistory || [];
+      }
+      if (!Array.isArray(parsed.activityLogs)) {
+        parsed.activityLogs = [];
       }
       return parsed;
     } catch {
@@ -237,6 +324,7 @@ export const apiService = {
               branding: json.data.branding
                 ? saveBrandingLocal(json.data.branding as Partial<AppBrandingSettings>)
                 : loadBranding(),
+              activityLogs: Array.isArray(json.data.activityLogs) ? json.data.activityLogs : [],
             };
             this.saveLocalSnapshot(liveSnapshot, 'gas');
             this.saveConfig({ lastSyncedAt: new Date().toISOString() });
@@ -347,6 +435,7 @@ export const apiService = {
     const snap = this.loadLocalSnapshot();
     const matchId = previousId || normalized.id;
     const idx = snap.users.findIndex((u) => u.id === matchId);
+    const beforeUser = idx >= 0 ? snap.users[idx] : null;
     if (idx >= 0) snap.users[idx] = normalized;
     else snap.users.unshift(normalized);
 
@@ -358,10 +447,37 @@ export const apiService = {
       );
     }
 
+    const actor = readCurrentActorMeta(snap);
+    pushLocalActivity(snap, {
+      ...actor,
+      module: 'SDM',
+      action: beforeUser ? 'EDIT' : 'TAMBAH',
+      targetId: normalized.id,
+      summary: beforeUser
+        ? `Memperbarui data SDM ${normalized.namaLengkap} (${normalized.id})`
+        : `Menambahkan SDM baru ${normalized.namaLengkap} (${normalized.id})`,
+      beforeJson: beforeUser
+        ? JSON.stringify({
+            id: beforeUser.id,
+            nama: beforeUser.namaLengkap,
+            wa: beforeUser.whatsapp,
+            gender: beforeUser.gender,
+          })
+        : undefined,
+      afterJson: JSON.stringify({
+        id: normalized.id,
+        nama: normalized.namaLengkap,
+        wa: normalized.whatsapp,
+        gender: normalized.gender,
+      }),
+      status: 'BERHASIL',
+    });
+
     this.saveLocalSnapshot(snap);
     await this.postToGasIfEnabled('upsertSdm', {
       previousId: matchId,
       user: normalized,
+      actor,
     });
     return snap;
   },
@@ -416,6 +532,7 @@ export const apiService = {
     const snap = this.loadLocalSnapshot();
     const matchId = previousId || normalized.id;
     const idx = snap.users.findIndex((u) => u.id === matchId);
+    const beforeUser = idx >= 0 ? snap.users[idx] : null;
     if (idx >= 0) snap.users[idx] = normalized;
     else snap.users.unshift(normalized);
 
@@ -452,6 +569,32 @@ export const apiService = {
     }
 
     snap.placementHistory = history;
+    const actor = readCurrentActorMeta(snap);
+    pushLocalActivity(snap, {
+      ...actor,
+      module: 'Penempatan',
+      action: beforeUser ? 'EDIT' : 'TAMBAH',
+      targetId: normalized.id,
+      summary: `Penempatan ${normalized.namaLengkap}: ${normalized.statusKeaktifan} · ${normalized.unitPenempatan || '-'} (${normalized.kabupatenPenempatan || normalized.provinsiPenempatan || '-'})`,
+      beforeJson: beforeUser
+        ? JSON.stringify({
+            status: beforeUser.statusKeaktifan,
+            unit: beforeUser.unitPenempatan || '',
+            provinsi: beforeUser.provinsiPenempatan || '',
+            kabupaten: beforeUser.kabupatenPenempatan || '',
+            sk: beforeUser.skPenempatan || beforeUser.nomorSK || '',
+          })
+        : undefined,
+      afterJson: JSON.stringify({
+        status: normalized.statusKeaktifan,
+        unit: normalized.unitPenempatan || '',
+        provinsi: normalized.provinsiPenempatan || '',
+        kabupaten: normalized.kabupatenPenempatan || '',
+        sk: normalized.skPenempatan || normalized.nomorSK || '',
+      }),
+      status: 'BERHASIL',
+    });
+
     this.saveLocalSnapshot(snap);
 
     await this.postToGasIfEnabled('saveMutasi', {
@@ -459,6 +602,7 @@ export const apiService = {
       user: normalized,
       historyEntry: newHistoryEntry,
       recordHistory,
+      actor,
     });
     return snap;
   },
@@ -748,6 +892,17 @@ export const apiService = {
     });
 
     if (!matched) {
+      pushLocalActivity(snap, {
+        actorId: '-',
+        actorName: rawIdentifier,
+        actorRole: 'public',
+        module: 'Login',
+        action: 'LOGIN',
+        targetId: cleanId || rawIdentifier,
+        summary: `Login gagal (${loginType.toUpperCase()}): akun tidak ditemukan`,
+        status: 'GAGAL',
+      });
+      this.saveLocalSnapshot(snap);
       return {
         ok: false,
         error:
@@ -758,10 +913,22 @@ export const apiService = {
       };
     }
 
-    if (matched.statusKeaktifan && matched.statusKeaktifan !== 'Aktif') {
+    const isSuper = matched.role === 'super_admin' || matched.roles?.includes('super_admin');
+    if (!isSuper && matched.statusKeaktifan && matched.statusKeaktifan !== 'Aktif') {
+      pushLocalActivity(snap, {
+        actorId: matched.id,
+        actorName: matched.namaLengkap,
+        actorRole: matched.role,
+        module: 'Login',
+        action: 'LOGIN',
+        targetId: matched.id,
+        summary: `Login ditolak: status keaktifan "${matched.statusKeaktifan}"`,
+        status: 'GAGAL',
+      });
+      this.saveLocalSnapshot(snap);
       return {
         ok: false,
-        error: `Status akun Anda "${matched.statusKeaktifan}". Hubungi Admin Lajnah Dai untuk aktivasi.`,
+        error: `Akun Anda berstatus "${matched.statusKeaktifan}". Hanya Dai/Daiyah aktif yang dapat login. Hubungi Admin Lajnah Dai.`,
         source: 'local',
       };
     }
@@ -773,6 +940,39 @@ export const apiService = {
         source: 'local',
       };
     }
+
+    const mockPw = loadMockPasswords();
+    const storedPw = mockPw[matched.id.toUpperCase()];
+    if (storedPw && storedPw !== password.trim()) {
+      pushLocalActivity(snap, {
+        actorId: matched.id,
+        actorName: matched.namaLengkap,
+        actorRole: matched.role,
+        module: 'Login',
+        action: 'LOGIN',
+        targetId: matched.id,
+        summary: `Login gagal (${loginType.toUpperCase()}): kata sandi tidak cocok`,
+        status: 'GAGAL',
+      });
+      this.saveLocalSnapshot(snap);
+      return {
+        ok: false,
+        error: 'Kata sandi yang Anda masukkan salah.',
+        source: 'local',
+      };
+    }
+
+    pushLocalActivity(snap, {
+      actorId: matched.id,
+      actorName: matched.namaLengkap,
+      actorRole: matched.role,
+      module: 'Login',
+      action: 'LOGIN',
+      targetId: matched.id,
+      summary: `Login berhasil via ${loginType === 'wa' ? 'WhatsApp' : 'Email'}`,
+      status: 'BERHASIL',
+    });
+    this.saveLocalSnapshot(snap);
 
     return { ok: true, user: matched, source: 'local' };
   },
@@ -855,8 +1055,40 @@ export const apiService = {
 
     const snap = this.loadLocalSnapshot();
     const idx = snap.users.findIndex((u) => u.id.toUpperCase() === finalUser.id.toUpperCase());
+    const prevUser = idx >= 0 ? snap.users[idx] : null;
     if (idx >= 0) snap.users[idx] = finalUser;
     else snap.users.push(finalUser);
+
+    const beforeFlat = prevUser ? buildProfileFlatRecord(prevUser) : {};
+    const afterFlat = buildProfileFlatRecord(finalUser);
+    const beforeDiff: Record<string, string | number> = {};
+    const afterDiff: Record<string, string | number> = {};
+    const changedKeys: string[] = [];
+    for (const k of Object.keys(afterFlat)) {
+      if (k === 'timestamp' || k === 'dai_id') continue;
+      const ov = String(beforeFlat[k] ?? '').trim();
+      const nv = String(afterFlat[k] ?? '').trim();
+      if (ov !== nv) {
+        changedKeys.push(k);
+        beforeDiff[k] = ov;
+        afterDiff[k] = nv;
+      }
+    }
+    const actor = readCurrentActorMeta(snap);
+    pushLocalActivity(snap, {
+      ...actor,
+      module: 'Profil Dai',
+      action: prevUser ? 'EDIT' : 'TAMBAH',
+      targetId: finalUser.id,
+      summary:
+        changedKeys.length > 0
+          ? `Memperbarui ${changedKeys.length} kolom profil (${changedKeys.slice(0, 4).join(', ')}${changedKeys.length > 4 ? ', ...' : ''})`
+          : `Menyimpan profil ${finalUser.namaLengkap}`,
+      beforeJson: JSON.stringify(beforeDiff),
+      afterJson: JSON.stringify(afterDiff),
+      status: 'BERHASIL',
+    });
+
     this.saveLocalSnapshot(snap);
 
     return { snapshot: snap, savedUser: finalUser, synced, error };
@@ -1067,6 +1299,836 @@ export const apiService = {
     }
 
     return { snapshot: snap, updated, notFound, synced: true };
+  },
+
+  /* ==========================================================================
+     MANAJEMEN AKUN MANDIRI (GANTI WA, GANTI/LUPA SANDI, CEK AKUN)
+     ========================================================================== */
+
+  async accountRequestOtpWa(params: {
+    daiId?: string;
+    nama: string;
+    waLama: string;
+    waBaru: string;
+    gateway?: Partial<WaGatewaySettings>;
+  }): Promise<{
+    ok: boolean;
+    message: string;
+    email?: string;
+    waSent?: boolean;
+    emailSent?: boolean;
+    previewOtp?: string;
+    ttlMinutes?: number;
+  }> {
+    const waLama = normalizeWhatsApp(params.waLama);
+    const waBaru = normalizeWhatsApp(params.waBaru);
+    const nama = params.nama.trim();
+    const ttlMinutes = Math.max(1, params.gateway?.passwordTokenTtlMinutes || 5);
+    if (!nama || !waLama || !waBaru) {
+      return { ok: false, message: 'Nama, Nomor WA Lama, dan Nomor WA Baru wajib diisi.' };
+    }
+    if (waLama === waBaru) {
+      return { ok: false, message: 'Nomor WA Baru tidak boleh sama dengan Nomor WA Lama.' };
+    }
+
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      const res = await this.postToGasIfEnabled('accountRequestOtpWa', {
+        daiId: params.daiId || '',
+        nama,
+        waLama,
+        waBaru,
+        ttlMinutes,
+        emailAlias: params.gateway?.emailSenderAlias || 'lajnahdai.dpp@gmail.com',
+        senderName: params.gateway?.emailSenderName || 'Lajnah Dai DPP WI',
+        wapisenderBaseUrl: params.gateway?.wapisenderBaseUrl || undefined,
+        wapisenderApiKey: params.gateway?.wapisenderApiKey || undefined,
+        wapisenderDeviceKey: params.gateway?.wapisenderDeviceKey || undefined,
+      });
+      if (res.ok && res.data) {
+        return {
+          ok: true,
+          message: String(res.data.message || 'Token OTP berhasil dikirim ke WA Baru dan Email.'),
+          email: String(res.data.email || ''),
+          waSent: Boolean(res.data.waSent),
+          emailSent: Boolean(res.data.emailSent),
+          ttlMinutes,
+        };
+      }
+      return { ok: false, message: res.error || 'Gagal mengirim token OTP Ganti WA.' };
+    }
+
+    // Mode Simulasi Lokal
+    const snap = this.loadLocalSnapshot();
+    const user = snap.users.find(
+      (u) =>
+        (params.daiId && u.id.toUpperCase() === params.daiId.toUpperCase()) ||
+        u.namaLengkap.trim().toLowerCase() === nama.toLowerCase()
+    );
+    if (!user) {
+      return { ok: false, message: 'Nama Dai/Daiyah tidak ditemukan di database.' };
+    }
+    const isSuper = user.role === 'super_admin' || user.roles?.includes('super_admin');
+    if (!isSuper && user.statusKeaktifan !== 'Aktif') {
+      return {
+        ok: false,
+        message: `Akun Anda berstatus "${user.statusKeaktifan}". Hanya Dai/Daiyah aktif yang dapat menggunakan layanan ini.`,
+      };
+    }
+    if (normalizeWhatsApp(user.whatsapp) !== waLama) {
+      return { ok: false, message: 'Nomor WA Lama tidak cocok dengan data yang terdaftar.' };
+    }
+    const dup = snap.users.find(
+      (u) => u.id !== user.id && normalizeWhatsApp(u.whatsapp) === waBaru
+    );
+    if (dup) {
+      return {
+        ok: false,
+        message: `Nomor WA Baru (${waBaru}) sudah terdaftar pada akun lain (${dup.namaLengkap}).`,
+      };
+    }
+
+    const otp = generateLocalOtp6();
+    LOCAL_ACCOUNT_OTP_CACHE.set(`WA_${waBaru}`, {
+      otp,
+      expiresAt: Date.now() + ttlMinutes * 60 * 1000,
+      userId: user.id,
+      nama: user.namaLengkap,
+      waLama,
+      waBaru,
+      email: user.email,
+    });
+    pushLocalActivity(snap, {
+      actorId: user.id,
+      actorName: user.namaLengkap,
+      actorRole: user.role,
+      module: 'Akun Dai',
+      action: 'OTP',
+      targetId: user.id,
+      summary: `Meminta OTP Ganti WA (${waLama} → ${waBaru})`,
+      status: 'BERHASIL',
+      waInfo: waBaru,
+      emailInfo: user.email || '-',
+    });
+    this.saveLocalSnapshot(snap);
+
+    return {
+      ok: true,
+      message: `Mode Simulasi: Token OTP dikirim ke WA Baru (${waBaru})${user.email ? ` & Email (${user.email})` : ''}.`,
+      email: user.email,
+      waSent: true,
+      emailSent: Boolean(user.email),
+      previewOtp: otp,
+      ttlMinutes,
+    };
+  },
+
+  async accountVerifyOtp(params: {
+    jenis: 'wa' | 'sandi';
+    key: string;
+    token: string;
+  }): Promise<{ ok: boolean; message: string }> {
+    const cleanKey = normalizeWhatsApp(params.key);
+    const cleanToken = params.token.trim();
+    if (!cleanKey || cleanToken.length !== 6) {
+      return { ok: false, message: 'Masukkan kode token OTP 6 digit dengan benar.' };
+    }
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      const res = await this.postToGasIfEnabled('accountVerifyOtp', {
+        jenis: params.jenis,
+        key: cleanKey,
+        token: cleanToken,
+      });
+      return {
+        ok: res.ok,
+        message: res.ok
+          ? String(res.data?.message || 'Token valid. Silakan buat kata sandi baru.')
+          : res.error || 'Token OTP tidak valid atau sudah kedaluwarsa.',
+      };
+    }
+
+    const prefix = params.jenis === 'wa' ? 'WA_' : 'PASS_';
+    const entry = LOCAL_ACCOUNT_OTP_CACHE.get(prefix + cleanKey);
+    if (!entry) {
+      return { ok: false, message: 'Token tidak ditemukan atau sudah kedaluwarsa (5 menit).' };
+    }
+    if (Date.now() > entry.expiresAt) {
+      LOCAL_ACCOUNT_OTP_CACHE.delete(prefix + cleanKey);
+      return { ok: false, message: 'Token OTP sudah kedaluwarsa. Silakan kirim ulang.' };
+    }
+    if (entry.otp !== cleanToken) {
+      return { ok: false, message: 'Kode token OTP salah. Periksa kembali pesan Anda.' };
+    }
+    return { ok: true, message: 'Token valid. Silakan buat kata sandi baru.' };
+  },
+
+  async accountExecuteChangeWa(params: {
+    daiId?: string;
+    nama: string;
+    waLama: string;
+    waBaru: string;
+    token: string;
+    sandiBaru: string;
+    gateway?: Partial<WaGatewaySettings>;
+  }): Promise<{ ok: boolean; message: string; snapshot?: SapadaiStateSnapshot }> {
+    const waLama = normalizeWhatsApp(params.waLama);
+    const waBaru = normalizeWhatsApp(params.waBaru);
+    const sandiBaru = params.sandiBaru.trim();
+    if (sandiBaru.length < 6) {
+      return { ok: false, message: 'Kata sandi baru minimal 6 karakter.' };
+    }
+
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      const res = await this.postToGasIfEnabled('accountExecuteChangeWa', {
+        daiId: params.daiId || '',
+        nama: params.nama.trim(),
+        waLama,
+        waBaru,
+        token: params.token.trim(),
+        sandiBaru,
+        emailAlias: params.gateway?.emailSenderAlias || 'lajnahdai.dpp@gmail.com',
+        senderName: params.gateway?.emailSenderName || 'Lajnah Dai DPP WI',
+        wapisenderBaseUrl: params.gateway?.wapisenderBaseUrl || undefined,
+        wapisenderApiKey: params.gateway?.wapisenderApiKey || undefined,
+        wapisenderDeviceKey: params.gateway?.wapisenderDeviceKey || undefined,
+      });
+      if (res.ok) {
+        const snap = this.loadLocalSnapshot();
+        const idx = snap.users.findIndex(
+          (u) =>
+            (params.daiId && u.id.toUpperCase() === params.daiId.toUpperCase()) ||
+            normalizeWhatsApp(u.whatsapp) === waLama
+        );
+        if (idx >= 0) {
+          snap.users[idx] = {
+            ...snap.users[idx],
+            whatsapp: waBaru,
+            passwordUpdatedAt: new Date().toISOString().slice(0, 10),
+          };
+          this.saveLocalSnapshot(snap);
+        }
+        return {
+          ok: true,
+          message: String(
+            res.data?.message ||
+              'Nomor WA dan Kata Sandi berhasil diperbarui. Notifikasi keamanan telah dikirim ke WA Lama & Email.'
+          ),
+          snapshot: snap,
+        };
+      }
+      return { ok: false, message: res.error || 'Gagal memperbarui nomor WA dan kata sandi.' };
+    }
+
+    // Mode Simulasi Lokal
+    const cacheKey = `WA_${waBaru}`;
+    const entry = LOCAL_ACCOUNT_OTP_CACHE.get(cacheKey);
+    if (!entry || Date.now() > entry.expiresAt || entry.otp !== params.token.trim()) {
+      return { ok: false, message: 'Token OTP tidak valid atau sudah kedaluwarsa.' };
+    }
+
+    const snap = this.loadLocalSnapshot();
+    const idx = snap.users.findIndex((u) => u.id === entry.userId);
+    if (idx < 0) return { ok: false, message: 'Akun tidak ditemukan.' };
+    const before = snap.users[idx];
+    snap.users[idx] = {
+      ...before,
+      whatsapp: waBaru,
+      passwordUpdatedAt: new Date().toISOString().slice(0, 10),
+    };
+    const pwMap = loadMockPasswords();
+    pwMap[before.id.toUpperCase()] = sandiBaru;
+    saveMockPasswords(pwMap);
+    LOCAL_ACCOUNT_OTP_CACHE.delete(cacheKey);
+
+    pushLocalActivity(snap, {
+      actorId: before.id,
+      actorName: before.namaLengkap,
+      actorRole: before.role,
+      module: 'Akun Dai',
+      action: 'EDIT',
+      targetId: before.id,
+      summary: `Mengganti Nomor WA (${waLama} → ${waBaru}) & Kata Sandi`,
+      beforeJson: JSON.stringify({ wa: waLama, sandi: '••••••••' }),
+      afterJson: JSON.stringify({ wa: waBaru, sandi: 'Diperbarui' }),
+      status: 'BERHASIL',
+      waInfo: `${waLama} -> ${waBaru}`,
+      emailInfo: before.email || '-',
+    });
+    this.saveLocalSnapshot(snap);
+
+    return {
+      ok: true,
+      message: 'Nomor WA dan Kata Sandi berhasil diperbarui!',
+      snapshot: snap,
+    };
+  },
+
+  async accountCheckWaForPassword(waRaw: string): Promise<{
+    ok: boolean;
+    id?: string;
+    nama?: string;
+    wa?: string;
+    email?: string;
+    message?: string;
+  }> {
+    const wa = normalizeWhatsApp(waRaw);
+    if (!wa || wa.length < 10) {
+      return { ok: false, message: 'Masukkan nomor WhatsApp yang valid (mis. 0812... atau 62812...).' };
+    }
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      const res = await this.postToGasIfEnabled('accountCheckWaForPassword', { wa });
+      if (res.ok && res.data) {
+        return {
+          ok: true,
+          id: String(res.data.id || ''),
+          nama: String(res.data.nama || ''),
+          wa: String(res.data.wa || wa),
+          email: String(res.data.email || ''),
+        };
+      }
+      return { ok: false, message: res.error || 'Nomor WhatsApp tidak ditemukan.' };
+    }
+
+    const snap = this.loadLocalSnapshot();
+    const user = snap.users.find((u) => normalizeWhatsApp(u.whatsapp) === wa);
+    if (!user) {
+      return { ok: false, message: 'Nomor WhatsApp tidak ditemukan di daftar akun.' };
+    }
+    const isSuper = user.role === 'super_admin' || user.roles?.includes('super_admin');
+    if (!isSuper && user.statusKeaktifan !== 'Aktif') {
+      return {
+        ok: false,
+        message: `Akun "${user.namaLengkap}" berstatus ${user.statusKeaktifan}. Hanya Dai/Daiyah aktif yang dapat mengakses layanan ini.`,
+      };
+    }
+    return {
+      ok: true,
+      id: user.id,
+      nama: user.namaLengkap,
+      wa: normalizeWhatsApp(user.whatsapp),
+      email: user.email || '',
+    };
+  },
+
+  async accountRequestOtpPassword(params: {
+    wa: string;
+    gateway?: Partial<WaGatewaySettings>;
+  }): Promise<{
+    ok: boolean;
+    message: string;
+    waSent?: boolean;
+    emailSent?: boolean;
+    previewOtp?: string;
+    ttlMinutes?: number;
+  }> {
+    const wa = normalizeWhatsApp(params.wa);
+    const ttlMinutes = Math.max(1, params.gateway?.passwordTokenTtlMinutes || 5);
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      const res = await this.postToGasIfEnabled('accountRequestOtpPassword', {
+        wa,
+        ttlMinutes,
+        emailAlias: params.gateway?.emailSenderAlias || 'lajnahdai.dpp@gmail.com',
+        senderName: params.gateway?.emailSenderName || 'Lajnah Dai DPP WI',
+        wapisenderBaseUrl: params.gateway?.wapisenderBaseUrl || undefined,
+        wapisenderApiKey: params.gateway?.wapisenderApiKey || undefined,
+        wapisenderDeviceKey: params.gateway?.wapisenderDeviceKey || undefined,
+      });
+      if (res.ok && res.data) {
+        return {
+          ok: true,
+          message: String(res.data.message || 'Token OTP Ganti Sandi berhasil dikirim ke WA & Email.'),
+          waSent: Boolean(res.data.waSent),
+          emailSent: Boolean(res.data.emailSent),
+          ttlMinutes,
+        };
+      }
+      return { ok: false, message: res.error || 'Gagal mengirim token OTP Ganti Sandi.' };
+    }
+
+    const snap = this.loadLocalSnapshot();
+    const user = snap.users.find((u) => normalizeWhatsApp(u.whatsapp) === wa);
+    if (!user) return { ok: false, message: 'Nomor WhatsApp tidak terdaftar.' };
+    const isSuper = user.role === 'super_admin' || user.roles?.includes('super_admin');
+    if (!isSuper && user.statusKeaktifan !== 'Aktif') {
+      return {
+        ok: false,
+        message: `Akun berstatus "${user.statusKeaktifan}". Hubungi Admin Lajnah Dai.`,
+      };
+    }
+
+    const otp = generateLocalOtp6();
+    LOCAL_ACCOUNT_OTP_CACHE.set(`PASS_${wa}`, {
+      otp,
+      expiresAt: Date.now() + ttlMinutes * 60 * 1000,
+      userId: user.id,
+      nama: user.namaLengkap,
+      email: user.email,
+    });
+    pushLocalActivity(snap, {
+      actorId: user.id,
+      actorName: user.namaLengkap,
+      actorRole: user.role,
+      module: 'Akun Dai',
+      action: 'OTP',
+      targetId: user.id,
+      summary: `Meminta OTP Ganti/Lupa Kata Sandi via WA (${wa})`,
+      status: 'BERHASIL',
+      waInfo: wa,
+      emailInfo: user.email || '-',
+    });
+    this.saveLocalSnapshot(snap);
+
+    return {
+      ok: true,
+      message: `Mode Simulasi: Token OTP dikirim ke WA (${wa})${user.email ? ` & Email (${user.email})` : ''}.`,
+      waSent: true,
+      emailSent: Boolean(user.email),
+      previewOtp: otp,
+      ttlMinutes,
+    };
+  },
+
+  async accountExecuteChangePassword(params: {
+    wa: string;
+    token: string;
+    sandiBaru: string;
+  }): Promise<{ ok: boolean; message: string; snapshot?: SapadaiStateSnapshot }> {
+    const wa = normalizeWhatsApp(params.wa);
+    const sandiBaru = params.sandiBaru.trim();
+    if (sandiBaru.length < 6) {
+      return { ok: false, message: 'Kata sandi baru minimal 6 karakter.' };
+    }
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      const res = await this.postToGasIfEnabled('accountExecuteChangePassword', {
+        wa,
+        token: params.token.trim(),
+        sandiBaru,
+      });
+      if (res.ok) {
+        const snap = this.loadLocalSnapshot();
+        const idx = snap.users.findIndex((u) => normalizeWhatsApp(u.whatsapp) === wa);
+        if (idx >= 0) {
+          snap.users[idx] = {
+            ...snap.users[idx],
+            passwordUpdatedAt: new Date().toISOString().slice(0, 10),
+          };
+          this.saveLocalSnapshot(snap);
+        }
+        return {
+          ok: true,
+          message: String(res.data?.message || 'Kata sandi berhasil diperbarui!'),
+          snapshot: snap,
+        };
+      }
+      return { ok: false, message: res.error || 'Gagal memperbarui kata sandi.' };
+    }
+
+    const cacheKey = `PASS_${wa}`;
+    const entry = LOCAL_ACCOUNT_OTP_CACHE.get(cacheKey);
+    if (!entry || Date.now() > entry.expiresAt || entry.otp !== params.token.trim()) {
+      return { ok: false, message: 'Token OTP tidak valid atau sudah kedaluwarsa.' };
+    }
+    const snap = this.loadLocalSnapshot();
+    const idx = snap.users.findIndex((u) => u.id === entry.userId);
+    if (idx < 0) return { ok: false, message: 'Akun tidak ditemukan.' };
+    const before = snap.users[idx];
+    snap.users[idx] = {
+      ...before,
+      passwordUpdatedAt: new Date().toISOString().slice(0, 10),
+    };
+    const pwMap = loadMockPasswords();
+    pwMap[before.id.toUpperCase()] = sandiBaru;
+    saveMockPasswords(pwMap);
+    LOCAL_ACCOUNT_OTP_CACHE.delete(cacheKey);
+
+    pushLocalActivity(snap, {
+      actorId: before.id,
+      actorName: before.namaLengkap,
+      actorRole: before.role,
+      module: 'Akun Dai',
+      action: 'EDIT',
+      targetId: before.id,
+      summary: `Mengganti kata sandi akun (${before.id}) via OTP 5 menit`,
+      beforeJson: JSON.stringify({ sandi: '••••••••' }),
+      afterJson: JSON.stringify({ sandi: 'Diperbarui' }),
+      status: 'BERHASIL',
+      waInfo: wa,
+      emailInfo: before.email || '-',
+    });
+    this.saveLocalSnapshot(snap);
+
+    return {
+      ok: true,
+      message: 'Kata sandi berhasil diperbarui! Silakan login dengan kata sandi baru.',
+      snapshot: snap,
+    };
+  },
+
+  async accountSendInfo(params: {
+    wa: string;
+    gateway?: Partial<WaGatewaySettings>;
+  }): Promise<{ ok: boolean; message: string; waSent?: boolean; emailSent?: boolean }> {
+    const wa = normalizeWhatsApp(params.wa);
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      const res = await this.postToGasIfEnabled('accountSendInfo', {
+        wa,
+        emailAlias: params.gateway?.emailSenderAlias || 'lajnahdai.dpp@gmail.com',
+        senderName: params.gateway?.emailSenderName || 'Lajnah Dai DPP WI',
+        wapisenderBaseUrl: params.gateway?.wapisenderBaseUrl || undefined,
+        wapisenderApiKey: params.gateway?.wapisenderApiKey || undefined,
+        wapisenderDeviceKey: params.gateway?.wapisenderDeviceKey || undefined,
+      });
+      if (res.ok && res.data) {
+        return {
+          ok: true,
+          message: String(res.data.message || 'Rincian akun berhasil dikirim ke WhatsApp & Email Anda.'),
+          waSent: Boolean(res.data.waSent),
+          emailSent: Boolean(res.data.emailSent),
+        };
+      }
+      return { ok: false, message: res.error || 'Gagal mengirim rincian akun.' };
+    }
+
+    const snap = this.loadLocalSnapshot();
+    const user = snap.users.find((u) => normalizeWhatsApp(u.whatsapp) === wa);
+    if (!user) return { ok: false, message: 'Nomor WhatsApp tidak ditemukan.' };
+    pushLocalActivity(snap, {
+      actorId: user.id,
+      actorName: user.namaLengkap,
+      actorRole: user.role,
+      module: 'Akun Dai',
+      action: 'INFO_AKUN',
+      targetId: user.id,
+      summary: `Mengirim rincian informasi akun ke WA (${wa}) & Email`,
+      status: 'BERHASIL',
+      waInfo: wa,
+      emailInfo: user.email || '-',
+    });
+    this.saveLocalSnapshot(snap);
+    return {
+      ok: true,
+      message: `Mode Simulasi: Rincian akun ${user.namaLengkap} dikirim ke WA (${wa})${user.email ? ` & Email (${user.email})` : ''}.`,
+      waSent: true,
+      emailSent: Boolean(user.email),
+    };
+  },
+
+  /* ==========================================================================
+     SUPER ADMIN: KELOLA AKUN DAI (LIHAT, EDIT, IMPORT MASSAL CSV/EXCEL)
+     ========================================================================== */
+
+  async fetchAccountsList(): Promise<{
+    ok: boolean;
+    rows: AccountCredentialRow[];
+    source: 'gas' | 'local';
+    error?: string;
+  }> {
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      const res = await this.postToGasIfEnabled('getAccountsList', {});
+      if (res.ok && res.data && Array.isArray(res.data.rows)) {
+        return {
+          ok: true,
+          rows: res.data.rows as AccountCredentialRow[],
+          source: 'gas',
+        };
+      }
+      return {
+        ok: false,
+        rows: [],
+        source: 'gas',
+        error: res.error || 'Gagal mengambil daftar akun dari Sheet Akun.',
+      };
+    }
+
+    const snap = this.loadLocalSnapshot();
+    const pwMap = loadMockPasswords();
+    const rows: AccountCredentialRow[] = snap.users.map((u) => {
+      const pw = pwMap[u.id.toUpperCase()] || 'sapadai2026';
+      return {
+        id: u.id,
+        nama: u.namaLengkap,
+        wa: normalizeWhatsApp(u.whatsapp),
+        email: u.email || '',
+        password: pw,
+        jenisKelamin: u.gender === 'P' ? 'Perempuan' : 'Laki-laki',
+        status: u.statusKeaktifan || 'Aktif',
+        role: u.role,
+        hasDefaultPassword: pw === DEFAULT_PLACEHOLDER_PASS || !pw,
+      };
+    });
+    return { ok: true, rows, source: 'local' };
+  },
+
+  async adminUpdateAccount(params: {
+    id: string;
+    wa: string;
+    password: string;
+    nama?: string;
+  }): Promise<{
+    ok: boolean;
+    snapshot: SapadaiStateSnapshot;
+    message: string;
+  }> {
+    const cleanId = params.id.trim().toUpperCase();
+    const cleanWa = normalizeWhatsApp(params.wa);
+    const cleanPass = params.password.trim();
+    const snap = this.loadLocalSnapshot();
+    const actor = readCurrentActorMeta(snap);
+
+    const idx = snap.users.findIndex((u) => u.id.toUpperCase() === cleanId);
+    const prevWa = idx >= 0 ? normalizeWhatsApp(snap.users[idx].whatsapp) : '';
+    const targetName = params.nama?.trim() || (idx >= 0 ? snap.users[idx].namaLengkap : cleanId);
+
+    if (idx >= 0) {
+      snap.users[idx] = {
+        ...snap.users[idx],
+        whatsapp: cleanWa,
+        passwordUpdatedAt: new Date().toISOString().slice(0, 10),
+      };
+    }
+
+    const pwMap = loadMockPasswords();
+    const prevPw = pwMap[cleanId] || '';
+    if (cleanPass) {
+      pwMap[cleanId] = cleanPass;
+      saveMockPasswords(pwMap);
+    }
+
+    pushLocalActivity(snap, {
+      ...actor,
+      module: 'Kelola Akun',
+      action: 'EDIT',
+      targetId: cleanId,
+      summary: `Super Admin memperbarui akun ${targetName} (${cleanId})`,
+      beforeJson: JSON.stringify({
+        wa: prevWa,
+        kata_sandi: prevPw ? 'Diatur' : '-',
+      }),
+      afterJson: JSON.stringify({
+        wa: cleanWa,
+        kata_sandi: cleanPass ? 'Diperbarui' : 'Tetap',
+      }),
+      status: 'BERHASIL',
+      waInfo: cleanWa,
+    });
+    this.saveLocalSnapshot(snap);
+
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      const res = await this.postToGasIfEnabled('adminUpdateAccount', {
+        id: cleanId,
+        nama: targetName,
+        wa: cleanWa,
+        password: cleanPass,
+        actor,
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          snapshot: snap,
+          message: res.error || 'Gagal menyimpan perubahan akun ke Sheet Akun.',
+        };
+      }
+    }
+
+    return {
+      ok: true,
+      snapshot: snap,
+      message: `Akun ${targetName} (${cleanId}) berhasil diperbarui & disinkronkan.`,
+    };
+  },
+
+  async batchImportAccounts(
+    rows: { id: string; nama: string; wa: string; email: string; password: string }[],
+    onProgress?: (info: { processed: number; total: number }) => void
+  ): Promise<{
+    snapshot: SapadaiStateSnapshot;
+    added: number;
+    updated: number;
+    synced: boolean;
+    error?: string;
+  }> {
+    const snap = this.loadLocalSnapshot();
+    const pwMap = loadMockPasswords();
+    const byId = new Map<string, number>();
+    snap.users.forEach((u, i) => byId.set(u.id.trim().toUpperCase(), i));
+
+    let added = 0;
+    let updated = 0;
+    const cleanedRows: {
+      id: string;
+      nama: string;
+      wa: string;
+      email: string;
+      password: string;
+      gender: 'L' | 'P';
+      status: string;
+      role: string;
+    }[] = [];
+
+    for (const r of rows) {
+      const cleanId = String(r.id || '').trim().toUpperCase();
+      if (!cleanId) continue;
+      const cleanNama = String(r.nama || '').trim();
+      const cleanWa = normalizeWhatsApp(r.wa || '');
+      const cleanEmail = String(r.email || '').trim();
+      const cleanPass = String(r.password || '').trim();
+
+      const existingIdx = byId.get(cleanId);
+      if (existingIdx !== undefined) {
+        const existing = snap.users[existingIdx];
+        snap.users[existingIdx] = {
+          ...existing,
+          namaLengkap: existing.namaLengkap || cleanNama || cleanId,
+          whatsapp: cleanWa || existing.whatsapp,
+          email: existing.email || cleanEmail,
+        };
+        if (cleanPass) pwMap[cleanId] = cleanPass;
+        cleanedRows.push({
+          id: existing.id,
+          nama: existing.namaLengkap || cleanNama,
+          wa: cleanWa || normalizeWhatsApp(existing.whatsapp),
+          email: existing.email || cleanEmail,
+          password: cleanPass,
+          gender: existing.gender,
+          status: existing.statusKeaktifan || 'Aktif',
+          role: existing.role,
+        });
+        updated++;
+      } else {
+        const isFemale = cleanId.startsWith('SDA') || cleanId.startsWith('DYT');
+        const gender: 'L' | 'P' = isFemale ? 'P' : 'L';
+        const defaultRole: AuthRole = isFemale ? 'daiyah' : 'dai';
+        const newUser: UserAccount = {
+          id: cleanId,
+          namaLengkap: cleanNama || cleanId,
+          role: defaultRole,
+          roles: [defaultRole],
+          gender,
+          whatsapp: cleanWa,
+          email: cleanEmail,
+          statusKeaktifan: 'Aktif',
+          akunTerverifikasi: true,
+          passwordUpdatedAt: new Date().toISOString().slice(0, 10),
+          nomorSK: '-',
+          tanggalSK: new Date().toISOString().slice(0, 10),
+          provinsiPenempatan: '',
+          kabupatenPenempatan: '',
+          kategoriWilayah: 'Reguler',
+          profil: {
+            tempatLahir: '',
+            tanggalLahir: '',
+            nik: '',
+            statusPernikahan: 'BELUM MENIKAH',
+            jumlahTanggungan: 0,
+            pendidikanTerakhir: '',
+            almamater: '',
+            tahunTugasMulai: '',
+            alamatDomisili: '',
+            kompetensiDakwah: '',
+            kontakDaruratNama: '',
+            kontakDaruratWa: '',
+          },
+          tanggungan: [],
+        };
+        snap.users.push(newUser);
+        byId.set(cleanId, snap.users.length - 1);
+        if (cleanPass) pwMap[cleanId] = cleanPass;
+        cleanedRows.push({
+          id: cleanId,
+          nama: newUser.namaLengkap,
+          wa: cleanWa,
+          email: cleanEmail,
+          password: cleanPass,
+          gender,
+          status: 'Aktif',
+          role: defaultRole,
+        });
+        added++;
+      }
+    }
+
+    saveMockPasswords(pwMap);
+    const actor = readCurrentActorMeta(snap);
+    pushLocalActivity(snap, {
+      ...actor,
+      module: 'Kelola Akun',
+      action: 'IMPORT',
+      targetId: `BATCH-${cleanedRows.length}`,
+      summary: `Import massal ${cleanedRows.length} akun (${added} baru, ${updated} diperbarui)`,
+      afterJson: JSON.stringify({ total: cleanedRows.length, added, updated }),
+      status: 'BERHASIL',
+    });
+    this.saveLocalSnapshot(snap);
+
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim() && cleanedRows.length > 0) {
+      const CHUNK_SIZE = 60;
+      let lastError: string | undefined;
+      for (let start = 0; start < cleanedRows.length; start += CHUNK_SIZE) {
+        const chunk = cleanedRows.slice(start, start + CHUNK_SIZE);
+        const res = await this.postToGasIfEnabled('batchImportAccounts', {
+          rows: chunk,
+          actor,
+        });
+        if (!res.ok) lastError = res.error;
+        onProgress?.({
+          processed: Math.min(start + chunk.length, cleanedRows.length),
+          total: cleanedRows.length,
+        });
+      }
+      return {
+        snapshot: snap,
+        added,
+        updated,
+        synced: !lastError,
+        error: lastError,
+      };
+    }
+
+    onProgress?.({ processed: cleanedRows.length, total: cleanedRows.length });
+    return { snapshot: snap, added, updated, synced: true };
+  },
+
+  /* ==========================================================================
+     SUPER ADMIN: RIWAYAT AKTIVITAS PENGGUNA (AUDIT LOG TERPADU)
+     ========================================================================== */
+
+  async fetchActivityLogs(): Promise<{
+    ok: boolean;
+    logs: ActivityLogItem[];
+    source: 'gas' | 'local';
+    error?: string;
+  }> {
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      const res = await this.postToGasIfEnabled('getActivityLogs', { limit: 600 });
+      if (res.ok && res.data && Array.isArray(res.data.logs)) {
+        const logs = res.data.logs as ActivityLogItem[];
+        const snap = this.loadLocalSnapshot();
+        snap.activityLogs = logs;
+        this.saveLocalSnapshot(snap);
+        return { ok: true, logs, source: 'gas' };
+      }
+      return {
+        ok: false,
+        logs: this.loadLocalSnapshot().activityLogs || [],
+        source: 'gas',
+        error: res.error || 'Gagal memuat riwayat aktivitas dari Google Sheets.',
+      };
+    }
+    return {
+      ok: true,
+      logs: this.loadLocalSnapshot().activityLogs || [],
+      source: 'local',
+    };
   },
 };
 

@@ -11,7 +11,9 @@ import {
   TopTransitionBar,
 } from './components/SmoothTransition';
 import { useTheme } from './hooks/useTheme';
+import { AccountAdminModule } from './modules/AccountAdminModule';
 import { AccountManagementView } from './modules/AccountProfileModule';
+import { ActivityLogModule } from './modules/ActivityLogModule';
 import { AdminAccessModule } from './modules/AdminAccessModule';
 import { BackendConfigModule } from './modules/BackendConfigModule';
 import { DashboardModule } from './modules/DashboardModule';
@@ -574,18 +576,6 @@ export default function App() {
     showToast('Pengaturan notifikasi dikembalikan ke default.');
   };
 
-  const handlePasswordResetFromModal = async (userId: string) => {
-    const u = snapshot.users.find((x) => x.id === userId);
-    if (!u) return;
-    await handleSaveUser({
-      ...u,
-      passwordUpdatedAt: new Date().toISOString().slice(0, 10),
-    });
-    showToast(
-      `Kata sandi ${u.namaLengkap} (${u.id}) berhasil diperbarui melalui token 5 menit.`
-    );
-  };
-
   const isDataLoading = isBootstrapping || syncingOverlay.active;
 
   const renderActiveStandardModule = () => {
@@ -634,15 +624,16 @@ export default function App() {
           />
         );
       case 'akun':
-        return (
+        return session.role === 'dai' || session.role === 'daiyah' ? (
           <AccountManagementView
             currentUser={currentUser}
             gateway={suite.gateway}
-            onUpdateUser={handleSaveUser}
+            onSnapshotUpdated={(nextSnap) => setSnapshot(nextSnap)}
             onNotificationLogged={handleAppendNotificationLog}
+            onNavigate={handleSelectMenu}
             onToast={showToast}
           />
-        );
+        ) : null;
       case 'profil':
         return (
           <ProfileModule
@@ -726,12 +717,35 @@ export default function App() {
             onToast={showToast}
           />
         );
+      case 'kelola_akun':
+        return session.role === 'super_admin' ? (
+          <AccountAdminModule
+            allUsers={snapshot.users}
+            isLoading={isDataLoading}
+            onSnapshotUpdated={(nextSnap) => setSnapshot(nextSnap)}
+            onToast={showToast}
+          />
+        ) : null;
       case 'rekening_berkah':
         return session.role === 'super_admin' ? (
           <RekeningBerkahModule
             allUsers={snapshot.users}
             isLoading={isDataLoading}
             onBatchUpdateBerkah={handleBatchUpdateBerkahMobile}
+            onToast={showToast}
+          />
+        ) : null;
+      case 'riwayat_aktivitas':
+        return session.role === 'super_admin' ? (
+          <ActivityLogModule
+            initialLogs={snapshot.activityLogs || []}
+            isLoading={isDataLoading}
+            onLogsRefreshed={(logs) =>
+              setSnapshot((prev) => ({
+                ...prev,
+                activityLogs: logs,
+              }))
+            }
             onToast={showToast}
           />
         ) : null;
@@ -850,7 +864,8 @@ export default function App() {
         branding={branding}
         gateway={suite.gateway}
         onNotificationLogged={handleAppendNotificationLog}
-        onPasswordResetSuccess={handlePasswordResetFromModal}
+        onSnapshotUpdated={(nextSnap) => setSnapshot(nextSnap)}
+        onToast={showToast}
         onSelectSession={handleSelectSession}
       />
 

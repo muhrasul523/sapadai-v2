@@ -1,0 +1,328 @@
+/**
+ * ==========================================
+ * FUNGSI WAJIB UNTUK MEMANCING IZIN (SCOPE)
+ * ==========================================
+ * JANGAN HAPUS fungsi ini. Google butuh membaca fungsi ini secara 
+ * telanjang (tanpa try-catch) agar pop-up "Tinjau Izin" bisa muncul.
+ */
+function PancingIzinManual() {
+  UrlFetchApp.fetch("https://api.fonnte.com");
+  GmailApp.getAliases();
+  MailApp.getRemainingDailyQuota();
+  SpreadsheetApp.getActiveSpreadsheet();
+  
+  Logger.log("BERHASIL: Semua izin telah diberikan. Silakan Deploy > New Deployment.");
+}
+
+/**
+ * ==========================================
+ * APLIKASI MANAJEMEN AKUN SAPADAI - BACKEND
+ * ==========================================
+ */
+
+const NAMA_SHEET_CONFIG = 'Config';
+const NAMA_SHEET_DAFTAR = 'Daftar Dai';
+const NAMA_SHEET_AKTIVITAS = 'Aktivitas';
+
+// Konfigurasi Fonnte & Email
+const FONNTE_TOKEN = "4Pp+AmRApNt#k3-FR0T2"; 
+const FONNTE_TOKEN2 = "5qdw8U67Vh84xpUsbrje"; 
+const SENDER_EMAIL = "lajnahdai.dpp@gmail.com"; 
+
+function setupDatabase() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+
+  let sheetConfig = ss.getSheetByName(NAMA_SHEET_CONFIG);
+  if (!sheetConfig) {
+    sheetConfig = ss.insertSheet(NAMA_SHEET_CONFIG);
+    sheetConfig.appendRow(['Kunci', 'Nilai', 'Keterangan']);
+    sheetConfig.getRange("A1:C1").setFontWeight("bold");
+    sheetConfig.appendRow(['URL_SUKSES_WA', 'https://s.wahdah.or.id/ld-profildai2026', 'Tautan setelah sukses']);
+    sheetConfig.appendRow(['URL_SUKSES_SANDI', 'https://s.wahdah.or.id/ld-profildai2026', 'Tautan setelah sukses']);
+    sheetConfig.appendRow(['URL_SUKSES_CEK', 'https://s.wahdah.or.id/ld-profildai2026', 'Tautan setelah sukses']);
+    sheetConfig.appendRow(['OTP_EXP_MINUTES', 5, 'Durasi kadaluarsa Token OTP dalam menit']);
+  }
+
+  let sheetDaftar = ss.getSheetByName(NAMA_SHEET_DAFTAR);
+  if (!sheetDaftar) {
+    sheetDaftar = ss.insertSheet(NAMA_SHEET_DAFTAR);
+    sheetDaftar.appendRow(['ID Dai', 'Nama', 'WA Saat Ini', 'Email', 'Password']);
+    sheetDaftar.getRange("A1:E1").setFontWeight("bold");
+    sheetDaftar.appendRow(['DAI-001', 'A. HASBAR LUKMAN', '6282151749884', 'hasbar@email.com', 'rahasia123']);
+    sheetDaftar.getRange("C2:C").setNumberFormat('@'); 
+  }
+
+  let sheetAktivitas = ss.getSheetByName(NAMA_SHEET_AKTIVITAS);
+  if (!sheetAktivitas) {
+    sheetAktivitas = ss.insertSheet(NAMA_SHEET_AKTIVITAS);
+    sheetAktivitas.appendRow(['Timestamp', 'Jenis', 'Token', 'Password Input', 'Status / Keterangan', 'WA Terkirim', 'Email Terkirim', 'Device']);
+    sheetAktivitas.getRange("A1:H1").setFontWeight("bold");
+  }
+}
+
+/**
+ * MENGUBAH doGet MENJADI doPost UNTUK MENERIMA REQUEST DARI GITHUB PAGES
+ */
+function doPost(e) {
+  try {
+    const req = JSON.parse(e.postData.contents);
+    const action = req.action;
+    const payload = req.payload || {};
+    let result = {};
+
+    if (action === 'dapatkanDataInisialisasi') {
+      result = dapatkanDataInisialisasi();
+    } else if (action === 'prosesPermintaanOtpWa') {
+      result = prosesPermintaanOtpWa(payload.idDai, payload.waLama, payload.waBaru, payload.device);
+    } else if (action === 'validasiTokenOtp') {
+      result = validasiTokenOtp(payload.idDai, payload.token, payload.prefix);
+    } else if (action === 'eksekusiGantiWaDanSandi') {
+      result = eksekusiGantiWaDanSandi(payload.idDai, payload.waBaru, payload.token, payload.sandi, payload.device);
+    } else if (action === 'cekWaUntukGantiSandi') {
+      result = cekWaUntukGantiSandi(payload.wa, payload.device);
+    } else if (action === 'prosesPermintaanOtpSandi') {
+      result = prosesPermintaanOtpSandi(payload.idDai, payload.wa, payload.device);
+    } else if (action === 'eksekusiGantiSandi') {
+      result = eksekusiGantiSandi(payload.idDai, payload.token, payload.sandi, payload.device);
+    } else if (action === 'cariAkunBerdasarkanWa') {
+      result = cariAkunBerdasarkanWa(payload.wa);
+    } else if (action === 'eksekusiKirimInfoAkun') {
+      result = eksekusiKirimInfoAkun(payload.idDai, payload.device);
+    } else {
+      result = { sukses: false, pesan: "Aksi tidak ditemukan" };
+    }
+
+    return ContentService.createTextOutput(JSON.stringify(result)).setMimeType(ContentService.MimeType.JSON);
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({ sukses: false, pesan: "Error Server: " + error.message })).setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+// doGet tetap dipertahankan jika diakses langsung via browser (hanya info)
+function doGet() {
+  return ContentService.createTextOutput("Backend SAPADAI Aktif dan Berjalan.").setMimeType(ContentService.MimeType.TEXT);
+}
+
+function dapatkanDataInisialisasi() {
+  const lembarKerja = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NAMA_SHEET_DAFTAR);
+  const semuaData = lembarKerja.getDataRange().getValues();
+  let daftarDai = [];
+  for (let i = 1; i < semuaData.length; i++) {
+    if(semuaData[i][0]) {
+      daftarDai.push({ idDai: semuaData[i][0], namaDai: semuaData[i][1] });
+    }
+  }
+  return { sukses: true, data: daftarDai };
+}
+
+function kirimPesanFonnte(target, message) {
+  if (!target || target.toString().trim() === "") return { sukses: false, info: "Tidak ada target" };
+  
+  var url = "https://api.fonnte.com/send";
+  var options = {
+    "method": "post",
+    "headers": { "Authorization": FONNTE_TOKEN },
+    "payload": {
+      "target": target.toString(),
+      "message": message,
+      "delay": "0" 
+    },
+    "muteHttpExceptions": true
+  };
+
+  try {
+    const response = UrlFetchApp.fetch(url, options);
+    const code = response.getResponseCode();
+    const jsonStr = response.getContentText();
+    let resObj = {};
+    try { resObj = JSON.parse(jsonStr); } catch(e) { resObj = { detail: jsonStr }; }
+    
+    if (code === 200 && resObj.status === true) {
+      return { sukses: true, info: "Terkirim" };
+    } else {
+      let alasan = resObj.reason || resObj.detail || `Error Code ${code}`;
+      return { sukses: false, info: "Gagal: " + alasan };
+    }
+  } catch(e) {
+    return { sukses: false, info: "Gagal API: " + e.message };
+  }
+}
+
+function kirimEmailNotifikasi(emailTujuan, subject, body) {
+  if (!emailTujuan || emailTujuan.toString().trim() === "") return { sukses: false, info: "Email Kosong" };
+  try {
+    const aliases = GmailApp.getAliases();
+    if (aliases.includes(SENDER_EMAIL)) {
+      GmailApp.sendEmail(emailTujuan, subject, body, { from: SENDER_EMAIL, name: "Lajnah Dai DPP WI" });
+    } else {
+      GmailApp.sendEmail(emailTujuan, subject, body, { name: "Lajnah Dai DPP WI" });
+    }
+    return { sukses: true, info: "Terkirim" };
+  } catch (err) {
+    return { sukses: false, info: "Gagal: " + err.message };
+  }
+}
+
+function catatLogAktivitas(jenis, token, passwordInput, status, waTujuan, emailTujuan, infoPerangkat) {
+  const lembarLog = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NAMA_SHEET_AKTIVITAS);
+  if(lembarLog) {
+    const waktuSekarang = Utilities.formatDate(new Date(), "Asia/Jakarta", "yyyy-MM-dd HH:mm:ss");
+    lembarLog.appendRow([waktuSekarang, jenis, token, passwordInput, status, waTujuan, emailTujuan, infoPerangkat]);
+  }
+}
+
+function ambilNilaiConfig(kunciPencarian) {
+  const dataConfig = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NAMA_SHEET_CONFIG).getDataRange().getValues();
+  for (let i = 0; i < dataConfig.length; i++) {
+    if (dataConfig[i][0] === kunciPencarian) return dataConfig[i][1];
+  }
+  return null;
+}
+
+function validasiTokenOtp(idDai, tokenInput, prefix) {
+  const tokenTersimpan = CacheService.getScriptCache().get(prefix + idDai);
+  if (tokenTersimpan && tokenTersimpan === tokenInput) return { sukses: true };
+  return { sukses: false, pesan: 'Kode Token tidak valid atau sudah kadaluarsa.' };
+}
+
+function prosesPermintaanOtpWa(idDai, waLamaInput, waBaruInput, infoPerangkat) {
+  const dataDaftar = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NAMA_SHEET_DAFTAR).getDataRange().getValues();
+  let isValid = false, emailTujuan = '', namaDai = '';
+
+  for (let i = 1; i < dataDaftar.length; i++) {
+    if (dataDaftar[i][0] == idDai && dataDaftar[i][2] == waLamaInput) {
+      isValid = true; namaDai = dataDaftar[i][1]; emailTujuan = dataDaftar[i][3]; break;
+    }
+  }
+  if (!isValid) return { sukses: false, pesan: 'Identitas atau Nomor WA Saat Ini tidak sesuai dengan database.' };
+
+  const tokenOtp = Math.floor(Math.random() * (9999 - 1001 + 1)) + 1001;
+  
+  // Mengambil batas waktu OTP dari Config (Default 5 menit jika tidak ada)
+  let expMinutes = parseInt(ambilNilaiConfig('OTP_EXP_MINUTES')) || 5;
+  CacheService.getScriptCache().put('OTP_WA_' + idDai, tokenOtp.toString(), expMinutes * 60);
+
+  const pesanWA = "*KODE VERIFIKASI SAPADAI*\n\nAhlan wa sahlan, Ustadz *" + namaDai + "*.\nBerikut token Anda: *" + tokenOtp + "*\n\nhttps://s.wahdah.or.id/sapadai";
+  
+  let resWa = kirimPesanFonnte(waBaruInput, pesanWA);
+  let resEmail = kirimEmailNotifikasi(emailTujuan, "Token OTP SAPADAI", "Kode Token Anda: " + tokenOtp + "\nJangan berikan kode ini kepada siapapun.\n\nhttps://s.wahdah.or.id/sapadai");
+
+  catatLogAktivitas('Req OTP Ganti WA', tokenOtp, '-', 'Menunggu Input', waBaruInput + ' (' + resWa.info + ')', (emailTujuan||'-') + ' (' + resEmail.info + ')', infoPerangkat);
+  return { sukses: true, pesan: 'Token telah dikirim ke nomor WA Baru dan Email Anda.' };
+}
+
+function eksekusiGantiWaDanSandi(idDai, waBaruInput, tokenInput, kataSandiBaru, infoPerangkat) {
+  const lembarDaftar = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NAMA_SHEET_DAFTAR);
+  const semuaData = lembarDaftar.getDataRange().getValues();
+  
+  for (let i = 1; i < semuaData.length; i++) {
+    if (semuaData[i][0] == idDai) {
+      const waSaatIniTercatat = semuaData[i][2];
+      const emailTercatat = semuaData[i][3];
+      const namaDai = semuaData[i][1];
+      
+      lembarDaftar.getRange(i + 1, 3).setValue(waBaruInput); 
+      lembarDaftar.getRange(i + 1, 5).setValue(kataSandiBaru); 
+      CacheService.getScriptCache().remove('OTP_WA_' + idDai);
+
+      const pesanNotifLama = "*PEMBERITAHUAN KEAMANAN*\n\nUstadz *" + namaDai + "*, Nomor WA Akun SAPADAI Anda telah _diubah_.\nJika ini bukan Anda, segera hubungi Admin.\n\nhttps://s.wahdah.or.id/sapadai";
+      
+      // Mengirim Notifikasi keamanan ke WA Lama dan Email Lama
+      let resWaLama = kirimPesanFonnte(waSaatIniTercatat, pesanNotifLama);
+      let resEmailLama = kirimEmailNotifikasi(emailTercatat, "PEMBERITAHUAN KEAMANAN AKUN SAPADAI", pesanNotifLama.replace(/\*/g, '').replace(/_/g, ''));
+      
+      let statusLog = "Sukses Update (WA Lama: " + waSaatIniTercatat + ")";
+      catatLogAktivitas('Eksekusi Ganti WA', tokenInput, kataSandiBaru, statusLog, waSaatIniTercatat + ' (' + resWaLama.info + ')', (emailTercatat||'-') + ' (' + resEmailLama.info + ')', infoPerangkat);
+      return { sukses: true, urlRedirect: ambilNilaiConfig('URL_SUKSES_WA') };
+    }
+  }
+  return { sukses: false, pesan: 'Terjadi kesalahan sistem.' };
+}
+
+function cekWaUntukGantiSandi(waInput, infoPerangkat) {
+  const dataDaftar = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NAMA_SHEET_DAFTAR).getDataRange().getValues();
+  for (let i = 1; i < dataDaftar.length; i++) {
+    if (dataDaftar[i][2] == waInput) {
+      return { sukses: true, idDai: dataDaftar[i][0], ringkasan: "Nama: " + dataDaftar[i][1] + "\nWA: " + waInput + "\nEmail: " + (dataDaftar[i][3] || '-') };
+    }
+  }
+  return { sukses: false, pesan: 'Nomor WhatsApp tidak terdaftar.' };
+}
+
+function prosesPermintaanOtpSandi(idDai, waInput, infoPerangkat) {
+  const dataDaftar = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NAMA_SHEET_DAFTAR).getDataRange().getValues();
+  let emailTujuan = '', namaDai = '';
+  for (let i = 1; i < dataDaftar.length; i++) {
+    if (dataDaftar[i][0] == idDai) { emailTujuan = dataDaftar[i][3]; namaDai = dataDaftar[i][1]; break; }
+  }
+
+  const tokenOtp = Math.floor(Math.random() * (9999 - 1001 + 1)) + 1001;
+  
+  let expMinutes = parseInt(ambilNilaiConfig('OTP_EXP_MINUTES')) || 5;
+  CacheService.getScriptCache().put('OTP_SANDI_' + idDai, tokenOtp.toString(), expMinutes * 60);
+
+  const pesanWA = "*KODE RESET SANDI*\n\nUstadz *" + namaDai + "*, berikut token Anda: *" + tokenOtp + "*\n\nhttps://s.wahdah.or.id/sapadai";
+  let resWa = kirimPesanFonnte(waInput, pesanWA);
+  let resEmail = kirimEmailNotifikasi(emailTujuan, "Token Reset Sandi", "Token Anda: " + tokenOtp + "\n\nhttps://s.wahdah.or.id/sapadai");
+
+  catatLogAktivitas('Req OTP Ganti Sandi', tokenOtp, '-', 'Menunggu Input', waInput + ' (' + resWa.info + ')', (emailTujuan||'-') + ' (' + resEmail.info + ')', infoPerangkat);
+  return { sukses: true, pesan: 'Token OTP telah dikirimkan.' };
+}
+
+function eksekusiGantiSandi(idDai, tokenInput, kataSandiBaru, infoPerangkat) {
+  const lembarDaftar = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NAMA_SHEET_DAFTAR);
+  const semuaData = lembarDaftar.getDataRange().getValues();
+  for (let i = 1; i < semuaData.length; i++) {
+    if (semuaData[i][0] == idDai) {
+      const sandiLama = semuaData[i][4];
+      lembarDaftar.getRange(i + 1, 5).setValue(kataSandiBaru);
+      CacheService.getScriptCache().remove('OTP_SANDI_' + idDai);
+      
+      let statusLog = "Sukses Update (Sandi Lama: " + sandiLama + ")";
+      catatLogAktivitas('Eksekusi Ganti Sandi', tokenInput, kataSandiBaru, statusLog, '-', '-', infoPerangkat);
+      return { sukses: true, urlRedirect: ambilNilaiConfig('URL_SUKSES_SANDI') };
+    }
+  }
+  return { sukses: false, pesan: 'Gagal memperbarui kata sandi.' };
+}
+
+function cariAkunBerdasarkanWa(waInput) {
+  const dataDaftar = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NAMA_SHEET_DAFTAR).getDataRange().getValues();
+  for (let i = 1; i < dataDaftar.length; i++) {
+    if (dataDaftar[i][2] == waInput) {
+      return {
+        sukses: true,
+        idDai: dataDaftar[i][0], 
+        ringkasan: "Nama: " + dataDaftar[i][1] + "\nWA: " + dataDaftar[i][2] + "\nEmail: " + (dataDaftar[i][3] || '-')
+      };
+    }
+  }
+  return { sukses: false, pesan: 'Data akun tidak ditemukan.' };
+}
+
+function eksekusiKirimInfoAkun(idDai, infoPerangkat) {
+  const semuaData = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(NAMA_SHEET_DAFTAR).getDataRange().getValues();
+  
+  for (let i = 1; i < semuaData.length; i++) {
+    if (semuaData[i][0] == idDai) {
+      const dataAkun = { nama: semuaData[i][1], wa: semuaData[i][2], email: semuaData[i][3], sandi: semuaData[i][4] };
+
+      const pesanKirim = "*INFORMASI AKUN SAPADAI*\n\n" +
+                         "Nama: *" + dataAkun.nama + "*\n" +
+                         "WA: " + dataAkun.wa + "\n" +
+                         "Email: " + (dataAkun.email || '-') + "\n" +
+                         "Kata sandi: *" + dataAkun.sandi + "*\n\n" +
+                         "https://s.wahdah.or.id/sapadai";
+                      
+      let resWa = kirimPesanFonnte(dataAkun.wa, pesanKirim);
+      
+      // Menghilangkan bintang (bold whatsapp) khusus untuk teks Email agar lebih rapi
+      let pesanEmail = pesanKirim.replace(/\*/g, '');
+      let resEmail = kirimEmailNotifikasi(dataAkun.email, "INFORMASI AKUN SAPADAI", pesanEmail);
+
+      catatLogAktivitas('Kirim Info Akun', '-', '-', 'Sukses Dikirim', dataAkun.wa + ' (' + resWa.info + ')', (dataAkun.email||'-') + ' (' + resEmail.info + ')', infoPerangkat);
+      return { sukses: true, urlRedirect: ambilNilaiConfig('URL_SUKSES_CEK') };
+    }
+  }
+  return { sukses: false, pesan: 'Data akun tidak ditemukan.' };
+}

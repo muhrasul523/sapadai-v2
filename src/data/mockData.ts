@@ -953,7 +953,7 @@ export const INITIAL_MOCK_DATA: SapadaiStateSnapshot = {
 
 export const INITIAL_SUPERADMIN_SUITE: SuperAdminSuiteState = {
   gateway: {
-    wapisenderBaseUrl: 'https://wapisender.id/api',
+    wapisenderBaseUrl: 'https://wapisender.id/api/v5',
     wapisenderDeviceKey: 'WAPI-SAPADAI01',
     wapisenderApiKeyMasked: 'wapi_live_••••••9f4a',
     webhookSecret: 'sapadai_wh_2026',

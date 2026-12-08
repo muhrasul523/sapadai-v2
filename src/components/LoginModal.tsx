@@ -2,7 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   ArrowRight,
   CheckCircle2,
-  Clock,
   Eye,
   EyeOff,
   History,
@@ -11,8 +10,6 @@ import {
   Lock,
   Mail,
   MessageCircle,
-  Send,
-  Shield,
   Trash2,
   UserCheck,
   Users,
@@ -23,15 +20,11 @@ import {
   loadLoginHistory,
   removeLoginHistory,
 } from '../services/brandingService';
-import {
-  DEFAULT_EMAIL_ALIAS,
-  requestPasswordOtpToken,
-  verifyPasswordOtpToken,
-} from '../services/notificationService';
 import type {
   AppBrandingSettings,
   LoginHistoryEntry,
   NotificationLogEntry,
+  SapadaiStateSnapshot,
   UserAccount,
   UserRole,
   WaGatewaySettings,
@@ -39,7 +32,7 @@ import type {
 import { normalizeWhatsApp, roleLabel } from '../utils/formatters';
 import { AppModal } from './AppModal';
 import { BrandMark, SyariAvatar } from './BrandMark';
-import { SmartLoader } from './SmartLoader';
+import { SelfServiceAccountPortal } from './SelfServiceAccountPortal';
 import { SmoothTabPanel } from './SmoothTransition';
 
 interface LoginModalProps {
@@ -50,7 +43,8 @@ interface LoginModalProps {
   branding?: AppBrandingSettings;
   gateway?: Partial<WaGatewaySettings>;
   onNotificationLogged?: (entry: NotificationLogEntry) => void;
-  onPasswordResetSuccess?: (userId: string) => void;
+  onSnapshotUpdated?: (snapshot: SapadaiStateSnapshot) => void;
+  onToast?: (msg: string) => void;
   onSelectSession: (role: UserRole, userId?: string, syncedUser?: UserAccount) => void;
 }
 
@@ -66,33 +60,33 @@ const DEMO_ROLES: {
     label: 'Super Admin',
     userId: 'SUP-001',
     multiNote: 'Akses Penuh Laki-laki & Perempuan',
-    desc: 'Kendali penuh: SDM, Penempatan Dai, Admin & Muslimah, Kinerja, Kafalah, Tanggungan, & Pengaturan.',
+    desc: 'Kendali penuh: SDM, Penempatan Dai, Kelola Akun, Rekening Berkah, Riwayat Aktivitas, Admin & Pengaturan.',
   },
   {
     role: 'admin',
     label: 'Admin (Lajnah Dai - Ikhwan)',
     userId: 'ADM-001',
     multiNote: 'Scope Dai (Laki-laki) — Lihat Data',
-    desc: 'Melihat data Dai (Ikhwan): SDM, penempatan, laporan kinerja, kafalah, tanggungan, dan perizinan.',
+    desc: 'Melihat data Dai (Ikhwan): SDM, penempatan, profil, laporan kinerja, kafalah, tanggungan, dan perizinan.',
   },
   {
     role: 'admin_muslimah',
     label: 'Admin Muslimah',
     userId: 'ADM-M01',
     multiNote: 'Scope Daiyah (Perempuan) — Lihat Data',
-    desc: 'Melihat data Daiyah (Akhwat): SDM, penempatan, laporan kinerja, kafalah, tanggungan, dan perizinan.',
+    desc: 'Melihat data Daiyah (Akhwat): SDM, penempatan, profil, laporan kinerja, kafalah, tanggungan, dan perizinan.',
   },
   {
     role: 'dai',
     label: 'Dai Utusan',
     userId: 'DAI-2024-001',
-    desc: 'Layanan mandiri Dai: input laporan kinerja, profil, tanggungan kafalah, & perizinan diri sendiri.',
+    desc: 'Layanan mandiri Dai: kelola akun, profil, laporan kinerja, tanggungan kafalah, & perizinan diri sendiri.',
   },
   {
     role: 'daiyah',
     label: 'Daiyah Utusan',
     userId: 'DYT-2024-001',
-    desc: 'Layanan mandiri khusus Daiyah: input laporan kinerja, profil, tanggungan kafalah, & perizinan.',
+    desc: 'Layanan mandiri khusus Daiyah: kelola akun, profil, laporan kinerja, tanggungan kafalah, & perizinan.',
   },
   {
     role: 'public',
@@ -100,13 +94,6 @@ const DEMO_ROLES: {
     desc: 'Halaman informasi publik, dokumen publik, & narahubung resmi.',
   },
 ];
-
-function formatCountdown(seconds: number): string {
-  const safe = Math.max(0, seconds);
-  const mins = Math.floor(safe / 60);
-  const secs = safe % 60;
-  return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
-}
 
 export const LoginModal: React.FC<LoginModalProps> = ({
   open,
@@ -116,7 +103,8 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   branding = DEFAULT_BRANDING,
   gateway,
   onNotificationLogged,
-  onPasswordResetSuccess,
+  onSnapshotUpdated,
+  onToast,
   onSelectSession,
 }) => {
   const [tab, setTab] = useState<'credentials' | 'role' | 'forgot'>('credentials');
@@ -129,20 +117,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [loginHistory, setLoginHistory] = useState<LoginHistoryEntry[]>([]);
 
-  // Forgot Password 5-Minute Dual-Channel Token (WA + Email)
-  const [forgotQuery, setForgotQuery] = useState('');
-  const [forgotUser, setForgotUser] = useState<UserAccount | null>(null);
-  const [forgotOtp, setForgotOtp] = useState('');
-  const [forgotNewPass, setForgotNewPass] = useState('');
-  const [forgotError, setForgotError] = useState('');
-  const [sendingOtp, setSendingOtp] = useState(false);
-  const [verifyingOtp, setVerifyingOtp] = useState(false);
-  const [otpExpiresAtMs, setOtpExpiresAtMs] = useState<number | null>(null);
-  const [remainingSec, setRemainingSec] = useState(0);
-  const [previewOtp, setPreviewOtp] = useState<string | null>(null);
-  const [resetSuccessMsg, setResetSuccessMsg] = useState('');
-
-  const senderAlias = gateway?.emailSenderAlias || DEFAULT_EMAIL_ALIAS;
   const isLiveGas = apiService.getConfig().mode === 'gas';
 
   useEffect(() => {
@@ -151,21 +125,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       setErrorMsg('');
     }
   }, [open]);
-
-  useEffect(() => {
-    if (!otpExpiresAtMs) {
-      setRemainingSec(0);
-      return;
-    }
-    const tick = () => {
-      const left = Math.max(0, Math.ceil((otpExpiresAtMs - Date.now()) / 1000));
-      setRemainingSec(left);
-      if (left === 0) setPreviewOtp(null);
-    };
-    tick();
-    const id = window.setInterval(tick, 1000);
-    return () => window.clearInterval(id);
-  }, [otpExpiresAtMs]);
 
   const handleCredentialLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -214,6 +173,16 @@ export const LoginModal: React.FC<LoginModalProps> = ({
 
   const handleQuickHistoryLogin = (entry: LoginHistoryEntry) => {
     const existing = users.find((u) => u.id === entry.userId);
+    const isSuper =
+      existing?.role === 'super_admin' ||
+      existing?.roles?.includes('super_admin') ||
+      entry.role === 'super_admin';
+    if (existing && !isSuper && existing.statusKeaktifan !== 'Aktif') {
+      setErrorMsg(
+        `Akun ${existing.namaLengkap} berstatus "${existing.statusKeaktifan}". Hanya Dai/Daiyah aktif yang dapat login.`
+      );
+      return;
+    }
     onSelectSession(existing?.role || entry.role, entry.userId);
     onClose();
   };
@@ -222,70 +191,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     setLoginHistory(removeLoginHistory(userId));
   };
 
-  const handleRequestForgotToken = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setForgotError('');
-    setResetSuccessMsg('');
-    const q = forgotQuery.trim().toLowerCase();
-    const normWa = normalizeWhatsApp(forgotQuery);
-    const matched = users.find(
-      (u) =>
-        u.id.toLowerCase() === q ||
-        u.email.toLowerCase() === q ||
-        (normWa && u.whatsapp === normWa)
-    );
-    if (!matched) {
-      setForgotError(
-        'Akun tidak ditemukan. Masukkan ID (mis. SDI140420260101), nomor WA, atau email terdaftar.'
-      );
-      return;
-    }
-
-    setSendingOtp(true);
-    const res = await requestPasswordOtpToken(matched, 'lupa_sandi', gateway);
-    setSendingOtp(false);
-    setForgotUser(matched);
-    setOtpExpiresAtMs(res.expiresAtMs);
-    setPreviewOtp(res.previewCode || null);
-    onNotificationLogged?.(res.logEntry);
-  };
-
-  const handleConfirmForgotReset = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!forgotUser) return;
-    setForgotError('');
-    if (remainingSec <= 0) {
-      setForgotError('Token sudah kedaluwarsa (batas 5 menit). Kirim ulang token baru.');
-      return;
-    }
-    if (forgotNewPass.length < 8) {
-      setForgotError('Kata sandi baru minimal 8 karakter.');
-      return;
-    }
-    setVerifyingOtp(true);
-    const check = await verifyPasswordOtpToken(forgotUser.id, forgotOtp, forgotNewPass);
-    setVerifyingOtp(false);
-    if (!check.ok) {
-      setForgotError(check.message);
-      return;
-    }
-    setResetSuccessMsg(
-      `Kata sandi akun ${forgotUser.id} berhasil diperbarui. Notifikasi konfirmasi dikirim ke WA & Email (${senderAlias}).`
-    );
-    setForgotOtp('');
-    setForgotNewPass('');
-    setOtpExpiresAtMs(null);
-    setPreviewOtp(null);
-    onPasswordResetSuccess?.(forgotUser.id);
-  };
-
   return (
     <AppModal
       open={open}
       onClose={onClose}
       maxWidthClass="max-w-2xl"
       title={`Portal Akses ${branding.appName || 'SAPADAI'}`}
-      subtitle="Login 1x tersimpan di perangkat ini — cukup pilih akun riwayat atau masuk dengan ID"
+      subtitle="Masuk dengan Nomor WhatsApp / Email, atau kelola akun & lupa kata sandi"
       headerLeft={
         <BrandMark
           size={40}
@@ -320,6 +232,20 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           </button>
           <button
             type="button"
+            onClick={() => setTab('forgot')}
+            className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+              tab === 'forgot' ? 'shadow-xs' : 'opacity-75 hover:opacity-100'
+            }`}
+            style={{
+              backgroundColor: tab === 'forgot' ? 'var(--bg-surface)' : 'transparent',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <KeyRound className="h-3.5 w-3.5" />
+            <span>Manajemen Akun / Lupa Sandi</span>
+          </button>
+          <button
+            type="button"
             onClick={() => setTab('role')}
             className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
               tab === 'role' ? 'shadow-xs' : 'opacity-75 hover:opacity-100'
@@ -331,24 +257,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           >
             <Users className="h-3.5 w-3.5" />
             <span>Simulasi Role</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setTab('forgot');
-              setForgotError('');
-              setResetSuccessMsg('');
-            }}
-            className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              tab === 'forgot' ? 'shadow-xs' : 'opacity-75 hover:opacity-100'
-            }`}
-            style={{
-              backgroundColor: tab === 'forgot' ? 'var(--bg-surface)' : 'transparent',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <KeyRound className="h-3.5 w-3.5" />
-            <span>Reset Token 5m</span>
           </button>
         </div>
 
@@ -414,11 +322,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               )}
 
               <form onSubmit={handleCredentialLogin} className="space-y-3.5">
-                {/* Pilih Metode Login: Nomor WA vs Email (mengadopsi sistem referensi) */}
+                {/* Pilih Metode Login: Nomor WA vs Email */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      Metode Login
+                      Metode Login (Hanya Dai/Daiyah Aktif)
                     </span>
                     <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                       {isLiveGas ? 'Terhubung ke Sheet Akun (Live)' : 'Mode Simulasi Lokal'}
@@ -479,7 +387,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     className="block text-xs font-semibold mb-1.5"
                     style={{ color: 'var(--text-primary)' }}
                   >
-                    {loginMethod === 'wa' ? 'Nomor WhatsApp (otomatis format 628...)' : 'Alamat Email Aktif'}
+                    {loginMethod === 'wa'
+                      ? 'Nomor WhatsApp (otomatis format 628...)'
+                      : 'Alamat Email Aktif'}
                   </label>
                   <input
                     type={loginMethod === 'email' ? 'email' : 'text'}
@@ -587,7 +497,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     className="text-xs font-semibold hover:underline cursor-pointer"
                     style={{ color: 'var(--accent-primary)' }}
                   >
-                    Lupa sandi? Kirim Token 5 Menit
+                    Lupa sandi / Ganti WA / Cek Akun?
                   </button>
                   <button
                     type="submit"
@@ -609,6 +519,19 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 </div>
               </form>
             </div>
+          )}
+
+          {tab === 'forgot' && (
+            <SelfServiceAccountPortal
+              allUsers={users}
+              initialTab="ganti_sandi"
+              compact
+              gateway={gateway}
+              onSnapshotUpdated={onSnapshotUpdated}
+              onNotificationLogged={onNotificationLogged}
+              onToast={onToast}
+              onBackToLogin={() => setTab('credentials')}
+            />
           )}
 
           {tab === 'role' && (
@@ -660,127 +583,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   </button>
                 );
               })}
-            </div>
-          )}
-
-          {tab === 'forgot' && (
-            <div className="space-y-4">
-              <form onSubmit={handleRequestForgotToken} className="space-y-3">
-                <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                  Masukkan ID Dai/Daiyah, nomor WhatsApp, atau Email terdaftar. Sistem akan mengirim{' '}
-                  <strong>token 6 digit yang berlaku 5 menit</strong> sekaligus ke WhatsApp (Wapisender) dan Email (alias{' '}
-                  <span className="font-mono-code font-semibold">{senderAlias}</span>).
-                </p>
-                <div className="flex flex-col sm:flex-row gap-2">
-                  <input
-                    type="text"
-                    value={forgotQuery}
-                    onChange={(e) => setForgotQuery(e.target.value)}
-                    placeholder="Contoh: SDI140420260101 atau 082188901101"
-                    className="input-field flex-1 px-3.5 py-2.5 text-sm"
-                    required
-                  />
-                  <button
-                    type="submit"
-                    disabled={sendingOtp}
-                    className="btn-primary inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60"
-                  >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>Kirim Token 5 Menit</span>
-                  </button>
-                </div>
-              </form>
-
-              {sendingOtp && (
-                <SmartLoader
-                  userId={forgotQuery || 'GUEST'}
-                  context="otp"
-                  size="sm"
-                  label={`Mengirim token 5 menit ke WA & Email (${senderAlias})...`}
-                />
-              )}
-
-              {forgotUser && remainingSec > 0 && (
-                <form onSubmit={handleConfirmForgotReset} className="surface-muted p-4 space-y-3 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                      Token Terkirim ke {forgotUser.namaLengkap}
-                    </div>
-                    <span
-                      className="inline-flex items-center gap-1 font-bold tabular-nums"
-                      style={{ color: remainingSec <= 60 ? 'var(--status-danger)' : 'var(--accent-primary)' }}
-                    >
-                      <Clock className="h-3.5 w-3.5" />
-                      <span>Sisa {formatCountdown(remainingSec)}</span>
-                    </span>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                    <span className="inline-flex items-center gap-1">
-                      <MessageCircle className="h-3.5 w-3.5" style={{ color: 'var(--status-success)' }} />
-                      WA: <span className="font-mono-code">{forgotUser.whatsapp}</span>
-                    </span>
-                    <span>·</span>
-                    <span className="inline-flex items-center gap-1">
-                      <Mail className="h-3.5 w-3.5" style={{ color: 'var(--status-success)' }} />
-                      Email: <span className="font-mono-code">{forgotUser.email}</span>
-                    </span>
-                  </div>
-
-                  {previewOtp && (
-                    <div className="rounded-lg border px-3 py-2 text-[11px]" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
-                      Kode Simulasi Lokal:{' '}
-                      <span className="font-mono-code font-extrabold text-sm tracking-widest" style={{ color: 'var(--accent-primary)' }}>
-                        {previewOtp}
-                      </span>
-                    </div>
-                  )}
-
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      maxLength={6}
-                      value={forgotOtp}
-                      onChange={(e) => setForgotOtp(e.target.value.replace(/\D/g, '').slice(0, 6))}
-                      placeholder="Masukkan 6 digit token"
-                      className="input-field px-3 py-2 text-sm font-mono-code tracking-widest"
-                      required
-                    />
-                    <input
-                      type="password"
-                      value={forgotNewPass}
-                      onChange={(e) => setForgotNewPass(e.target.value)}
-                      placeholder="Kata sandi baru (min. 8 karakter)"
-                      className="input-field px-3 py-2 text-sm"
-                      required
-                    />
-                  </div>
-
-                  <button
-                    type="submit"
-                    disabled={verifyingOtp}
-                    className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer"
-                  >
-                    {verifyingOtp ? (
-                      <SmartLoader userId={forgotUser.id} context="otp" size="sm" label="Memverifikasi..." />
-                    ) : (
-                      <>
-                        <Shield className="h-3.5 w-3.5" />
-                        <span>Verifikasi Token &amp; Reset Sandi</span>
-                      </>
-                    )}
-                  </button>
-                </form>
-              )}
-
-              {forgotError && <p className="text-xs font-medium text-red-600 dark:text-red-400">{forgotError}</p>}
-
-              {resetSuccessMsg && (
-                <div className="surface-muted p-4 text-xs font-semibold" style={{ color: 'var(--status-success)' }}>
-                  {resetSuccessMsg}
-                </div>
-              )}
             </div>
           )}
         </SmoothTabPanel>

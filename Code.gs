@@ -71,6 +71,11 @@ var SAPADAI_SHEETS = {
   Riwayat_Login: [
     'timestamp', 'tipe_login', 'user_input', 'status_login', 'alasan'
   ],
+  Aktivitas: [
+    'id', 'timestamp', 'actorId', 'actorName', 'actorRole',
+    'module', 'action', 'targetId', 'summary', 'beforeJson', 'afterJson',
+    'status', 'waInfo', 'emailInfo'
+  ],
   LaporanKinerja: [
     'id', 'userId', 'namaPengirim', 'gender', 'wilayahPenempatan', 'periodeBulan',
     'tanggalKirim', 'status', 'nilaiKinerja', 'catatanVerifikator', 'verifikatorNama',
@@ -911,6 +916,27 @@ function upsertSdm_(payload) {
       }
     }
 
+    // Sinkronkan juga ke Sheet Akun (tanpa menghapus password yang sudah ada)
+    syncAkunRow_(ss, newId, {
+      prevId: prevId,
+      nama: String(user.namaLengkap || '').trim(),
+      wa: user.whatsapp ? normalizeWhatsApp_(user.whatsapp) : '',
+      email: String(user.email || '').trim(),
+      gender: gender,
+      role: user.role || defaultRole
+    });
+
+    logActivity_({
+      actor: payload.actor,
+      module: 'SDM',
+      action: foundRow === -1 ? 'TAMBAH' : 'EDIT',
+      targetId: newId,
+      summary: (foundRow === -1 ? 'Menambahkan SDM baru ' : 'Memperbarui SDM ') + String(user.namaLengkap || newId),
+      afterJson: JSON.stringify({ id: newId, nama: user.namaLengkap || '', wa: normalizeWhatsApp_(user.whatsapp || ''), gender: gender }),
+      status: 'BERHASIL',
+      waInfo: normalizeWhatsApp_(user.whatsapp || '')
+    });
+
     return { ok: true, id: newId, timestamp: nowWita_() };
   } finally {
     lock.releaseLock();
@@ -997,6 +1023,16 @@ function batchImportSdm_(payload) {
     if (toAppend.length > 0) {
       sdmSheet.getRange(sdmSheet.getLastRow() + 1, 1, toAppend.length, sdmHm.headers.length).setValues(toAppend);
     }
+
+    logActivity_({
+      actor: payload.actor,
+      module: 'SDM',
+      action: 'IMPORT',
+      targetId: 'BATCH-' + rows.length,
+      summary: 'Import massal SDM: ' + added + ' baru, ' + updated + ' diperbarui',
+      afterJson: JSON.stringify({ total: rows.length, added: added, updated: updated }),
+      status: 'BERHASIL'
+    });
 
     return { ok: true, added: added, updated: updated, timestamp: nowWita_() };
   } finally {
@@ -1121,6 +1157,30 @@ function saveMutasi_(payload) {
       });
     }
 
+    // Sinkronkan Status keaktifan dari Penempatan ke Sheet Akun
+    syncAkunRow_(ss, newId, {
+      prevId: prevId,
+      nama: String(user.namaLengkap || '').trim(),
+      status: String(user.statusKeaktifan || 'Aktif').trim(),
+      gender: user.gender === 'P' ? 'P' : 'L'
+    });
+
+    logActivity_({
+      actor: payload.actor,
+      module: 'Penempatan',
+      action: foundPenRow === -1 ? 'TAMBAH' : 'EDIT',
+      targetId: newId,
+      summary: 'Penempatan ' + String(user.namaLengkap || newId) + ': ' + String(user.statusKeaktifan || 'Aktif') + ' · ' + String(user.unitPenempatan || '-') + ' (' + String(user.kabupatenPenempatan || user.provinsiPenempatan || '-') + ')',
+      afterJson: JSON.stringify({
+        status: user.statusKeaktifan || 'Aktif',
+        unit: user.unitPenempatan || '',
+        provinsi: user.provinsiPenempatan || '',
+        kabupaten: user.kabupatenPenempatan || '',
+        sk: user.skPenempatan || user.nomorSK || ''
+      }),
+      status: 'BERHASIL'
+    });
+
     return { ok: true, id: newId, timestamp: nowWita_() };
   } finally {
     lock.releaseLock();
@@ -1174,6 +1234,19 @@ function batchImportPenempatan_(payload) {
     if (toAppend.length > 0) {
       penSheet.getRange(penSheet.getLastRow() + 1, 1, toAppend.length, penHm.headers.length).setValues(toAppend);
     }
+
+    // Sinkronkan status keaktifan massal ke Sheet Akun
+    syncBatchPenempatanStatusToAkun_(ss, rows);
+
+    logActivity_({
+      actor: payload.actor,
+      module: 'Penempatan',
+      action: 'IMPORT',
+      targetId: 'BATCH-' + rows.length,
+      summary: 'Import massal Penempatan: ' + added + ' baru, ' + updated + ' diperbarui',
+      afterJson: JSON.stringify({ total: rows.length, added: added, updated: updated }),
+      status: 'BERHASIL'
+    });
 
     return { ok: true, added: added, updated: updated, timestamp: nowWita_() };
   } finally {
@@ -1263,19 +1336,6 @@ function processLogin_(payload) {
     return { ok: false, error: notFoundMsg };
   }
 
-  var statusVal = String(matched.Status || matched.status || 'aktif').trim().toLowerCase();
-  if (statusVal && statusVal !== 'aktif') {
-    var inactiveMsg = 'Akun Anda berstatus "' + (matched.Status || 'Tidak Aktif') + '". Hubungi Admin.';
-    logLoginAttempt_(loginType, userInput, 'GAGAL', inactiveMsg);
-    return { ok: false, error: inactiveMsg };
-  }
-
-  var storedPass = String(matched.Password || matched.password || '').trim();
-  if (storedPass !== password) {
-    logLoginAttempt_(loginType, userInput, 'GAGAL', 'Kata sandi salah');
-    return { ok: false, error: 'Kata sandi yang Anda masukkan salah.' };
-  }
-
   var matchedId = String(matched.ID || matched.id || '').trim();
   var mergedUsers = mergeSdmAndPenempatan_();
   var fullUser = null;
@@ -1292,6 +1352,44 @@ function processLogin_(payload) {
   var resolvedRole = validRoles.indexOf(rawRole) !== -1
     ? rawRole
     : (fullUser && fullUser.role ? fullUser.role : (gender === 'P' ? 'daiyah' : 'dai'));
+
+  // Aturan Ketat: Hanya Dai/Daiyah Aktif (berdasarkan Penempatan / Akun) yang boleh login
+  var activeCheck = isDaiActiveForAuth_(matchedId, matched.Status || matched.status || '', resolvedRole, fullUser);
+  if (!activeCheck.active) {
+    var inactiveMsg = 'Akun Anda berstatus "' + activeCheck.status + '". Hanya Dai/Daiyah aktif yang dapat login. Hubungi Admin Lajnah Dai.';
+    logLoginAttempt_(loginType, userInput, 'GAGAL', inactiveMsg);
+    logActivity_({
+      actorId: matchedId,
+      actorName: String(matched.Nama || (fullUser ? fullUser.namaLengkap : matchedId)),
+      actorRole: resolvedRole,
+      module: 'Login',
+      action: 'LOGIN',
+      targetId: matchedId,
+      summary: 'Login ditolak (' + loginType.toUpperCase() + '): status "' + activeCheck.status + '"',
+      status: 'GAGAL',
+      waInfo: loginType === 'wa' ? normInput : '',
+      emailInfo: loginType === 'email' ? normInput : ''
+    });
+    return { ok: false, error: inactiveMsg };
+  }
+
+  var storedPass = String(matched.Password || matched.password || '').trim();
+  if (storedPass !== password) {
+    logLoginAttempt_(loginType, userInput, 'GAGAL', 'Kata sandi salah');
+    logActivity_({
+      actorId: matchedId,
+      actorName: String(matched.Nama || (fullUser ? fullUser.namaLengkap : matchedId)),
+      actorRole: resolvedRole,
+      module: 'Login',
+      action: 'LOGIN',
+      targetId: matchedId,
+      summary: 'Login gagal (' + loginType.toUpperCase() + '): kata sandi salah',
+      status: 'GAGAL',
+      waInfo: loginType === 'wa' ? normInput : '',
+      emailInfo: loginType === 'email' ? normInput : ''
+    });
+    return { ok: false, error: 'Kata sandi yang Anda masukkan salah.' };
+  }
 
   if (!fullUser) {
     fullUser = {
@@ -1328,6 +1426,18 @@ function processLogin_(payload) {
   }
 
   logLoginAttempt_(loginType, userInput, 'BERHASIL', 'Login sukses ID ' + matchedId);
+  logActivity_({
+    actorId: matchedId,
+    actorName: fullUser.namaLengkap,
+    actorRole: resolvedRole,
+    module: 'Login',
+    action: 'LOGIN',
+    targetId: matchedId,
+    summary: 'Login berhasil via ' + (loginType === 'wa' ? 'WhatsApp' : 'Email'),
+    status: 'BERHASIL',
+    waInfo: fullUser.whatsapp || '',
+    emailInfo: fullUser.email || ''
+  });
   return { ok: true, user: fullUser, timestamp: nowWita_() };
 }
 
@@ -1576,21 +1686,43 @@ function saveProfile_(payload) {
       });
     }
 
-    // Sinkronkan email ke Sheet SDM bila ada
-    var sdmSheet = ss.getSheetByName('SDM');
-    if (sdmSheet && sdmSheet.getLastRow() >= 2) {
-      var sdmHm = getHeaderMap_(sdmSheet);
-      if (sdmHm.map.id !== undefined) {
-        var sIds = sdmSheet.getRange(2, sdmHm.map.id + 1, sdmSheet.getLastRow() - 1, 1).getValues();
-        for (var sIdx = 0; sIdx < sIds.length; sIdx++) {
-          if (String(sIds[sIdx][0] || '').trim().toUpperCase() === daiId) {
-            if (sdmHm.map.email !== undefined && payload.email) {
-              sdmSheet.getRange(sIdx + 2, sdmHm.map.email + 1).setValue(String(payload.email).trim());
+    // Sinkronkan email ke Sheet SDM & Sheet Akun (email tetap dikelola di Profil Dai)
+    if (payload.email) {
+      var cleanEmailProf = String(payload.email).trim();
+      var sdmSheet = ss.getSheetByName('SDM');
+      if (sdmSheet && sdmSheet.getLastRow() >= 2) {
+        var sdmHm = getHeaderMap_(sdmSheet);
+        if (sdmHm.map.id !== undefined) {
+          var sIds = sdmSheet.getRange(2, sdmHm.map.id + 1, sdmSheet.getLastRow() - 1, 1).getValues();
+          for (var sIdx = 0; sIdx < sIds.length; sIdx++) {
+            if (String(sIds[sIdx][0] || '').trim().toUpperCase() === daiId) {
+              if (sdmHm.map.email !== undefined) {
+                sdmSheet.getRange(sIdx + 2, sdmHm.map.email + 1).setValue(cleanEmailProf);
+              }
+              break;
             }
-            break;
           }
         }
       }
+      syncAkunRow_(ss, daiId, { email: cleanEmailProf });
+    }
+
+    if (changedCols.length > 0 || foundRow === -1) {
+      logActivity_({
+        actorId: daiId,
+        actorName: String(payload.nama_lengkap_tanpa_gelar || payload.editor_email || daiId),
+        actorRole: 'user',
+        module: 'Profil Dai',
+        action: foundRow === -1 ? 'TAMBAH' : 'EDIT',
+        targetId: daiId,
+        summary: foundRow === -1
+          ? 'Input profil baru (' + changedCols.length + ' kolom)'
+          : 'Mengedit ' + changedCols.length + ' kolom profil: ' + changedCols.slice(0, 5).join(', '),
+        beforeJson: JSON.stringify(beforeDiff),
+        afterJson: JSON.stringify(afterDiff),
+        status: 'BERHASIL',
+        emailInfo: String(payload.email || '')
+      });
     }
 
     return {
@@ -1849,18 +1981,29 @@ function batchUpdateBerkahMobile_(payload) {
 
 function wapisenderApiRequest_(method, path, bodyObj, overrideCreds) {
   var creds = overrideCreds || {};
-  var baseUrl = String(creds.wapisenderBaseUrl || getProp_('WAPISENDER_BASE_URL', 'https://wapisender.id/api')).replace(/\/+$/, '');
+  var rawBase = String(creds.wapisenderBaseUrl || getProp_('WAPISENDER_BASE_URL', 'https://wapisender.id/api/v5')).trim().replace(/\/+$/, '');
   var apiKey = String(creds.wapisenderApiKey || getProp_('WAPISENDER_API_KEY', '')).trim();
   var deviceKey = String(creds.wapisenderDeviceKey || getProp_('WAPISENDER_DEVICE_KEY', '')).trim();
 
   if (!apiKey) {
-    return { ok: false, status: 0, error: 'WAPISENDER_API_KEY belum diisi.' };
+    return { ok: false, status: 0, error: 'WAPISENDER_API_KEY belum diisi di Pengaturan Super Admin.' };
   }
   if (!deviceKey) {
-    return { ok: false, status: 0, error: 'WAPISENDER_DEVICE_KEY belum diisi.' };
+    return { ok: false, status: 0, error: 'WAPISENDER_DEVICE_KEY belum diisi di Pengaturan Super Admin.' };
   }
 
-  var url = baseUrl + path;
+  // Dukungan otomatis URL Wapisender API v5 (/api/v5/message/text)
+  var url = rawBase;
+  if (path) {
+    if (rawBase.slice(-path.length) === path) {
+      url = rawBase;
+    } else if (/\/api$/i.test(rawBase) && path.indexOf('/v5/') !== 0) {
+      url = rawBase + '/v5' + path;
+    } else {
+      url = rawBase + path;
+    }
+  }
+
   var payload = bodyObj ? Object.assign({}, bodyObj) : {};
   payload.api_key = apiKey;
   payload.device_key = deviceKey;
@@ -1870,8 +2013,6 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds) {
     var options = {
       method: method.toLowerCase(),
       headers: {
-        Authorization: 'Bearer ' + apiKey,
-        'x-api-key': apiKey,
         Accept: 'application/json',
         'Content-Type': 'application/json'
       },
@@ -1888,7 +2029,13 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds) {
     try { parsed = JSON.parse(text); } catch (e) {}
 
     if (code >= 200 && code < 300) {
-      if (parsed && (parsed.status === false || parsed.ok === false || parsed.success === false)) {
+      if (parsed && (
+        parsed.status === false ||
+        parsed.status === 'error' ||
+        parsed.status === 'failed' ||
+        parsed.ok === false ||
+        parsed.success === false
+      )) {
         return {
           ok: false,
           status: code,
@@ -1917,8 +2064,8 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds) {
 function sendWapisenderMessage_(to, message, overrideCreds) {
   var cleanTo = normalizeWhatsApp_(to);
   if (!cleanTo) return { ok: false, error: 'Nomor WhatsApp tujuan kosong/tidak valid.' };
-  return wapisenderApiRequest_('POST', '/message/send', {
-    to: cleanTo,
+  return wapisenderApiRequest_('POST', '/message/text', {
+    destination: cleanTo,
     message: message
   }, overrideCreds);
 }
@@ -2073,6 +2220,811 @@ function sendDualNotification_(payload) {
 }
 
 /* ============================================================================
+   AUDIT LOG TERPADU, SINKRONISASI AKUN, & MANAJEMEN AKUN MANDIRI (OTP 5 MENIT)
+   ============================================================================ */
+
+function logActivity_(entry) {
+  try {
+    var ss = getSpreadsheet_();
+    var sh = ensureSheetWithHeaders_(ss, 'Aktivitas', SAPADAI_SHEETS.Aktivitas);
+    var hm = getHeaderMap_(sh);
+    var actor = entry.actor || {};
+    writeRowByHeaderMap_(sh, hm, -1, {
+      id: 'ACT-' + Date.now() + '-' + Math.floor(Math.random() * 1000),
+      timestamp: nowWita_(),
+      actorId: String(entry.actorId || actor.actorId || 'SYSTEM'),
+      actorName: String(entry.actorName || actor.actorName || 'Sistem'),
+      actorRole: String(entry.actorRole || actor.actorRole || 'system'),
+      module: String(entry.module || 'Sistem'),
+      action: String(entry.action || 'EDIT').toUpperCase(),
+      targetId: String(entry.targetId || ''),
+      summary: String(entry.summary || ''),
+      beforeJson: String(entry.beforeJson || ''),
+      afterJson: String(entry.afterJson || ''),
+      status: String(entry.status || 'BERHASIL'),
+      waInfo: entry.waInfo ? "'" + String(entry.waInfo) : '',
+      emailInfo: String(entry.emailInfo || '')
+    });
+  } catch (e) {}
+}
+
+function isDaiActiveForAuth_(daiId, akunStatus, role, preloadedUser) {
+  if (String(role || '').toLowerCase() === 'super_admin') {
+    return { active: true, status: 'Aktif' };
+  }
+  var resolvedStatus = '';
+  if (preloadedUser && preloadedUser.statusKeaktifan) {
+    resolvedStatus = String(preloadedUser.statusKeaktifan).trim();
+  } else if (daiId) {
+    var penRows = readSheetObjects_('Penempatan', false);
+    var key = String(daiId).trim().toUpperCase();
+    for (var i = 0; i < penRows.length; i++) {
+      if (String(penRows[i].ID_Dai || '').trim().toUpperCase() === key) {
+        resolvedStatus = String(penRows[i].Status || '').trim();
+        break;
+      }
+    }
+  }
+  if (!resolvedStatus) {
+    resolvedStatus = String(akunStatus || 'Aktif').trim() || 'Aktif';
+  }
+  return {
+    active: resolvedStatus.toLowerCase() === 'aktif',
+    status: resolvedStatus
+  };
+}
+
+function syncAkunRow_(ss, daiId, patch) {
+  var cleanId = String(daiId || '').trim().toUpperCase();
+  var prevId = String((patch && patch.prevId) || cleanId).trim().toUpperCase();
+  if (!cleanId) return;
+  try {
+    var sh = ensureSheetWithHeaders_(ss, 'Akun', SAPADAI_SHEETS.Akun);
+    var hm = getHeaderMap_(sh);
+    if (hm.map.ID === undefined) return;
+    var foundRow = -1;
+    var lastRow = sh.getLastRow();
+    if (lastRow >= 2) {
+      var ids = sh.getRange(2, hm.map.ID + 1, lastRow - 1, 1).getValues();
+      for (var i = 0; i < ids.length; i++) {
+        var cur = String(ids[i][0] || '').trim().toUpperCase();
+        if (cur === prevId || cur === cleanId) {
+          foundRow = i + 2;
+          break;
+        }
+      }
+    }
+    if (foundRow === -1) return;
+    if (prevId !== cleanId) {
+      sh.getRange(foundRow, hm.map.ID + 1).setValue(cleanId);
+    }
+    if (patch.nama && hm.map.Nama !== undefined) {
+      sh.getRange(foundRow, hm.map.Nama + 1).setValue(String(patch.nama).trim());
+    }
+    if (patch.wa && hm.map.WA !== undefined) {
+      sh.getRange(foundRow, hm.map.WA + 1).setValue(asSheetTextPhone_(patch.wa));
+    }
+    if (patch.email !== undefined && patch.email !== '' && hm.map.Email !== undefined) {
+      sh.getRange(foundRow, hm.map.Email + 1).setValue(String(patch.email).trim());
+    }
+    if (patch.gender && hm.map.Jenis_Kelamin !== undefined) {
+      sh.getRange(foundRow, hm.map.Jenis_Kelamin + 1).setValue(patch.gender === 'P' ? 'Perempuan' : 'Laki-laki');
+    }
+    if (patch.status && hm.map.Status !== undefined) {
+      sh.getRange(foundRow, hm.map.Status + 1).setValue(String(patch.status).trim());
+    }
+    if (patch.role && hm.map.Role !== undefined) {
+      sh.getRange(foundRow, hm.map.Role + 1).setValue(String(patch.role).trim());
+    }
+  } catch (e) {}
+}
+
+function syncBatchPenempatanStatusToAkun_(ss, penRows) {
+  try {
+    var sh = ss.getSheetByName('Akun');
+    if (!sh || sh.getLastRow() < 2) return;
+    var hm = getHeaderMap_(sh);
+    if (hm.map.ID === undefined || hm.map.Status === undefined) return;
+    var statusById = {};
+    penRows.forEach(function(u) {
+      var id = String(u.id || u.ID_Dai || '').trim().toUpperCase();
+      if (id && u.statusKeaktifan) statusById[id] = String(u.statusKeaktifan).trim();
+    });
+    var numRows = sh.getLastRow() - 1;
+    var idVals = sh.getRange(2, hm.map.ID + 1, numRows, 1).getValues();
+    var stRange = sh.getRange(2, hm.map.Status + 1, numRows, 1);
+    var stVals = stRange.getValues();
+    var dirty = false;
+    for (var i = 0; i < idVals.length; i++) {
+      var key = String(idVals[i][0] || '').trim().toUpperCase();
+      if (key && statusById[key] && String(stVals[i][0] || '').trim() !== statusById[key]) {
+        stVals[i][0] = statusById[key];
+        dirty = true;
+      }
+    }
+    if (dirty) stRange.setValues(stVals);
+  } catch (e) {}
+}
+
+function findAkunRowByMatch_(ss, predicateFn) {
+  var sh = ensureSheetWithHeaders_(ss, 'Akun', SAPADAI_SHEETS.Akun);
+  var hm = getHeaderMap_(sh);
+  if (sh.getLastRow() < 2) return null;
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, hm.headers.length).getValues();
+  for (var i = 0; i < vals.length; i++) {
+    var obj = {};
+    for (var c = 0; c < hm.headers.length; c++) {
+      obj[String(hm.headers[c] || '').trim()] = vals[i][c];
+    }
+    if (predicateFn(obj, i + 2)) {
+      return { rowIdx: i + 2, obj: obj, sheet: sh, hm: hm };
+    }
+  }
+  return null;
+}
+
+function accountRequestOtpWa_(payload) {
+  var daiId = String(payload.daiId || '').trim().toUpperCase();
+  var nama = String(payload.nama || '').trim();
+  var waLama = normalizeWhatsApp_(payload.waLama || '');
+  var waBaru = normalizeWhatsApp_(payload.waBaru || '');
+  var ttlMinutes = Math.max(1, Number(payload.ttlMinutes || 5));
+
+  if (!nama || !waLama || !waBaru) {
+    return { ok: false, error: 'Nama, Nomor WA Lama, dan Nomor WA Baru wajib diisi.' };
+  }
+  if (waLama === waBaru) {
+    return { ok: false, error: 'Nomor WA Baru tidak boleh sama dengan Nomor WA Lama.' };
+  }
+
+  var ss = getSpreadsheet_();
+  var found = findAkunRowByMatch_(ss, function(obj) {
+    var rid = String(obj.ID || '').trim().toUpperCase();
+    var rnama = String(obj.Nama || '').trim().toLowerCase();
+    return (daiId && rid === daiId) || (nama && rnama === nama.toLowerCase());
+  });
+  if (!found) {
+    return { ok: false, error: 'Nama Dai/Daiyah tidak ditemukan di Sheet Akun.' };
+  }
+
+  var targetId = String(found.obj.ID || '').trim().toUpperCase();
+  var targetNama = String(found.obj.Nama || nama).trim();
+  var targetEmail = String(found.obj.Email || '').trim();
+  var targetWa = normalizeWhatsApp_(found.obj.WA || '');
+
+  var activeCheck = isDaiActiveForAuth_(targetId, found.obj.Status || '', found.obj.Role || '');
+  if (!activeCheck.active) {
+    return { ok: false, error: 'Akun Anda berstatus "' + activeCheck.status + '". Hubungi Admin Lajnah Dai.' };
+  }
+  if (targetWa !== waLama) {
+    return { ok: false, error: 'Nomor WA Lama tidak cocok dengan data yang terdaftar.' };
+  }
+
+  // Pastikan WA Baru belum dipakai akun lain
+  var dup = findAkunRowByMatch_(ss, function(obj) {
+    var rid = String(obj.ID || '').trim().toUpperCase();
+    return rid !== targetId && normalizeWhatsApp_(obj.WA || '') === waBaru;
+  });
+  if (dup) {
+    return { ok: false, error: 'Nomor WA Baru (' + waBaru + ') sudah terdaftar pada akun lain.' };
+  }
+
+  var otp = String(Math.floor(100000 + Math.random() * 900000));
+  CacheService.getScriptCache().put('ACC_OTP_WA_' + waBaru, JSON.stringify({
+    otp: otp,
+    daiId: targetId,
+    nama: targetNama,
+    waLama: waLama,
+    waBaru: waBaru,
+    email: targetEmail
+  }), ttlMinutes * 60);
+
+  var waMsg =
+    '*[SAPADAI — KODE OTP GANTI WA]*\n\n' +
+    'Assalamualaikum ' + targetNama + ',\n' +
+    'Kode OTP verifikasi penggantian Nomor WhatsApp Anda:\n\n' +
+    '*' + otp + '*\n\n' +
+    'Berlaku selama *' + ttlMinutes + ' menit*. Jangan berikan kode ini kepada siapa pun.';
+
+  var emailSubj = '[SAPADAI] Kode OTP Ganti Nomor WhatsApp (Berlaku ' + ttlMinutes + ' Menit)';
+  var waRes = sendWapisenderMessage_(waBaru, waMsg, payload);
+  var emailRes = targetEmail
+    ? sendSapadaiEmail_(targetEmail, emailSubj, waMsg, '', payload.emailAlias, payload.senderName)
+    : { ok: false, error: 'Email kosong' };
+
+  logActivity_({
+    actorId: targetId,
+    actorName: targetNama,
+    actorRole: String(found.obj.Role || 'dai'),
+    module: 'Akun Dai',
+    action: 'OTP',
+    targetId: targetId,
+    summary: 'Permintaan OTP Ganti WA (' + waLama + ' -> ' + waBaru + ')',
+    status: (waRes.ok || emailRes.ok) ? 'BERHASIL' : 'GAGAL',
+    waInfo: waBaru,
+    emailInfo: targetEmail
+  });
+
+  if (!waRes.ok && !emailRes.ok) {
+    return {
+      ok: false,
+      error: 'Gagal mengirim OTP (WA: ' + (waRes.error || '-') + ' | Email: ' + (emailRes.error || '-') + ')'
+    };
+  }
+
+  return {
+    ok: true,
+    email: targetEmail,
+    waSent: waRes.ok,
+    emailSent: emailRes.ok,
+    message: 'Token OTP (berlaku ' + ttlMinutes + ' menit) telah dikirim ke WA Baru (' + waBaru + ')' + (emailRes.ok ? ' dan Email (' + targetEmail + ')' : '') + '.'
+  };
+}
+
+function accountVerifyOtp_(payload) {
+  var jenis = String(payload.jenis || 'sandi').toLowerCase();
+  var key = normalizeWhatsApp_(payload.key || '');
+  var token = String(payload.token || '').trim();
+  if (!key || token.length !== 6) {
+    return { ok: false, error: 'Masukkan 6 digit kode token OTP.' };
+  }
+  var prefix = jenis === 'wa' ? 'ACC_OTP_WA_' : 'ACC_OTP_PASS_';
+  var raw = CacheService.getScriptCache().get(prefix + key);
+  if (!raw) {
+    return { ok: false, error: 'Token OTP tidak ditemukan atau sudah kedaluwarsa (batas 5 menit).' };
+  }
+  var parsed = JSON.parse(raw);
+  if (String(parsed.otp) !== token) {
+    return { ok: false, error: 'Kode token OTP tidak cocok.' };
+  }
+  return { ok: true, message: 'Token OTP valid. Silakan buat kata sandi baru.' };
+}
+
+function accountExecuteChangeWa_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var waBaru = normalizeWhatsApp_(payload.waBaru || '');
+    var token = String(payload.token || '').trim();
+    var sandiBaru = String(payload.sandiBaru || '').trim();
+    if (!waBaru || !token || sandiBaru.length < 6) {
+      return { ok: false, error: 'Data tidak lengkap atau kata sandi baru kurang dari 6 karakter.' };
+    }
+
+    var cache = CacheService.getScriptCache();
+    var cacheKey = 'ACC_OTP_WA_' + waBaru;
+    var raw = cache.get(cacheKey);
+    if (!raw) return { ok: false, error: 'Sesi OTP kedaluwarsa. Ulangi permintaan OTP.' };
+    var cached = JSON.parse(raw);
+    if (String(cached.otp) !== token) return { ok: false, error: 'Kode token OTP tidak valid.' };
+
+    var ss = getSpreadsheet_();
+    var found = findAkunRowByMatch_(ss, function(obj) {
+      return String(obj.ID || '').trim().toUpperCase() === String(cached.daiId || '').toUpperCase();
+    });
+    if (!found) return { ok: false, error: 'Akun tidak ditemukan di Sheet Akun.' };
+
+    var sh = found.sheet;
+    var hm = found.hm;
+    if (hm.map.WA !== undefined) sh.getRange(found.rowIdx, hm.map.WA + 1).setValue(asSheetTextPhone_(waBaru));
+    if (hm.map.Password !== undefined) sh.getRange(found.rowIdx, hm.map.Password + 1).setValue(sandiBaru);
+
+    // Sinkronkan WA & passwordUpdatedAt ke Sheet SDM
+    var sdmSheet = ss.getSheetByName('SDM');
+    if (sdmSheet && sdmSheet.getLastRow() >= 2) {
+      var sdmHm = getHeaderMap_(sdmSheet);
+      if (sdmHm.map.id !== undefined) {
+        var sIds = sdmSheet.getRange(2, sdmHm.map.id + 1, sdmSheet.getLastRow() - 1, 1).getValues();
+        for (var i = 0; i < sIds.length; i++) {
+          if (String(sIds[i][0] || '').trim().toUpperCase() === cached.daiId) {
+            if (sdmHm.map.whatsapp !== undefined) sdmSheet.getRange(i + 2, sdmHm.map.whatsapp + 1).setValue(asSheetTextPhone_(waBaru));
+            if (sdmHm.map.passwordUpdatedAt !== undefined) sdmSheet.getRange(i + 2, sdmHm.map.passwordUpdatedAt + 1).setValue(todayWita_());
+            break;
+          }
+        }
+      }
+    }
+
+    cache.remove(cacheKey);
+
+    // Kirim peringatan keamanan ke WA Lama & Email terdaftar
+    var alertMsg =
+      '*[SAPADAI — PERINGATAN KEAMANAN]*\n\n' +
+      'Assalamualaikum ' + cached.nama + ',\n' +
+      'Nomor WhatsApp akun SAPADAI Anda telah diubah:\n' +
+      '- WA Lama: ' + cached.waLama + '\n' +
+      '- WA Baru: ' + waBaru + '\n' +
+      '- Kata Sandi: Telah diperbarui\n\n' +
+      'Jika Anda tidak melakukan perubahan ini, segera hubungi Admin Lajnah Dai DPP WI.';
+    if (cached.waLama) sendWapisenderMessage_(cached.waLama, alertMsg, payload);
+    if (cached.email) {
+      sendSapadaiEmail_(cached.email, '[SAPADAI] Peringatan Keamanan: Perubahan Nomor WA & Sandi', alertMsg, '', payload.emailAlias, payload.senderName);
+    }
+
+    logActivity_({
+      actorId: cached.daiId,
+      actorName: cached.nama,
+      actorRole: String(found.obj.Role || 'dai'),
+      module: 'Akun Dai',
+      action: 'EDIT',
+      targetId: cached.daiId,
+      summary: 'Berhasil mengganti Nomor WA (' + cached.waLama + ' -> ' + waBaru + ') & Kata Sandi',
+      beforeJson: JSON.stringify({ wa: cached.waLama, kata_sandi: '••••••••' }),
+      afterJson: JSON.stringify({ wa: waBaru, kata_sandi: 'Diperbarui' }),
+      status: 'BERHASIL',
+      waInfo: cached.waLama + ' -> ' + waBaru,
+      emailInfo: cached.email || ''
+    });
+
+    return {
+      ok: true,
+      message: 'Nomor WA dan Kata Sandi berhasil diperbarui! Pemberitahuan keamanan telah dikirim ke WA Lama & Email.'
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function accountCheckWaForPassword_(payload) {
+  var wa = normalizeWhatsApp_(payload.wa || '');
+  if (!wa) return { ok: false, error: 'Nomor WhatsApp wajib diisi.' };
+
+  var ss = getSpreadsheet_();
+  var found = findAkunRowByMatch_(ss, function(obj) {
+    return normalizeWhatsApp_(obj.WA || '') === wa;
+  });
+  if (!found) {
+    return { ok: false, error: 'Nomor WhatsApp (' + wa + ') tidak ditemukan di Sheet Akun.' };
+  }
+
+  var id = String(found.obj.ID || '').trim().toUpperCase();
+  var activeCheck = isDaiActiveForAuth_(id, found.obj.Status || '', found.obj.Role || '');
+  if (!activeCheck.active) {
+    return { ok: false, error: 'Akun berstatus "' + activeCheck.status + '". Hanya Dai/Daiyah aktif yang dapat menggunakan layanan ini.' };
+  }
+
+  return {
+    ok: true,
+    id: id,
+    nama: String(found.obj.Nama || id).trim(),
+    wa: normalizeWhatsApp_(found.obj.WA || ''),
+    email: String(found.obj.Email || '').trim()
+  };
+}
+
+function accountRequestOtpPassword_(payload) {
+  var wa = normalizeWhatsApp_(payload.wa || '');
+  var ttlMinutes = Math.max(1, Number(payload.ttlMinutes || 5));
+  if (!wa) return { ok: false, error: 'Nomor WhatsApp wajib diisi.' };
+
+  var ss = getSpreadsheet_();
+  var found = findAkunRowByMatch_(ss, function(obj) {
+    return normalizeWhatsApp_(obj.WA || '') === wa;
+  });
+  if (!found) return { ok: false, error: 'Nomor WhatsApp tidak terdaftar di Sheet Akun.' };
+
+  var targetId = String(found.obj.ID || '').trim().toUpperCase();
+  var targetNama = String(found.obj.Nama || targetId).trim();
+  var targetEmail = String(found.obj.Email || '').trim();
+  var activeCheck = isDaiActiveForAuth_(targetId, found.obj.Status || '', found.obj.Role || '');
+  if (!activeCheck.active) {
+    return { ok: false, error: 'Akun berstatus "' + activeCheck.status + '". Hubungi Admin Lajnah Dai.' };
+  }
+
+  var otp = String(Math.floor(100000 + Math.random() * 900000));
+  CacheService.getScriptCache().put('ACC_OTP_PASS_' + wa, JSON.stringify({
+    otp: otp,
+    daiId: targetId,
+    nama: targetNama,
+    wa: wa,
+    email: targetEmail
+  }), ttlMinutes * 60);
+
+  var waMsg =
+    '*[SAPADAI — KODE OTP GANTI SANDI]*\n\n' +
+    'Assalamualaikum ' + targetNama + ',\n' +
+    'Kode OTP verifikasi ganti/reset kata sandi Anda:\n\n' +
+    '*' + otp + '*\n\n' +
+    'Berlaku selama *' + ttlMinutes + ' menit*. Jangan berikan kode ini kepada siapa pun.';
+
+  var emailSubj = '[SAPADAI] Kode OTP Ganti / Reset Kata Sandi (Berlaku ' + ttlMinutes + ' Menit)';
+  var waRes = sendWapisenderMessage_(wa, waMsg, payload);
+  var emailRes = targetEmail
+    ? sendSapadaiEmail_(targetEmail, emailSubj, waMsg, '', payload.emailAlias, payload.senderName)
+    : { ok: false, error: 'Email kosong' };
+
+  logActivity_({
+    actorId: targetId,
+    actorName: targetNama,
+    actorRole: String(found.obj.Role || 'dai'),
+    module: 'Akun Dai',
+    action: 'OTP',
+    targetId: targetId,
+    summary: 'Permintaan OTP Ganti / Lupa Kata Sandi',
+    status: (waRes.ok || emailRes.ok) ? 'BERHASIL' : 'GAGAL',
+    waInfo: wa,
+    emailInfo: targetEmail
+  });
+
+  if (!waRes.ok && !emailRes.ok) {
+    return {
+      ok: false,
+      error: 'Gagal mengirim OTP (WA: ' + (waRes.error || '-') + ' | Email: ' + (emailRes.error || '-') + ')'
+    };
+  }
+
+  return {
+    ok: true,
+    waSent: waRes.ok,
+    emailSent: emailRes.ok,
+    message: 'Token OTP (berlaku ' + ttlMinutes + ' menit) telah dikirim ke WhatsApp (' + wa + ')' + (emailRes.ok ? ' dan Email (' + targetEmail + ')' : '') + '.'
+  };
+}
+
+function accountExecuteChangePassword_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var wa = normalizeWhatsApp_(payload.wa || '');
+    var token = String(payload.token || '').trim();
+    var sandiBaru = String(payload.sandiBaru || '').trim();
+    if (!wa || !token || sandiBaru.length < 6) {
+      return { ok: false, error: 'Data tidak lengkap atau kata sandi baru minimal 6 karakter.' };
+    }
+
+    var cache = CacheService.getScriptCache();
+    var cacheKey = 'ACC_OTP_PASS_' + wa;
+    var raw = cache.get(cacheKey);
+    if (!raw) return { ok: false, error: 'Sesi OTP sudah kedaluwarsa. Silakan minta token baru.' };
+    var cached = JSON.parse(raw);
+    if (String(cached.otp) !== token) return { ok: false, error: 'Kode token OTP tidak valid.' };
+
+    var ss = getSpreadsheet_();
+    var found = findAkunRowByMatch_(ss, function(obj) {
+      return String(obj.ID || '').trim().toUpperCase() === String(cached.daiId || '').toUpperCase();
+    });
+    if (!found) return { ok: false, error: 'Akun tidak ditemukan di Sheet Akun.' };
+
+    if (found.hm.map.Password !== undefined) {
+      found.sheet.getRange(found.rowIdx, found.hm.map.Password + 1).setValue(sandiBaru);
+    }
+
+    var sdmSheet = ss.getSheetByName('SDM');
+    if (sdmSheet && sdmSheet.getLastRow() >= 2) {
+      var sdmHm = getHeaderMap_(sdmSheet);
+      if (sdmHm.map.id !== undefined && sdmHm.map.passwordUpdatedAt !== undefined) {
+        var sIds = sdmSheet.getRange(2, sdmHm.map.id + 1, sdmSheet.getLastRow() - 1, 1).getValues();
+        for (var i = 0; i < sIds.length; i++) {
+          if (String(sIds[i][0] || '').trim().toUpperCase() === cached.daiId) {
+            sdmSheet.getRange(i + 2, sdmHm.map.passwordUpdatedAt + 1).setValue(todayWita_());
+            break;
+          }
+        }
+      }
+    }
+
+    cache.remove(cacheKey);
+
+    logActivity_({
+      actorId: cached.daiId,
+      actorName: cached.nama,
+      actorRole: String(found.obj.Role || 'dai'),
+      module: 'Akun Dai',
+      action: 'EDIT',
+      targetId: cached.daiId,
+      summary: 'Berhasil memperbarui Kata Sandi via OTP 5 menit',
+      beforeJson: JSON.stringify({ kata_sandi: '••••••••' }),
+      afterJson: JSON.stringify({ kata_sandi: 'Diperbarui' }),
+      status: 'BERHASIL',
+      waInfo: wa,
+      emailInfo: cached.email || ''
+    });
+
+    return { ok: true, message: 'Kata sandi Anda berhasil diperbarui! Silakan login dengan kata sandi baru.' };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function accountSendInfo_(payload) {
+  var wa = normalizeWhatsApp_(payload.wa || '');
+  if (!wa) return { ok: false, error: 'Nomor WhatsApp wajib diisi.' };
+
+  var ss = getSpreadsheet_();
+  var found = findAkunRowByMatch_(ss, function(obj) {
+    return normalizeWhatsApp_(obj.WA || '') === wa;
+  });
+  if (!found) return { ok: false, error: 'Nomor WhatsApp tidak ditemukan di Sheet Akun.' };
+
+  var id = String(found.obj.ID || '').trim().toUpperCase();
+  var nama = String(found.obj.Nama || id).trim();
+  var email = String(found.obj.Email || '').trim();
+  var pass = String(found.obj.Password || '').trim();
+
+  var activeCheck = isDaiActiveForAuth_(id, found.obj.Status || '', found.obj.Role || '');
+  if (!activeCheck.active) {
+    return { ok: false, error: 'Akun berstatus "' + activeCheck.status + '". Hubungi Admin Lajnah Dai.' };
+  }
+
+  var msg =
+    '*[SAPADAI — INFORMASI AKUN ANDA]*\n\n' +
+    'Assalamualaikum ' + nama + ',\n' +
+    'Berikut rincian akun SAPADAI Anda:\n\n' +
+    '- ID Dai: ' + id + '\n' +
+    '- Nama: ' + nama + '\n' +
+    '- WhatsApp: ' + wa + '\n' +
+    '- Email: ' + (email || '-') + '\n' +
+    '- Kata Sandi: ' + (pass || '-') + '\n\n' +
+    'Jaga kerahasiaan data login Anda. Perubahan email dilakukan melalui menu Profil Dai.';
+
+  var waRes = sendWapisenderMessage_(wa, msg, payload);
+  var emailRes = email
+    ? sendSapadaiEmail_(email, '[SAPADAI] Rincian Informasi Akun Anda', msg, '', payload.emailAlias, payload.senderName)
+    : { ok: false, error: 'Email kosong' };
+
+  logActivity_({
+    actorId: id,
+    actorName: nama,
+    actorRole: String(found.obj.Role || 'dai'),
+    module: 'Akun Dai',
+    action: 'INFO_AKUN',
+    targetId: id,
+    summary: 'Mengirim rincian akun ke WA (' + wa + ')' + (email ? ' & Email' : ''),
+    status: (waRes.ok || emailRes.ok) ? 'BERHASIL' : 'GAGAL',
+    waInfo: wa,
+    emailInfo: email
+  });
+
+  if (!waRes.ok && !emailRes.ok) {
+    return { ok: false, error: 'Gagal mengirim rincian akun (WA: ' + (waRes.error || '-') + ' | Email: ' + (emailRes.error || '-') + ')' };
+  }
+
+  return {
+    ok: true,
+    waSent: waRes.ok,
+    emailSent: emailRes.ok,
+    message: 'Rincian informasi akun berhasil dikirim ke WhatsApp (' + wa + ')' + (emailRes.ok ? ' dan Email (' + email + ')' : '') + '.'
+  };
+}
+
+/* ============================================================================
+   SUPER ADMIN: KELOLA AKUN & RIWAYAT AKTIVITAS
+   ============================================================================ */
+
+function getAccountsList_() {
+  var akunRows = readSheetObjects_('Akun');
+  var penRows = readSheetObjects_('Penempatan', false);
+  var penStatusMap = {};
+  penRows.forEach(function(p) {
+    var k = String(p.ID_Dai || '').trim().toUpperCase();
+    if (k) penStatusMap[k] = String(p.Status || '').trim();
+  });
+
+  var rows = akunRows.map(function(r) {
+    var id = String(r.ID || r.id || '').trim().toUpperCase();
+    var pw = String(r.Password || r.password || '').trim();
+    return {
+      id: id,
+      nama: String(r.Nama || r.nama || id).trim(),
+      wa: normalizeWhatsApp_(r.WA || r.wa || ''),
+      email: String(r.Email || r.email || '').trim(),
+      password: pw,
+      jenisKelamin: String(r.Jenis_Kelamin || '').trim(),
+      status: penStatusMap[id] || String(r.Status || 'Aktif').trim() || 'Aktif',
+      role: String(r.Role || '').trim(),
+      hasDefaultPassword: !pw || pw.toLowerCase().indexOf('silakan ganti kata sandi') !== -1
+    };
+  });
+  return { ok: true, rows: rows, timestamp: nowWita_() };
+}
+
+function adminUpdateAccount_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var id = String(payload.id || '').trim().toUpperCase();
+    var wa = normalizeWhatsApp_(payload.wa || '');
+    var password = String(payload.password || '').trim();
+    var nama = String(payload.nama || '').trim();
+    if (!id) return { ok: false, error: 'ID Dai wajib diisi.' };
+
+    var ss = getSpreadsheet_();
+    var sh = ensureSheetWithHeaders_(ss, 'Akun', SAPADAI_SHEETS.Akun);
+    var hm = getHeaderMap_(sh);
+    var found = findAkunRowByMatch_(ss, function(obj) {
+      return String(obj.ID || '').trim().toUpperCase() === id;
+    });
+
+    var prevWa = found ? normalizeWhatsApp_(found.obj.WA || '') : '';
+    var prevPassExists = found ? Boolean(String(found.obj.Password || '').trim()) : false;
+
+    if (found) {
+      if (wa && hm.map.WA !== undefined) sh.getRange(found.rowIdx, hm.map.WA + 1).setValue(asSheetTextPhone_(wa));
+      if (password && hm.map.Password !== undefined) sh.getRange(found.rowIdx, hm.map.Password + 1).setValue(password);
+      if (nama && hm.map.Nama !== undefined) sh.getRange(found.rowIdx, hm.map.Nama + 1).setValue(nama);
+    } else {
+      var gender = inferGenderFromId_(id, '');
+      writeRowByHeaderMap_(sh, hm, -1, {
+        ID: id,
+        WA: wa ? asSheetTextPhone_(wa) : '',
+        Email: '',
+        Password: password,
+        Jenis_Kelamin: gender === 'P' ? 'Perempuan' : 'Laki-laki',
+        Nama: nama || id,
+        Status: 'Aktif',
+        Role: gender === 'P' ? 'daiyah' : 'dai'
+      });
+    }
+
+    // Sinkronkan nomor WA ke Sheet SDM
+    var sdmSheet = ss.getSheetByName('SDM');
+    if (sdmSheet && sdmSheet.getLastRow() >= 2 && wa) {
+      var sdmHm = getHeaderMap_(sdmSheet);
+      if (sdmHm.map.id !== undefined) {
+        var sIds = sdmSheet.getRange(2, sdmHm.map.id + 1, sdmSheet.getLastRow() - 1, 1).getValues();
+        for (var i = 0; i < sIds.length; i++) {
+          if (String(sIds[i][0] || '').trim().toUpperCase() === id) {
+            if (sdmHm.map.whatsapp !== undefined) sdmSheet.getRange(i + 2, sdmHm.map.whatsapp + 1).setValue(asSheetTextPhone_(wa));
+            if (sdmHm.map.passwordUpdatedAt !== undefined) sdmSheet.getRange(i + 2, sdmHm.map.passwordUpdatedAt + 1).setValue(todayWita_());
+            break;
+          }
+        }
+      }
+    }
+
+    logActivity_({
+      actor: payload.actor,
+      module: 'Kelola Akun',
+      action: found ? 'EDIT' : 'TAMBAH',
+      targetId: id,
+      summary: 'Super Admin memperbarui akun ' + (nama || id) + ' (' + id + ')',
+      beforeJson: JSON.stringify({ wa: prevWa, kata_sandi: prevPassExists ? 'Diatur' : '-' }),
+      afterJson: JSON.stringify({ wa: wa, kata_sandi: password ? 'Diperbarui' : 'Tetap' }),
+      status: 'BERHASIL',
+      waInfo: wa
+    });
+
+    return { ok: true, id: id, timestamp: nowWita_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function batchImportAccounts_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var rows = Array.isArray(payload.rows) ? payload.rows : [];
+    if (rows.length === 0) return { ok: true, added: 0, updated: 0 };
+
+    var ss = getSpreadsheet_();
+    var sh = ensureSheetWithHeaders_(ss, 'Akun', SAPADAI_SHEETS.Akun);
+    var hm = getHeaderMap_(sh);
+    var idCol = hm.map.ID;
+    var existingMap = {};
+    var lastRow = sh.getLastRow();
+    if (lastRow >= 2 && idCol !== undefined) {
+      var ids = sh.getRange(2, idCol + 1, lastRow - 1, 1).getValues();
+      for (var i = 0; i < ids.length; i++) {
+        var k = String(ids[i][0] || '').trim().toUpperCase();
+        if (k) existingMap[k] = i + 2;
+      }
+    }
+
+    var penRows = readSheetObjects_('Penempatan', false);
+    var penStatusMap = {};
+    penRows.forEach(function(p) {
+      var pk = String(p.ID_Dai || '').trim().toUpperCase();
+      if (pk) penStatusMap[pk] = String(p.Status || '').trim();
+    });
+
+    var added = 0;
+    var updated = 0;
+    var toAppend = [];
+
+    rows.forEach(function(r) {
+      var uid = String(r.id || r.ID || '').trim().toUpperCase();
+      if (!uid) return;
+      var gender = inferGenderFromId_(uid, r.gender || '');
+      var rowObj = {
+        ID: uid,
+        WA: r.wa ? asSheetTextPhone_(r.wa) : '',
+        Email: String(r.email || '').trim(),
+        Password: String(r.password || '').trim(),
+        Jenis_Kelamin: gender === 'P' ? 'Perempuan' : 'Laki-laki',
+        Nama: String(r.nama || uid).trim(),
+        Status: penStatusMap[uid] || String(r.status || 'Aktif').trim() || 'Aktif',
+        Role: String(r.role || (gender === 'P' ? 'daiyah' : 'dai')).trim()
+      };
+      var rowArr = hm.headers.map(function(h) {
+        var key = String(h || '').trim();
+        var v = rowObj[key];
+        return v === undefined || v === null ? '' : v;
+      });
+      if (existingMap[uid]) {
+        sh.getRange(existingMap[uid], 1, 1, rowArr.length).setValues([rowArr]);
+        updated++;
+      } else {
+        toAppend.push(rowArr);
+        existingMap[uid] = lastRow + toAppend.length;
+        added++;
+      }
+    });
+
+    if (toAppend.length > 0) {
+      sh.getRange(sh.getLastRow() + 1, 1, toAppend.length, hm.headers.length).setValues(toAppend);
+    }
+
+    logActivity_({
+      actor: payload.actor,
+      module: 'Kelola Akun',
+      action: 'IMPORT',
+      targetId: 'BATCH-' + rows.length,
+      summary: 'Import massal Daftar Akun: ' + added + ' baru, ' + updated + ' diperbarui',
+      afterJson: JSON.stringify({ total: rows.length, added: added, updated: updated }),
+      status: 'BERHASIL'
+    });
+
+    return { ok: true, added: added, updated: updated, timestamp: nowWita_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function readMergedActivityLogs_(limit) {
+  var maxRows = Number(limit || 500);
+  var out = [];
+
+  var actRows = readSheetObjects_('Aktivitas', false);
+  actRows.forEach(function(r, idx) {
+    out.push({
+      id: String(r.id || ('ACT-' + idx)),
+      timestamp: String(r.timestamp || ''),
+      actorId: String(r.actorId || 'SYSTEM'),
+      actorName: String(r.actorName || r.actorId || 'Sistem'),
+      actorRole: String(r.actorRole || ''),
+      module: String(r.module || 'Sistem'),
+      action: String(r.action || 'EDIT'),
+      targetId: String(r.targetId || ''),
+      summary: String(r.summary || ''),
+      beforeJson: String(r.beforeJson || ''),
+      afterJson: String(r.afterJson || ''),
+      status: String(r.status || 'BERHASIL'),
+      waInfo: String(r.waInfo || '').replace(/^'/, ''),
+      emailInfo: String(r.emailInfo || '')
+    });
+  });
+
+  // Gabungkan log lama dari Riwayat_Edit bila belum tercatat di Aktivitas
+  if (out.length < maxRows) {
+    var editRows = readSheetObjects_('Riwayat_Edit', false);
+    editRows.slice(-150).forEach(function(e, idx) {
+      out.push({
+        id: 'RE-' + idx + '-' + String(e.dai_id || ''),
+        timestamp: String(e.timestamp || ''),
+        actorId: String(e.dai_id || ''),
+        actorName: String(e.user || e.dai_id || 'Pengguna'),
+        actorRole: 'user',
+        module: 'Profil Dai',
+        action: 'EDIT',
+        targetId: String(e.dai_id || ''),
+        summary: 'Perubahan Profil: ' + String(e.perubahan_data || ''),
+        beforeJson: String(e.data_awal || ''),
+        afterJson: String(e.data_perubahan || ''),
+        status: 'BERHASIL',
+        waInfo: '',
+        emailInfo: ''
+      });
+    });
+  }
+
+  out.sort(function(a, b) {
+    return String(b.timestamp || '').localeCompare(String(a.timestamp || ''));
+  });
+  return out.slice(0, maxRows);
+}
+
+/* ============================================================================
    WEB APP ENDPOINTS (doGet & doPost)
    ============================================================================ */
 
@@ -2081,7 +3033,7 @@ function doGet(e) {
   if (action === 'ping') {
     return jsonOut_({
       ok: true,
-      app: 'SAPADAI GAS API (7 Sheet Ramping)',
+      app: 'SAPADAI GAS API (Terpadu + Wapisender v5 + Audit Log)',
       timestamp: nowWita_()
     });
   }
@@ -2115,7 +3067,10 @@ function doPost(e) {
 
   var action = String(body.action || '');
   var adminToken = getProp_('ADMIN_TOKEN', '');
-  var protectedActions = ['setupSheets', 'saveGatewayConfig', 'cleanupUnusedSheets'];
+  var protectedActions = [
+    'setupSheets', 'saveGatewayConfig', 'cleanupUnusedSheets',
+    'getAccountsList', 'adminUpdateAccount', 'batchImportAccounts', 'getActivityLogs'
+  ];
   if (protectedActions.indexOf(action) !== -1 && adminToken && body.adminToken !== adminToken && body.token !== adminToken) {
     return jsonOut_({ ok: false, error: 'Unauthorized: adminToken tidak cocok' });
   }
@@ -2131,9 +3086,48 @@ function doPost(e) {
   if (action === 'upsertUnit') return jsonOut_(upsertInformasiPublik_('UNIT', body.payload || {}));
   if (action === 'deleteUnit') return jsonOut_(deleteUnit_(body.payload || {}));
   if (action === 'saveBranding') return jsonOut_(upsertInformasiPublik_('BRANDING', body.payload || {}));
-  if (action === 'upsertReport') return jsonOut_(upsertById_('LaporanKinerja', 'id', body.payload));
-  if (action === 'upsertKafalah') return jsonOut_(upsertById_('Kafalah', 'id', body.payload));
-  if (action === 'upsertLeave') return jsonOut_(upsertById_('Perizinan', 'id', body.payload));
+  if (action === 'upsertReport') {
+    var rRes = upsertById_('LaporanKinerja', 'id', body.payload);
+    logActivity_({
+      actorId: String((body.payload && body.payload.userId) || 'USER'),
+      actorName: String((body.payload && body.payload.namaPengirim) || 'Pengguna'),
+      actorRole: 'user',
+      module: 'Laporan Kinerja',
+      action: 'EDIT',
+      targetId: String((body.payload && body.payload.id) || ''),
+      summary: 'Simpan Laporan Kinerja periode ' + String((body.payload && body.payload.periodeBulan) || '-') + ' (' + String((body.payload && body.payload.status) || '-') + ')',
+      status: rRes.ok ? 'BERHASIL' : 'GAGAL'
+    });
+    return jsonOut_(rRes);
+  }
+  if (action === 'upsertKafalah') {
+    var kRes = upsertById_('Kafalah', 'id', body.payload);
+    logActivity_({
+      actorId: 'ADMIN',
+      actorName: 'Pengelola Kafalah',
+      actorRole: 'super_admin',
+      module: 'Kafalah',
+      action: 'EDIT',
+      targetId: String((body.payload && body.payload.userId) || ''),
+      summary: 'Simpan Kafalah ' + String((body.payload && body.payload.namaPenerima) || '') + ' periode ' + String((body.payload && body.payload.periodeBulan) || '-'),
+      status: kRes.ok ? 'BERHASIL' : 'GAGAL'
+    });
+    return jsonOut_(kRes);
+  }
+  if (action === 'upsertLeave') {
+    var lRes = upsertById_('Perizinan', 'id', body.payload);
+    logActivity_({
+      actorId: String((body.payload && body.payload.userId) || 'USER'),
+      actorName: String((body.payload && body.payload.namaPemohon) || 'Pemohon'),
+      actorRole: 'user',
+      module: 'Perizinan',
+      action: 'EDIT',
+      targetId: String((body.payload && body.payload.id) || ''),
+      summary: 'Perizinan ' + String((body.payload && body.payload.jenisPengajuan) || '') + ' (' + String((body.payload && body.payload.status) || '-') + ')',
+      status: lRes.ok ? 'BERHASIL' : 'GAGAL'
+    });
+    return jsonOut_(lRes);
+  }
   if (action === 'upsertDocument') return jsonOut_(upsertInformasiPublik_('DOKUMEN', body.payload || {}));
   if (action === 'upsertContact') return jsonOut_(upsertInformasiPublik_('NARAHUBUNG', body.payload || {}));
   if (action === 'requestPasswordToken') return jsonOut_(requestPasswordToken_(body.payload || {}));
@@ -2143,6 +3137,24 @@ function doPost(e) {
   if (action === 'saveProfile') return jsonOut_(saveProfile_(body.payload || {}));
   if (action === 'batchImportProfiles') return jsonOut_(batchImportProfiles_(body.payload || {}));
   if (action === 'batchUpdateBerkahMobile') return jsonOut_(batchUpdateBerkahMobile_(body.payload || {}));
+
+  // Manajemen Akun Mandiri (3 Tab: Ganti WA, Ganti/Lupa Sandi, Cek Akun)
+  if (action === 'accountRequestOtpWa') return jsonOut_(accountRequestOtpWa_(body.payload || {}));
+  if (action === 'accountVerifyOtp') return jsonOut_(accountVerifyOtp_(body.payload || {}));
+  if (action === 'accountExecuteChangeWa') return jsonOut_(accountExecuteChangeWa_(body.payload || {}));
+  if (action === 'accountCheckWaForPassword') return jsonOut_(accountCheckWaForPassword_(body.payload || {}));
+  if (action === 'accountRequestOtpPassword') return jsonOut_(accountRequestOtpPassword_(body.payload || {}));
+  if (action === 'accountExecuteChangePassword') return jsonOut_(accountExecuteChangePassword_(body.payload || {}));
+  if (action === 'accountSendInfo') return jsonOut_(accountSendInfo_(body.payload || {}));
+
+  // Super Admin: Kelola Akun & Riwayat Aktivitas
+  if (action === 'getAccountsList') return jsonOut_(getAccountsList_());
+  if (action === 'adminUpdateAccount') return jsonOut_(adminUpdateAccount_(body.payload || {}));
+  if (action === 'batchImportAccounts') return jsonOut_(batchImportAccounts_(body.payload || {}));
+  if (action === 'getActivityLogs') {
+    var logs = readMergedActivityLogs_((body.payload && body.payload.limit) || 600);
+    return jsonOut_({ ok: true, logs: logs, timestamp: nowWita_() });
+  }
 
   return jsonOut_({ ok: false, error: 'Action POST tidak dikenal: ' + action });
 }

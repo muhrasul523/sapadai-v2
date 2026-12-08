@@ -42,7 +42,9 @@ export type MenuKey =
   | 'perizinan'
   | 'dokumen'
   | 'narahubung'
+  | 'kelola_akun'
   | 'rekening_berkah'
+  | 'riwayat_aktivitas'
   | 'manajemen_admin'
   | 'manajemen_role_sk'
   // Super Admin Exclusive Control Center Modules (legacy bot keys kept for future re-enablement)
@@ -132,6 +134,44 @@ export interface LoginAuthResponse {
   user?: UserAccount;
   error?: string;
   source: 'gas' | 'local';
+}
+
+export interface AccountCredentialRow {
+  id: string;
+  nama: string;
+  wa: string;
+  email: string;
+  password: string;
+  jenisKelamin?: string;
+  status?: string;
+  role?: string;
+  hasDefaultPassword?: boolean;
+}
+
+export type ActivityLogAction =
+  | 'LOGIN'
+  | 'OTP'
+  | 'TAMBAH'
+  | 'EDIT'
+  | 'HAPUS'
+  | 'IMPORT'
+  | 'INFO_AKUN';
+
+export interface ActivityLogItem {
+  id: string;
+  timestamp: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  module: string;
+  action: ActivityLogAction | string;
+  targetId: string;
+  summary: string;
+  beforeJson?: string;
+  afterJson?: string;
+  status: string;
+  waInfo?: string;
+  emailInfo?: string;
 }
 
 export interface UserAccount {
@@ -343,6 +383,7 @@ export interface SapadaiStateSnapshot {
   documents: DocumentItem[];
   contacts: ContactPerson[];
   branding?: AppBrandingSettings;
+  activityLogs?: ActivityLogItem[];
 }
 
 /* ============================================================================
