@@ -717,6 +717,93 @@ function upsertSdm_(payload) {
   }
 }
 
+function batchImportSdm_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var rows = Array.isArray(payload.rows) ? payload.rows : [];
+    if (rows.length === 0) return { ok: true, added: 0, updated: 0 };
+
+    var ss = getSpreadsheet_();
+    var sdmSheet = ensureSheetWithHeaders_(ss, 'SDM', SAPADAI_SHEETS.SDM);
+    var sdmHm = getHeaderMap_(sdmSheet);
+    var idCol = sdmHm.map.id;
+    var existingMap = {};
+    var existingRowsById = {};
+    var lastRow = sdmSheet.getLastRow();
+
+    if (lastRow >= 2 && idCol !== undefined) {
+      var allVals = sdmSheet.getRange(2, 1, lastRow - 1, sdmHm.headers.length).getValues();
+      for (var i = 0; i < allVals.length; i++) {
+        var key = String(allVals[i][idCol] || '').trim();
+        if (key) {
+          existingMap[key] = i + 2;
+          var obj = {};
+          for (var c = 0; c < sdmHm.headers.length; c++) {
+            obj[String(sdmHm.headers[c] || '').trim()] = allVals[i][c];
+          }
+          existingRowsById[key] = obj;
+        }
+      }
+    }
+
+    var added = 0;
+    var updated = 0;
+    var toAppend = [];
+
+    rows.forEach(function(u) {
+      var uid = String(u.id || '').trim();
+      var nama = String(u.namaLengkap || '').trim();
+      if (!uid || !nama) return;
+
+      var gender = inferGenderFromId_(uid, u.gender);
+      var defaultRole = gender === 'P' ? 'daiyah' : 'dai';
+      var existing = existingRowsById[uid] || null;
+      var rolesArr = Array.isArray(u.roles) && u.roles.length ? u.roles : [u.role || defaultRole];
+
+      var rowObj = {
+        id: uid,
+        namaLengkap: nama,
+        role: existing && existing.role ? String(existing.role) : (u.role || defaultRole),
+        roles: existing && existing.roles ? String(existing.roles) : JSON.stringify(rolesArr),
+        gender: gender,
+        whatsapp: u.whatsapp ? asSheetTextPhone_(u.whatsapp) : (existing && existing.whatsapp ? asSheetTextPhone_(existing.whatsapp) : ''),
+        email: existing && existing.email ? String(existing.email) : String(u.email || '').trim(),
+        akunTerverifikasi: existing && existing.akunTerverifikasi !== '' && existing.akunTerverifikasi !== undefined ? existing.akunTerverifikasi : (u.akunTerverifikasi !== false),
+        passwordUpdatedAt: existing && existing.passwordUpdatedAt ? String(existing.passwordUpdatedAt) : String(u.passwordUpdatedAt || todayWita_()),
+        kategoriWilayah: existing && existing.kategoriWilayah ? String(existing.kategoriWilayah) : String(u.kategoriWilayah || 'Reguler'),
+        linkSKDrive: existing && existing.linkSKDrive ? String(existing.linkSKDrive) : String(u.linkSKDrive || ''),
+        profilJson: existing && existing.profilJson ? String(existing.profilJson) : (u.profil ? JSON.stringify(u.profil) : ''),
+        tanggunganJson: existing && existing.tanggunganJson ? String(existing.tanggunganJson) : (Array.isArray(u.tanggungan) ? JSON.stringify(u.tanggungan) : '[]')
+      };
+
+      var rowArr = sdmHm.headers.map(function(h) {
+        var k = String(h || '').trim();
+        var v = rowObj[k];
+        return v === undefined || v === null ? '' : v;
+      });
+
+      if (existingMap[uid]) {
+        sdmSheet.getRange(existingMap[uid], 1, 1, rowArr.length).setValues([rowArr]);
+        updated++;
+      } else {
+        toAppend.push(rowArr);
+        existingMap[uid] = lastRow + toAppend.length;
+        existingRowsById[uid] = rowObj;
+        added++;
+      }
+    });
+
+    if (toAppend.length > 0) {
+      sdmSheet.getRange(sdmSheet.getLastRow() + 1, 1, toAppend.length, sdmHm.headers.length).setValues(toAppend);
+    }
+
+    return { ok: true, added: added, updated: updated, timestamp: nowWita_() };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function buildPenempatanRowObj_(user) {
   return {
     ID_Dai: String(user.id || '').trim(),
@@ -1194,6 +1281,7 @@ function doPost(e) {
   if (action === 'cleanupUnusedSheets') return jsonOut_(cleanupUnusedSheets());
   if (action === 'saveGatewayConfig') return jsonOut_(saveGatewayConfig_(body.payload || {}));
   if (action === 'upsertSdm') return jsonOut_(upsertSdm_(body.payload || {}));
+  if (action === 'batchImportSdm') return jsonOut_(batchImportSdm_(body.payload || {}));
   if (action === 'upsertUser') return jsonOut_(upsertById_('SDM', 'id', body.payload));
   if (action === 'saveMutasi') return jsonOut_(saveMutasi_(body.payload || {}));
   if (action === 'batchImportPenempatan') return jsonOut_(batchImportPenempatan_(body.payload || {}));

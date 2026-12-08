@@ -350,6 +350,14 @@ export default function App() {
     return { added: res.added, updated: res.updated };
   };
 
+  const handleBatchImportSdm = async (
+    rows: UserAccount[]
+  ): Promise<{ added: number; updated: number }> => {
+    const res = await apiService.batchImportSdm(rows);
+    setSnapshot(res.snapshot);
+    return { added: res.added, updated: res.updated };
+  };
+
   const handleSaveUnit = async (unit: PlacementUnitItem) => {
     const next = await apiService.upsertUnit(unit);
     setSnapshot(next);
@@ -532,6 +540,7 @@ export default function App() {
             allUsers={snapshot.users}
             scopedUsers={scopedUsers}
             onSaveSdm={handleSaveSdm}
+            onBatchImportSdm={handleBatchImportSdm}
             onToast={showToast}
           />
         );

@@ -3,6 +3,7 @@ import { loadBranding, saveBrandingLocal } from './brandingService';
 import { OFFICIAL_UNITS } from './wilayahService';
 import type {
   AppBrandingSettings,
+  AuthRole,
   BackendConfig,
   ContactPerson,
   DocumentItem,
@@ -504,6 +505,62 @@ export const apiService = {
 
     this.saveLocalSnapshot(snap);
     await this.postToGasIfEnabled('batchImportPenempatan', { rows: importedUsers });
+    return { snapshot: snap, added, updated };
+  },
+
+  async batchImportSdm(importedUsers: UserAccount[]): Promise<{
+    snapshot: SapadaiStateSnapshot;
+    added: number;
+    updated: number;
+  }> {
+    const snap = this.loadLocalSnapshot();
+    const byId = new Map<string, number>();
+    snap.users.forEach((u, i) => byId.set(u.id.toUpperCase(), i));
+
+    let added = 0;
+    let updated = 0;
+    const normalizedBatch: UserAccount[] = [];
+
+    for (const incoming of importedUsers) {
+      const cleanId = incoming.id.trim().toUpperCase();
+      const cleanNama = incoming.namaLengkap.trim();
+      if (!cleanId || !cleanNama) continue;
+
+      const normIncoming: UserAccount = {
+        ...incoming,
+        id: cleanId,
+        namaLengkap: cleanNama,
+        whatsapp: normalizeWhatsApp(incoming.whatsapp),
+      };
+
+      const existingIdx = byId.get(cleanId);
+      if (existingIdx !== undefined) {
+        const existing = snap.users[existingIdx];
+        const autoDaiRole: AuthRole = normIncoming.gender === 'P' ? 'daiyah' : 'dai';
+        const elevated = (existing.roles || [existing.role]).filter(
+          (r) => r === 'super_admin' || r === 'admin' || r === 'admin_muslimah'
+        );
+        const mergedUser: UserAccount = {
+          ...existing,
+          namaLengkap: normIncoming.namaLengkap,
+          gender: normIncoming.gender,
+          whatsapp: normIncoming.whatsapp || existing.whatsapp,
+          role: elevated.length > 0 ? existing.role : autoDaiRole,
+          roles: Array.from(new Set([...elevated, autoDaiRole])),
+        };
+        snap.users[existingIdx] = mergedUser;
+        normalizedBatch.push(mergedUser);
+        updated++;
+      } else {
+        snap.users.push(normIncoming);
+        byId.set(cleanId, snap.users.length - 1);
+        normalizedBatch.push(normIncoming);
+        added++;
+      }
+    }
+
+    this.saveLocalSnapshot(snap);
+    await this.postToGasIfEnabled('batchImportSdm', { rows: normalizedBatch });
     return { snapshot: snap, added, updated };
   },
 
