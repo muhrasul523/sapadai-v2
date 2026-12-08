@@ -9,14 +9,20 @@ import type {
   DocumentItem,
   KafalahRecord,
   LeaveRequest,
+  LoginAuthResponse,
   MonthlyReport,
   PlacementHistoryItem,
   PlacementUnitItem,
+  ProfileSaveExtras,
   SapadaiStateSnapshot,
   UserAccount,
   UserRole,
 } from '../types/sapadai';
 import { normalizeWhatsApp } from '../utils/formatters';
+import {
+  buildProfileFlatRecord,
+  mergeFlatProfileIntoUser,
+} from '../utils/profileHelpers';
 
 const DATA_STORAGE_KEY = 'sapadai_data_v1';
 const DATA_SOURCE_KEY = 'sapadai_data_source_v1';
@@ -667,6 +673,268 @@ export const apiService = {
     this.saveLocalSnapshot(snap);
     await this.postToGasIfEnabled('upsertContact', normalized);
     return snap;
+  },
+
+  /**
+   * Login dengan metode Nomor WA atau Email (sesuai Sheet Akun di GAS saat Mode Live, atau lokal saat Simulasi).
+   */
+  async loginWithCredentials(
+    loginType: 'wa' | 'email',
+    rawIdentifier: string,
+    password: string
+  ): Promise<LoginAuthResponse> {
+    const cfg = this.getConfig();
+    const cleanId =
+      loginType === 'wa' ? normalizeWhatsApp(rawIdentifier) : rawIdentifier.trim().toLowerCase();
+
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      try {
+        const res = await fetch(cfg.gasEndpointUrl.trim(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'processLogin',
+            token: cfg.apiToken || undefined,
+            payload: {
+              loginType,
+              userInput: cleanId,
+              password,
+            },
+          }),
+        });
+        const json = await res.json();
+        if (json?.ok && json?.user) {
+          const snap = this.loadLocalSnapshot();
+          const serverUser = json.user as UserAccount;
+          const idx = snap.users.findIndex(
+            (u) => u.id.toUpperCase() === serverUser.id.toUpperCase()
+          );
+          if (idx >= 0) {
+            snap.users[idx] = { ...snap.users[idx], ...serverUser };
+          } else {
+            snap.users.push(serverUser);
+          }
+          this.saveLocalSnapshot(snap);
+          return { ok: true, user: serverUser, source: 'gas' };
+        }
+        return {
+          ok: false,
+          error: json?.error || json?.message || 'Kredensial login tidak valid.',
+          source: 'gas',
+        };
+      } catch (err) {
+        return {
+          ok: false,
+          error: `Gagal menghubungi server login GAS: ${err instanceof Error ? err.message : 'Koneksi terputus.'}`,
+          source: 'gas',
+        };
+      }
+    }
+
+    // Fallback Mode Simulasi (Lokal)
+    const snap = this.loadLocalSnapshot();
+    const matched = snap.users.find((u) => {
+      if (loginType === 'wa') {
+        const normU = normalizeWhatsApp(u.whatsapp);
+        return (
+          (cleanId && normU === cleanId) ||
+          u.id.toLowerCase() === rawIdentifier.trim().toLowerCase()
+        );
+      }
+      return (
+        u.email.toLowerCase() === cleanId ||
+        u.id.toLowerCase() === rawIdentifier.trim().toLowerCase()
+      );
+    });
+
+    if (!matched) {
+      return {
+        ok: false,
+        error:
+          loginType === 'wa'
+            ? 'Nomor WhatsApp tidak ditemukan di daftar akun.'
+            : 'Alamat email tidak ditemukan di daftar akun.',
+        source: 'local',
+      };
+    }
+
+    if (matched.statusKeaktifan && matched.statusKeaktifan !== 'Aktif') {
+      return {
+        ok: false,
+        error: `Status akun Anda "${matched.statusKeaktifan}". Hubungi Admin Lajnah Dai untuk aktivasi.`,
+        source: 'local',
+      };
+    }
+
+    if (!password.trim()) {
+      return {
+        ok: false,
+        error: 'Masukkan kata sandi akun Anda.',
+        source: 'local',
+      };
+    }
+
+    return { ok: true, user: matched, source: 'local' };
+  },
+
+  /**
+   * Menyimpan Profil Dai/Daiyah lengkap (69 kolom Update_Profil + Upload Foto KTP & Wajah ke Drive + Riwayat_Edit).
+   */
+  async saveDetailedProfile(
+    user: UserAccount,
+    extras?: ProfileSaveExtras
+  ): Promise<{
+    snapshot: SapadaiStateSnapshot;
+    savedUser: UserAccount;
+    synced: boolean;
+    error?: string;
+  }> {
+    const cfg = this.getConfig();
+    const nowTimestamp = new Date().toLocaleString('id-ID', {
+      timeZone: 'Asia/Makassar',
+      day: '2-digit',
+      month: '2-digit',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+
+    let finalUser: UserAccount = {
+      ...user,
+      whatsapp: normalizeWhatsApp(user.whatsapp),
+      profil: {
+        ...user.profil,
+        profileUpdatedAt: nowTimestamp,
+        fotoKtpUrl: extras?.base64Ktp ? extras.base64Ktp : user.profil.fotoKtpUrl,
+        fotoWajahUrl: extras?.base64Wajah ? extras.base64Wajah : user.profil.fotoWajahUrl,
+      },
+    };
+
+    let synced = false;
+    let error: string | undefined;
+
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
+      try {
+        const flat = buildProfileFlatRecord(finalUser);
+        const res = await fetch(cfg.gasEndpointUrl.trim(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({
+            action: 'saveProfile',
+            token: cfg.apiToken || undefined,
+            payload: {
+              ...flat,
+              base64_ktp: extras?.base64Ktp || '',
+              file_name_ktp: extras?.fileNameKtp || '',
+              base64_wajah: extras?.base64Wajah || '',
+              file_name_wajah: extras?.fileNameWajah || '',
+              editor_email: extras?.editorEmail || finalUser.email || '',
+            },
+          }),
+        });
+        const json = await res.json();
+        if (json?.ok) {
+          synced = true;
+          finalUser = {
+            ...finalUser,
+            profil: {
+              ...finalUser.profil,
+              profileUpdatedAt: json.timestamp || nowTimestamp,
+              fotoKtpUrl: json.foto_ktp_url || finalUser.profil.fotoKtpUrl,
+              fotoWajahUrl: json.foto_wajah_url || finalUser.profil.fotoWajahUrl,
+            },
+          };
+        } else {
+          error = json?.error || json?.message || 'Gagal menyimpan profil ke Google Sheets.';
+        }
+      } catch (err) {
+        error = err instanceof Error ? err.message : 'Gagal terhubung ke Web App GAS.';
+      }
+    }
+
+    const snap = this.loadLocalSnapshot();
+    const idx = snap.users.findIndex((u) => u.id.toUpperCase() === finalUser.id.toUpperCase());
+    if (idx >= 0) snap.users[idx] = finalUser;
+    else snap.users.push(finalUser);
+    this.saveLocalSnapshot(snap);
+
+    return { snapshot: snap, savedUser: finalUser, synced, error };
+  },
+
+  /**
+   * Import massal 69 kolom profil (kompatibel langsung dengan 03 - EDIT PROFIL - Update Profil.csv).
+   */
+  async batchImportProfiles(
+    flatRows: Record<string, unknown>[]
+  ): Promise<{ snapshot: SapadaiStateSnapshot; added: number; updated: number }> {
+    const snap = this.loadLocalSnapshot();
+    const byId = new Map<string, number>();
+    snap.users.forEach((u, i) => byId.set(u.id.toUpperCase(), i));
+
+    let added = 0;
+    let updated = 0;
+    const syncedFlatRows: Record<string, string | number>[] = [];
+
+    for (const raw of flatRows) {
+      const daiId = String(raw.dai_id || raw.id || raw.ID_Dai || '').trim().toUpperCase();
+      if (!daiId) continue;
+
+      const existingIdx = byId.get(daiId);
+      let mergedUser: UserAccount;
+      if (existingIdx !== undefined) {
+        mergedUser = mergeFlatProfileIntoUser(snap.users[existingIdx], raw);
+        snap.users[existingIdx] = mergedUser;
+        updated++;
+      } else {
+        const isFemale = daiId.startsWith('SDA') || daiId.startsWith('DYT');
+        const gender = isFemale ? 'P' : 'L';
+        const defaultRole: AuthRole = isFemale ? 'daiyah' : 'dai';
+        const skeleton: UserAccount = {
+          id: daiId,
+          namaLengkap:
+            String(raw.nama_lengkap_tanpa_gelar || raw.nama_sesuai_ktp || daiId).trim(),
+          role: defaultRole,
+          roles: [defaultRole],
+          gender,
+          whatsapp: '',
+          email: String(raw.email || '').trim(),
+          statusKeaktifan: 'Aktif',
+          akunTerverifikasi: true,
+          passwordUpdatedAt: new Date().toISOString().slice(0, 10),
+          nomorSK: '-',
+          tanggalSK: new Date().toISOString().slice(0, 10),
+          provinsiPenempatan: String(raw.domisili_prov || '').trim(),
+          kabupatenPenempatan: String(raw.domisili_kabkota || '').trim(),
+          kategoriWilayah: 'Reguler',
+          profil: {
+            tempatLahir: '',
+            tanggalLahir: '',
+            nik: '',
+            statusPernikahan: 'BELUM MENIKAH',
+            jumlahTanggungan: 0,
+            pendidikanTerakhir: '',
+            almamater: '',
+            tahunTugasMulai: '',
+            alamatDomisili: '',
+            kompetensiDakwah: '',
+            kontakDaruratNama: '',
+            kontakDaruratWa: '',
+          },
+          tanggungan: [],
+        };
+        mergedUser = mergeFlatProfileIntoUser(skeleton, raw);
+        snap.users.push(mergedUser);
+        byId.set(daiId, snap.users.length - 1);
+        added++;
+      }
+
+      syncedFlatRows.push(buildProfileFlatRecord(mergedUser));
+    }
+
+    this.saveLocalSnapshot(snap);
+    await this.postToGasIfEnabled('batchImportProfiles', { rows: syncedFlatRows });
+    return { snapshot: snap, added, updated };
   },
 };
 

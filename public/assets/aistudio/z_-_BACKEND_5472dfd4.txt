@@ -1,0 +1,391 @@
+const DRIVE_FOLDER_ID = '1OeIusc3wBiHOrdGlkBr5kVfUvcu4NBrn'; 
+const DRIVE_ARCHIVE_ID = '1ky6F1wdVpRGhIoQD9pQIIfCb_Zd_2IQ8';
+
+function setupDatabase() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  
+  try {
+    // 1. Sheet Akun (Sesuai Struktur Gambar)
+    let sheetAkun = ss.getSheetByName("Akun");
+    if (!sheetAkun) {
+      sheetAkun = ss.insertSheet("Akun");
+      sheetAkun.appendRow(["ID", "WA", "Email", "Password", "Jenis Kelamin", "Nama", "Status"]);
+      SpreadsheetApp.flush();
+    }
+
+    // 2. Sheet Update Profil
+    let sheetUpdate = ss.getSheetByName("Update Profil");
+    if (!sheetUpdate) {
+      sheetUpdate = ss.insertSheet("Update Profil");
+      sheetUpdate.appendRow([
+        "timestamp", "dai_id", "nama_lengkap_beserta_gelar", "nama_lengkap_tanpa_gelar", "nama_sesuai_ktp",
+        "gelar_depan", "gelar_belakang", "nik", "email", "foto_ktp_url", "foto_wajah_url",
+        "alumni", "tahun_diutus", "pendidikan_terakhir", "tempat_lahir", "tanggal_lahir",
+        "domisili_prov_id", "domisili_prov", "domisili_kabkota_id", "domisili_kabkota", 
+        "domisili_kec_id", "domisili_kec", "domisili_desakel_id", "domisili_desakel",
+        "asal_prov_id", "asal_prov", "asal_kabkota_id", "asal_kabkota", 
+        "asal_kec_id", "asal_kec", "asal_desakel_id", "asal_desakel",
+        "jenis_bpjs", "nama_ayah_kandung", "nama_ibu_kandung", "status_pernikahan",
+        "istri_1_nama", "istri_1_wa", "istri_1_nik", "istri_1_tgl_lahir", "istri_1_anak",
+        "istri_2_nama", "istri_2_wa", "istri_2_nik", "istri_2_tgl_lahir", "istri_2_anak",
+        "istri_3_nama", "istri_3_wa", "istri_3_nik", "istri_3_tgl_lahir", "istri_3_anak",
+        "istri_4_nama", "istri_4_wa", "istri_4_nik", "istri_4_tgl_lahir", "istri_4_anak",
+        "jumlah_istri", "jumlah_anak", "marhalah", "nama_murabbi", "wa_murabbi",
+        "nama_pimpinan", "jabatan_pimpinan", "wa_pimpinan", 
+        "rekening_berkah_mobile", "nama_bank", "nama_bank_lainnya", "nomor_rekening", "nama_pemilik"
+      ]);
+      SpreadsheetApp.flush();
+    }
+
+    // 3. Sheet Riwayat Edit
+    let sheetRiwayat = ss.getSheetByName("Riwayat Edit");
+    if (!sheetRiwayat) {
+      sheetRiwayat = ss.insertSheet("Riwayat Edit");
+      sheetRiwayat.appendRow(["timestamp", "dai_id", "user", "perubahan_data", "data_awal", "data_perubahan"]);
+      SpreadsheetApp.flush();
+    }
+
+    // 4. Sheet Riwayat Login
+    let sheetLogin = ss.getSheetByName("Riwayat Login");
+    if (!sheetLogin) {
+      sheetLogin = ss.insertSheet("Riwayat Login");
+      sheetLogin.appendRow(["timestamp", "tipe_login", "user_input", "password_input", "alasan"]);
+      SpreadsheetApp.flush();
+    }
+  } catch (error) {
+    Logger.log("Error saat Setup Database: " + error.toString());
+  }
+}
+
+// Menjalankan WebApp dari Google Apps Script
+function doGet(e) {
+  return HtmlService.createTemplateFromFile('Index')
+    .evaluate()
+    .setTitle('Profil Dai Wahdah Islamiyah')
+    .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.ALLOWALL)
+    .addMetaTag('viewport', 'width=device-width, initial-scale=1');
+}
+
+// Menangani Request API dari GitHub Pages
+function doPost(e) {
+  try {
+    let params = JSON.parse(e.postData.contents);
+    let action = params.action;
+    let args = params.args || [];
+    let result;
+
+    if (action === 'processLogin') {
+      result = processLogin(args[0], args[1], args[2]);
+    } else if (action === 'getWilayahData') {
+      result = getWilayahData();
+    } else if (action === 'saveProfile') {
+      result = saveProfile(args[0]);
+    } else {
+      return ContentService.createTextOutput(JSON.stringify({success: false, message: 'Fungsi tidak ditemukan'}))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    return ContentService.createTextOutput(JSON.stringify(result))
+      .setMimeType(ContentService.MimeType.JSON);
+
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({success: false, message: error.toString()}))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function sanitizeDataForClient(obj) {
+  if (!obj) return obj;
+  let cleanObj = {};
+  for (let key in obj) {
+    let val = obj[key];
+    if (val instanceof Date) {
+      if (key === 'timestamp') {
+        cleanObj[key] = Utilities.formatDate(val, "Asia/Makassar", "yyyy/MM/dd HH:mm:ss"); 
+      } else {
+        cleanObj[key] = Utilities.formatDate(val, "Asia/Makassar", "yyyy-MM-dd"); 
+      }
+    } else {
+      cleanObj[key] = val;
+    }
+  }
+  return cleanObj;
+}
+
+function processLogin(loginType, username, password) {
+  const ssLokal = SpreadsheetApp.getActiveSpreadsheet();
+  const timestamp = Utilities.formatDate(new Date(), "Asia/Makassar", "d/M/yyyy HH:mm:ss");
+  
+  let cleanUser = username.trim();
+  let userFound = false;
+  let isPasswordCorrect = false;
+  let isActive = false;
+  let isValid = false;
+  let userData = null;
+  let alasan = "";
+
+  try {
+    // Membaca dari Sheet "Akun" di Spreadsheet yang sama
+    const sheetAkun = ssLokal.getSheetByName("Akun");
+    if (!sheetAkun) throw new Error("Sheet 'Akun' tidak ditemukan di database.");
+    
+    const dataAkun = sheetAkun.getDataRange().getValues();
+    if (dataAkun.length < 2) throw new Error("Data Akun kosong.");
+
+    // [PERBAIKAN] Deteksi header secara dinamis untuk menghindari kolom bergeser/hilang
+    const headers = dataAkun[0].map(h => String(h).trim().toLowerCase());
+    const idIdx = headers.indexOf('id') > -1 ? headers.indexOf('id') : 0;
+    const waIdx = headers.indexOf('wa') > -1 ? headers.indexOf('wa') : 1;
+    const emailIdx = headers.indexOf('email') > -1 ? headers.indexOf('email') : 2;
+    const passIdx = headers.indexOf('password') > -1 ? headers.indexOf('password') : 3;
+    const namaIdx = headers.indexOf('nama') > -1 ? headers.indexOf('nama') : 4;
+    const statusIdx = headers.indexOf('status'); // bernilai -1 jika kolom status dihapus/tidak ada
+
+    // Loop data akun (Mulai dari 1 untuk lewati header)
+    for (let i = 1; i < dataAkun.length; i++) {
+      const row = dataAkun[i];
+      const dbId = row[idIdx] != null ? String(row[idIdx]).trim() : "";
+      const dbWa = row[waIdx] != null ? String(row[waIdx]).trim() : "";
+      const dbEmail = row[emailIdx] != null ? String(row[emailIdx]).trim() : "";
+      const dbPass = row[passIdx] != null ? String(row[passIdx]) : "";
+      const dbNama = row[namaIdx] != null ? String(row[namaIdx]).trim() : "";
+      
+      let dbStatus = "aktif"; // Jika kolom status tidak ada di sheet, anggap aktif
+      if (statusIdx > -1 && row[statusIdx] != null && String(row[statusIdx]).trim() !== "") {
+        dbStatus = String(row[statusIdx]).trim().toLowerCase();
+      }
+
+      let match = false;
+      if (loginType === 'wa' && cleanUser === dbWa) match = true;
+      if (loginType === 'email' && cleanUser.toLowerCase() === dbEmail.toLowerCase()) match = true;
+
+      if (match) {
+        userFound = true;
+        if (password === dbPass) {
+          isPasswordCorrect = true;
+          if (dbStatus === 'aktif') {
+            isActive = true;
+            isValid = true;
+            userData = { dai_id: dbId, wa: dbWa, email: dbEmail, nama_awal: dbNama };
+          }
+        }
+        break; // Berhenti mencari setelah user ditemukan
+      }
+    }
+  } catch (err) {
+    return { success: false, message: "Koneksi ke database gagal: " + err.message };
+  }
+
+  // Tentukan Alasan Kegagalan Login
+  if (!userFound) {
+    alasan = "Akun Tidak Ditemukan";
+  } else if (!isPasswordCorrect) {
+    alasan = "Kata Sandi Salah";
+  } else if (!isActive) {
+    alasan = "Akun Tidak Aktif / Dinonaktifkan";
+  } else {
+    alasan = "Sukses";
+  }
+
+  // Catat Riwayat Login
+  const sheetLogin = ssLokal.getSheetByName("Riwayat Login") || ssLokal.insertSheet("Riwayat Login");
+  
+  if (!isValid) {
+    // [PERBAIKAN] Variabel alasan TIDAK ditimpa lagi, mengambil langsung dari evaluasi if/else di atas
+    sheetLogin.appendRow([timestamp, loginType, cleanUser, password, alasan]);
+    return { success: false, message: alasan };
+  } else {
+    sheetLogin.appendRow([timestamp, loginType, cleanUser, password, "Sukses"]);
+  }
+
+  let foundData = null;
+  const sheetUpdate = ssLokal.getSheetByName("Update Profil");
+  
+  if (sheetUpdate) {
+    const updateData = sheetUpdate.getDataRange().getValues();
+    if (updateData.length > 1) {
+      const headersUpdate = updateData[0];
+      for (let i = updateData.length - 1; i >= 1; i--) {
+        if (String(updateData[i][1]) === String(userData.dai_id)) {
+          foundData = {};
+          for (let j = 0; j < headersUpdate.length; j++) { 
+            foundData[headersUpdate[j]] = updateData[i][j]; 
+          }
+          break;
+        }
+      }
+    }
+  }
+
+  if (foundData) { 
+    foundData = sanitizeDataForClient(foundData); 
+    userData = Object.assign({}, userData, foundData); 
+  }
+  
+  return { success: true, data: userData };
+}
+
+function getWilayahData() {
+  try {
+    const ssWilayah = SpreadsheetApp.openById('1IKs1m6hnUjrVt44aeYrPXJLS2vQjmz6Djj5BxPOh4M8');
+    const sheets = ['prov', 'kabkota', 'kec', 'desakel'];
+    let data = {};
+    
+    sheets.forEach(s => {
+      const sheet = ssWilayah.getSheetByName(s);
+      if(sheet) {
+        const vals = sheet.getDataRange().getValues();
+        const headers = vals[0].map(h => String(h).toLowerCase());
+        
+        const idIdx = headers.indexOf('id') > -1 ? headers.indexOf('id') : 0;
+        let valIdx = headers.indexOf('value');
+        if(valIdx === -1) valIdx = headers.indexOf('name') > -1 ? headers.indexOf('name') : 1;
+        
+        vals.shift();
+        data[s] = vals.map(r => ({ id: String(r[idIdx]), value: String(r[valIdx]) }));
+      } else {
+        data[s] = [];
+      }
+    });
+    return { success: true, data: data };
+  } catch (error) {
+    return { success: false, message: "Gagal memuat data wilayah." };
+  }
+}
+
+function uploadImageToDrive(base64Data, formattedFilename, originalFilename) {
+  if (!base64Data) return "";
+  try {
+    const folderUpdate = DriveApp.getFolderById(DRIVE_FOLDER_ID);
+    const folderArchive = DriveApp.getFolderById(DRIVE_ARCHIVE_ID);
+    
+    const contentType = base64Data.substring(5, base64Data.indexOf(';'));
+    const bytes = Utilities.base64Decode(base64Data.split(',')[1]);
+    
+    const blobUpdate = Utilities.newBlob(bytes, contentType, formattedFilename + '.jpg');
+    const existingFiles = folderUpdate.getFilesByName(formattedFilename + '.jpg');
+    while (existingFiles.hasNext()) { existingFiles.next().setTrashed(true); }
+    const fileUpdate = folderUpdate.createFile(blobUpdate);
+    fileUpdate.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    
+    const blobArchive = Utilities.newBlob(bytes, contentType, originalFilename || (formattedFilename + '.jpg'));
+    folderArchive.createFile(blobArchive);
+
+    return "https://drive.google.com/uc?export=view&id=" + fileUpdate.getId();
+  } catch (e) {
+    return "Error Upload: " + e.message;
+  }
+}
+
+function saveProfile(formData) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    const sheetUpdate = ss.getSheetByName("Update Profil");
+    const timestamp = Utilities.formatDate(new Date(), "Asia/Makassar", "d/M/yyyy HH:mm:ss"); 
+    
+    let urlKtp = formData.foto_ktp_url;
+    let urlWajah = formData.foto_wajah_url;
+    
+    const filePrefix = formData.dai_id + " " + (formData.nama_lengkap_beserta_gelar || formData.nama_lengkap_tanpa_gelar);
+
+    const originalKtpName = formData.file_name_ktp || "ktp.jpg";
+    const originalWajahName = formData.file_name_wajah || "wajah.jpg";
+
+    if (formData.base64_ktp) { urlKtp = uploadImageToDrive(formData.base64_ktp, "KTP - " + filePrefix, originalKtpName); }
+    if (formData.base64_wajah) { urlWajah = uploadImageToDrive(formData.base64_wajah, "Foto - " + filePrefix, originalWajahName); }
+
+    const nikFormat = "'" + formData.nik;
+    
+    let dataIstri = Array(20).fill(""); 
+    for(let i=1; i<=4; i++) {
+        if(formData["istri_" + i + "_nama"]) {
+            let offset = (i-1) * 5;
+            dataIstri[offset] = formData["istri_" + i + "_nama"];
+            dataIstri[offset+1] = formData["istri_" + i + "_wa"];
+            dataIstri[offset+2] = "'" + formData["istri_" + i + "_nik"];
+            dataIstri[offset+3] = formData["istri_" + i + "_tgl_lahir"];
+            dataIstri[offset+4] = formData["istri_" + i + "_anak"];
+        }
+    }
+
+    const rowData = [
+      timestamp, formData.dai_id, formData.nama_lengkap_beserta_gelar, formData.nama_lengkap_tanpa_gelar, formData.nama_sesuai_ktp,
+      formData.gelar_depan, formData.gelar_belakang, nikFormat, formData.email,
+      urlKtp, urlWajah, formData.alumni, formData.tahun_diutus, formData.pendidikan_terakhir,
+      formData.tempat_lahir, formData.tanggal_lahir, 
+      formData.domisili_prov_id, formData.domisili_prov, formData.domisili_kabkota_id, formData.domisili_kabkota,
+      formData.domisili_kec_id, formData.domisili_kec, formData.domisili_desakel_id, formData.domisili_desakel, 
+      formData.asal_prov_id, formData.asal_prov, formData.asal_kabkota_id, formData.asal_kabkota,
+      formData.asal_kec_id, formData.asal_kec, formData.asal_desakel_id, formData.asal_desakel, 
+      formData.jenis_bpjs, formData.nama_ayah_kandung, formData.nama_ibu_kandung, formData.status_pernikahan
+    ].concat(dataIstri).concat([
+      formData.jumlah_istri, formData.jumlah_anak, formData.marhalah, formData.nama_murabbi,
+      formData.wa_murabbi, formData.nama_pimpinan, formData.jabatan_pimpinan, formData.wa_pimpinan,
+      formData.rekening_berkah_mobile, formData.nama_bank, formData.nama_bank_lainnya,
+      formData.nomor_rekening, formData.nama_pemilik
+    ]);
+
+    const dataUpdate = sheetUpdate.getDataRange().getValues();
+    const headers = dataUpdate[0];
+    
+    let rowIndexToUpdate = -1;
+    let isUpdate = false;
+    let oldDataObj = {};
+    let newDataObj = {};
+    let dataAwalLog = {};
+    let dataPerubahanLog = {};
+
+    for (let i = 1; i < dataUpdate.length; i++) {
+      if (String(dataUpdate[i][1]) === String(formData.dai_id)) {
+        rowIndexToUpdate = i + 1; 
+        isUpdate = true;
+        for(let j=0; j<headers.length; j++) { oldDataObj[headers[j]] = dataUpdate[i][j]; }
+        break; 
+      }
+    }
+
+    for(let j=0; j<headers.length; j++) { newDataObj[headers[j]] = rowData[j]; }
+
+    if (isUpdate) {
+      for(let key in newDataObj) {
+        if (key === 'timestamp') continue; 
+        
+        let oldRaw = oldDataObj[key];
+        if (oldRaw instanceof Date) { oldRaw = Utilities.formatDate(oldRaw, "Asia/Makassar", "yyyy-MM-dd"); }
+        
+        let oldVal = String(oldRaw === undefined || oldRaw === null ? '' : oldRaw).trim().replace(/^'/, '');
+        let newVal = String(newDataObj[key] === undefined || newDataObj[key] === null ? '' : newDataObj[key]).trim().replace(/^'/, '');
+
+        if ((key === 'foto_ktp_url' || key === 'foto_wajah_url') && newVal === 'uploaded') {
+            let headerIndex = headers.indexOf(key);
+            rowData[headerIndex] = oldDataObj[key]; 
+            continue; 
+        }
+
+        if (oldVal !== newVal) {
+          dataAwalLog[key] = oldVal;
+          dataPerubahanLog[key] = newVal;
+        }
+      }
+      sheetUpdate.getRange(rowIndexToUpdate, 1, 1, rowData.length).setValues([rowData]);
+    } else {
+      dataPerubahanLog = newDataObj;
+      sheetUpdate.appendRow(rowData); 
+    }
+
+    if (Object.keys(dataPerubahanLog).length > 0) {
+      const sheetRiwayat = ss.getSheetByName("Riwayat Edit");
+      if(sheetRiwayat) {
+        let actionMsg = isUpdate ? "Edit/Update Data" : "Input Baru";
+        let strAwal = Object.keys(dataAwalLog).length > 0 ? JSON.stringify(dataAwalLog, null, 2) : "-";
+        let strUbah = JSON.stringify(dataPerubahanLog, null, 2);
+        
+        sheetRiwayat.appendRow([timestamp, formData.dai_id, formData.email, actionMsg, strAwal, strUbah]);
+      }
+    }
+
+    return { success: true, message: "Data Profil Berhasil Disimpan!", newKtp: urlKtp, newWajah: urlWajah };
+  } catch (error) {
+    return { success: false, message: error.toString() };
+  }
+}

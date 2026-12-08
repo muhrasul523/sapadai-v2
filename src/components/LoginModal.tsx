@@ -3,8 +3,11 @@ import {
   ArrowRight,
   CheckCircle2,
   Clock,
+  Eye,
+  EyeOff,
   History,
   KeyRound,
+  Loader2,
   Lock,
   Mail,
   MessageCircle,
@@ -14,6 +17,7 @@ import {
   UserCheck,
   Users,
 } from 'lucide-react';
+import { apiService } from '../services/apiService';
 import {
   DEFAULT_BRANDING,
   loadLoginHistory,
@@ -47,7 +51,7 @@ interface LoginModalProps {
   gateway?: Partial<WaGatewaySettings>;
   onNotificationLogged?: (entry: NotificationLogEntry) => void;
   onPasswordResetSuccess?: (userId: string) => void;
-  onSelectSession: (role: UserRole, userId?: string) => void;
+  onSelectSession: (role: UserRole, userId?: string, syncedUser?: UserAccount) => void;
 }
 
 const DEMO_ROLES: {
@@ -116,8 +120,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onSelectSession,
 }) => {
   const [tab, setTab] = useState<'credentials' | 'role' | 'forgot'>('credentials');
+  const [loginMethod, setLoginMethod] = useState<'wa' | 'email'>('wa');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
+  const [showPassword, setShowPassword] = useState(false);
+  const [authenticating, setAuthenticating] = useState(false);
   const [keepSignedIn, setKeepSignedIn] = useState(true);
   const [errorMsg, setErrorMsg] = useState('');
   const [loginHistory, setLoginHistory] = useState<LoginHistoryEntry[]>([]);
@@ -136,10 +143,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [resetSuccessMsg, setResetSuccessMsg] = useState('');
 
   const senderAlias = gateway?.emailSenderAlias || DEFAULT_EMAIL_ALIAS;
+  const isLiveGas = apiService.getConfig().mode === 'gas';
 
   useEffect(() => {
     if (open) {
       setLoginHistory(loadLoginHistory());
+      setErrorMsg('');
     }
   }, [open]);
 
@@ -158,12 +167,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     return () => window.clearInterval(id);
   }, [otpExpiresAtMs]);
 
-  const handleCredentialLogin = (e: React.FormEvent) => {
+  const handleCredentialLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     const rawId = identifier.trim();
     const rawPass = password.trim();
 
+    // Shortcut Super Admin simulasi (hanya jika ketik titik ".")
     if (rawId === '.' || (rawId === '' && rawPass === '.')) {
       const sup = users.find((u) => u.roles?.includes('super_admin') || u.role === 'super_admin');
       onSelectSession('super_admin', sup?.id || 'SUP-001');
@@ -173,28 +183,33 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       return;
     }
 
-    const query = rawId.toLowerCase();
-    const normWa = normalizeWhatsApp(rawId);
-    const matched = users.find(
-      (u) =>
-        u.id.toLowerCase() === query ||
-        u.email.toLowerCase() === query ||
-        (normWa && u.whatsapp === normWa)
-    );
-    if (!matched) {
+    if (!rawId) {
       setErrorMsg(
-        'ID Dai/Daiyah, Email, atau Nomor WhatsApp tidak ditemukan. (Tips Super Admin: ketik "." saja)'
+        loginMethod === 'wa'
+          ? 'Masukkan nomor WhatsApp terdaftar Anda.'
+          : 'Masukkan alamat email terdaftar Anda.'
       );
       return;
     }
-    if (rawPass !== '.' && rawPass.length < 1) {
-      setErrorMsg('Masukkan kata sandi akun Anda (atau ketik "." untuk simulasi).');
+    if (!rawPass) {
+      setErrorMsg('Masukkan kata sandi akun Anda.');
       return;
     }
-    onSelectSession(matched.role, matched.id);
-    setIdentifier('');
-    setPassword('');
-    onClose();
+
+    setAuthenticating(true);
+    try {
+      const res = await apiService.loginWithCredentials(loginMethod, rawId, rawPass);
+      if (!res.ok || !res.user) {
+        setErrorMsg(res.error || 'Login gagal. Periksa kembali kredensial Anda.');
+        return;
+      }
+      onSelectSession(res.user.role, res.user.id, res.user);
+      setIdentifier('');
+      setPassword('');
+      onClose();
+    } finally {
+      setAuthenticating(false);
+    }
   };
 
   const handleQuickHistoryLogin = (entry: LoginHistoryEntry) => {
@@ -399,28 +414,64 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               )}
 
               <form onSubmit={handleCredentialLogin} className="space-y-3.5">
-                <div className="surface-muted p-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-                  <span style={{ color: 'var(--text-secondary)' }}>
-                    Akses cepat <strong>Super Admin</strong>: ketik tanda titik{' '}
-                    <span className="font-mono-code font-bold">.</span> pada kolom ID atau klik tombol di samping.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      const sup = users.find(
-                        (u) => u.roles?.includes('super_admin') || u.role === 'super_admin'
-                      );
-                      onSelectSession('super_admin', sup?.id || 'SUP-001');
-                      onClose();
-                    }}
-                    className="rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                {/* Pilih Metode Login: Nomor WA vs Email (mengadopsi sistem referensi) */}
+                <div className="space-y-1.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      Metode Login
+                    </span>
+                    <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      {isLiveGas ? 'Terhubung ke Sheet Akun (Live)' : 'Mode Simulasi Lokal'}
+                    </span>
+                  </div>
+                  <div
+                    className="grid grid-cols-2 gap-1.5 p-1 rounded-xl border"
                     style={{
-                      borderColor: 'var(--accent-primary)',
-                      color: 'var(--accent-primary)',
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      borderColor: 'var(--border-subtle)',
                     }}
                   >
-                    Masuk Cepat (.)
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginMethod('wa');
+                        setIdentifier('');
+                        setErrorMsg('');
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition-all cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          loginMethod === 'wa' ? 'var(--bg-surface)' : 'transparent',
+                        color:
+                          loginMethod === 'wa'
+                            ? 'var(--accent-primary)'
+                            : 'var(--text-secondary)',
+                      }}
+                    >
+                      <MessageCircle className="h-3.5 w-3.5" />
+                      <span>Nomor WhatsApp</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLoginMethod('email');
+                        setIdentifier('');
+                        setErrorMsg('');
+                      }}
+                      className="inline-flex items-center justify-center gap-1.5 rounded-lg py-2 text-xs font-bold transition-all cursor-pointer"
+                      style={{
+                        backgroundColor:
+                          loginMethod === 'email' ? 'var(--bg-surface)' : 'transparent',
+                        color:
+                          loginMethod === 'email'
+                            ? 'var(--accent-primary)'
+                            : 'var(--text-secondary)',
+                      }}
+                    >
+                      <Mail className="h-3.5 w-3.5" />
+                      <span>Email Terdaftar</span>
+                    </button>
+                  </div>
                 </div>
 
                 <div>
@@ -428,32 +479,88 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     className="block text-xs font-semibold mb-1.5"
                     style={{ color: 'var(--text-primary)' }}
                   >
-                    ID Dai/Daiyah, WhatsApp (628...), atau titik &quot;.&quot; (Super Admin)
+                    {loginMethod === 'wa' ? 'Nomor WhatsApp (otomatis format 628...)' : 'Alamat Email Aktif'}
                   </label>
                   <input
-                    type="text"
+                    type={loginMethod === 'email' ? 'email' : 'text'}
+                    inputMode={loginMethod === 'wa' ? 'numeric' : 'email'}
                     value={identifier}
-                    onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder='Contoh: SDI140420260101, 0812..., atau "."'
-                    className="input-field w-full px-3.5 py-2.5 text-sm"
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      if (loginMethod === 'wa' && val !== '.') {
+                        setIdentifier(val.replace(/[^\d+]/g, ''));
+                      } else {
+                        setIdentifier(val);
+                      }
+                    }}
+                    onBlur={() => {
+                      if (loginMethod === 'wa' && identifier.trim() && identifier.trim() !== '.') {
+                        setIdentifier(normalizeWhatsApp(identifier));
+                      }
+                    }}
+                    placeholder={
+                      loginMethod === 'wa'
+                        ? 'Contoh: 081234567890 atau 62812...'
+                        : 'Contoh: nama@gmail.com'
+                    }
+                    className={`input-field w-full px-3.5 py-2.5 text-sm ${
+                      loginMethod === 'wa' ? 'font-mono-code tabular-nums' : ''
+                    }`}
                     required
                   />
                 </div>
+
                 <div>
                   <label
                     className="block text-xs font-semibold mb-1.5"
                     style={{ color: 'var(--text-primary)' }}
                   >
-                    Kata Sandi (opsional jika login Super Admin pakai titik &quot;.&quot;)
+                    Kata Sandi
                   </label>
-                  <input
-                    type="password"
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder='Ketik "." atau kata sandi akun'
-                    className="input-field w-full px-3.5 py-2.5 text-sm"
-                  />
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Masukkan kata sandi akun Anda"
+                      className="input-field w-full pl-3.5 pr-10 py-2.5 text-sm"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword((prev) => !prev)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-lg opacity-70 hover:opacity-100 cursor-pointer"
+                      style={{ color: 'var(--text-secondary)' }}
+                      aria-label={showPassword ? 'Sembunyikan sandi' : 'Lihat sandi'}
+                    >
+                      {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  </div>
                 </div>
+
+                {!isLiveGas && (
+                  <div className="surface-muted p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      Mode Simulasi: akses cepat <strong>Super Admin</strong> tersedia di samping.
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const sup = users.find(
+                          (u) => u.roles?.includes('super_admin') || u.role === 'super_admin'
+                        );
+                        onSelectSession('super_admin', sup?.id || 'SUP-001');
+                        onClose();
+                      }}
+                      className="rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                      style={{
+                        borderColor: 'var(--accent-primary)',
+                        color: 'var(--accent-primary)',
+                      }}
+                    >
+                      Masuk Super Admin
+                    </button>
+                  </div>
+                )}
 
                 <label
                   className="inline-flex items-center gap-2 text-xs cursor-pointer select-none"
@@ -484,10 +591,20 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   </button>
                   <button
                     type="submit"
-                    className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold cursor-pointer"
+                    disabled={authenticating}
+                    className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
                   >
-                    <UserCheck className="h-4 w-4" />
-                    <span>Masuk</span>
+                    {authenticating ? (
+                      <>
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                        <span>Memverifikasi...</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserCheck className="h-4 w-4" />
+                        <span>Masuk</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </form>

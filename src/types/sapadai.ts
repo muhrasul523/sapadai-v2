@@ -110,6 +110,29 @@ export interface PlacementHistoryItem {
   tanggalMutasi: string;
 }
 
+export interface SpouseProfileItem {
+  nama: string;
+  wa: string;
+  nik: string;
+  tglLahir: string;
+  anak: number;
+}
+
+export interface ProfileSaveExtras {
+  base64Ktp?: string;
+  fileNameKtp?: string;
+  base64Wajah?: string;
+  fileNameWajah?: string;
+  editorEmail?: string;
+}
+
+export interface LoginAuthResponse {
+  ok: boolean;
+  user?: UserAccount;
+  error?: string;
+  source: 'gas' | 'local';
+}
+
 export interface UserAccount {
   id: string; // e.g., SDI140420260101, DAI-2024-001, DYT-2024-001, ADM-001, SUP-001
   namaLengkap: string;
@@ -141,12 +164,28 @@ export interface UserAccount {
   asalAlumni?: string;
   kategoriWilayah: 'Reguler' | 'Khusus' | '3T / Pedalaman';
   linkSKDrive?: string;
-  // Profil detail (modular extensible fields)
+  // Profil detail lengkap (69 kolom Update_Profil + kompatibel dengan field lama)
   profil: {
+    profileUpdatedAt?: string;
+    namaLengkapBesertaGelar?: string;
+    namaLengkapTanpaGelar?: string;
+    namaSesuaiKtp?: string;
+    gelarDepan?: string;
+    gelarBelakang?: string;
+    fotoKtpUrl?: string;
+    fotoWajahUrl?: string;
+    alumni?: string;
+    tahunDiutus?: string;
     tempatLahir: string;
     tanggalLahir: string;
     nik: string;
-    statusPernikahan: 'Menikah' | 'Belum Menikah';
+    statusPernikahan:
+      | 'Menikah'
+      | 'Belum Menikah'
+      | 'BELUM MENIKAH'
+      | 'MENIKAH'
+      | 'CERAI HIDUP'
+      | 'CERAI MATI';
     jumlahTanggungan: number;
     pendidikanTerakhir: string;
     almamater: string;
@@ -160,6 +199,31 @@ export interface UserAccount {
     domisiliKecamatan?: string;
     domisiliKelId?: string;
     domisiliKelurahan?: string;
+    asalProvId?: string;
+    asalProvinsi?: string;
+    asalKabId?: string;
+    asalKabupaten?: string;
+    asalKecId?: string;
+    asalKecamatan?: string;
+    asalKelId?: string;
+    asalKelurahan?: string;
+    jenisBpjs?: string;
+    namaAyahKandung?: string;
+    namaIbuKandung?: string;
+    istriList?: SpouseProfileItem[];
+    jumlahIstri?: number;
+    jumlahAnak?: number;
+    marhalah?: string;
+    namaMurabbi?: string;
+    waMurabbi?: string;
+    namaPimpinan?: string;
+    jabatanPimpinan?: string;
+    waPimpinan?: string;
+    rekeningBerkahMobile?: string;
+    namaBank?: string;
+    namaBankLainnya?: string;
+    nomorRekening?: string;
+    namaPemilik?: string;
     kompetensiDakwah: string;
     kontakDaruratNama: string;
     kontakDaruratWa: string;

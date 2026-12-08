@@ -11,10 +11,7 @@ import {
   TopTransitionBar,
 } from './components/SmoothTransition';
 import { useTheme } from './hooks/useTheme';
-import {
-  AccountManagementView,
-  ProfileManagementView,
-} from './modules/AccountProfileModule';
+import { AccountManagementView } from './modules/AccountProfileModule';
 import { AdminAccessModule } from './modules/AdminAccessModule';
 import { BackendConfigModule } from './modules/BackendConfigModule';
 import { DashboardModule } from './modules/DashboardModule';
@@ -25,6 +22,7 @@ import {
   LeaveModuleView,
 } from './modules/LeaveDocumentsContactsModule';
 import { PlacementModule } from './modules/PlacementModule';
+import { ProfileModule } from './modules/ProfileModule';
 import { ReportsUnifiedView } from './modules/ReportsModule';
 import { SdmModule } from './modules/SdmModule';
 import { TanggunganKafalahModule } from './modules/TanggunganKafalahModule';
@@ -51,6 +49,7 @@ import type {
   MonthlyReport,
   NotificationLogEntry,
   PlacementUnitItem,
+  ProfileSaveExtras,
   SapadaiStateSnapshot,
   SuperAdminSuiteState,
   UserAccount,
@@ -290,8 +289,19 @@ export default function App() {
     }, durationMs);
   }, []);
 
-  const handleSelectSession = (role: UserRole, userId?: string) => {
-    const resolvedId = userId || getDefaultUserIdForRole(role, snapshot.users);
+  const handleSelectSession = (role: UserRole, userId?: string, syncedUser?: UserAccount) => {
+    if (syncedUser) {
+      setSnapshot((prev) => {
+        const idx = prev.users.findIndex(
+          (u) => u.id.toUpperCase() === syncedUser.id.toUpperCase()
+        );
+        const nextUsers = [...prev.users];
+        if (idx >= 0) nextUsers[idx] = { ...nextUsers[idx], ...syncedUser };
+        else nextUsers.push(syncedUser);
+        return { ...prev, users: nextUsers };
+      });
+    }
+    const resolvedId = syncedUser?.id || userId || getDefaultUserIdForRole(role, snapshot.users);
     triggerBriefLoader(
       role === 'public'
         ? `Membuka Halaman Publik ${branding.appName || 'SAPADAI'}...`
@@ -326,6 +336,23 @@ export default function App() {
   const handleSaveUser = async (user: UserAccount) => {
     const next = await apiService.upsertUser(user);
     setSnapshot(next);
+  };
+
+  const handleSaveDetailedProfile = async (
+    user: UserAccount,
+    extras: ProfileSaveExtras
+  ): Promise<{ synced: boolean; error?: string }> => {
+    const res = await apiService.saveDetailedProfile(user, extras);
+    setSnapshot(res.snapshot);
+    return { synced: res.synced, error: res.error };
+  };
+
+  const handleBatchImportProfiles = async (
+    flatRows: Record<string, unknown>[]
+  ): Promise<{ added: number; updated: number }> => {
+    const res = await apiService.batchImportProfiles(flatRows);
+    setSnapshot(res.snapshot);
+    return { added: res.added, updated: res.updated };
   };
 
   const handleSaveSdm = async (user: UserAccount, previousId?: string) => {
@@ -586,12 +613,13 @@ export default function App() {
         );
       case 'profil':
         return (
-          <ProfileManagementView
+          <ProfileModule
             role={session.role}
             currentUser={currentUser}
             scopedUsers={scopedUsers}
             isLoading={isDataLoading}
-            onUpdateUser={handleSaveUser}
+            onSaveDetailedProfile={handleSaveDetailedProfile}
+            onBatchImportProfiles={handleBatchImportProfiles}
             onToast={showToast}
           />
         );

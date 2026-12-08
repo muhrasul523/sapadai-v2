@@ -3,20 +3,24 @@
  * SAPADAI — Sistem Administrasi, Pelayanan, dan Informasi Dai Utusan
  * Wahdah Islamiyah | Google Apps Script Backend API (Ramping 7 Sheet Terpadu)
  * ============================================================================
- * Arsitektur 7 Sheet Ramping:
+ * Arsitektur Sheet Terpadu SAPADAI:
  * 1. SDM             : Akun SDM Dai/Daiyah & Pengurus (ID SDI/SDA, Nama, WA, Gender, Role, Profil, Tanggungan)
- * 2. Penempatan      : Master Penempatan Aktif Dai & Daiyah (DPP–DPR / MWP–MWR, Wilayah Kemendagri, SK)
- * 3. Riwayat         : Arsip Riwayat SK & Mutasi Penempatan
- * 4. LaporanKinerja  : Laporan Kinerja Bulanan Dai/Daiyah
- * 5. Kafalah         : Rekap Kinerja & Penyaluran Kafalah
- * 6. Perizinan       : Pengajuan Izin & Cuti
- * 7. InformasiPublik : Terpadu untuk Dokumen, Narahubung, Master Unit, & Identitas/Logo Aplikasi
+ * 2. Akun            : Kredensial Login WA & Email (ID, WA, Email, Password, Jenis_Kelamin, Nama, Status, Role)
+ * 3. Penempatan      : Master Penempatan Aktif Dai & Daiyah (DPP–DPR / MWP–MWR, Wilayah Kemendagri, SK)
+ * 4. Riwayat         : Arsip Riwayat SK & Mutasi Penempatan
+ * 5. Update_Profil   : Database Lengkap 69 Kolom Profil Dai/Daiyah (KTP, Wajah, Domisili, Asal, Keluarga, Rekening)
+ * 6. Riwayat_Edit    : Log Audit Perubahan Data Profil (data_awal vs data_perubahan)
+ * 7. Riwayat_Login   : Log Aktivitas Login (tanpa menyimpan sandi polos)
+ * 8. LaporanKinerja  : Laporan Kinerja Bulanan Dai/Daiyah
+ * 9. Kafalah         : Rekap Kinerja & Penyaluran Kafalah
+ * 10. Perizinan      : Pengajuan Izin & Cuti
+ * 11. InformasiPublik: Terpadu untuk Dokumen, Narahubung, Master Unit, & Identitas/Logo Aplikasi
  *
  * Cara Deploy / Pembaruan:
  * 1. Buka Google Spreadsheet SAPADAI -> Extensions -> Apps Script.
  * 2. Tempel seluruh isi Code.gs ini lalu klik Save.
- * 3. Pilih fungsi `setupSheets` lalu klik Run (membuat 7 sheet inti, migrasi data
- *    Users/Unit lama bila ada, dan memicu izin Gmail + UrlFetch).
+ * 3. Pilih fungsi `setupSheets` lalu klik Run (membuat seluruh sheet inti termasuk
+ *    Akun, Update_Profil, Riwayat_Edit, Riwayat_Login, dan memicu izin Drive + Gmail + UrlFetch).
  * 4. (Opsional) Jalankan fungsi `cleanupUnusedSheets` untuk menghapus sheet lama
  *    yang sudah tidak dipakai agar Spreadsheet ringan & cepat.
  * 5. Deploy -> Manage deployments -> Edit -> New version -> Deploy (Execute as: Me,
@@ -30,6 +34,9 @@ var SAPADAI_SHEETS = {
     'akunTerverifikasi', 'passwordUpdatedAt', 'kategoriWilayah', 'linkSKDrive',
     'profilJson', 'tanggunganJson'
   ],
+  Akun: [
+    'ID', 'WA', 'Email', 'Password', 'Jenis_Kelamin', 'Nama', 'Status', 'Role'
+  ],
   Penempatan: [
     'ID_Dai', 'Nama', 'Gender', 'Status', 'ID_Penempatan', 'Unit', 'ID_Wilayah',
     'Pulau', 'Provinsi', 'Kabupaten', 'Kecamatan', 'Kelurahan',
@@ -39,6 +46,30 @@ var SAPADAI_SHEETS = {
     'ID_Riwayat', 'ID_Dai', 'Nama', 'Gender', 'Status', 'ID_Penempatan', 'Unit',
     'ID_Wilayah', 'Pulau', 'Provinsi', 'Kabupaten', 'Kecamatan', 'Kelurahan',
     'SK_Penempatan', 'TanggalMutasi'
+  ],
+  Update_Profil: [
+    'timestamp', 'dai_id', 'nama_lengkap_beserta_gelar', 'nama_lengkap_tanpa_gelar',
+    'nama_sesuai_ktp', 'gelar_depan', 'gelar_belakang', 'nik', 'email',
+    'foto_ktp_url', 'foto_wajah_url', 'alumni', 'tahun_diutus', 'pendidikan_terakhir',
+    'tempat_lahir', 'tanggal_lahir', 'domisili_prov_id', 'domisili_prov',
+    'domisili_kabkota_id', 'domisili_kabkota', 'domisili_kec_id', 'domisili_kec',
+    'domisili_desakel_id', 'domisili_desakel', 'asal_prov_id', 'asal_prov',
+    'asal_kabkota_id', 'asal_kabkota', 'asal_kec_id', 'asal_kec',
+    'asal_desakel_id', 'asal_desakel', 'jenis_bpjs', 'nama_ayah_kandung',
+    'nama_ibu_kandung', 'status_pernikahan',
+    'istri_1_nama', 'istri_1_wa', 'istri_1_nik', 'istri_1_tgl_lahir', 'istri_1_anak',
+    'istri_2_nama', 'istri_2_wa', 'istri_2_nik', 'istri_2_tgl_lahir', 'istri_2_anak',
+    'istri_3_nama', 'istri_3_wa', 'istri_3_nik', 'istri_3_tgl_lahir', 'istri_3_anak',
+    'istri_4_nama', 'istri_4_wa', 'istri_4_nik', 'istri_4_tgl_lahir', 'istri_4_anak',
+    'jumlah_istri', 'jumlah_anak', 'marhalah', 'nama_murabbi', 'wa_murabbi',
+    'nama_pimpinan', 'jabatan_pimpinan', 'wa_pimpinan', 'rekening_berkah_mobile',
+    'nama_bank', 'nama_bank_lainnya', 'nomor_rekening', 'nama_pemilik'
+  ],
+  Riwayat_Edit: [
+    'timestamp', 'dai_id', 'user', 'perubahan_data', 'data_awal', 'data_perubahan'
+  ],
+  Riwayat_Login: [
+    'timestamp', 'tipe_login', 'user_input', 'status_login', 'alasan'
   ],
   LaporanKinerja: [
     'id', 'userId', 'namaPengirim', 'gender', 'wilayahPenempatan', 'periodeBulan',
@@ -127,6 +158,11 @@ function normalizeWhatsApp_(raw) {
 function asSheetTextPhone_(raw) {
   var norm = normalizeWhatsApp_(raw);
   return norm ? "'" + norm : '';
+}
+
+function asSheetTextDigits_(raw) {
+  var clean = String(raw || '').trim().replace(/^'/, '');
+  return clean ? "'" + clean : '';
 }
 
 function jsonOut_(obj) {
@@ -219,7 +255,7 @@ function setupSheets() {
     }
   }
 
-  // Picu otorisasi Gmail & UrlFetch langsung
+  // Picu otorisasi Gmail, Drive & UrlFetch langsung
   var gmailAliases = [];
   try {
     gmailAliases = GmailApp.getAliases();
@@ -227,10 +263,19 @@ function setupSheets() {
     gmailAliases = ['(Perlu otorisasi ulang GmailApp)'];
   }
 
+  var driveReady = false;
+  try {
+    DriveApp.getRootFolder().getName();
+    driveReady = true;
+  } catch (e) {
+    driveReady = false;
+  }
+
   return {
     ok: true,
     sheets: Object.keys(SAPADAI_SHEETS).length,
     gmailAliases: gmailAliases,
+    driveReady: driveReady,
     timestamp: nowWita_()
   };
 }
@@ -475,7 +520,144 @@ function mergeSdmAndPenempatan_() {
     }
   });
 
+  // Gabungkan data lengkap 69 kolom dari Sheet Update_Profil
+  var profilRows = readSheetObjects_('Update_Profil', false);
+  profilRows.forEach(function(pr) {
+    var did = String(pr.dai_id || '').trim();
+    if (!did) return;
+    if (!byId[did]) {
+      var g = inferGenderFromId_(did, '');
+      var defRole = g === 'P' ? 'daiyah' : 'dai';
+      var stub = {
+        id: did,
+        namaLengkap: String(pr.nama_lengkap_tanpa_gelar || pr.nama_sesuai_ktp || did).trim(),
+        role: defRole,
+        roles: [defRole],
+        gender: g,
+        whatsapp: '',
+        email: String(pr.email || '').trim(),
+        statusKeaktifan: 'Aktif',
+        akunTerverifikasi: true,
+        passwordUpdatedAt: todayWita_(),
+        nomorSK: '',
+        tanggalSK: '',
+        provinsiPenempatan: String(pr.domisili_prov || '').trim(),
+        kabupatenPenempatan: String(pr.domisili_kabkota || '').trim(),
+        kategoriWilayah: 'Reguler',
+        linkSKDrive: '',
+        profil: {
+          tempatLahir: '', tanggalLahir: '', nik: '', statusPernikahan: 'BELUM MENIKAH',
+          jumlahTanggungan: 0, pendidikanTerakhir: '', almamater: '',
+          tahunTugasMulai: '', alamatDomisili: '',
+          kompetensiDakwah: '', kontakDaruratNama: '', kontakDaruratWa: ''
+        },
+        tanggungan: []
+      };
+      byId[did] = stub;
+      merged.push(stub);
+    }
+
+    var target = byId[did];
+    applyUpdateProfilRowToUser_(target, pr);
+  });
+
+  // Sinkronkan nomor WA / email dari Sheet Akun bila di SDM masih kosong
+  var akunRows = readSheetObjects_('Akun', false);
+  akunRows.forEach(function(ak) {
+    var aid = String(ak.ID || ak.id || '').trim();
+    if (!aid || !byId[aid]) return;
+    var u = byId[aid];
+    if (!u.whatsapp && ak.WA) u.whatsapp = normalizeWhatsApp_(ak.WA);
+    if (!u.email && ak.Email) u.email = String(ak.Email).trim();
+  });
+
   return merged;
+}
+
+function applyUpdateProfilRowToUser_(user, pr) {
+  if (!user.profil) user.profil = {};
+  var p = user.profil;
+  var s = function(k) {
+    var v = pr[k];
+    if (v === undefined || v === null) return '';
+    if (Object.prototype.toString.call(v) === '[object Date]' && !isNaN(v.getTime())) {
+      return Utilities.formatDate(v, 'Asia/Makassar', 'yyyy-MM-dd');
+    }
+    return String(v).trim().replace(/^'/, '');
+  };
+
+  if (s('email')) user.email = s('email');
+  p.profileUpdatedAt = s('timestamp') || p.profileUpdatedAt || '';
+  p.namaLengkapBesertaGelar = s('nama_lengkap_beserta_gelar') || p.namaLengkapBesertaGelar || '';
+  p.namaLengkapTanpaGelar = s('nama_lengkap_tanpa_gelar') || p.namaLengkapTanpaGelar || user.namaLengkap;
+  p.namaSesuaiKtp = s('nama_sesuai_ktp') || p.namaSesuaiKtp || '';
+  p.gelarDepan = s('gelar_depan') || p.gelarDepan || '';
+  p.gelarBelakang = s('gelar_belakang') || p.gelarBelakang || '';
+  p.nik = s('nik').replace(/\D/g, '') || p.nik || '';
+  p.fotoKtpUrl = s('foto_ktp_url') || p.fotoKtpUrl || '';
+  p.fotoWajahUrl = s('foto_wajah_url') || p.fotoWajahUrl || '';
+  p.alumni = s('alumni') || p.alumni || p.almamater || '';
+  p.almamater = p.alumni;
+  p.tahunDiutus = s('tahun_diutus') || p.tahunDiutus || p.tahunTugasMulai || '';
+  p.tahunTugasMulai = p.tahunDiutus;
+  p.pendidikanTerakhir = s('pendidikan_terakhir') || p.pendidikanTerakhir || '';
+  p.tempatLahir = s('tempat_lahir') || p.tempatLahir || '';
+  p.tanggalLahir = s('tanggal_lahir') || p.tanggalLahir || '';
+  p.domisiliProvId = s('domisili_prov_id') || p.domisiliProvId || '';
+  p.domisiliProvinsi = s('domisili_prov') || p.domisiliProvinsi || '';
+  p.domisiliKabId = s('domisili_kabkota_id') || p.domisiliKabId || '';
+  p.domisiliKabupaten = s('domisili_kabkota') || p.domisiliKabupaten || '';
+  p.domisiliKecId = s('domisili_kec_id') || p.domisiliKecId || '';
+  p.domisiliKecamatan = s('domisili_kec') || p.domisiliKecamatan || '';
+  p.domisiliKelId = s('domisili_desakel_id') || p.domisiliKelId || '';
+  p.domisiliKelurahan = s('domisili_desakel') || p.domisiliKelurahan || '';
+  var domParts = [p.domisiliKelurahan, p.domisiliKecamatan, p.domisiliKabupaten, p.domisiliProvinsi].filter(Boolean);
+  if (domParts.length > 0) p.alamatDomisili = domParts.join(', ');
+  p.asalProvId = s('asal_prov_id') || p.asalProvId || '';
+  p.asalProvinsi = s('asal_prov') || p.asalProvinsi || '';
+  p.asalKabId = s('asal_kabkota_id') || p.asalKabId || '';
+  p.asalKabupaten = s('asal_kabkota') || p.asalKabupaten || '';
+  p.asalKecId = s('asal_kec_id') || p.asalKecId || '';
+  p.asalKecamatan = s('asal_kec') || p.asalKecamatan || '';
+  p.asalKelId = s('asal_desakel_id') || p.asalKelId || '';
+  p.asalKelurahan = s('asal_desakel') || p.asalKelurahan || '';
+  p.jenisBpjs = s('jenis_bpjs') || p.jenisBpjs || '';
+  p.namaAyahKandung = s('nama_ayah_kandung') || p.namaAyahKandung || '';
+  p.namaIbuKandung = s('nama_ibu_kandung') || p.namaIbuKandung || '';
+  p.statusPernikahan = s('status_pernikahan') || p.statusPernikahan || 'BELUM MENIKAH';
+
+  var istriList = [];
+  for (var idx = 1; idx <= 4; idx++) {
+    var iNama = s('istri_' + idx + '_nama');
+    var iWa = s('istri_' + idx + '_wa');
+    var iNik = s('istri_' + idx + '_nik').replace(/\D/g, '');
+    var iTgl = s('istri_' + idx + '_tgl_lahir');
+    var iAnak = Number(pr['istri_' + idx + '_anak'] || 0) || 0;
+    if (iNama || iWa || iNik || iTgl || iAnak > 0) {
+      istriList.push({
+        nama: iNama,
+        wa: iWa ? normalizeWhatsApp_(iWa) : '',
+        nik: iNik,
+        tglLahir: iTgl,
+        anak: iAnak
+      });
+    }
+  }
+  p.istriList = istriList;
+  p.jumlahIstri = Number(pr.jumlah_istri || 0) || istriList.length;
+  p.jumlahAnak = Number(pr.jumlah_anak || 0) || 0;
+  p.jumlahTanggungan = p.jumlahIstri + p.jumlahAnak;
+  p.marhalah = s('marhalah') || p.marhalah || '';
+  p.namaMurabbi = s('nama_murabbi') || p.namaMurabbi || '';
+  p.waMurabbi = s('wa_murabbi') ? normalizeWhatsApp_(s('wa_murabbi')) : (p.waMurabbi || '');
+  p.namaPimpinan = s('nama_pimpinan') || p.namaPimpinan || '';
+  p.jabatanPimpinan = s('jabatan_pimpinan') || p.jabatanPimpinan || '';
+  p.waPimpinan = s('wa_pimpinan') ? normalizeWhatsApp_(s('wa_pimpinan')) : (p.waPimpinan || '');
+  p.rekeningBerkahMobile = s('rekening_berkah_mobile').replace(/\D/g, '') || p.rekeningBerkahMobile || '';
+  p.namaBank = s('nama_bank') || p.namaBank || '';
+  p.namaBankLainnya = s('nama_bank_lainnya') || p.namaBankLainnya || '';
+  p.nomorRekening = s('nomor_rekening').replace(/\D/g, '') || p.nomorRekening || '';
+  p.namaPemilik = s('nama_pemilik') || p.namaPemilik || '';
 }
 
 function readInformasiPublikForApp_() {
@@ -994,10 +1176,375 @@ function saveGatewayConfig_(payload) {
   if (payload.emailSenderAlias) updates.EMAIL_SENDER_ALIAS = String(payload.emailSenderAlias).trim();
   if (payload.emailSenderName) updates.EMAIL_SENDER_NAME = String(payload.emailSenderName).trim();
   if (payload.driveFolderId) updates.DRIVE_FOLDER_ID = String(payload.driveFolderId).trim();
+  if (payload.driveArchiveId) updates.DRIVE_ARCHIVE_ID = String(payload.driveArchiveId).trim();
   if (Object.keys(updates).length > 0) {
     props.setProperties(updates, false);
   }
   return { ok: true, savedKeys: Object.keys(updates), timestamp: nowWita_() };
+}
+
+/* ============================================================================
+   LOGIN SHEET AKUN (WA / EMAIL) & PROFIL 69 KOLOM + DRIVE UPLOAD + RIWAYAT_EDIT
+   ============================================================================ */
+
+function logLoginAttempt_(tipeLogin, userInput, statusLogin, alasan) {
+  try {
+    var ss = getSpreadsheet_();
+    var sh = ensureSheetWithHeaders_(ss, 'Riwayat_Login', SAPADAI_SHEETS.Riwayat_Login);
+    var hm = getHeaderMap_(sh);
+    writeRowByHeaderMap_(sh, hm, -1, {
+      timestamp: nowWita_(),
+      tipe_login: String(tipeLogin || ''),
+      user_input: "'" + String(userInput || ''),
+      status_login: String(statusLogin || ''),
+      alasan: String(alasan || '')
+    });
+  } catch (e) {}
+}
+
+function processLogin_(payload) {
+  var loginType = String(payload.loginType || 'wa').toLowerCase();
+  var userInput = String(payload.userInput || '').trim();
+  var password = String(payload.password || '').trim();
+  if (!userInput || !password) {
+    return { ok: false, error: 'Nomor WA / Email dan Kata Sandi wajib diisi.' };
+  }
+
+  var ss = getSpreadsheet_();
+  var akunSheet = ensureSheetWithHeaders_(ss, 'Akun', SAPADAI_SHEETS.Akun);
+  var akunRows = readSheetObjects_('Akun');
+  if (akunRows.length === 0) {
+    logLoginAttempt_(loginType, userInput, 'GAGAL', 'Sheet Akun kosong');
+    return { ok: false, error: 'Daftar akun di Sheet Akun masih kosong. Silakan isi data akun terlebih dahulu.' };
+  }
+
+  var normInput = loginType === 'wa' ? normalizeWhatsApp_(userInput) : userInput.toLowerCase();
+  var matched = null;
+  for (var i = 0; i < akunRows.length; i++) {
+    var r = akunRows[i];
+    if (loginType === 'wa') {
+      var rowWa = normalizeWhatsApp_(r.WA || r.wa || '');
+      if (rowWa && rowWa === normInput) {
+        matched = r;
+        break;
+      }
+    } else {
+      var rowEmail = String(r.Email || r.email || '').trim().toLowerCase();
+      if (rowEmail && rowEmail === normInput) {
+        matched = r;
+        break;
+      }
+    }
+  }
+
+  if (!matched) {
+    var notFoundMsg = loginType === 'wa'
+      ? 'Nomor WhatsApp tidak ditemukan di Sheet Akun.'
+      : 'Alamat Email tidak ditemukan di Sheet Akun.';
+    logLoginAttempt_(loginType, userInput, 'GAGAL', notFoundMsg);
+    return { ok: false, error: notFoundMsg };
+  }
+
+  var statusVal = String(matched.Status || matched.status || 'aktif').trim().toLowerCase();
+  if (statusVal && statusVal !== 'aktif') {
+    var inactiveMsg = 'Akun Anda berstatus "' + (matched.Status || 'Tidak Aktif') + '". Hubungi Admin.';
+    logLoginAttempt_(loginType, userInput, 'GAGAL', inactiveMsg);
+    return { ok: false, error: inactiveMsg };
+  }
+
+  var storedPass = String(matched.Password || matched.password || '').trim();
+  if (storedPass !== password) {
+    logLoginAttempt_(loginType, userInput, 'GAGAL', 'Kata sandi salah');
+    return { ok: false, error: 'Kata sandi yang Anda masukkan salah.' };
+  }
+
+  var matchedId = String(matched.ID || matched.id || '').trim();
+  var mergedUsers = mergeSdmAndPenempatan_();
+  var fullUser = null;
+  for (var m = 0; m < mergedUsers.length; m++) {
+    if (String(mergedUsers[m].id || '').toUpperCase() === matchedId.toUpperCase()) {
+      fullUser = mergedUsers[m];
+      break;
+    }
+  }
+
+  var gender = inferGenderFromId_(matchedId, matched.Jenis_Kelamin || matched.gender || (fullUser ? fullUser.gender : ''));
+  var rawRole = String(matched.Role || matched.role || '').trim().toLowerCase();
+  var validRoles = ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'];
+  var resolvedRole = validRoles.indexOf(rawRole) !== -1
+    ? rawRole
+    : (fullUser && fullUser.role ? fullUser.role : (gender === 'P' ? 'daiyah' : 'dai'));
+
+  if (!fullUser) {
+    fullUser = {
+      id: matchedId,
+      namaLengkap: String(matched.Nama || matched.nama || matchedId).trim(),
+      role: resolvedRole,
+      roles: [resolvedRole],
+      gender: gender,
+      whatsapp: normalizeWhatsApp_(matched.WA || ''),
+      email: String(matched.Email || '').trim(),
+      statusKeaktifan: 'Aktif',
+      akunTerverifikasi: true,
+      passwordUpdatedAt: todayWita_(),
+      nomorSK: '',
+      tanggalSK: '',
+      provinsiPenempatan: '',
+      kabupatenPenempatan: '',
+      kategoriWilayah: 'Reguler',
+      profil: {
+        tempatLahir: '', tanggalLahir: '', nik: '', statusPernikahan: 'BELUM MENIKAH',
+        jumlahTanggungan: 0, pendidikanTerakhir: '', almamater: '',
+        tahunTugasMulai: '', alamatDomisili: '',
+        kompetensiDakwah: '', kontakDaruratNama: '', kontakDaruratWa: ''
+      },
+      tanggungan: []
+    };
+  } else {
+    fullUser.role = resolvedRole;
+    if (!Array.isArray(fullUser.roles) || fullUser.roles.indexOf(resolvedRole) === -1) {
+      fullUser.roles = Array.isArray(fullUser.roles) ? fullUser.roles.concat([resolvedRole]) : [resolvedRole];
+    }
+    if (!fullUser.whatsapp && matched.WA) fullUser.whatsapp = normalizeWhatsApp_(matched.WA);
+    if (!fullUser.email && matched.Email) fullUser.email = String(matched.Email).trim();
+  }
+
+  logLoginAttempt_(loginType, userInput, 'BERHASIL', 'Login sukses ID ' + matchedId);
+  return { ok: true, user: fullUser, timestamp: nowWita_() };
+}
+
+function uploadProfileImageToDrive_(base64Data, fileName, oldUrl) {
+  if (!base64Data || String(base64Data).indexOf('base64,') === -1) return oldUrl || '';
+  var mainFolderId = getProp_('DRIVE_FOLDER_ID', '1OeIusc3wBiHOrdGlkBr5kVfUvcu4NBrn');
+  var archiveFolderId = getProp_('DRIVE_ARCHIVE_ID', '1ky6F1wdVpRGhIoQD9pQIIfCb_Zd_2IQ8');
+
+  var parts = String(base64Data).split(',');
+  var mimeMatch = parts[0].match(/data:([^;]+);/);
+  var contentType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
+  var decoded = Utilities.base64Decode(parts[1]);
+  var blob = Utilities.newBlob(decoded, contentType, fileName);
+
+  // Hapus file lama bila ada agar tidak menumpuk
+  if (oldUrl) {
+    var oldMatch = String(oldUrl).match(/(?:\/d\/|id=)([a-zA-Z0-9_-]{15,})/);
+    if (oldMatch && oldMatch[1]) {
+      try {
+        DriveApp.getFileById(oldMatch[1]).setTrashed(true);
+      } catch (e) {}
+    }
+  }
+
+  var mainFolder = DriveApp.getFolderById(mainFolderId);
+  var newFile = mainFolder.createFile(blob);
+  newFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+
+  if (archiveFolderId) {
+    try {
+      var archFolder = DriveApp.getFolderById(archiveFolderId);
+      var tsStamp = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMdd_HHmmss');
+      newFile.makeCopy('ARSIP_' + tsStamp + '_' + fileName, archFolder);
+    } catch (e) {}
+  }
+
+  return 'https://drive.google.com/uc?export=view&id=' + newFile.getId();
+}
+
+function saveProfile_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var daiId = String(payload.dai_id || '').trim();
+    if (!daiId) return { ok: false, error: 'dai_id wajib diisi.' };
+
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'Update_Profil', SAPADAI_SHEETS.Update_Profil);
+    var hm = getHeaderMap_(sheet);
+    var idCol = hm.map.dai_id;
+    var foundRow = -1;
+    var oldObj = {};
+
+    if (sheet.getLastRow() >= 2 && idCol !== undefined) {
+      var allVals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+      for (var i = 0; i < allVals.length; i++) {
+        if (String(allVals[i][idCol] || '').trim().toUpperCase() === daiId.toUpperCase()) {
+          foundRow = i + 2;
+          for (var c = 0; c < hm.headers.length; c++) {
+            var hKey = String(hm.headers[c] || '').trim();
+            oldObj[hKey] = allVals[i][c];
+          }
+          break;
+        }
+      }
+    }
+
+    var safeName = String(payload.nama_lengkap_tanpa_gelar || daiId).trim().toUpperCase();
+    var ktpUrl = String(payload.foto_ktp_url || oldObj.foto_ktp_url || '').trim();
+    var wajahUrl = String(payload.foto_wajah_url || oldObj.foto_wajah_url || '').trim();
+
+    if (payload.base64_ktp) {
+      ktpUrl = uploadProfileImageToDrive_(
+        payload.base64_ktp,
+        'KTP - ' + daiId + ' ' + safeName + '.jpg',
+        oldObj.foto_ktp_url || ''
+      );
+    }
+    if (payload.base64_wajah) {
+      wajahUrl = uploadProfileImageToDrive_(
+        payload.base64_wajah,
+        'Foto - ' + daiId + ' ' + safeName + '.jpg',
+        oldObj.foto_wajah_url || ''
+      );
+    }
+
+    var tsNow = Utilities.formatDate(new Date(), 'Asia/Makassar', 'dd/MM/yyyy HH:mm:ss');
+    var phoneKeys = ['istri_1_wa', 'istri_2_wa', 'istri_3_wa', 'istri_4_wa', 'wa_murabbi', 'wa_pimpinan'];
+    var textDigitKeys = [
+      'nik', 'istri_1_nik', 'istri_2_nik', 'istri_3_nik', 'istri_4_nik',
+      'rekening_berkah_mobile', 'nomor_rekening',
+      'domisili_prov_id', 'domisili_kabkota_id', 'domisili_kec_id', 'domisili_desakel_id',
+      'asal_prov_id', 'asal_kabkota_id', 'asal_kec_id', 'asal_desakel_id'
+    ];
+
+    var rowObj = {};
+    SAPADAI_SHEETS.Update_Profil.forEach(function(col) {
+      if (col === 'timestamp') {
+        rowObj[col] = tsNow;
+      } else if (col === 'dai_id') {
+        rowObj[col] = daiId;
+      } else if (col === 'foto_ktp_url') {
+        rowObj[col] = ktpUrl;
+      } else if (col === 'foto_wajah_url') {
+        rowObj[col] = wajahUrl;
+      } else if (phoneKeys.indexOf(col) !== -1) {
+        rowObj[col] = payload[col] ? asSheetTextPhone_(payload[col]) : '';
+      } else if (textDigitKeys.indexOf(col) !== -1) {
+        rowObj[col] = payload[col] ? asSheetTextDigits_(payload[col]) : '';
+      } else {
+        rowObj[col] = payload[col] !== undefined && payload[col] !== null ? payload[col] : '';
+      }
+    });
+
+    writeRowByHeaderMap_(sheet, hm, foundRow, rowObj);
+
+    // Catat log perubahan (diff) ke Sheet Riwayat_Edit
+    var changedCols = [];
+    var beforeDiff = {};
+    var afterDiff = {};
+    SAPADAI_SHEETS.Update_Profil.forEach(function(col) {
+      if (col === 'timestamp' || col === 'dai_id') return;
+      var oldVal = String(oldObj[col] !== undefined && oldObj[col] !== null ? oldObj[col] : '').trim().replace(/^'/, '');
+      var newVal = String(rowObj[col] !== undefined && rowObj[col] !== null ? rowObj[col] : '').trim().replace(/^'/, '');
+      if (oldVal !== newVal) {
+        changedCols.push(col);
+        beforeDiff[col] = oldVal;
+        afterDiff[col] = newVal;
+      }
+    });
+
+    if (changedCols.length > 0 || foundRow === -1) {
+      var logSheet = ensureSheetWithHeaders_(ss, 'Riwayat_Edit', SAPADAI_SHEETS.Riwayat_Edit);
+      var logHm = getHeaderMap_(logSheet);
+      writeRowByHeaderMap_(logSheet, logHm, -1, {
+        timestamp: tsNow,
+        dai_id: daiId,
+        user: String(payload.editor_email || payload.email || daiId),
+        perubahan_data: foundRow === -1 ? 'INPUT_BARU (' + changedCols.length + ' kolom)' : changedCols.join(', '),
+        data_awal: JSON.stringify(beforeDiff),
+        data_perubahan: JSON.stringify(afterDiff)
+      });
+    }
+
+    // Sinkronkan email & nama ke Sheet SDM bila ada
+    var sdmSheet = ss.getSheetByName('SDM');
+    if (sdmSheet && sdmSheet.getLastRow() >= 2) {
+      var sdmHm = getHeaderMap_(sdmSheet);
+      if (sdmHm.map.id !== undefined) {
+        var sIds = sdmSheet.getRange(2, sdmHm.map.id + 1, sdmSheet.getLastRow() - 1, 1).getValues();
+        for (var sIdx = 0; sIdx < sIds.length; sIdx++) {
+          if (String(sIds[sIdx][0] || '').trim().toUpperCase() === daiId.toUpperCase()) {
+            if (sdmHm.map.email !== undefined && payload.email) {
+              sdmSheet.getRange(sIdx + 2, sdmHm.map.email + 1).setValue(String(payload.email).trim());
+            }
+            break;
+          }
+        }
+      }
+    }
+
+    return {
+      ok: true,
+      dai_id: daiId,
+      timestamp: tsNow,
+      foto_ktp_url: ktpUrl,
+      foto_wajah_url: wajahUrl
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function batchImportProfiles_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var rows = Array.isArray(payload.rows) ? payload.rows : [];
+    if (rows.length === 0) return { ok: true, added: 0, updated: 0 };
+
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'Update_Profil', SAPADAI_SHEETS.Update_Profil);
+    var hm = getHeaderMap_(sheet);
+    var idCol = hm.map.dai_id;
+    var existingMap = {};
+    var lastRow = sheet.getLastRow();
+    if (lastRow >= 2 && idCol !== undefined) {
+      var ids = sheet.getRange(2, idCol + 1, lastRow - 1, 1).getValues();
+      for (var i = 0; i < ids.length; i++) {
+        var key = String(ids[i][0] || '').trim().toUpperCase();
+        if (key) existingMap[key] = i + 2;
+      }
+    }
+
+    var phoneKeys = ['istri_1_wa', 'istri_2_wa', 'istri_3_wa', 'istri_4_wa', 'wa_murabbi', 'wa_pimpinan'];
+    var textDigitKeys = [
+      'nik', 'istri_1_nik', 'istri_2_nik', 'istri_3_nik', 'istri_4_nik',
+      'rekening_berkah_mobile', 'nomor_rekening',
+      'domisili_prov_id', 'domisili_kabkota_id', 'domisili_kec_id', 'domisili_desakel_id',
+      'asal_prov_id', 'asal_kabkota_id', 'asal_kec_id', 'asal_desakel_id'
+    ];
+    var added = 0;
+    var updated = 0;
+    var toAppend = [];
+
+    rows.forEach(function(r) {
+      var did = String(r.dai_id || r.id || '').trim().toUpperCase();
+      if (!did) return;
+      var rowArr = hm.headers.map(function(h) {
+        var k = String(h || '').trim();
+        var v = r[k];
+        if (k === 'dai_id') return did;
+        if (v === undefined || v === null || v === '') return '';
+        if (phoneKeys.indexOf(k) !== -1) return asSheetTextPhone_(v);
+        if (textDigitKeys.indexOf(k) !== -1) return asSheetTextDigits_(v);
+        return v;
+      });
+      if (existingMap[did]) {
+        sheet.getRange(existingMap[did], 1, 1, rowArr.length).setValues([rowArr]);
+        updated++;
+      } else {
+        toAppend.push(rowArr);
+        existingMap[did] = lastRow + toAppend.length;
+        added++;
+      }
+    });
+
+    if (toAppend.length > 0) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, hm.headers.length).setValues(toAppend);
+    }
+
+    return { ok: true, added: added, updated: updated, timestamp: nowWita_() };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /* ============================================================================
@@ -1296,6 +1843,9 @@ function doPost(e) {
   if (action === 'requestPasswordToken') return jsonOut_(requestPasswordToken_(body.payload || {}));
   if (action === 'verifyPasswordToken') return jsonOut_(verifyPasswordToken_(body.payload || {}));
   if (action === 'sendDualNotification') return jsonOut_(sendDualNotification_(body.payload || {}));
+  if (action === 'processLogin') return jsonOut_(processLogin_(body.payload || {}));
+  if (action === 'saveProfile') return jsonOut_(saveProfile_(body.payload || {}));
+  if (action === 'batchImportProfiles') return jsonOut_(batchImportProfiles_(body.payload || {}));
 
   return jsonOut_({ ok: false, error: 'Action POST tidak dikenal: ' + action });
 }
