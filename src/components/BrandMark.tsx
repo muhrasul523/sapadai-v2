@@ -4,65 +4,93 @@ import { getInitials } from '../utils/formatters';
 interface BrandMarkProps {
   size?: number;
   className?: string;
+  logoUrl?: string;
+  alt?: string;
+  shortLabel?: string;
 }
 
 /**
- * Geometric Syar'i SD SAPADAI emblem (no living creatures)
+ * Geometric Syar'i SD SAPADAI emblem with optional custom uploaded logo support.
  */
-export const BrandMark: React.FC<BrandMarkProps> = ({ size = 36, className = '' }) => (
-  <svg
-    width={size}
-    height={size}
-    viewBox="0 0 64 64"
-    fill="none"
-    xmlns="http://www.w3.org/2000/svg"
-    className={`shrink-0 ${className}`}
-    aria-hidden="true"
-  >
-    <defs>
-      <linearGradient id="sdGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
-        <stop offset="0%" stopColor="#016a5c" />
-        <stop offset="65%" stopColor="#0a7b8a" />
-        <stop offset="100%" stopColor="#044c44" />
-      </linearGradient>
-    </defs>
-    <rect width="64" height="64" rx="14" fill="url(#sdGrad)" />
-    <rect
-      x="14"
-      y="14"
-      width="36"
-      height="36"
-      rx="4"
-      stroke="#ebba06"
-      strokeWidth="2.2"
-      strokeOpacity="0.9"
-    />
-    <rect
-      x="14"
-      y="14"
-      width="36"
-      height="36"
-      rx="4"
-      transform="rotate(45 32 32)"
-      stroke="#ebba06"
-      strokeWidth="2.2"
-      strokeOpacity="0.9"
-    />
-    <circle cx="32" cy="32" r="16" fill="#033d36" fillOpacity="0.78" />
-    <text
-      x="32"
-      y="37"
-      textAnchor="middle"
-      fill="#ffffff"
-      fontFamily="Montserrat, sans-serif"
-      fontSize="15"
-      fontWeight="800"
-      letterSpacing="-0.5"
+export const BrandMark: React.FC<BrandMarkProps> = ({
+  size = 36,
+  className = '',
+  logoUrl,
+  alt = 'Logo Aplikasi',
+  shortLabel = 'SD',
+}) => {
+  if (logoUrl && logoUrl.trim().length > 0) {
+    return (
+      <div
+        style={{ width: size, height: size }}
+        className={`shrink-0 overflow-hidden rounded-xl border border-white/25 bg-white/95 flex items-center justify-center shadow-xs ${className}`}
+      >
+        <img
+          src={logoUrl}
+          alt={alt}
+          className="h-full w-full object-contain p-0.5"
+        />
+      </div>
+    );
+  }
+
+  const monogram = (shortLabel || 'SD').slice(0, 2).toUpperCase();
+
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 64 64"
+      fill="none"
+      xmlns="http://www.w3.org/2000/svg"
+      className={`shrink-0 ${className}`}
+      aria-hidden="true"
     >
-      SD
-    </text>
-  </svg>
-);
+      <defs>
+        <linearGradient id="sdGrad" x1="0" y1="0" x2="64" y2="64" gradientUnits="userSpaceOnUse">
+          <stop offset="0%" stopColor="#016a5c" />
+          <stop offset="65%" stopColor="#0a7b8a" />
+          <stop offset="100%" stopColor="#044c44" />
+        </linearGradient>
+      </defs>
+      <rect width="64" height="64" rx="14" fill="url(#sdGrad)" />
+      <rect
+        x="14"
+        y="14"
+        width="36"
+        height="36"
+        rx="4"
+        stroke="#ebba06"
+        strokeWidth="2.2"
+        strokeOpacity="0.9"
+      />
+      <rect
+        x="14"
+        y="14"
+        width="36"
+        height="36"
+        rx="4"
+        transform="rotate(45 32 32)"
+        stroke="#ebba06"
+        strokeWidth="2.2"
+        strokeOpacity="0.9"
+      />
+      <circle cx="32" cy="32" r="16" fill="#033d36" fillOpacity="0.78" />
+      <text
+        x="32"
+        y="37"
+        textAnchor="middle"
+        fill="#ffffff"
+        fontFamily="Montserrat, sans-serif"
+        fontSize="15"
+        fontWeight="800"
+        letterSpacing="-0.5"
+      >
+        {monogram}
+      </text>
+    </svg>
+  );
+};
 
 interface SyariAvatarProps {
   name: string;

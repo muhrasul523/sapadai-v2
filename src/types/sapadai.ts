@@ -31,22 +31,59 @@ export type DocumentVisibility =
 
 export type MenuKey =
   | 'dashboard'
+  | 'sdm'
+  | 'penempatan'
   | 'akun'
   | 'profil'
   | 'laporan'
   | 'status_laporan'
   | 'kinerja_kafalah'
+  | 'tanggungan_kafalah'
   | 'perizinan'
   | 'dokumen'
   | 'narahubung'
+  | 'manajemen_admin'
   | 'manajemen_role_sk'
-  // Super Admin Exclusive Control Center Modules
+  // Super Admin Exclusive Control Center Modules (legacy bot keys kept for future re-enablement)
   | 'grup_wa'
   | 'cek_nomor'
   | 'ai_rag'
   | 'kuota_apikey'
   | 'riwayat_log'
   | 'konfigurasi_gas';
+
+export interface TanggunganItem {
+  id: string;
+  nama: string;
+  hubungan: 'Istri' | 'Suami' | 'Anak' | 'Orang Tua' | 'Lainnya';
+  gender: GenderCode;
+  tanggalLahir: string;
+  statusTanggungan: 'Aktif Ditanggung' | 'Tidak Ditanggung';
+  keterangan?: string;
+}
+
+export interface AppBrandingSettings {
+  appName: string;
+  appShortName: string;
+  appSubtitle: string;
+  appTitle: string;
+  previewDescription: string;
+  logoDataUrl: string;
+  faviconDataUrl: string;
+  syncFaviconWithLogo: boolean;
+  ogImageDataUrl: string;
+  ogImagePublicUrl: string;
+  themeColor: string;
+  updatedAt: string;
+}
+
+export interface LoginHistoryEntry {
+  userId: string;
+  namaLengkap: string;
+  role: AuthRole;
+  gender: GenderCode;
+  lastLoginAt: string;
+}
 
 export interface PlacementUnitItem {
   kode: string;
@@ -126,6 +163,8 @@ export interface UserAccount {
     kontakDaruratWa: string;
     customFields?: Record<string, string>;
   };
+  /** Daftar tanggungan keluarga penerima kafalah */
+  tanggungan?: TanggunganItem[];
 }
 
 export interface MonthlyReport {
@@ -236,6 +275,7 @@ export interface SapadaiStateSnapshot {
   leaves: LeaveRequest[];
   documents: DocumentItem[];
   contacts: ContactPerson[];
+  branding?: AppBrandingSettings;
 }
 
 /* ============================================================================

@@ -129,11 +129,11 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           ) : (
             <button
               type="button"
-              onClick={() => onNavigate('status_laporan')}
+              onClick={() => onNavigate('laporan')}
               className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
             >
               <ClipboardCheck className="h-4 w-4" />
-              <span>Verifikasi Laporan ({pendingReports.length})</span>
+              <span>Laporan Kinerja ({pendingReports.length})</span>
             </button>
           )}
         </div>
@@ -401,7 +401,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           </div>
           <button
             type="button"
-            onClick={() => onNavigate('status_laporan')}
+            onClick={() => onNavigate('laporan')}
             className="inline-flex items-center gap-1 text-xs font-semibold hover:underline cursor-pointer whitespace-nowrap"
             style={{ color: 'var(--accent-primary)' }}
           >

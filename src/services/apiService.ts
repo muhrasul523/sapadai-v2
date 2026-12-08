@@ -1,6 +1,8 @@
 import { INITIAL_MOCK_DATA } from '../data/mockData';
+import { loadBranding, saveBrandingLocal } from './brandingService';
 import { OFFICIAL_UNITS } from './wilayahService';
 import type {
+  AppBrandingSettings,
   BackendConfig,
   ContactPerson,
   DocumentItem,
@@ -126,6 +128,7 @@ export const apiService = {
           leaves: Array.isArray(parsedLive.leaves) ? parsedLive.leaves : [],
           documents: Array.isArray(parsedLive.documents) ? parsedLive.documents : [],
           contacts: Array.isArray(parsedLive.contacts) ? parsedLive.contacts : [],
+          branding: parsedLive.branding || loadBranding(),
         };
       }
 
@@ -224,6 +227,9 @@ export const apiService = {
               leaves: Array.isArray(json.data.leaves) ? json.data.leaves : [],
               documents: Array.isArray(json.data.documents) ? json.data.documents : [],
               contacts: Array.isArray(json.data.contacts) ? json.data.contacts : [],
+              branding: json.data.branding
+                ? saveBrandingLocal(json.data.branding as Partial<AppBrandingSettings>)
+                : loadBranding(),
             };
             this.saveLocalSnapshot(liveSnapshot, 'gas');
             this.saveConfig({ lastSyncedAt: new Date().toISOString() });
@@ -317,6 +323,70 @@ export const apiService = {
     this.saveLocalSnapshot(snap);
     await this.postToGasIfEnabled('upsertUser', normalized);
     return snap;
+  },
+
+  async upsertSdmAccount(
+    user: UserAccount,
+    previousId?: string
+  ): Promise<SapadaiStateSnapshot> {
+    const normalized: UserAccount = {
+      ...user,
+      whatsapp: normalizeWhatsApp(user.whatsapp),
+      profil: {
+        ...user.profil,
+        kontakDaruratWa: normalizeWhatsApp(user.profil.kontakDaruratWa),
+      },
+    };
+    const snap = this.loadLocalSnapshot();
+    const matchId = previousId || normalized.id;
+    const idx = snap.users.findIndex((u) => u.id === matchId);
+    if (idx >= 0) snap.users[idx] = normalized;
+    else snap.users.unshift(normalized);
+
+    if (previousId && previousId !== normalized.id && Array.isArray(snap.placementHistory)) {
+      snap.placementHistory = snap.placementHistory.map((h) =>
+        h.idDai === previousId
+          ? { ...h, idDai: normalized.id, nama: normalized.namaLengkap }
+          : h
+      );
+    }
+
+    this.saveLocalSnapshot(snap);
+    await this.postToGasIfEnabled('upsertSdm', {
+      previousId: matchId,
+      user: normalized,
+    });
+    return snap;
+  },
+
+  async saveBranding(
+    branding: Partial<AppBrandingSettings>
+  ): Promise<{ branding: AppBrandingSettings; synced: boolean; message: string }> {
+    const saved = saveBrandingLocal(branding);
+    const snap = this.loadLocalSnapshot();
+    snap.branding = saved;
+    this.saveLocalSnapshot(snap);
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl) {
+      const res = await this.postToGasIfEnabled('saveBranding', saved);
+      if (res.ok) {
+        return {
+          branding: saved,
+          synced: true,
+          message: 'Identitas aplikasi, logo, favicon & preview link tersimpan ke perangkat dan Google Sheets.',
+        };
+      }
+      return {
+        branding: saved,
+        synced: false,
+        message: `Tersimpan lokal, namun sinkronisasi GAS gagal: ${res.error || 'Periksa endpoint GAS.'}`,
+      };
+    }
+    return {
+      branding: saved,
+      synced: true,
+      message: 'Identitas aplikasi, logo, favicon & preview link berhasil diperbarui.',
+    };
   },
 
   async savePlacementMutation(params: {

@@ -1,3 +1,5 @@
+import type { GenderCode, UserAccount } from '../types/sapadai';
+
 export interface WilayahPulau {
   id: string;
   nama: string;
@@ -31,6 +33,18 @@ export interface WilayahKecamatan {
   kelurahan: WilayahKelurahan[];
 }
 
+export interface WilayahKecIndexItem {
+  id: string;
+  nama: string;
+  kabId: string;
+}
+
+export interface WilayahKelIndexItem {
+  id: string;
+  nama: string;
+  kecId: string;
+}
+
 export interface WilayahMaster {
   version: string;
   counts: {
@@ -62,38 +76,143 @@ export interface UnitPenempatanRef {
 }
 
 /**
- * Daftar Unit Resmi Penempatan Dai/Daiyah Wahdah Islamiyah
- * sesuai urutan Sheet "Unit" pada database Penempatan SAPADAI.
+ * Daftar Unit Resmi Penempatan Dai (DPP/DPW/DPD/DPC/DPR) & Daiyah (MWP/MWW/MWD/MWC/MWR)
+ * Wahdah Islamiyah.
  */
 export const OFFICIAL_UNITS: UnitPenempatanRef[] = [
+  // Unit Struktural Dai (Laki-laki)
+  { kode: '193', unit: 'DPP' },
   { kode: '102', unit: 'DPW' },
   { kode: '103', unit: 'DPD' },
   { kode: '104', unit: 'DPC' },
   { kode: '105', unit: 'DPR' },
+  // Unit Struktural Daiyah (Perempuan / Muslimah Wahdah)
+  { kode: '193', unit: 'MWP' },
+  { kode: '102', unit: 'MWW' },
+  { kode: '103', unit: 'MWD' },
+  { kode: '104', unit: 'MWC' },
+  { kode: '105', unit: 'MWR' },
+  // Unit Pendidikan, Lembaga, Pusat, & Eksternal
   { kode: '106', unit: 'Pendidikan/Ponpes WI' },
   { kode: '106', unit: 'Internal lainnya' },
   { kode: '191', unit: 'STIBA' },
   { kode: '192', unit: 'Sekolah Dai' },
   { kode: '192', unit: 'Sekolah Daiyah' },
-  { kode: '193', unit: 'DPP' },
-  { kode: '193', unit: 'MWP' },
-  { kode: '198', unit: 'Lainnya' },
-  { kode: '199', unit: 'Eksternal' },
+  { kode: '195', unit: 'Lajnah Dai' },
   { kode: '196', unit: 'WIZ' },
   { kode: '197', unit: 'Sekolah Pusat' },
   { kode: '194', unit: 'DPP lainnya' },
-  { kode: '195', unit: 'Lajnah Dai' },
+  { kode: '198', unit: 'Lainnya' },
+  { kode: '199', unit: 'Eksternal' },
 ];
+
+const IKHWAN_ONLY_UNITS = new Set(['DPP', 'DPW', 'DPD', 'DPC', 'DPR', 'Sekolah Dai', 'DPP lainnya']);
+const AKHWAT_ONLY_UNITS = new Set(['MWP', 'MWW', 'MWD', 'MWC', 'MWR', 'Sekolah Daiyah']);
+
+/**
+ * Mengembalikan daftar unit yang sesuai dengan jenis kelamin SDM:
+ * - Laki-laki (Dai): DPP, DPW, DPD, DPC, DPR + unit umum
+ * - Perempuan (Daiyah): MWP, MWW, MWD, MWC, MWR + unit umum
+ */
+export function getUnitsForGender(
+  gender: GenderCode,
+  sourceUnits: UnitPenempatanRef[] = OFFICIAL_UNITS
+): UnitPenempatanRef[] {
+  const mergedMap = new Map<string, UnitPenempatanRef>();
+  for (const u of OFFICIAL_UNITS) mergedMap.set(u.unit, u);
+  for (const u of sourceUnits) {
+    if (u?.unit) mergedMap.set(u.unit, u);
+  }
+  const all = Array.from(mergedMap.values());
+  if (gender === 'P') {
+    return all.filter((u) => !IKHWAN_ONLY_UNITS.has(u.unit));
+  }
+  return all.filter((u) => !AKHWAT_ONLY_UNITS.has(u.unit));
+}
 
 export type UnitLocationMode = 'provinsi' | 'kabupaten' | 'kecamatan' | 'kelurahan' | 'pusat_optional';
 
 export function getUnitLocationMode(unitName: string): UnitLocationMode {
-  const u = (unitName || '').trim();
-  if (u === 'DPW') return 'provinsi';
-  if (u === 'DPC') return 'kecamatan';
-  if (u === 'DPR') return 'kelurahan';
-  if (['DPD', 'Pendidikan/Ponpes WI', 'Internal lainnya'].includes(u)) return 'kabupaten';
+  const u = (unitName || '').trim().toUpperCase();
+  if (u === 'DPW' || u === 'MWW') return 'provinsi';
+  if (u === 'DPC' || u === 'MWC') return 'kecamatan';
+  if (u === 'DPR' || u === 'MWR') return 'kelurahan';
+  if (['DPD', 'MWD', 'PENDIDIKAN/PONPES WI', 'INTERNAL LAINNYA'].includes(u)) return 'kabupaten';
   return 'pusat_optional';
+}
+
+/**
+ * Menghasilkan teks SK Penempatan otomatis berdasarkan Unit & Wilayah terpilih.
+ * Tetap dapat diedit bebas oleh Super Admin di kolom input.
+ */
+export function generateAutoSkPenempatan(
+  unitName: string,
+  sel: Partial<WilayahSelection>
+): string {
+  const unit = String(unitName || '').trim();
+  if (!unit) return '';
+  const mode = getUnitLocationMode(unit);
+
+  if (mode === 'provinsi') {
+    return sel.provinsi ? `${unit} ${sel.provinsi}` : unit;
+  }
+  if (mode === 'kabupaten') {
+    if (sel.kabupaten) {
+      return `${unit} ${sel.kabupaten}`;
+    }
+    return unit;
+  }
+  if (mode === 'kecamatan') {
+    if (sel.kecamatan && sel.kabupaten) {
+      return `${unit} ${sel.kecamatan} (${sel.kabupaten})`;
+    }
+    if (sel.kecamatan) return `${unit} ${sel.kecamatan}`;
+    return unit;
+  }
+  if (mode === 'kelurahan') {
+    if (sel.kelurahan && sel.kecamatan) {
+      return `${unit} ${sel.kelurahan}, Kec. ${sel.kecamatan}`;
+    }
+    if (sel.kelurahan) return `${unit} ${sel.kelurahan}`;
+    return unit;
+  }
+
+  // Unit Pusat / Eksternal (DPP, MWP, STIBA, Lajnah Dai, WIZ, dll)
+  if (sel.kabupaten) return `${unit} — ${sel.kabupaten}`;
+  if (sel.provinsi) return `${unit} — ${sel.provinsi}`;
+  if (unit === 'DPP') return 'DPP Wahdah Islamiyah';
+  if (unit === 'MWP') return 'MWP Muslimah Wahdah';
+  return unit;
+}
+
+/**
+ * Aturan ID Dai / Daiyah Resmi SAPADAI:
+ * - SDI140402260101 (Laki-laki / Dai)
+ * - SDA140402260101 (Perempuan / Daiyah)
+ *   - SDI = Dai, SDA = Daiyah
+ *   - 140402 = kode tetap
+ *   - YY = 2 digit tahun dibuatnya akun (mis. 26 untuk 2026)
+ *   - NNNN = 4 digit urutan global mulai 0101, 0102, 0103, dst (berlanjut lintas Dai & Daiyah)
+ */
+export function generateSdmId(allUsers: Pick<UserAccount, 'id'>[], gender: GenderCode): string {
+  const prefix = gender === 'P' ? 'SDA' : 'SDI';
+  const yy = String(new Date().getFullYear()).slice(-2);
+  let maxSeq = 100; // sehingga urutan pertama selalu 0101
+  for (const u of allUsers) {
+    const id = String(u.id || '').trim().toUpperCase();
+    // Hanya hitung urutan dari akun berformat SDI / SDA / SDY yang memiliki akhiran 4 digit
+    if (/^(SDI|SDA|SDY)/.test(id)) {
+      const m = id.match(/(\d{4})$/);
+      if (m) {
+        const n = parseInt(m[1], 10);
+        if (!Number.isNaN(n) && n > maxSeq) {
+          maxSeq = n;
+        }
+      }
+    }
+  }
+  const nextSeq = String(maxSeq + 1).padStart(4, '0');
+  return `${prefix}140402${yy}${nextSeq}`;
 }
 
 export function computePlacementIds(
@@ -105,14 +224,15 @@ export function computePlacementIds(
   const unit = String(unitName || '').trim();
   if (!unit || !kode) return { idWilayah: '', idPenempatan: '' };
 
-  if (unit === 'DPW') {
+  const mode = getUnitLocationMode(unit);
+
+  if (mode === 'provinsi') {
     if (!sel.provId) return { idWilayah: '', idPenempatan: '' };
     const idWilayah = `${sel.provId}.00.00.0000`;
     return { idWilayah, idPenempatan: `${kode}.${idWilayah}` };
   }
 
-  const regionalUnits = ['DPD', 'DPC', 'DPR', 'Pendidikan/Ponpes WI', 'Internal lainnya'];
-  if (regionalUnits.includes(unit)) {
+  if (mode === 'kabupaten' || mode === 'kecamatan' || mode === 'kelurahan') {
     if (sel.kelId) {
       return { idWilayah: sel.kelId, idPenempatan: `${kode}.${sel.kelId}` };
     }
@@ -128,8 +248,7 @@ export function computePlacementIds(
     return { idWilayah: '', idPenempatan: '' };
   }
 
-  // Unit Pusat / Eksternal (STIBA, DPP, WIZ, Lajnah Dai, Eksternal, dll)
-  // Jika memilih wilayah spesifik, pakai kode wilayahnya; jika kosong, pakai 99.99.99.9999
+  // Unit Pusat / Eksternal (DPP, MWP, STIBA, WIZ, Lajnah Dai, Eksternal, dll)
   if (sel.kelId) {
     return { idWilayah: sel.kelId, idPenempatan: `${kode}.${sel.kelId}` };
   }
@@ -156,10 +275,18 @@ export function computePlacementIds(
 
 // Compact tuple shape stored in public/data/wilayah/prov/{provId}.json
 type RawProvinceFile = Record<string, Array<[string, string, Array<[string, string]>]>>;
+type RawKecTuple = [string, string, string]; // [kecId, kecNama, kabId]
+type RawKelTuple = [string, string, string]; // [kelId, kelNama, kecId]
 
 let cachedMaster: WilayahMaster | null = null;
 let masterPromise: Promise<WilayahMaster> | null = null;
 const provinceCache = new Map<string, Record<string, WilayahKecamatan[]>>();
+
+let cachedKecIndex: WilayahKecIndexItem[] | null = null;
+let kecIndexPromise: Promise<WilayahKecIndexItem[]> | null = null;
+
+let cachedKelIndex: WilayahKelIndexItem[] | null = null;
+let kelIndexPromise: Promise<WilayahKelIndexItem[]> | null = null;
 
 function resolveDataUrl(relativePath: string): string {
   const base = import.meta.env.BASE_URL || './';
@@ -186,6 +313,46 @@ export const wilayahService = {
         });
     }
     return masterPromise;
+  },
+
+  async loadKecamatanIndex(): Promise<WilayahKecIndexItem[]> {
+    if (cachedKecIndex) return cachedKecIndex;
+    if (!kecIndexPromise) {
+      kecIndexPromise = fetch(resolveDataUrl('data/wilayah/kecamatan-index.json'))
+        .then((res) => {
+          if (!res.ok) throw new Error(`Gagal memuat indeks kecamatan (HTTP ${res.status})`);
+          return res.json() as Promise<RawKecTuple[]>;
+        })
+        .then((tuples) => {
+          cachedKecIndex = tuples.map(([id, nama, kabId]) => ({ id, nama, kabId }));
+          return cachedKecIndex;
+        })
+        .catch((err) => {
+          kecIndexPromise = null;
+          throw err;
+        });
+    }
+    return kecIndexPromise;
+  },
+
+  async loadKelurahanIndex(): Promise<WilayahKelIndexItem[]> {
+    if (cachedKelIndex) return cachedKelIndex;
+    if (!kelIndexPromise) {
+      kelIndexPromise = fetch(resolveDataUrl('data/wilayah/kelurahan-index.json'))
+        .then((res) => {
+          if (!res.ok) throw new Error(`Gagal memuat indeks kelurahan (HTTP ${res.status})`);
+          return res.json() as Promise<RawKelTuple[]>;
+        })
+        .then((tuples) => {
+          cachedKelIndex = tuples.map(([id, nama, kecId]) => ({ id, nama, kecId }));
+          return cachedKelIndex;
+        })
+        .catch((err) => {
+          kelIndexPromise = null;
+          throw err;
+        });
+    }
+    return kelIndexPromise;
   },
 
   async loadKecamatanByKab(provId: string, kabId: string): Promise<WilayahKecamatan[]> {
@@ -235,8 +402,10 @@ export const wilayahService = {
   findProvinsiByName(master: WilayahMaster, provName?: string): WilayahProvinsi | undefined {
     const q = (provName || '').trim().toLowerCase();
     if (!q) return undefined;
-    return master.provinsi.find((p) => p.nama.toLowerCase() === q) ||
-      master.provinsi.find((p) => p.nama.toLowerCase().includes(q));
+    return (
+      master.provinsi.find((p) => p.nama.toLowerCase() === q) ||
+      master.provinsi.find((p) => p.nama.toLowerCase().includes(q))
+    );
   },
 
   findByWilayahCode(master: WilayahMaster, idWilayah?: string): {
@@ -246,12 +415,19 @@ export const wilayahService = {
     provinsi?: string;
     kabId?: string;
     kabupaten?: string;
+    kecId?: string;
+    kelId?: string;
   } {
     const code = String(idWilayah || '').trim();
     if (!code || code.startsWith('99')) return {};
     const parts = code.split('.');
     const provId = parts[0] || '';
     const kabPart = parts[1] || '00';
+    const kecPart = parts[2] || '00';
+    const kelPart = parts[3] || '0000';
+    const kecId = provId && kabPart !== '00' && kecPart !== '00' ? `${provId}.${kabPart}.${kecPart}` : undefined;
+    const kelId = kecId && kelPart !== '0000' ? `${kecId}.${kelPart}` : undefined;
+
     if (provId && kabPart && kabPart !== '00') {
       const kabId = `${provId}.${kabPart}`;
       const kab = master.kabupaten.find((k) => k.id === kabId);
@@ -263,6 +439,8 @@ export const wilayahService = {
           provinsi: kab.prov,
           kabId: kab.id,
           kabupaten: kab.nama,
+          kecId,
+          kelId,
         };
       }
     }

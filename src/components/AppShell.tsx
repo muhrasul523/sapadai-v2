@@ -2,32 +2,31 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { SMOOTH_EASE } from './SmoothTransition';
 import {
-  Activity,
   ArrowLeftRight,
-  Bot,
   CalendarClock,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
-  ClipboardCheck,
-  Database,
   FileSpreadsheet,
   FolderOpen,
-  Gauge,
+  HeartHandshake,
   LayoutDashboard,
   LogOut,
+  MapPin,
   Menu,
-  PhoneCall,
-  PhoneForwarded,
+  Settings,
   ShieldCheck,
   UserCog,
   UserPen,
+  Users,
   UsersRound,
   Wallet,
   X,
 } from 'lucide-react';
+import { DEFAULT_BRANDING } from '../services/brandingService';
 import type {
   ActiveGroupJobBanner,
+  AppBrandingSettings,
   AuthRole,
   ColorMode,
   MenuKey,
@@ -44,93 +43,101 @@ interface NavItem {
   label: string;
   icon: React.FC<{ className?: string }>;
   roles: AuthRole[];
-  group: 'Akses Super Admin' | 'Utama' | 'Data & Layanan Dai';
-  /** Place inside Akses Super Admin when active role is super_admin */
-  superAdminTop?: boolean;
+  dividerBefore?: boolean;
+  sectionTitle?: string;
 }
 
+/**
+ * Exact Top-to-Bottom Menu Order Requested by User:
+ * 1. Beranda
+ * 2. SDM
+ * 3. Penempatan Dai
+ * 4. Akun Dai
+ * 5. Profil Dai
+ * 6. Laporan Kinerja Dai
+ * 7. Kinerja dan Kafalah Dai
+ * 8. Tanggungan Kafalah Dai
+ * 9. Perizinan Dai
+ * 10. Dokumen
+ * 11. Admin & Muslimah (Super Admin)
+ * 12. Pengaturan (Super Admin — paling bawah sekali)
+ */
 export const SIDEBAR_NAV_ITEMS: NavItem[] = [
-  // ==== SUPER ADMIN ACCESS AT THE TOP ====
-  {
-    key: 'manajemen_role_sk',
-    label: 'Pengaturan Dai & Penempatan',
-    icon: ShieldCheck,
-    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Data & Layanan Dai',
-    superAdminTop: true,
-  },
-  {
-    key: 'konfigurasi_gas',
-    label: 'Pengaturan Sistem',
-    icon: Database,
-    roles: ['super_admin'],
-    group: 'Akses Super Admin',
-    superAdminTop: true,
-  },
-  // ==== UTAMA ====
   {
     key: 'dashboard',
     label: 'Beranda',
     icon: LayoutDashboard,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Utama',
+  },
+  {
+    key: 'sdm',
+    label: 'SDM',
+    icon: Users,
+    roles: ['super_admin', 'admin', 'admin_muslimah'],
+  },
+  {
+    key: 'penempatan',
+    label: 'Penempatan Dai',
+    icon: MapPin,
+    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
     key: 'akun',
-    label: 'Manajemen Akun',
+    label: 'Akun Dai',
     icon: UserCog,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Utama',
   },
-  // ==== DATA & LAYANAN DAI (Profil Dai & seluruh menu terkait Dai di bagian bawah) ====
+  {
+    key: 'profil',
+    label: 'Profil Dai',
+    icon: UserPen,
+    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+  },
   {
     key: 'laporan',
-    label: 'Laporan Kinerja',
+    label: 'Laporan Kinerja Dai',
     icon: FileSpreadsheet,
-    roles: ['dai', 'daiyah', 'super_admin'],
-    group: 'Data & Layanan Dai',
-  },
-  {
-    key: 'status_laporan',
-    label: 'Status Laporan',
-    icon: ClipboardCheck,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Data & Layanan Dai',
+    dividerBefore: true,
+    sectionTitle: 'Kinerja, Kafalah & Layanan',
   },
   {
     key: 'kinerja_kafalah',
-    label: 'Kinerja & Kafalah',
+    label: 'Kinerja dan Kafalah Dai',
     icon: Wallet,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Data & Layanan Dai',
+  },
+  {
+    key: 'tanggungan_kafalah',
+    label: 'Tanggungan Kafalah Dai',
+    icon: HeartHandshake,
+    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
     key: 'perizinan',
-    label: 'Perizinan & Cuti',
+    label: 'Perizinan Dai',
     icon: CalendarClock,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Data & Layanan Dai',
   },
   {
     key: 'dokumen',
     label: 'Dokumen',
     icon: FolderOpen,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Data & Layanan Dai',
   },
   {
-    key: 'narahubung',
-    label: 'Narahubung',
-    icon: PhoneCall,
-    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Data & Layanan Dai',
+    key: 'manajemen_admin',
+    label: 'Admin & Muslimah',
+    icon: ShieldCheck,
+    roles: ['super_admin'],
+    dividerBefore: true,
+    sectionTitle: 'Administrasi Sistem',
   },
   {
-    key: 'profil',
-    label: 'Edit Profil',
-    icon: UserPen,
-    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-    group: 'Data & Layanan Dai',
+    key: 'konfigurasi_gas',
+    label: 'Pengaturan',
+    icon: Settings,
+    roles: ['super_admin'],
   },
 ];
 
@@ -146,6 +153,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
 interface AppShellProps {
   role: AuthRole;
   currentUser: UserAccount;
+  branding?: AppBrandingSettings;
   activeMenu: MenuKey;
   onSelectMenu: (key: MenuKey) => void;
   onSwitchOwnRole: (nextRole: AuthRole) => void;
@@ -162,6 +170,7 @@ interface AppShellProps {
 export const AppShell: React.FC<AppShellProps> = ({
   role,
   currentUser,
+  branding = DEFAULT_BRANDING,
   activeMenu,
   onSelectMenu,
   onSwitchOwnRole,
@@ -190,28 +199,31 @@ export const AppShell: React.FC<AppShellProps> = ({
   }, []);
 
   const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => item.roles.includes(role));
-  const groups: NavItem['group'][] = [
-    'Akses Super Admin',
-    'Utama',
-    'Data & Layanan Dai',
-  ];
-
-  const getItemGroupForRole = (item: NavItem): NavItem['group'] => {
-    if (role === 'super_admin' && item.superAdminTop) {
-      return 'Akses Super Admin';
-    }
-    return item.group;
-  };
 
   const getRoleNavLabel = (item: NavItem): string => {
-    if (item.key === 'profil' && (role === 'super_admin' || role === 'admin' || role === 'admin_muslimah')) {
-      return role === 'admin_muslimah' ? 'Profil Daiyah' : 'Profil Dai & Pribadi';
+    const isFemaleRole = role === 'admin_muslimah' || role === 'daiyah';
+    const isPersonal = role === 'dai' || role === 'daiyah';
+    if (item.key === 'penempatan') {
+      if (isPersonal) return 'Penempatan Saya';
+      return isFemaleRole ? 'Penempatan Daiyah' : 'Penempatan Dai';
     }
-    if (item.key === 'manajemen_role_sk') {
-      if (role === 'super_admin') return 'Pengaturan Dai & Penempatan';
-      if (role === 'admin') return 'Daftar Dai & Penempatan';
-      if (role === 'admin_muslimah') return 'Daftar Daiyah & Penempatan';
-      return 'Penempatan & SK Saya';
+    if (item.key === 'akun') {
+      return isPersonal ? 'Akun Saya' : isFemaleRole ? 'Akun Daiyah' : 'Akun Dai';
+    }
+    if (item.key === 'profil') {
+      return isPersonal ? 'Profil Saya' : isFemaleRole ? 'Profil Daiyah' : 'Profil Dai';
+    }
+    if (item.key === 'laporan') {
+      return isFemaleRole ? 'Laporan Kinerja Daiyah' : 'Laporan Kinerja Dai';
+    }
+    if (item.key === 'kinerja_kafalah') {
+      return isFemaleRole ? 'Kinerja & Kafalah Daiyah' : 'Kinerja dan Kafalah Dai';
+    }
+    if (item.key === 'tanggungan_kafalah') {
+      return isFemaleRole ? 'Tanggungan Kafalah' : 'Tanggungan Kafalah Dai';
+    }
+    if (item.key === 'perizinan') {
+      return isFemaleRole ? 'Perizinan Daiyah' : 'Perizinan Dai';
     }
     return item.label;
   };
@@ -222,13 +234,13 @@ export const AppShell: React.FC<AppShellProps> = ({
       ? currentUser.roles
       : [currentUser.role];
 
-  // Mobile quick bottom nav (4 daily items + Menu drawer trigger — zero Bot items)
+  // Mobile quick bottom nav (4 daily items + Menu drawer trigger)
   const mobileQuickKeys: MenuKey[] =
     role === 'super_admin'
-      ? ['dashboard', 'manajemen_role_sk', 'konfigurasi_gas', 'status_laporan']
+      ? ['dashboard', 'sdm', 'penempatan', 'konfigurasi_gas']
       : role === 'dai' || role === 'daiyah'
-        ? ['dashboard', 'laporan', 'status_laporan', 'kinerja_kafalah']
-        : ['dashboard', 'manajemen_role_sk', 'status_laporan', 'kinerja_kafalah'];
+        ? ['dashboard', 'laporan', 'kinerja_kafalah', 'tanggungan_kafalah']
+        : ['dashboard', 'sdm', 'penempatan', 'laporan'];
 
   const renderSidebarBody = (isMobile = false) => {
     const isMini = collapsed && !isMobile;
@@ -242,14 +254,25 @@ export const AppShell: React.FC<AppShellProps> = ({
           style={{ borderColor: 'var(--border-sidebar)' }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
-            <BrandMark size={34} />
+            <BrandMark
+              size={34}
+              logoUrl={branding.logoDataUrl}
+              shortLabel={branding.appShortName}
+              alt={branding.appName}
+            />
             {!isMini && (
               <div className="min-w-0">
-                <div className="text-sm font-extrabold tracking-tight truncate" style={{ color: 'var(--text-sidebar)' }}>
-                  SAPADAI
+                <div
+                  className="text-sm font-extrabold tracking-tight truncate"
+                  style={{ color: 'var(--text-sidebar)' }}
+                >
+                  {branding.appName || 'SAPADAI'}
                 </div>
-                <div className="text-[10px] font-medium truncate" style={{ color: 'var(--text-sidebar-muted)' }}>
-                  Wahdah Islamiyah
+                <div
+                  className="text-[10px] font-medium truncate"
+                  style={{ color: 'var(--text-sidebar-muted)' }}
+                >
+                  {branding.appSubtitle || 'Wahdah Islamiyah'}
                 </div>
               </div>
             )}
@@ -288,7 +311,10 @@ export const AppShell: React.FC<AppShellProps> = ({
                 backgroundColor: 'rgba(255,255,255,0.05)',
               }}
             >
-              <div className="text-[10px] font-semibold mb-1.5 px-1" style={{ color: 'var(--text-sidebar-muted)' }}>
+              <div
+                className="text-[10px] font-semibold mb-1.5 px-1"
+                style={{ color: 'var(--text-sidebar-muted)' }}
+              >
                 Pindah Peran ({currentUser.id})
               </div>
               <div className="flex flex-wrap gap-1">
@@ -317,51 +343,49 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         )}
 
-        {/* Navigation Links */}
-        <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-5">
-          {groups.map((grp) => {
-            const grpItems = visibleItems.filter((item) => getItemGroupForRole(item) === grp);
-            if (grpItems.length === 0) return null;
+        {/* Navigation Links (Exact Linear Top-to-Bottom Order) */}
+        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+          {visibleItems.map((item) => {
+            const Icon = item.icon;
+            const active = activeMenu === item.key;
+            const labelOverride = getRoleNavLabel(item);
+
             return (
-              <div key={grp}>
-                {!isMini && (
+              <React.Fragment key={item.key}>
+                {item.dividerBefore && (
                   <div
-                    className="px-3 mb-2 text-[11px] font-semibold tracking-wide"
-                    style={{ color: 'var(--text-sidebar-muted)' }}
+                    className="my-2.5 pt-2.5 border-t"
+                    style={{ borderColor: 'var(--border-sidebar)' }}
                   >
-                    {grp}
+                    {!isMini && item.sectionTitle && (
+                      <div
+                        className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider"
+                        style={{ color: 'var(--text-sidebar-muted)' }}
+                      >
+                        {item.sectionTitle}
+                      </div>
+                    )}
                   </div>
                 )}
-                <div className="space-y-1">
-                  {grpItems.map((item) => {
-                    const Icon = item.icon;
-                    const active = activeMenu === item.key;
-                    const labelOverride = getRoleNavLabel(item);
-
-                    return (
-                      <button
-                        key={item.key}
-                        type="button"
-                        title={isMini ? labelOverride : undefined}
-                        onClick={() => {
-                          onSelectMenu(item.key);
-                          setMobileOpen(false);
-                        }}
-                        className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                          isMini ? 'justify-center px-2' : ''
-                        }`}
-                        style={{
-                          backgroundColor: active ? 'var(--bg-sidebar-active)' : 'transparent',
-                          color: active ? 'var(--text-sidebar-active)' : 'var(--text-sidebar)',
-                        }}
-                      >
-                        <Icon className="h-4 w-4 shrink-0" />
-                        {!isMini && <span className="truncate">{labelOverride}</span>}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
+                <button
+                  type="button"
+                  title={isMini ? labelOverride : undefined}
+                  onClick={() => {
+                    onSelectMenu(item.key);
+                    setMobileOpen(false);
+                  }}
+                  className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                    isMini ? 'justify-center px-2' : ''
+                  }`}
+                  style={{
+                    backgroundColor: active ? 'var(--bg-sidebar-active)' : 'transparent',
+                    color: active ? 'var(--text-sidebar-active)' : 'var(--text-sidebar)',
+                  }}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  {!isMini && <span className="truncate">{labelOverride}</span>}
+                </button>
+              </React.Fragment>
             );
           })}
         </nav>
@@ -405,7 +429,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Desktop Collapsible Left Sidebar */}
       <aside
         className={`hidden lg:flex flex-col surface-sidebar sticky top-0 h-screen shrink-0 transition-[width] duration-200 ${
-          collapsed ? 'w-[76px]' : 'w-[256px]'
+          collapsed ? 'w-[76px]' : 'w-[258px]'
         }`}
       >
         {renderSidebarBody(false)}
@@ -462,7 +486,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-xs truncate" style={{ color: 'var(--text-muted)' }}>
-                <span>SAPADAI</span>
+                <span>{branding.appShortName || branding.appName || 'SAPADAI'}</span>
                 <span>/</span>
                 <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
                   {activeNav ? getRoleNavLabel(activeNav) : 'Beranda'}
@@ -573,7 +597,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </header>
 
-        {/* Live Background Group Creation Progress Banner (smooth glide) */}
+        {/* Live Background Group Creation Progress Banner */}
         <AnimatePresence>
           {role === 'super_admin' && activeGroupJob?.running && activeMenu !== 'grup_wa' && (
             <motion.div
@@ -592,26 +616,19 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <UsersRound className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
                 <span className="font-semibold truncate">
                   Pembuatan Grup &quot;{activeGroupJob.groupName}&quot; berjalan: {activeGroupJob.processed}/
-                  {activeGroupJob.total} diproses ({activeGroupJob.added} masuk, {activeGroupJob.invited} link undangan)
+                  {activeGroupJob.total}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={() => onSelectMenu('grup_wa')}
-                className="btn-primary rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-              >
-                Lihat Progres
-              </button>
             </motion.div>
           )}
         </AnimatePresence>
 
-        {/* Active Module Viewport (wide full desktop canvas ~97%) */}
+        {/* Active Module Viewport */}
         <main className="flex-1 p-4 sm:p-6 pb-20 lg:pb-8 w-full max-w-[1440px] mx-auto">
           {children}
         </main>
 
-        {/* Mobile Bottom Navigation Bar (5 quick buttons, <=15% mobile sticky cap, pb-safe) */}
+        {/* Mobile Bottom Navigation Bar */}
         <nav
           className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t grid grid-cols-5 h-14 backdrop-blur-md"
           style={{

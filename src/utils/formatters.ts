@@ -113,3 +113,22 @@ export function exportToCSV(filename: string, headers: string[], rows: (string |
   const csv = [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join('\n');
   downloadTextFile(filename, `\uFEFF${csv}`, 'text/csv;charset=utf-8');
 }
+
+export function roleLabel(role: string): string {
+  switch (role) {
+    case 'super_admin':
+      return 'Super Admin';
+    case 'admin':
+      return 'Admin (Ikhwan)';
+    case 'admin_muslimah':
+      return 'Admin Muslimah';
+    case 'dai':
+      return 'Dai Utusan';
+    case 'daiyah':
+      return 'Daiyah Utusan';
+    case 'public':
+      return 'Publik';
+    default:
+      return role || 'Pengguna';
+  }
+}

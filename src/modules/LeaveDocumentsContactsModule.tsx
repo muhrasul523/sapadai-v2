@@ -46,7 +46,7 @@ export const LeaveModuleView: React.FC<LeaveModuleProps> = ({
   onSaveLeave,
   onToast,
 }) => {
-  const canApprove = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
+  const canApprove = role === 'super_admin';
   const canSubmit = role === 'dai' || role === 'daiyah' || role === 'super_admin';
 
   const [jenis, setJenis] = useState<LeaveRequest['jenisPengajuan']>('Cuti Tahunan');
@@ -402,8 +402,10 @@ interface DocumentsModuleProps {
   role: Exclude<UserRole, 'public'>;
   currentUser: UserAccount;
   documents: DocumentItem[];
+  contacts?: ContactPerson[];
   onSaveDocument: (doc: DocumentItem) => Promise<void>;
   onDeleteDocument: (docId: string) => Promise<void>;
+  onSaveContact?: (c: ContactPerson) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
@@ -411,11 +413,14 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
   role,
   currentUser,
   documents,
+  contacts,
   onSaveDocument,
   onDeleteDocument,
+  onSaveContact,
   onToast,
 }) => {
-  const canManage = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
+  const canManage = role === 'super_admin';
+  const [subTab, setSubTab] = useState<'dokumen' | 'narahubung'>('dokumen');
   const [search, setSearch] = useState('');
   const [catFilter, setCatFilter] = useState('Semua');
   const [editing, setEditing] = useState<DocumentItem | null>(null);
@@ -466,12 +471,76 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
     }
   };
 
+  if (subTab === 'narahubung' && contacts && onSaveContact) {
+    return (
+      <div className="space-y-5">
+        <div
+          className="inline-flex items-center gap-1 p-1 rounded-xl border"
+          style={{
+            backgroundColor: 'var(--bg-surface-muted)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setSubTab('dokumen')}
+            className="rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            style={{ backgroundColor: 'transparent', color: 'var(--text-secondary)' }}
+          >
+            Dokumen &amp; Panduan ({visibleDocs.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('narahubung')}
+            className="rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            style={{ backgroundColor: 'var(--accent-primary)', color: '#ffffff' }}
+          >
+            Narahubung Resmi ({contacts.length})
+          </button>
+        </div>
+        <ContactsModuleView
+          role={role}
+          contacts={contacts}
+          onSaveContact={onSaveContact}
+          onToast={onToast}
+        />
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
+      {contacts && onSaveContact && (
+        <div
+          className="inline-flex items-center gap-1 p-1 rounded-xl border"
+          style={{
+            backgroundColor: 'var(--bg-surface-muted)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setSubTab('dokumen')}
+            className="rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            style={{ backgroundColor: 'var(--accent-primary)', color: '#ffffff' }}
+          >
+            Dokumen &amp; Panduan ({visibleDocs.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubTab('narahubung')}
+            className="rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            style={{ backgroundColor: 'transparent', color: 'var(--text-secondary)' }}
+          >
+            Narahubung Resmi ({contacts.length})
+          </button>
+        </div>
+      )}
+
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-            Pusat Dokumen
+            Dokumen &amp; Informasi Resmi
           </h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
             Unduh panduan pelaporan, SOP kafalah, formulir, dan dokumen resmi dari Google Drive.
@@ -487,7 +556,7 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
                 kategori: 'Panduan Pelaporan',
                 deskripsi: '',
                 nomorDokumen: '',
-                visibility: role === 'admin_muslimah' ? 'Khusus Daiyah' : 'Internal Dai & Daiyah',
+                visibility: 'Internal Dai & Daiyah',
                 fileUrl: '',
                 formatFile: 'PDF',
                 ukuranFile: '1,0 MB',
@@ -743,7 +812,7 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
   onSaveContact,
   onToast,
 }) => {
-  const canEdit = role === 'super_admin' || role === 'admin';
+  const canEdit = role === 'super_admin';
   const [editing, setEditing] = useState<ContactPerson | null>(null);
   const [contactSaveState, setContactSaveState] = useState<SaveVisualState>('idle');
 

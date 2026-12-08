@@ -4,6 +4,8 @@ import {
   getUnitLocationMode,
   wilayahService,
   type WilayahKecamatan,
+  type WilayahKecIndexItem,
+  type WilayahKelIndexItem,
   type WilayahMaster,
   type WilayahSelection,
 } from '../services/wilayahService';
@@ -23,6 +25,12 @@ interface SearchableSelectProps {
   disabled?: boolean;
   loading?: boolean;
   clearable?: boolean;
+  /** Optional custom display label when value is selected in async/large datasets */
+  selectedLabelOverride?: string;
+  /** Optional query callback for dynamic large-dataset filtering */
+  onSearchQueryChange?: (q: string) => void;
+  /** Minimum characters required before displaying options (for 83k kelurahan index) */
+  minCharsHint?: string;
 }
 
 export const SearchableSelect: React.FC<SearchableSelectProps> = ({
@@ -34,6 +42,9 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   disabled = false,
   loading = false,
   clearable = true,
+  selectedLabelOverride,
+  onSearchQueryChange,
+  minCharsHint,
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
@@ -53,9 +64,10 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   useEffect(() => {
     if (open) {
       setQuery('');
+      onSearchQueryChange?.('');
       window.setTimeout(() => inputRef.current?.focus(), 20);
     }
-  }, [open]);
+  }, [open, onSearchQueryChange]);
 
   const selected = useMemo(
     () => options.find((o) => o.value === value),
@@ -63,6 +75,9 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   );
 
   const filtered = useMemo(() => {
+    if (onSearchQueryChange) {
+      return options.slice(0, 100);
+    }
     const q = query.trim().toLowerCase();
     if (!q) return options.slice(0, 120);
     return options
@@ -73,7 +88,15 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
           o.value.toLowerCase().includes(q)
       )
       .slice(0, 120);
-  }, [options, query]);
+  }, [options, query, onSearchQueryChange]);
+
+  const displayText = loading
+    ? 'Memuat daftar wilayah...'
+    : selected
+      ? selected.label
+      : selectedLabelOverride || placeholder;
+
+  const hasDisplayValue = Boolean(selected || selectedLabelOverride);
 
   return (
     <div ref={wrapperRef} className={`relative ${open ? 'z-50' : 'z-10'}`}>
@@ -99,13 +122,9 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
       >
         <span
           className="truncate"
-          style={{ color: selected ? 'var(--text-primary)' : 'var(--text-muted)' }}
+          style={{ color: hasDisplayValue ? 'var(--text-primary)' : 'var(--text-muted)' }}
         >
-          {loading
-            ? 'Memuat daftar wilayah...'
-            : selected
-              ? selected.label
-              : placeholder}
+          {displayText}
         </span>
         <div className="flex items-center gap-1 shrink-0">
           {clearable && value && !disabled && (
@@ -149,14 +168,28 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
               ref={inputRef}
               type="text"
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => {
+                const v = e.target.value;
+                setQuery(v);
+                onSearchQueryChange?.(v);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  e.stopPropagation();
+                  setOpen(false);
+                }
+              }}
               placeholder="Ketik nama atau kode wilayah..."
               className="w-full bg-transparent text-xs outline-none"
               style={{ color: 'var(--text-primary)' }}
             />
           </div>
           <div className="max-h-56 overflow-y-auto py-1">
-            {filtered.length === 0 ? (
+            {minCharsHint && query.trim().length < 2 ? (
+              <div className="px-3 py-4 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                {minCharsHint}
+              </div>
+            ) : filtered.length === 0 ? (
               <div className="px-3 py-4 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                 {emptyText}
               </div>
@@ -201,7 +234,7 @@ interface WilayahPickerProps {
   master: WilayahMaster | null;
   value: WilayahSelection;
   onChange: (next: WilayahSelection) => void;
-  /** 'full' shows Provinsi -> Kabupaten -> Kecamatan -> Kelurahan; 'unit_placement' adapts to unitName */
+  /** 'full' shows Provinsi -> Kabupaten -> Kecamatan -> Kelurahan; 'unit_placement' adapts smartly to unitName */
   mode?: 'full' | 'unit_placement';
   unitName?: string;
   showDetailLevels?: boolean;
@@ -220,21 +253,78 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
   const [kecList, setKecList] = useState<WilayahKecamatan[]>([]);
   const [loadingDetail, setLoadingDetail] = useState(false);
 
+  // Nationwide reverse-lookup indexes for DPC/MWC (kecamatan) & DPR/MWR (kelurahan)
+  const [kecIndex, setKecIndex] = useState<WilayahKecIndexItem[] | null>(null);
+  const [loadingKecIndex, setLoadingKecIndex] = useState(false);
+  const [kecSearchQuery, setKecSearchQuery] = useState('');
+
+  const [kelIndex, setKelIndex] = useState<WilayahKelIndexItem[] | null>(null);
+  const [loadingKelIndex, setLoadingKelIndex] = useState(false);
+  const [kelSearchQuery, setKelSearchQuery] = useState('');
+
   const locMode = mode === 'unit_placement' ? getUnitLocationMode(unitName) : 'kelurahan';
-  const showProvOnly = mode === 'unit_placement' && locMode === 'provinsi';
-  const showKabSearch =
-    mode === 'unit_placement' &&
-    (locMode === 'kabupaten' || locMode === 'kecamatan' || locMode === 'kelurahan' || locMode === 'pusat_optional');
 
-  const needKecKel =
-    showDetailLevels &&
-    (mode === 'full' ||
-      locMode === 'kecamatan' ||
-      locMode === 'kelurahan' ||
-      (locMode === 'kabupaten' && Boolean(value.kabId)));
+  // Lookup maps for O(1) parent auto-fill
+  const kabById = useMemo(() => {
+    const map = new Map<string, WilayahMaster['kabupaten'][number]>();
+    if (master) {
+      for (const k of master.kabupaten) map.set(k.id, k);
+    }
+    return map;
+  }, [master]);
 
+  const kecIndexById = useMemo(() => {
+    const map = new Map<string, WilayahKecIndexItem>();
+    if (kecIndex) {
+      for (const k of kecIndex) map.set(k.id, k);
+    }
+    return map;
+  }, [kecIndex]);
+
+  // Lazy load nationwide kecamatan index when DPC/MWC or DPR/MWR is active
   useEffect(() => {
-    if (!needKecKel || !value.provId || !value.kabId) {
+    if (mode !== 'unit_placement') return;
+    if (locMode !== 'kecamatan' && locMode !== 'kelurahan') return;
+    if (kecIndex) return;
+    let active = true;
+    setLoadingKecIndex(true);
+    wilayahService
+      .loadKecamatanIndex()
+      .then((list) => {
+        if (active) setKecIndex(list);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingKecIndex(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode, locMode, kecIndex]);
+
+  // Lazy load nationwide kelurahan index when DPR/MWR is active
+  useEffect(() => {
+    if (mode !== 'unit_placement' || locMode !== 'kelurahan') return;
+    if (kelIndex) return;
+    let active = true;
+    setLoadingKelIndex(true);
+    wilayahService
+      .loadKelurahanIndex()
+      .then((list) => {
+        if (active) setKelIndex(list);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingKelIndex(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [mode, locMode, kelIndex]);
+
+  // Load per-kabupaten detail when in 'full' mode
+  useEffect(() => {
+    if (mode !== 'full' || !showDetailLevels || !value.provId || !value.kabId) {
       setKecList([]);
       return;
     }
@@ -254,7 +344,7 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
     return () => {
       cancelled = true;
     };
-  }, [needKecKel, value.provId, value.kabId]);
+  }, [mode, showDetailLevels, value.provId, value.kabId]);
 
   const provOptions = useMemo<SearchableOption[]>(() => {
     if (!master) return [];
@@ -274,11 +364,57 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
     return list.map((k) => ({
       value: k.id,
       label: k.nama,
-      sublabel: `${k.id} · ${k.prov}`,
+      sublabel: `${k.prov} (${k.id})`,
     }));
   }, [master, mode, value.provId]);
 
-  const kecOptions = useMemo<SearchableOption[]>(() => {
+  // Nationwide Kecamatan Autocomplete options (filtered smoothly on query)
+  const nationwideKecOptions = useMemo<SearchableOption[]>(() => {
+    if (!kecIndex) return [];
+    const q = kecSearchQuery.trim().toLowerCase();
+    const results: SearchableOption[] = [];
+    for (let i = 0; i < kecIndex.length; i++) {
+      const k = kecIndex[i];
+      const kab = kabById.get(k.kabId);
+      if (q) {
+        const matchNama = k.nama.toLowerCase().includes(q);
+        const matchKab = kab ? kab.nama.toLowerCase().includes(q) : false;
+        const matchProv = kab ? kab.prov.toLowerCase().includes(q) : false;
+        const matchId = k.id.includes(q);
+        if (!matchNama && !matchKab && !matchProv && !matchId) continue;
+      }
+      results.push({
+        value: k.id,
+        label: k.nama,
+        sublabel: kab ? `${kab.nama}, ${kab.prov}` : k.id,
+      });
+      if (results.length >= 80) break;
+    }
+    return results;
+  }, [kecIndex, kecSearchQuery, kabById]);
+
+  // Nationwide Kelurahan/Desa Autocomplete options (requires >= 2 chars for instant 83k search)
+  const nationwideKelOptions = useMemo<SearchableOption[]>(() => {
+    if (!kelIndex) return [];
+    const q = kelSearchQuery.trim().toLowerCase();
+    if (q.length < 2) return [];
+    const results: SearchableOption[] = [];
+    for (let i = 0; i < kelIndex.length; i++) {
+      const d = kelIndex[i];
+      if (!d.nama.toLowerCase().includes(q) && !d.id.includes(q)) continue;
+      const kec = kecIndexById.get(d.kecId);
+      const kab = kec ? kabById.get(kec.kabId) : undefined;
+      results.push({
+        value: d.id,
+        label: d.nama,
+        sublabel: kec && kab ? `Kec. ${kec.nama}, ${kab.nama}` : d.id,
+      });
+      if (results.length >= 80) break;
+    }
+    return results;
+  }, [kelIndex, kelSearchQuery, kecIndexById, kabById]);
+
+  const kecOptionsFull = useMemo<SearchableOption[]>(() => {
     return kecList.map((k) => ({
       value: k.id,
       label: k.nama,
@@ -286,7 +422,7 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
     }));
   }, [kecList]);
 
-  const kelOptions = useMemo<SearchableOption[]>(() => {
+  const kelOptionsFull = useMemo<SearchableOption[]>(() => {
     const found = kecList.find((k) => k.id === value.kecId);
     if (!found) return [];
     return found.kelurahan.map((d) => ({
@@ -296,20 +432,23 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
     }));
   }, [kecList, value.kecId]);
 
+  const clearAllSelection = () =>
+    onChange({
+      pulauId: '',
+      pulau: '',
+      provId: '',
+      provinsi: '',
+      kabId: '',
+      kabupaten: '',
+      kecId: '',
+      kecamatan: '',
+      kelId: '',
+      kelurahan: '',
+    });
+
   const handleSelectProv = (provId: string) => {
     if (!master || !provId) {
-      onChange({
-        pulauId: '',
-        pulau: '',
-        provId: '',
-        provinsi: '',
-        kabId: '',
-        kabupaten: '',
-        kecId: '',
-        kecamatan: '',
-        kelId: '',
-        kelurahan: '',
-      });
+      clearAllSelection();
       return;
     }
     const prov = master.provinsi.find((p) => p.id === provId);
@@ -330,16 +469,19 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
 
   const handleSelectKab = (kabId: string) => {
     if (!master || !kabId) {
-      onChange({
-        ...value,
-        kabId: '',
-        kabupaten: '',
-        kecId: '',
-        kecamatan: '',
-        kelId: '',
-        kelurahan: '',
-        ...(mode === 'unit_placement' ? { provId: '', provinsi: '', pulauId: '', pulau: '' } : {}),
-      });
+      if (mode === 'unit_placement') {
+        clearAllSelection();
+      } else {
+        onChange({
+          ...value,
+          kabId: '',
+          kabupaten: '',
+          kecId: '',
+          kecamatan: '',
+          kelId: '',
+          kelurahan: '',
+        });
+      }
       return;
     }
     const kab = master.kabupaten.find((k) => k.id === kabId);
@@ -358,7 +500,52 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
     });
   };
 
-  const handleSelectKec = (kecId: string) => {
+  const handleSelectNationwideKec = (kecId: string) => {
+    if (!kecId) {
+      clearAllSelection();
+      return;
+    }
+    const kec = kecIndexById.get(kecId);
+    if (!kec) return;
+    const kab = kabById.get(kec.kabId);
+    onChange({
+      pulauId: kab?.pulauId || '',
+      pulau: kab?.pulau || '',
+      provId: kab?.provId || '',
+      provinsi: kab?.prov || '',
+      kabId: kab?.id || kec.kabId,
+      kabupaten: kab?.nama || '',
+      kecId: kec.id,
+      kecamatan: kec.nama,
+      kelId: '',
+      kelurahan: '',
+    });
+  };
+
+  const handleSelectNationwideKel = (kelId: string) => {
+    if (!kelId || !kelIndex) {
+      clearAllSelection();
+      return;
+    }
+    const kel = kelIndex.find((d) => d.id === kelId);
+    if (!kel) return;
+    const kec = kecIndexById.get(kel.kecId);
+    const kab = kec ? kabById.get(kec.kabId) : undefined;
+    onChange({
+      pulauId: kab?.pulauId || '',
+      pulau: kab?.pulau || '',
+      provId: kab?.provId || '',
+      provinsi: kab?.prov || '',
+      kabId: kab?.id || kec?.kabId || '',
+      kabupaten: kab?.nama || '',
+      kecId: kec?.id || kel.kecId,
+      kecamatan: kec?.nama || '',
+      kelId: kel.id,
+      kelurahan: kel.nama,
+    });
+  };
+
+  const handleSelectKecFull = (kecId: string) => {
     const kec = kecList.find((k) => k.id === kecId);
     onChange({
       ...value,
@@ -369,7 +556,7 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
     });
   };
 
-  const handleSelectKel = (kelId: string) => {
+  const handleSelectKelFull = (kelId: string) => {
     const kec = kecList.find((k) => k.id === value.kecId);
     const kel = kec?.kelurahan.find((d) => d.id === kelId);
     onChange({
@@ -382,11 +569,12 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
   if (mode === 'unit_placement') {
     return (
       <div className="space-y-3">
-        {showProvOnly && (
+        {/* 1. DPW / MWW -> Pilih Provinsi saja, Pulau otomatis */}
+        {locMode === 'provinsi' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label className="block font-semibold mb-1 text-xs" style={{ color: 'var(--text-primary)' }}>
-                Cari & Pilih Provinsi (DPW) *
+                Cari &amp; Pilih Provinsi ({unitName}) <span className="text-red-500">*</span>
               </label>
               <SearchableSelect
                 value={value.provId || ''}
@@ -399,7 +587,7 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
             </div>
             <div>
               <label className="block font-semibold mb-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-                Pulau (Otomatis dari Kode Wilayah)
+                Pulau (Terisi Otomatis)
               </label>
               <input
                 type="text"
@@ -411,14 +599,15 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
           </div>
         )}
 
-        {showKabSearch && (
+        {/* 2. DPD / MWD / Pendidikan / Internal -> Pilih Kabupaten/Kota saja, Provinsi & Pulau otomatis */}
+        {(locMode === 'kabupaten' || locMode === 'pusat_optional') && (
           <div className="space-y-3">
             <div>
               <div className="flex items-center justify-between gap-2 mb-1">
                 <label className="font-semibold text-xs" style={{ color: 'var(--text-primary)' }}>
                   {locMode === 'pusat_optional'
-                    ? 'Kabupaten / Kota (Opsional — kosongkan untuk kode umum 99.99.99.9999)'
-                    : 'Cari & Pilih Kabupaten / Kota *'}
+                    ? `Kabupaten / Kota (${unitName || 'Pusat'} — Opsional, kosongkan untuk kode pusat 99.99.99.9999)`
+                    : `Cari & Pilih Kabupaten / Kota (${unitName}) *`}
                 </label>
                 {locMode === 'pusat_optional' && master && (
                   <button
@@ -427,7 +616,7 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
                     className="text-[11px] font-semibold underline cursor-pointer whitespace-nowrap"
                     style={{ color: 'var(--accent-primary)' }}
                   >
-                    Set Kota Makassar (73.71)
+                    Set Kota Makassar
                   </button>
                 )}
               </div>
@@ -435,7 +624,7 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
                 value={value.kabId || ''}
                 onChange={handleSelectKab}
                 options={kabOptions}
-                placeholder="Ketik nama kabupaten / kota (contoh: Makassar, Merauke, Bandung)..."
+                placeholder="Ketik nama kabupaten / kota (mis. Gowa, Makassar, Bandung)..."
                 loading={!master}
                 disabled={disabled}
               />
@@ -444,7 +633,7 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block font-semibold mb-1 text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Provinsi (Otomatis)
+                  Provinsi (Terisi Otomatis)
                 </label>
                 <input
                   type="text"
@@ -455,6 +644,63 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
               </div>
               <div>
                 <label className="block font-semibold mb-1 text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Pulau (Terisi Otomatis)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={value.pulau || '-'}
+                  className="input-field w-full px-3 py-2 text-xs opacity-80"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* 3. DPC / MWC -> Pilih Kecamatan langsung (seluruh Indonesia), Kab/Kota + Provinsi + Pulau otomatis */}
+        {locMode === 'kecamatan' && (
+          <div className="space-y-3">
+            <div>
+              <label className="block font-semibold mb-1 text-xs" style={{ color: 'var(--text-primary)' }}>
+                Cari &amp; Pilih Kecamatan ({unitName}) <span className="text-red-500">*</span>
+              </label>
+              <SearchableSelect
+                value={value.kecId || ''}
+                onChange={handleSelectNationwideKec}
+                options={nationwideKecOptions}
+                selectedLabelOverride={value.kecamatan || undefined}
+                onSearchQueryChange={setKecSearchQuery}
+                placeholder="Ketik nama kecamatan (mis. Tamalanrea, Manggala, Panakkukang)..."
+                loading={!master || loadingKecIndex}
+                disabled={disabled}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block font-semibold mb-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Kabupaten / Kota (Otomatis)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={value.kabupaten || '-'}
+                  className="input-field w-full px-3 py-2 text-xs opacity-80"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Provinsi (Otomatis)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={value.provinsi || '-'}
+                  className="input-field w-full px-3 py-2 text-xs opacity-80"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                   Pulau (Otomatis)
                 </label>
                 <input
@@ -465,43 +711,71 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
                 />
               </div>
             </div>
+          </div>
+        )}
 
-            {needKecKel && value.kabId && (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
-                <div>
-                  <label className="block font-semibold mb-1 text-xs" style={{ color: 'var(--text-primary)' }}>
-                    Kecamatan {locMode === 'kecamatan' || locMode === 'kelurahan' ? '(Disarankan)' : '(Opsional)'}
-                  </label>
-                  <SearchableSelect
-                    value={value.kecId || ''}
-                    onChange={handleSelectKec}
-                    options={kecOptions}
-                    placeholder="Pilih kecamatan..."
-                    loading={loadingDetail}
-                    disabled={disabled || !value.kabId}
-                  />
-                </div>
-                <div>
-                  <label className="block font-semibold mb-1 text-xs" style={{ color: 'var(--text-primary)' }}>
-                    Kelurahan / Desa {locMode === 'kelurahan' ? '(Disarankan)' : '(Opsional)'}
-                  </label>
-                  <SearchableSelect
-                    value={value.kelId || ''}
-                    onChange={handleSelectKel}
-                    options={kelOptions}
-                    placeholder={value.kecId ? 'Pilih kelurahan/desa...' : 'Pilih kecamatan dahulu'}
-                    disabled={disabled || !value.kecId}
-                  />
-                </div>
+        {/* 4. DPR / MWR -> Pilih Kelurahan / Desa langsung (seluruh Indonesia), Kec + Kab + Prov otomatis */}
+        {locMode === 'kelurahan' && (
+          <div className="space-y-3">
+            <div>
+              <label className="block font-semibold mb-1 text-xs" style={{ color: 'var(--text-primary)' }}>
+                Cari &amp; Pilih Kelurahan / Desa ({unitName}) <span className="text-red-500">*</span>
+              </label>
+              <SearchableSelect
+                value={value.kelId || ''}
+                onChange={handleSelectNationwideKel}
+                options={nationwideKelOptions}
+                selectedLabelOverride={value.kelurahan || undefined}
+                onSearchQueryChange={setKelSearchQuery}
+                minCharsHint="Ketik minimal 2 huruf nama kelurahan atau desa (83.762 wilayah)..."
+                placeholder="Ketik nama kelurahan / desa (mis. Antang, Biringkanaya, Sudiang)..."
+                loading={!master || loadingKecIndex || loadingKelIndex}
+                disabled={disabled}
+              />
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+              <div>
+                <label className="block font-semibold mb-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Kecamatan (Otomatis)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={value.kecamatan || '-'}
+                  className="input-field w-full px-3 py-2 text-xs opacity-80"
+                />
               </div>
-            )}
+              <div>
+                <label className="block font-semibold mb-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Kabupaten / Kota (Otomatis)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={value.kabupaten || '-'}
+                  className="input-field w-full px-3 py-2 text-xs opacity-80"
+                />
+              </div>
+              <div>
+                <label className="block font-semibold mb-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Provinsi (Otomatis)
+                </label>
+                <input
+                  type="text"
+                  readOnly
+                  value={value.provinsi || '-'}
+                  className="input-field w-full px-3 py-2 text-xs opacity-80"
+                />
+              </div>
+            </div>
           </div>
         )}
       </div>
     );
   }
 
-  // mode === 'full' (Provinsi -> Kabupaten -> Kecamatan -> Kelurahan)
+  // mode === 'full' (Provinsi -> Kabupaten -> Kecamatan -> Kelurahan untuk domisili profil)
   return (
     <div className="space-y-3">
       <div className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
@@ -543,8 +817,8 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
               </label>
               <SearchableSelect
                 value={value.kecId || ''}
-                onChange={handleSelectKec}
-                options={kecOptions}
+                onChange={handleSelectKecFull}
+                options={kecOptionsFull}
                 placeholder={value.kabId ? 'Pilih kecamatan...' : 'Pilih kabupaten dahulu'}
                 loading={loadingDetail}
                 disabled={disabled || !value.kabId}
@@ -556,8 +830,8 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
               </label>
               <SearchableSelect
                 value={value.kelId || ''}
-                onChange={handleSelectKel}
-                options={kelOptions}
+                onChange={handleSelectKelFull}
+                options={kelOptionsFull}
                 placeholder={value.kecId ? 'Pilih kelurahan/desa...' : 'Pilih kecamatan dahulu'}
                 disabled={disabled || !value.kecId}
               />

@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -9,15 +9,21 @@ import {
   Download,
   Eye,
   EyeOff,
+  Image as ImageIcon,
   Mail,
   MessageCircle,
+  Palette,
   RefreshCw,
   RotateCcw,
   Send,
+  Smartphone,
+  Sparkles,
   Trash2,
+  Upload,
   Wifi,
   XCircle,
 } from 'lucide-react';
+import { BrandMark } from '../components/BrandMark';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
 import { SmoothTabPanel } from '../components/SmoothTransition';
@@ -27,12 +33,20 @@ import {
 } from '../data/gasTemplate';
 import { apiService } from '../services/apiService';
 import {
+  DEFAULT_BRANDING,
+  downloadDataUrlAsFile,
+  generateOgPreviewDataUrl,
+  resizeImageFileToDataUrl,
+  triggerPwaUpdateCheck,
+} from '../services/brandingService';
+import {
   DEFAULT_EMAIL_ALIAS,
   DEFAULT_SENDER_NAME,
   sendDualNotification,
   type SendNotificationResult,
 } from '../services/notificationService';
 import type {
+  AppBrandingSettings,
   BackendConfig,
   NotificationLogEntry,
   SuperAdminSuiteState,
@@ -42,6 +56,10 @@ import { downloadTextFile } from '../utils/formatters';
 
 interface BackendConfigModuleProps {
   suite: SuperAdminSuiteState;
+  branding?: AppBrandingSettings;
+  onSaveBranding?: (
+    next: Partial<AppBrandingSettings>
+  ) => Promise<{ branding: AppBrandingSettings; synced: boolean; message: string }>;
   onUpdateSuite: (updater: (prev: SuperAdminSuiteState) => SuperAdminSuiteState) => void;
   onReloadData: () => Promise<void>;
   onClearDummyData: () => void;
@@ -52,6 +70,8 @@ interface BackendConfigModuleProps {
 
 export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   suite,
+  branding = DEFAULT_BRANDING,
+  onSaveBranding,
   onUpdateSuite,
   onReloadData,
   onClearDummyData,
@@ -59,6 +79,18 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   onToast,
 }) => {
   const [config, setConfig] = useState<BackendConfig>(() => apiService.getConfig());
+  const [draftBranding, setDraftBranding] = useState<AppBrandingSettings>(() => ({
+    ...DEFAULT_BRANDING,
+    ...branding,
+  }));
+  const [brandingSaveState, setBrandingSaveState] = useState<SaveVisualState>('idle');
+  const [generatingOg, setGeneratingOg] = useState(false);
+  const [checkingPwa, setCheckingPwa] = useState(false);
+  const [pwaCheckMsg, setPwaCheckMsg] = useState<string | null>(null);
+
+  useEffect(() => {
+    setDraftBranding({ ...DEFAULT_BRANDING, ...branding });
+  }, [branding]);
   const [gateway, setGateway] = useState<WaGatewaySettings>(() => ({
     ...suite.gateway,
     wapisenderBaseUrl: suite.gateway.wapisenderBaseUrl || 'https://wapisender.id/api',
@@ -73,7 +105,9 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     notifyEmailOnKafalah: suite.gateway.notifyEmailOnKafalah ?? true,
   }));
 
-  const [activeTab, setActiveTab] = useState<'backend' | 'notifications' | 'codegs'>('backend');
+  const [activeTab, setActiveTab] = useState<
+    'branding' | 'backend' | 'notifications' | 'codegs'
+  >('branding');
 
   // Visual save button states
   const [backendSaveState, setBackendSaveState] = useState<SaveVisualState>('idle');
@@ -98,6 +132,69 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   const flashSaved = (setter: React.Dispatch<React.SetStateAction<SaveVisualState>>) => {
     setter('saved');
     window.setTimeout(() => setter('idle'), 2200);
+  };
+
+  const handleUploadBrandingImage = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    field: 'logoDataUrl' | 'faviconDataUrl' | 'ogImageDataUrl'
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const dataUrl =
+        field === 'ogImageDataUrl'
+          ? await resizeImageFileToDataUrl(file, 1200, 630, 'image/png', 0.92)
+          : field === 'faviconDataUrl'
+            ? await resizeImageFileToDataUrl(file, 192, 192, 'image/png', 0.95)
+            : await resizeImageFileToDataUrl(file, 512, 512, 'image/png', 0.95);
+      setDraftBranding((prev) => ({ ...prev, [field]: dataUrl }));
+      onToast(
+        field === 'logoDataUrl'
+          ? 'Logo aplikasi berhasil dimuat. Klik Simpan untuk menerapkan.'
+          : field === 'faviconDataUrl'
+            ? 'Favicon berhasil dimuat. Klik Simpan untuk menerapkan.'
+            : 'Gambar preview link berhasil dimuat. Klik Simpan untuk menerapkan.'
+      );
+    } catch {
+      onToast('Gagal memproses file gambar. Gunakan format PNG/JPG/SVG/WEBP.');
+    } finally {
+      e.target.value = '';
+    }
+  };
+
+  const handleAutoGenerateOg = async () => {
+    setGeneratingOg(true);
+    try {
+      const dataUrl = await generateOgPreviewDataUrl(draftBranding);
+      if (dataUrl) {
+        setDraftBranding((prev) => ({ ...prev, ogImageDataUrl: dataUrl }));
+        onToast('Gambar preview WhatsApp (1200×630) otomatis dibuat!');
+      }
+    } finally {
+      setGeneratingOg(false);
+    }
+  };
+
+  const handleSaveBrandingForm = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveBranding) return;
+    setBrandingSaveState('saving');
+    try {
+      await onSaveBranding(draftBranding);
+      flashSaved(setBrandingSaveState);
+    } catch {
+      setBrandingSaveState('idle');
+      onToast('Gagal menyimpan identitas aplikasi.');
+    }
+  };
+
+  const handleCheckPwaUpdate = async () => {
+    setCheckingPwa(true);
+    setPwaCheckMsg(null);
+    const res = await triggerPwaUpdateCheck();
+    setPwaCheckMsg(res.message);
+    setCheckingPwa(false);
+    onToast(res.message);
   };
 
   const handleSaveBackend = async (e: React.FormEvent) => {
@@ -284,11 +381,11 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-            Pengaturan Sistem
+            Pengaturan
           </h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Dikelompokkan ringkas per fungsi: koneksi Backend GAS &amp; data live, notifikasi WhatsApp &amp; Email nyata, serta skrip{' '}
-            <span className="font-mono-code font-semibold">Code.gs</span> (8 sheet ramping).
+            Kelola identitas, logo, favicon, preview link, koneksi Backend GAS, notifikasi WA/Email, serta skrip{' '}
+            <span className="font-mono-code font-semibold">Code.gs</span> (7 sheet ramping).
           </p>
         </div>
 
@@ -308,7 +405,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         </span>
       </div>
 
-      {/* Category Tabs — 3 Direct Click Groups */}
+      {/* Category Tabs — 4 Direct Click Groups */}
       <div
         className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border"
         style={{
@@ -317,9 +414,10 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         }}
       >
         {[
+          { id: 'branding' as const, label: 'Identitas, Logo & PWA', icon: Palette },
           { id: 'backend' as const, label: 'Backend & Data Live (GAS)', icon: Database },
           { id: 'notifications' as const, label: 'Notifikasi WA & Email', icon: Mail },
-          { id: 'codegs' as const, label: 'Skrip Code.gs & 8 Sheet', icon: Code2 },
+          { id: 'codegs' as const, label: 'Skrip Code.gs (7 Sheet)', icon: Code2 },
         ].map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
@@ -342,6 +440,360 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       </div>
 
       <SmoothTabPanel tabKey={activeTab}>
+        {/* ================================================================
+            TAB 0: IDENTITAS APLIKASI, LOGO, FAVICON, PREVIEW LINK & PWA
+            ================================================================ */}
+        {activeTab === 'branding' && (
+          <form onSubmit={handleSaveBrandingForm} className="space-y-5 text-xs">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+              {/* Card 1: Nama, Judul & Deskripsi Preview */}
+              <div className="surface-card p-5 space-y-4">
+                <div>
+                  <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                    1. Identitas &amp; Nama Aplikasi
+                  </h2>
+                  <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Otomatis memperbarui judul tab browser, sidebar, halaman publik, dan nama ikon PWA.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                      Nama Aplikasi
+                    </label>
+                    <input
+                      type="text"
+                      value={draftBranding.appName}
+                      onChange={(e) => setDraftBranding((b) => ({ ...b, appName: e.target.value }))}
+                      placeholder="SAPADAI"
+                      className="w-full rounded-xl border px-3 py-2.5 font-semibold"
+                      style={inputStyle}
+                      required
+                    />
+                  </div>
+                  <div>
+                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                      Nama Singkat (Ikon HP / PWA)
+                    </label>
+                    <input
+                      type="text"
+                      value={draftBranding.appShortName}
+                      onChange={(e) => setDraftBranding((b) => ({ ...b, appShortName: e.target.value }))}
+                      placeholder="SAPADAI"
+                      className="w-full rounded-xl border px-3 py-2.5"
+                      style={inputStyle}
+                      required
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                    Subjudul (Sidebar &amp; Footer)
+                  </label>
+                  <input
+                    type="text"
+                    value={draftBranding.appSubtitle}
+                    onChange={(e) => setDraftBranding((b) => ({ ...b, appSubtitle: e.target.value }))}
+                    placeholder="Layanan Dai Utusan"
+                    className="w-full rounded-xl border px-3 py-2.5"
+                    style={inputStyle}
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                    Judul Tab Browser &amp; Judul Preview Link
+                  </label>
+                  <input
+                    type="text"
+                    value={draftBranding.appTitle}
+                    onChange={(e) => setDraftBranding((b) => ({ ...b, appTitle: e.target.value }))}
+                    className="w-full rounded-xl border px-3 py-2.5"
+                    style={inputStyle}
+                  />
+                </div>
+
+                <div>
+                  <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                    Deskripsi Preview Link (WhatsApp / Sosial Media)
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={draftBranding.previewDescription}
+                    onChange={(e) =>
+                      setDraftBranding((b) => ({ ...b, previewDescription: e.target.value }))
+                    }
+                    className="w-full rounded-xl border px-3 py-2.5"
+                    style={inputStyle}
+                  />
+                </div>
+              </div>
+
+              {/* Card 2: Logo Aplikasi & Favicon */}
+              <div className="surface-card p-5 space-y-4">
+                <div>
+                  <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                    2. Logo Aplikasi &amp; Favicon Browser
+                  </h2>
+                  <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Unggah logo PNG/JPG transparan (disarankan rasio 1:1). Langsung tampil di seluruh aplikasi &amp; tab browser.
+                  </p>
+                </div>
+
+                <div className="surface-muted p-4 flex items-center justify-between gap-4">
+                  <div className="flex items-center gap-3.5">
+                    <BrandMark
+                      size={56}
+                      logoUrl={draftBranding.logoDataUrl}
+                      shortLabel={draftBranding.appShortName}
+                      alt={draftBranding.appName}
+                    />
+                    <div>
+                      <div className="font-bold text-sm" style={{ color: 'var(--text-primary)' }}>
+                        {draftBranding.appName || 'SAPADAI'}
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {draftBranding.logoDataUrl ? 'Menggunakan logo kustom' : 'Logo geometris bawaan'}
+                      </div>
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <label className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Upload Logo</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleUploadBrandingImage(e, 'logoDataUrl')}
+                        className="hidden"
+                      />
+                    </label>
+                    {draftBranding.logoDataUrl && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            downloadDataUrlAsFile(draftBranding.logoDataUrl, 'pwa-512x512.png')
+                          }
+                          className="rounded-xl border p-2 cursor-pointer"
+                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                          title="Unduh Logo PNG (untuk public/pwa-512x512.png)"
+                        >
+                          <Download className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setDraftBranding((b) => ({ ...b, logoDataUrl: '' }))}
+                          className="rounded-xl border p-2 cursor-pointer text-red-600 dark:text-red-400"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                          title="Reset ke Logo Bawaan"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Sync Favicon Toggle */}
+                <label className="flex items-center gap-2 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={draftBranding.syncFaviconWithLogo}
+                    onChange={(e) =>
+                      setDraftBranding((b) => ({ ...b, syncFaviconWithLogo: e.target.checked }))
+                    }
+                    className="rounded accent-teal-700"
+                  />
+                  <span className="font-semibold">Samakan Favicon Browser &amp; Ikon PWA dengan Logo Aplikasi</span>
+                </label>
+
+                {!draftBranding.syncFaviconWithLogo && (
+                  <div className="surface-muted p-3.5 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3">
+                      <BrandMark
+                        size={36}
+                        logoUrl={draftBranding.faviconDataUrl}
+                        shortLabel={draftBranding.appShortName}
+                        alt="Favicon"
+                      />
+                      <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        Favicon Khusus (192×192)
+                      </span>
+                    </div>
+                    <label className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer">
+                      <Upload className="h-3.5 w-3.5" />
+                      <span>Upload Favicon</span>
+                      <input
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => handleUploadBrandingImage(e, 'faviconDataUrl')}
+                        className="hidden"
+                      />
+                    </label>
+                  </div>
+                )}
+
+                {/* PWA Auto-Update Info Box */}
+                <div
+                  className="rounded-xl border p-3.5 space-y-2.5"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                  }}
+                >
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-bold" style={{ color: 'var(--text-primary)' }}>
+                      <Smartphone className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                      <span>Pembaruan Otomatis PWA (HP &amp; Desktop)</span>
+                    </div>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-md bg-emerald-600/15 text-emerald-700 dark:text-emerald-400">
+                      Auto-Update Aktif
+                    </span>
+                  </div>
+                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    Aplikasi HP yang sudah di-install otomatis memeriksa dan memuat versi terbaru setiap kali dibuka tanpa perlu hapus cache atau install ulang.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={checkingPwa}
+                      onClick={handleCheckPwaUpdate}
+                      className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${checkingPwa ? 'animate-spin' : ''}`} />
+                      <span>{checkingPwa ? 'Memeriksa...' : 'Cek Update PWA Sekarang'}</span>
+                    </button>
+                    {pwaCheckMsg && (
+                      <span className="text-[11px] font-medium" style={{ color: 'var(--accent-primary)' }}>
+                        {pwaCheckMsg}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Card 3: Preview Link WhatsApp (og:image 1200x630) */}
+            <div className="surface-card p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                    <ImageIcon className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                    <span>3. Gambar Preview Link WhatsApp (1200 × 630)</span>
+                  </h2>
+                  <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Buat otomatis dari Logo &amp; Identitas di atas atau unggah banner kustom 1200×630. Untuk crawler statis WhatsApp di GitHub Pages, unduh <span className="font-mono-code">og-preview.png</span> lalu gantikan di folder <span className="font-mono-code">public/</span>.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    disabled={generatingOg}
+                    onClick={handleAutoGenerateOg}
+                    className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                  >
+                    <Sparkles className="h-3.5 w-3.5" />
+                    <span>{generatingOg ? 'Membuat...' : 'Generate Otomatis'}</span>
+                  </button>
+                  <label className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer">
+                    <Upload className="h-3.5 w-3.5" />
+                    <span>Upload Banner</span>
+                    <input
+                      type="file"
+                      accept="image/*"
+                      onChange={(e) => handleUploadBrandingImage(e, 'ogImageDataUrl')}
+                      className="hidden"
+                    />
+                  </label>
+                  {draftBranding.ogImageDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        downloadDataUrlAsFile(draftBranding.ogImageDataUrl, 'og-preview.png')
+                      }
+                      className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      <span>Unduh og-preview.png</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* Live WhatsApp Link Preview Card Mockup */}
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
+                <div className="lg:col-span-6">
+                  <div
+                    className="rounded-xl overflow-hidden border max-w-md shadow-xs"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface-muted)',
+                    }}
+                  >
+                    <div className="aspect-[1200/630] w-full bg-[#016a5c] flex items-center justify-center overflow-hidden">
+                      <img
+                        src={draftBranding.ogImageDataUrl || './og-preview.png'}
+                        alt="Pratinjau Link WhatsApp"
+                        className="w-full h-full object-cover"
+                      />
+                    </div>
+                    <div className="p-3 space-y-1">
+                      <div className="text-[10px] uppercase tracking-wider font-mono-code" style={{ color: 'var(--text-muted)' }}>
+                        sapadai.duwd.web.id
+                      </div>
+                      <div className="font-bold text-xs line-clamp-1" style={{ color: 'var(--text-primary)' }}>
+                        {draftBranding.appTitle}
+                      </div>
+                      <div className="text-[11px] line-clamp-2" style={{ color: 'var(--text-secondary)' }}>
+                        {draftBranding.previewDescription}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="lg:col-span-6 space-y-3">
+                  <div>
+                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                      URL Publik Gambar Preview (<span className="font-mono-code">og:image</span>)
+                    </label>
+                    <input
+                      type="url"
+                      value={draftBranding.ogImagePublicUrl}
+                      onChange={(e) =>
+                        setDraftBranding((b) => ({ ...b, ogImagePublicUrl: e.target.value }))
+                      }
+                      placeholder="https://sapadai.duwd.web.id/og-preview.png"
+                      className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
+                      style={inputStyle}
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                    <button
+                      type="button"
+                      onClick={() => setDraftBranding({ ...DEFAULT_BRANDING })}
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold hover:underline cursor-pointer"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      <span>Reset Default SAPADAI</span>
+                    </button>
+                    <SaveButton
+                      type="submit"
+                      state={brandingSaveState}
+                      label="Simpan Identitas & Logo"
+                      savingLabel="Menyimpan..."
+                      savedLabel="Tersimpan!"
+                    />
+                  </div>
+                </div>
+              </div>
+            </div>
+          </form>
+        )}
+
         {/* ================================================================
             TAB 1: BACKEND & DATA LIVE (GOOGLE APPS SCRIPT)
             ================================================================ */}
@@ -897,24 +1349,25 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         )}
 
         {/* ================================================================
-            TAB 3: SKRIP CODE.GS & 8 SHEET RAMPING
+            TAB 4: SKRIP CODE.GS & 7 SHEET RAMPING
             ================================================================ */}
         {activeTab === 'codegs' && (
           <div className="space-y-5 text-xs">
-            {/* Compact 8 Sheets Schema */}
+            {/* Compact 7 Sheets Schema */}
             <div className="surface-card p-5 space-y-4">
               <div>
                 <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
                   Struktur Spreadsheet Ramping ({GOOGLE_SHEETS_SCHEMA_REFERENCE.length} Sheet Terpadu)
                 </h2>
                 <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Sheet bot lama dihapus dan <span className="font-mono-code">Dokumen</span> +{' '}
-                  <span className="font-mono-code">Narahubung</span> disatukan menjadi{' '}
-                  <span className="font-mono-code">InformasiPublik</span>. Sheet{' '}
-                  <span className="font-mono-code">Penempatan</span> tidak lagi memakai kolom{' '}
-                  <span className="font-mono-code">WA</span>,{' '}
-                  <span className="font-mono-code">TahunAngkatan</span>, dan{' '}
-                  <span className="font-mono-code">AsalAlumni</span>.
+                  Database disederhanakan menjadi 7 sheet utama (<span className="font-mono-code">SDM</span>,{' '}
+                  <span className="font-mono-code">Penempatan</span>, <span className="font-mono-code">Riwayat</span>,{' '}
+                  <span className="font-mono-code">LaporanKinerja</span>, <span className="font-mono-code">Kafalah</span>,{' '}
+                  <span className="font-mono-code">Perizinan</span>, dan{' '}
+                  <span className="font-mono-code">InformasiPublik</span> yang menggabungkan Dokumen, Narahubung, Master Unit, &amp; Identitas/Logo/PWA).
+                  Sheet lama seperti <span className="font-mono-code">Users</span>, <span className="font-mono-code">Unit</span>,{' '}
+                  <span className="font-mono-code">Dokumen</span>, &amp; <span className="font-mono-code">Narahubung</span> otomatis dimigrasikan oleh{' '}
+                  <span className="font-mono-code">setupSheets()</span>.
                 </p>
               </div>
 

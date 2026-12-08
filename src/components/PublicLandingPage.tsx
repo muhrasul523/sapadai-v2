@@ -8,7 +8,14 @@ import {
   ShieldCheck,
 } from 'lucide-react';
 import { PUBLIC_IMPACT_STATS } from '../data/mockData';
-import type { ColorMode, ContactPerson, DocumentItem, ThemeId } from '../types/sapadai';
+import { DEFAULT_BRANDING } from '../services/brandingService';
+import type {
+  AppBrandingSettings,
+  ColorMode,
+  ContactPerson,
+  DocumentItem,
+  ThemeId,
+} from '../types/sapadai';
 import { formatDateId, formatWhatsAppDisplay, getWhatsAppUrl } from '../utils/formatters';
 import { BrandMark } from './BrandMark';
 import { PWAInstallControl } from './PWAInstallControl';
@@ -19,6 +26,7 @@ const HERO_IMAGE_URL = '/src/assets/images/sapadai_hero_architecture_17965945527
 interface PublicLandingPageProps {
   documents: DocumentItem[];
   contacts: ContactPerson[];
+  branding?: AppBrandingSettings;
   onOpenLogin: () => void;
   theme: ThemeId;
   setTheme: (t: ThemeId) => void;
@@ -29,6 +37,7 @@ interface PublicLandingPageProps {
 export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   documents,
   contacts,
+  branding = DEFAULT_BRANDING,
   onOpenLogin,
   theme,
   setTheme,
@@ -57,8 +66,13 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             className="flex items-center gap-2.5 text-lg font-extrabold tracking-tight whitespace-nowrap shrink-0"
             style={{ color: 'var(--text-primary)' }}
           >
-            <BrandMark size={32} />
-            <span>SAPADAI</span>
+            <BrandMark
+              size={32}
+              logoUrl={branding.logoDataUrl}
+              shortLabel={branding.appShortName}
+              alt={branding.appName}
+            />
+            <span>{branding.appName || 'SAPADAI'}</span>
           </a>
 
           <nav
@@ -152,7 +166,12 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   />
                 ) : (
                   <div className="h-full w-full flex flex-col items-center justify-center p-8 text-center text-white">
-                    <BrandMark size={64} />
+                    <BrandMark
+                      size={64}
+                      logoUrl={branding.logoDataUrl}
+                      shortLabel={branding.appShortName}
+                      alt={branding.appName}
+                    />
                     <p className="mt-4 text-sm font-semibold">
                       Pusat Informasi Dai Utusan Wahdah Islamiyah
                     </p>
@@ -378,10 +397,15 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       >
         <div className="mx-auto max-w-6xl px-5 sm:px-8 flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3 text-center sm:text-left">
-            <BrandMark size={28} />
+            <BrandMark
+              size={28}
+              logoUrl={branding.logoDataUrl}
+              shortLabel={branding.appShortName}
+              alt={branding.appName}
+            />
             <div>
               <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                SAPADAI — Lajnah Dai DPP Wahdah Islamiyah
+                {branding.appName || 'SAPADAI'} — {branding.appSubtitle || 'Lajnah Dai DPP Wahdah Islamiyah'}
               </p>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                 Sistem Administrasi, Pelayanan, dan Informasi Dai Utusan · Siap PWA & GitHub Pages

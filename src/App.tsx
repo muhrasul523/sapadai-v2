@@ -15,6 +15,7 @@ import {
   AccountManagementView,
   ProfileManagementView,
 } from './modules/AccountProfileModule';
+import { AdminAccessModule } from './modules/AdminAccessModule';
 import { BackendConfigModule } from './modules/BackendConfigModule';
 import { DashboardModule } from './modules/DashboardModule';
 import { KafalahModule } from './modules/KafalahModule';
@@ -23,16 +24,24 @@ import {
   DocumentsModuleView,
   LeaveModuleView,
 } from './modules/LeaveDocumentsContactsModule';
-import { ReportStatusView, ReportSubmitView } from './modules/ReportsModule';
-import { RoleAndSKModule } from './modules/RoleAndSKModule';
+import { PlacementModule } from './modules/PlacementModule';
+import { ReportsUnifiedView } from './modules/ReportsModule';
+import { SdmModule } from './modules/SdmModule';
+import { TanggunganKafalahModule } from './modules/TanggunganKafalahModule';
 import {
   apiService,
   filterRecordsByRole,
   filterUsersByRole,
 } from './services/apiService';
+import {
+  applyBrandingToDom,
+  loadBranding,
+  recordLoginHistory,
+} from './services/brandingService';
 import { sendDualNotification } from './services/notificationService';
 import { superAdminService } from './services/superAdminService';
 import type {
+  AppBrandingSettings,
   AuthRole,
   ContactPerson,
   DocumentItem,
@@ -85,6 +94,7 @@ const FALLBACK_LIVE_SESSION_USER: UserAccount = {
     kontakDaruratNama: '',
     kontakDaruratWa: '',
   },
+  tanggungan: [],
 };
 
 function getDefaultUserIdForRole(role: UserRole, users: UserAccount[]): string {
@@ -101,6 +111,8 @@ export default function App() {
   const [snapshot, setSnapshot] = useState<SapadaiStateSnapshot>(() =>
     apiService.loadLocalSnapshot()
   );
+
+  const [branding, setBranding] = useState<AppBrandingSettings>(() => loadBranding());
 
   // Super Admin Control Center State (Wapisender, Email Alias, Notification Logs)
   const [suite, setSuite] = useState<SuperAdminSuiteState>(() =>
@@ -123,7 +135,11 @@ export default function App() {
   const [activeMenu, setActiveMenu] = useState<MenuKey>('dashboard');
   const [slideDir, setSlideDir] = useState<number>(1);
   const [navTransitioning, setNavTransitioning] = useState(false);
-  const [syncingOverlay, setSyncingOverlay] = useState<{ active: boolean; label: string; seed: number }>({
+  const [syncingOverlay, setSyncingOverlay] = useState<{
+    active: boolean;
+    label: string;
+    seed: number;
+  }>({
     active: false,
     label: '',
     seed: 0,
@@ -141,6 +157,11 @@ export default function App() {
     const t = setTimeout(() => setToast(null), 4000);
     return () => clearTimeout(t);
   }, [toast]);
+
+  // Apply app branding to DOM (title, favicon, OG tags, dynamic PWA manifest)
+  useEffect(() => {
+    applyBrandingToDom(branding);
+  }, [branding]);
 
   // Smooth directional menu selection
   const handleSelectMenu = useCallback(
@@ -162,11 +183,14 @@ export default function App() {
   useEffect(() => {
     apiService.bootstrap().then((res) => {
       setSnapshot(res.data);
+      if (res.data.branding) {
+        setBranding(res.data.branding);
+      }
       if (res.notice) showToast(res.notice);
     });
   }, [showToast]);
 
-  // Persist active session
+  // Persist active session indefinitely (Login 1x di perangkat / PWA)
   useEffect(() => {
     try {
       localStorage.setItem(SESSION_KEY, JSON.stringify(session));
@@ -204,6 +228,18 @@ export default function App() {
     if (snapshot.users[0]) return snapshot.users[0];
     return FALLBACK_LIVE_SESSION_USER;
   }, [snapshot.users, session.userId, session.role]);
+
+  // Automatically record active authenticated account to local 1-click Login History
+  useEffect(() => {
+    if (session.role !== 'public' && currentUser?.id) {
+      recordLoginHistory({
+        userId: currentUser.id,
+        namaLengkap: currentUser.namaLengkap,
+        role: session.role,
+        gender: currentUser.gender,
+      });
+    }
+  }, [session.role, currentUser.id, currentUser.namaLengkap, currentUser.gender]);
 
   // Keep activeMenu valid when switching roles
   useEffect(() => {
@@ -248,7 +284,7 @@ export default function App() {
     const resolvedId = userId || getDefaultUserIdForRole(role, snapshot.users);
     triggerBriefLoader(
       role === 'public'
-        ? 'Membuka Halaman Publik SAPADAI...'
+        ? `Membuka Halaman Publik ${branding.appName || 'SAPADAI'}...`
         : `Menyiapkan ruang kerja ${ROLE_LABELS[role]}...`,
       380
     );
@@ -257,11 +293,11 @@ export default function App() {
     showToast(
       role === 'public'
         ? 'Berpindah ke tampilan Halaman Publik (tanpa login).'
-        : `Masuk sebagai ${ROLE_LABELS[role]} (${resolvedId}).`
+        : `Masuk sebagai ${ROLE_LABELS[role]} (${resolvedId}). Sesi tersimpan di perangkat ini.`
     );
   };
 
-  // Seamless 1-click role switching under the SAME ID (when ID holds multiple roles)
+  // Seamless 1-click role switching under the SAME ID
   const handleSwitchOwnRole = (nextRole: AuthRole) => {
     const allowedRoles =
       Array.isArray(currentUser.roles) && currentUser.roles.length > 0
@@ -276,10 +312,18 @@ export default function App() {
     showToast(`Akses aktif ID ${currentUser.id} berpindah ke ${ROLE_LABELS[nextRole]}.`);
   };
 
-  // Mutation handlers wired through apiService + Dual Email (lajnahdai.dpp@gmail.com) & WA notifications
+  // Mutation handlers
   const handleSaveUser = async (user: UserAccount) => {
     const next = await apiService.upsertUser(user);
     setSnapshot(next);
+  };
+
+  const handleSaveSdm = async (user: UserAccount, previousId?: string) => {
+    const next = await apiService.upsertSdmAccount(user, previousId);
+    setSnapshot(next);
+    if (previousId && previousId === session.userId && previousId !== user.id) {
+      setSession((prev) => ({ ...prev, userId: user.id }));
+    }
   };
 
   const handleSavePlacement = async (params: {
@@ -289,7 +333,11 @@ export default function App() {
   }) => {
     const next = await apiService.savePlacementMutation(params);
     setSnapshot(next);
-    if (params.previousId && params.previousId === session.userId && params.previousId !== params.user.id) {
+    if (
+      params.previousId &&
+      params.previousId === session.userId &&
+      params.previousId !== params.user.id
+    ) {
       setSession((prev) => ({ ...prev, userId: params.user.id }));
     }
   };
@@ -312,6 +360,13 @@ export default function App() {
     setSnapshot(next);
   };
 
+  const handleSaveBranding = async (nextBranding: Partial<AppBrandingSettings>) => {
+    const res = await apiService.saveBranding(nextBranding);
+    setBranding(res.branding);
+    showToast(res.message);
+    return res;
+  };
+
   const handleSaveReport = async (report: MonthlyReport) => {
     const next = await apiService.upsertReport(report);
     setSnapshot(next);
@@ -319,7 +374,9 @@ export default function App() {
     if (
       suite.gateway.emailNotificationEnabled !== false &&
       suite.gateway.notifyEmailOnReport !== false &&
-      (report.status === 'Diverifikasi' || report.status === 'Revisi' || report.status === 'Ditolak')
+      (report.status === 'Diverifikasi' ||
+        report.status === 'Revisi' ||
+        report.status === 'Ditolak')
     ) {
       const targetUser = next.users.find((u) => u.id === report.userId);
       if (targetUser) {
@@ -327,7 +384,7 @@ export default function App() {
           recipientName: targetUser.namaLengkap,
           recipientEmail: targetUser.email,
           recipientWa: targetUser.whatsapp,
-          subject: `[SAPADAI] Status Laporan Kinerja ${report.periodeBulan}: ${report.status}`,
+          subject: `[${branding.appShortName || 'SAPADAI'}] Status Laporan Kinerja ${report.periodeBulan}: ${report.status}`,
           bodyText: `Assalamualaikum ${targetUser.namaLengkap}, laporan kinerja bulan ${report.periodeBulan} berstatus ${report.status}${report.nilaiKinerja ? ` (Nilai: ${report.nilaiKinerja})` : ''}. Catatan: ${report.catatanVerifikator || '-'}.`,
           category: 'Laporan Kinerja',
           gateway: suite.gateway,
@@ -352,7 +409,7 @@ export default function App() {
           recipientName: targetUser.namaLengkap,
           recipientEmail: targetUser.email,
           recipientWa: targetUser.whatsapp,
-          subject: `[SAPADAI] Penyaluran Kafalah Periode ${record.periodeBulan}`,
+          subject: `[${branding.appShortName || 'SAPADAI'}] Penyaluran Kafalah Periode ${record.periodeBulan}`,
           bodyText: `Assalamualaikum ${targetUser.namaLengkap}, kafalah periode ${record.periodeBulan} sebesar Rp ${record.totalDiterima.toLocaleString('id-ID')} berstatus Tersalurkan.`,
           category: 'Kafalah',
           gateway: suite.gateway,
@@ -377,7 +434,7 @@ export default function App() {
           recipientName: targetUser.namaLengkap,
           recipientEmail: targetUser.email,
           recipientWa: targetUser.whatsapp,
-          subject: `[SAPADAI] Keputusan ${leave.jenisPengajuan}: ${leave.status}`,
+          subject: `[${branding.appShortName || 'SAPADAI'}] Keputusan ${leave.jenisPengajuan}: ${leave.status}`,
           bodyText: `Assalamualaikum ${targetUser.namaLengkap}, pengajuan ${leave.jenisPengajuan} (${leave.tanggalMulai} s.d. ${leave.tanggalSelesai}) telah ${leave.status}. Catatan: ${leave.catatanKeputusan || '-'}.`,
           category: 'Perizinan',
           gateway: suite.gateway,
@@ -410,6 +467,7 @@ export default function App() {
     }));
     const res = await apiService.bootstrap();
     setSnapshot(res.data);
+    if (res.data.branding) setBranding(res.data.branding);
     setSyncingOverlay((prev) => ({ ...prev, active: false }));
     showToast(
       res.source === 'gas'
@@ -421,7 +479,9 @@ export default function App() {
   const handleClearDummyData = () => {
     const empty = apiService.clearMockDataForLiveMode();
     setSnapshot(empty);
-    showToast('Seluruh data dummy lokal dibersihkan. Siap menyinkronkan data live dari Spreadsheet.');
+    showToast(
+      'Seluruh data dummy lokal dibersihkan. Siap menyinkronkan data live dari Spreadsheet.'
+    );
   };
 
   const handleResetSampleData = () => {
@@ -444,7 +504,9 @@ export default function App() {
       ...u,
       passwordUpdatedAt: new Date().toISOString().slice(0, 10),
     });
-    showToast(`Kata sandi ${u.namaLengkap} (${u.id}) berhasil diperbarui melalui token 5 menit.`);
+    showToast(
+      `Kata sandi ${u.namaLengkap} (${u.id}) berhasil diperbarui melalui token 5 menit.`
+    );
   };
 
   const renderActiveStandardModule = () => {
@@ -461,6 +523,32 @@ export default function App() {
             scopedKafalah={scopedKafalah}
             scopedLeaves={scopedLeaves}
             onNavigate={handleSelectMenu}
+          />
+        );
+      case 'sdm':
+        return (
+          <SdmModule
+            role={session.role}
+            allUsers={snapshot.users}
+            scopedUsers={scopedUsers}
+            onSaveSdm={handleSaveSdm}
+            onToast={showToast}
+          />
+        );
+      case 'penempatan':
+        return (
+          <PlacementModule
+            role={session.role}
+            currentUser={currentUser}
+            allUsers={snapshot.users}
+            scopedUsers={scopedUsers}
+            units={snapshot.units || []}
+            placementHistory={snapshot.placementHistory || []}
+            onSavePlacement={handleSavePlacement}
+            onBatchImportPlacements={handleBatchImportPlacements}
+            onSaveUnit={handleSaveUnit}
+            onDeleteUnit={handleDeleteUnit}
+            onToast={showToast}
           />
         );
       case 'akun':
@@ -484,20 +572,13 @@ export default function App() {
           />
         );
       case 'laporan':
-        return (
-          <ReportSubmitView
-            currentUser={currentUser}
-            onSubmitReport={handleSaveReport}
-            onNavigateStatus={() => handleSelectMenu('status_laporan')}
-            onToast={showToast}
-          />
-        );
       case 'status_laporan':
         return (
-          <ReportStatusView
+          <ReportsUnifiedView
             role={session.role}
             currentUser={currentUser}
             reports={scopedReports}
+            onSubmitReport={handleSaveReport}
             onVerifyReport={handleSaveReport}
             onToast={showToast}
           />
@@ -509,6 +590,17 @@ export default function App() {
             scopedUsers={scopedUsers}
             records={scopedKafalah}
             onSaveRecord={handleSaveKafalah}
+            onToast={showToast}
+          />
+        );
+      case 'tanggungan_kafalah':
+        return (
+          <TanggunganKafalahModule
+            role={session.role}
+            currentUser={currentUser}
+            allUsers={snapshot.users}
+            scopedUsers={scopedUsers}
+            onUpdateUser={handleSaveUser}
             onToast={showToast}
           />
         );
@@ -528,8 +620,10 @@ export default function App() {
             role={session.role}
             currentUser={currentUser}
             documents={snapshot.documents}
+            contacts={snapshot.contacts}
             onSaveDocument={handleSaveDocument}
             onDeleteDocument={handleDeleteDocument}
+            onSaveContact={handleSaveContact}
             onToast={showToast}
           />
         );
@@ -542,27 +636,20 @@ export default function App() {
             onToast={showToast}
           />
         );
-      case 'manajemen_role_sk':
-        return (
-          <RoleAndSKModule
-            role={session.role}
-            currentUser={currentUser}
+      case 'manajemen_admin':
+        return session.role === 'super_admin' ? (
+          <AdminAccessModule
             allUsers={snapshot.users}
-            scopedUsers={scopedUsers}
-            units={snapshot.units || []}
-            placementHistory={snapshot.placementHistory || []}
             onSaveUser={handleSaveUser}
-            onSavePlacement={handleSavePlacement}
-            onBatchImportPlacements={handleBatchImportPlacements}
-            onSaveUnit={handleSaveUnit}
-            onDeleteUnit={handleDeleteUnit}
             onToast={showToast}
           />
-        );
+        ) : null;
       case 'konfigurasi_gas':
         return session.role === 'super_admin' ? (
           <BackendConfigModule
             suite={suite}
+            branding={branding}
+            onSaveBranding={handleSaveBranding}
             onUpdateSuite={handleUpdateSuite}
             onReloadData={handleReloadData}
             onClearDummyData={handleClearDummyData}
@@ -592,6 +679,7 @@ export default function App() {
             <PublicLandingPage
               documents={snapshot.documents}
               contacts={snapshot.contacts}
+              branding={branding}
               onOpenLogin={() => setLoginModalOpen(true)}
               theme={theme}
               setTheme={setTheme}
@@ -610,6 +698,7 @@ export default function App() {
             <AppShell
               role={session.role}
               currentUser={currentUser}
+              branding={branding}
               activeMenu={activeMenu}
               onSelectMenu={handleSelectMenu}
               onSwitchOwnRole={handleSwitchOwnRole}
@@ -621,7 +710,6 @@ export default function App() {
               mode={mode}
               toggleMode={toggleMode}
             >
-              {/* Silky-smooth directional sliding transition for all views */}
               <SmoothPageSlide
                 pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}
                 direction={slideDir}
@@ -659,6 +747,7 @@ export default function App() {
         onClose={() => setLoginModalOpen(false)}
         users={snapshot.users}
         currentRole={session.role}
+        branding={branding}
         gateway={suite.gateway}
         onNotificationLogged={handleAppendNotificationLog}
         onPasswordResetSuccess={handlePasswordResetFromModal}

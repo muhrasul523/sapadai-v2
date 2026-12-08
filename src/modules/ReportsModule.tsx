@@ -269,7 +269,7 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
   onVerifyReport,
   onToast,
 }) => {
-  const canVerify = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
+  const canVerify = role === 'super_admin';
   const [statusFilter, setStatusFilter] = useState<'Semua' | ReportStatus>('Semua');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<MonthlyReport | null>(null);
@@ -631,6 +631,96 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
           </div>
         )}
       </AppModal>
+    </div>
+  );
+};
+
+/* ============================================================================
+   3. UNIFIED LAPORAN KINERJA DAI (Tab Input + Tab Riwayat & Status)
+   ============================================================================ */
+interface ReportsUnifiedProps {
+  role: Exclude<UserRole, 'public'>;
+  currentUser: UserAccount;
+  reports: MonthlyReport[];
+  onSubmitReport: (report: MonthlyReport) => Promise<void>;
+  onVerifyReport: (updated: MonthlyReport) => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export const ReportsUnifiedView: React.FC<ReportsUnifiedProps> = ({
+  role,
+  currentUser,
+  reports,
+  onSubmitReport,
+  onVerifyReport,
+  onToast,
+}) => {
+  const canInput = role === 'dai' || role === 'daiyah' || role === 'super_admin';
+  const [subTab, setSubTab] = useState<'input' | 'status'>(
+    role === 'dai' || role === 'daiyah' ? 'input' : 'status'
+  );
+
+  if (!canInput) {
+    return (
+      <ReportStatusView
+        role={role}
+        currentUser={currentUser}
+        reports={reports}
+        onVerifyReport={onVerifyReport}
+        onToast={onToast}
+      />
+    );
+  }
+
+  return (
+    <div className="space-y-5">
+      <div
+        className="inline-flex items-center gap-1 p-1 rounded-xl border"
+        style={{
+          backgroundColor: 'var(--bg-surface-muted)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setSubTab('input')}
+          className="rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer transition-all whitespace-nowrap"
+          style={{
+            backgroundColor: subTab === 'input' ? 'var(--accent-primary)' : 'transparent',
+            color: subTab === 'input' ? '#ffffff' : 'var(--text-secondary)',
+          }}
+        >
+          Input Laporan Bulanan
+        </button>
+        <button
+          type="button"
+          onClick={() => setSubTab('status')}
+          className="rounded-lg px-4 py-2 text-xs font-semibold cursor-pointer transition-all whitespace-nowrap"
+          style={{
+            backgroundColor: subTab === 'status' ? 'var(--accent-primary)' : 'transparent',
+            color: subTab === 'status' ? '#ffffff' : 'var(--text-secondary)',
+          }}
+        >
+          Riwayat &amp; Status ({reports.length})
+        </button>
+      </div>
+
+      {subTab === 'input' ? (
+        <ReportSubmitView
+          currentUser={currentUser}
+          onSubmitReport={onSubmitReport}
+          onNavigateStatus={() => setSubTab('status')}
+          onToast={onToast}
+        />
+      ) : (
+        <ReportStatusView
+          role={role}
+          currentUser={currentUser}
+          reports={reports}
+          onVerifyReport={onVerifyReport}
+          onToast={onToast}
+        />
+      )}
     </div>
   );
 };

@@ -27,7 +27,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   onSaveRecord,
   onToast,
 }) => {
-  const canManage = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
+  const canManage = role === 'super_admin';
   const [periodFilter, setPeriodFilter] = useState('Semua');
   const [editing, setEditing] = useState<KafalahRecord | null>(null);
   const [saveState, setSaveState] = useState<SaveVisualState>('idle');
