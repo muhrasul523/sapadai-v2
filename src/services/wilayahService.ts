@@ -187,16 +187,16 @@ export function generateAutoSkPenempatan(
 
 /**
  * Aturan ID Dai / Daiyah Resmi SAPADAI:
- * - SDI140402260101 (Laki-laki / Dai)
- * - SDA140402260101 (Perempuan / Daiyah)
+ * - SDI140420260101 (Laki-laki / Dai)
+ * - SDA140420260101 (Perempuan / Daiyah)
  *   - SDI = Dai, SDA = Daiyah
- *   - 140402 = kode tetap
- *   - YY = 2 digit tahun dibuatnya akun (mis. 26 untuk 2026)
+ *   - 1404 = kode tetap
+ *   - YYYY = 4 digit tahun dibuatnya akun (mis. 2026)
  *   - NNNN = 4 digit urutan global mulai 0101, 0102, 0103, dst (berlanjut lintas Dai & Daiyah)
  */
 export function generateSdmId(allUsers: Pick<UserAccount, 'id'>[], gender: GenderCode): string {
   const prefix = gender === 'P' ? 'SDA' : 'SDI';
-  const yy = String(new Date().getFullYear()).slice(-2);
+  const yyyy = String(new Date().getFullYear());
   let maxSeq = 100; // sehingga urutan pertama selalu 0101
   for (const u of allUsers) {
     const id = String(u.id || '').trim().toUpperCase();
@@ -212,7 +212,7 @@ export function generateSdmId(allUsers: Pick<UserAccount, 'id'>[], gender: Gende
     }
   }
   const nextSeq = String(maxSeq + 1).padStart(4, '0');
-  return `${prefix}140402${yy}${nextSeq}`;
+  return `${prefix}1404${yyyy}${nextSeq}`;
 }
 
 export function computePlacementIds(

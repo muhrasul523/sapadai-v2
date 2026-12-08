@@ -73,6 +73,8 @@ export interface AppBrandingSettings {
   syncFaviconWithLogo: boolean;
   ogImageDataUrl: string;
   ogImagePublicUrl: string;
+  ogImageWidth?: number;
+  ogImageHeight?: number;
   themeColor: string;
   updatedAt: string;
 }

@@ -15,6 +15,8 @@ export const DEFAULT_BRANDING: AppBrandingSettings = {
   syncFaviconWithLogo: true,
   ogImageDataUrl: '',
   ogImagePublicUrl: 'https://sapadai.duwd.web.id/og-preview.png',
+  ogImageWidth: 1200,
+  ogImageHeight: 630,
   themeColor: '#016a5c',
   updatedAt: '',
 };
@@ -95,6 +97,12 @@ export function applyBrandingToDom(branding: AppBrandingSettings): void {
     upsertMetaTag('property', 'og:image', ogImg);
     upsertMetaTag('name', 'twitter:image', ogImg);
   }
+  const ogW = Math.round(branding.ogImageWidth || 1200);
+  const ogH = Math.round(branding.ogImageHeight || 630);
+  if (ogW > 0 && ogH > 0) {
+    upsertMetaTag('property', 'og:image:width', String(ogW));
+    upsertMetaTag('property', 'og:image:height', String(ogH));
+  }
 
   const effectiveFavicon =
     (branding.syncFaviconWithLogo ? branding.logoDataUrl : branding.faviconDataUrl) ||
@@ -139,13 +147,13 @@ export function applyBrandingToDom(branding: AppBrandingSettings): void {
   }
 }
 
-export async function resizeImageFileToDataUrl(
+export async function resizeImageFileWithMeta(
   file: File,
   maxWidth: number,
   maxHeight: number,
   mimeType: 'image/png' | 'image/jpeg' = 'image/png',
   quality = 0.9
-): Promise<string> {
+): Promise<{ dataUrl: string; width: number; height: number }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
@@ -153,25 +161,38 @@ export async function resizeImageFileToDataUrl(
       const img = new Image();
       img.onerror = () => reject(new Error('Format gambar tidak didukung.'));
       img.onload = () => {
-        const scale = Math.min(maxWidth / img.width, maxHeight / img.height, 1);
-        const w = Math.max(1, Math.round(img.width * scale));
-        const h = Math.max(1, Math.round(img.height * scale));
+        const natW = img.naturalWidth || img.width || 1;
+        const natH = img.naturalHeight || img.height || 1;
+        const scale = Math.min(maxWidth / natW, maxHeight / natH, 1);
+        const w = Math.max(1, Math.round(natW * scale));
+        const h = Math.max(1, Math.round(natH * scale));
         const canvas = document.createElement('canvas');
         canvas.width = w;
         canvas.height = h;
         const ctx = canvas.getContext('2d');
         if (!ctx) {
-          resolve(String(reader.result || ''));
+          resolve({ dataUrl: String(reader.result || ''), width: natW, height: natH });
           return;
         }
         ctx.clearRect(0, 0, w, h);
         ctx.drawImage(img, 0, 0, w, h);
-        resolve(canvas.toDataURL(mimeType, quality));
+        resolve({ dataUrl: canvas.toDataURL(mimeType, quality), width: w, height: h });
       };
       img.src = String(reader.result || '');
     };
     reader.readAsDataURL(file);
   });
+}
+
+export async function resizeImageFileToDataUrl(
+  file: File,
+  maxWidth: number,
+  maxHeight: number,
+  mimeType: 'image/png' | 'image/jpeg' = 'image/png',
+  quality = 0.9
+): Promise<string> {
+  const res = await resizeImageFileWithMeta(file, maxWidth, maxHeight, mimeType, quality);
+  return res.dataUrl;
 }
 
 function wrapCanvasText(
@@ -209,120 +230,195 @@ function wrapCanvasText(
 }
 
 /**
- * Generates a crisp 1200x630 WhatsApp / Open Graph preview image PNG Data URL
- * using the current app branding (logo, name, subtitle, description).
+ * Generates a customizable WhatsApp / Open Graph preview banner PNG Data URL
+ * using configured dimensions (ogImageWidth x ogImageHeight) while strictly
+ * preserving the natural aspect ratio of any uploaded logo (anti-gepeng).
  */
 export async function generateOgPreviewDataUrl(branding: AppBrandingSettings): Promise<string> {
+  const W = Math.max(400, Math.min(2400, Math.round(branding.ogImageWidth || 1200)));
+  const H = Math.max(300, Math.min(2400, Math.round(branding.ogImageHeight || 630)));
+
   const canvas = document.createElement('canvas');
-  canvas.width = 1200;
-  canvas.height = 630;
+  canvas.width = W;
+  canvas.height = H;
   const ctx = canvas.getContext('2d');
   if (!ctx) return '';
 
+  // Responsive typography & layout unit relative to canvas dimensions
+  const u = Math.min(W / 1200, H / 630);
+  const padX = Math.round(Math.max(36, W * 0.072));
+  const padY = Math.round(Math.max(36, H * 0.085));
+  const frameInset = Math.round(Math.max(18, Math.min(W, H) * 0.045));
+
   // Rich emerald-teal background gradient
-  const bg = ctx.createLinearGradient(0, 0, 1200, 630);
+  const bg = ctx.createLinearGradient(0, 0, W, H);
   bg.addColorStop(0, '#014f45');
   bg.addColorStop(0.55, '#016a5c');
   bg.addColorStop(1, '#086575');
   ctx.fillStyle = bg;
-  ctx.fillRect(0, 0, 1200, 630);
+  ctx.fillRect(0, 0, W, H);
 
   // Subtle geometric decorative diamonds (Syar'i ornament, right side)
   ctx.save();
   ctx.strokeStyle = 'rgba(235, 186, 6, 0.16)';
-  ctx.lineWidth = 3;
-  ctx.translate(1030, 315);
-  ctx.strokeRect(-170, -170, 340, 340);
+  ctx.lineWidth = Math.max(2, Math.round(3 * u));
+  const ornSize = Math.round(Math.min(W, H) * 0.52);
+  ctx.translate(W - Math.round(ornSize * 0.48), Math.round(H * 0.5));
+  ctx.strokeRect(-ornSize / 2, -ornSize / 2, ornSize, ornSize);
   ctx.rotate(Math.PI / 4);
-  ctx.strokeRect(-170, -170, 340, 340);
+  ctx.strokeRect(-ornSize / 2, -ornSize / 2, ornSize, ornSize);
   ctx.restore();
 
   // Inner card border frame
   ctx.strokeStyle = 'rgba(235, 186, 6, 0.35)';
-  ctx.lineWidth = 2;
-  ctx.strokeRect(36, 36, 1128, 558);
+  ctx.lineWidth = Math.max(1.5, 2 * u);
+  ctx.strokeRect(frameInset, frameInset, W - frameInset * 2, H - frameInset * 2);
 
   // Top gold accent bar
+  const barY = Math.round(padY + 12 * u);
   ctx.fillStyle = '#ebba06';
-  ctx.fillRect(88, 92, 92, 6);
+  ctx.fillRect(padX, barY, Math.round(92 * u), Math.max(4, Math.round(6 * u)));
 
-  // Logo badge or uploaded custom logo
-  const drawTextContent = () => {
-    ctx.fillStyle = 'rgba(255,255,255,0.82)';
-    ctx.font = '700 22px Montserrat, system-ui, sans-serif';
-    ctx.fillText((branding.appSubtitle || 'LAYANAN DAI UTUSAN').toUpperCase(), 236, 145);
+  const headerTopY = Math.round(barY + 26 * u);
+  const isCompactStack = W / H < 1.15;
 
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 66px Montserrat, system-ui, sans-serif';
-    ctx.fillText(branding.appName || 'SAPADAI', 236, 212);
-
-    ctx.fillStyle = '#ebba06';
-    ctx.font = '700 28px Montserrat, system-ui, sans-serif';
-    wrapCanvasText(
-      ctx,
-      branding.appTitle || 'Sistem Administrasi, Pelayanan, dan Informasi Dai Utusan',
-      88,
-      305,
-      980,
-      38,
-      2
-    );
-
-    ctx.fillStyle = 'rgba(255,255,255,0.88)';
-    ctx.font = '500 24px Montserrat, system-ui, sans-serif';
-    wrapCanvasText(
-      ctx,
-      branding.previewDescription || DEFAULT_BRANDING.previewDescription,
-      88,
-      405,
-      960,
-      36,
-      3
-    );
-
-    // Bottom domain footer
-    ctx.fillStyle = 'rgba(255,255,255,0.68)';
-    ctx.font = '600 20px Montserrat, system-ui, sans-serif';
-    ctx.fillText('sapadai.duwd.web.id  ·  Wahdah Islamiyah', 88, 548);
-  };
+  // Draw logo strictly preserving natural aspect ratio (anti-gepeng)
+  let logoRightX = padX;
+  let logoBottomY = headerTopY;
 
   if (branding.logoDataUrl) {
     await new Promise<void>((resolve) => {
       const img = new Image();
       img.crossOrigin = 'anonymous';
       img.onload = () => {
+        const natW = img.naturalWidth || img.width || 1;
+        const natH = img.naturalHeight || img.height || 1;
+
+        // Generous max bounding box that accommodates square, landscape, and portrait logos without stretching
+        const maxLogoH = Math.round(Math.max(64, Math.min(120 * u, H * 0.22)));
+        const maxLogoW = Math.round(
+          Math.min(isCompactStack ? W - padX * 2 - 24 : W * 0.34, maxLogoH * 2.6)
+        );
+        const scale = Math.min(maxLogoW / natW, maxLogoH / natH);
+        const drawW = Math.max(1, Math.round(natW * scale));
+        const drawH = Math.max(1, Math.round(natH * scale));
+
+        const boxPad = Math.max(8, Math.round(12 * u));
+        const boxW = drawW + boxPad * 2;
+        const boxH = drawH + boxPad * 2;
+        const radius = Math.max(12, Math.round(20 * u));
+
         ctx.save();
         ctx.fillStyle = 'rgba(255,255,255,0.96)';
         ctx.beginPath();
-        ctx.roundRect(88, 118, 120, 120, 24);
+        ctx.roundRect(padX, headerTopY, boxW, boxH, radius);
         ctx.fill();
-        ctx.clip();
-        ctx.drawImage(img, 96, 126, 104, 104);
+        // Draw logo at exact proportional drawW x drawH (zero distortion)
+        ctx.drawImage(img, padX + boxPad, headerTopY + boxPad, drawW, drawH);
         ctx.restore();
+
+        logoRightX = padX + boxW + Math.round(24 * u);
+        logoBottomY = headerTopY + boxH;
         resolve();
       };
       img.onerror = () => resolve();
       img.src = branding.logoDataUrl;
     });
   } else {
-    // Draw geometric SD badge
+    // Draw geometric SD badge (strict 1:1 square)
+    const badgeSize = Math.round(Math.max(72, Math.min(120 * u, H * 0.22)));
+    const radius = Math.max(12, Math.round(22 * u));
     ctx.save();
     ctx.fillStyle = '#033d36';
     ctx.beginPath();
-    ctx.roundRect(88, 118, 120, 120, 24);
+    ctx.roundRect(padX, headerTopY, badgeSize, badgeSize, radius);
     ctx.fill();
     ctx.strokeStyle = '#ebba06';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(108, 138, 80, 80);
+    ctx.lineWidth = Math.max(2, Math.round(3 * u));
+    const innerInset = Math.round(badgeSize * 0.17);
+    ctx.strokeRect(
+      padX + innerInset,
+      headerTopY + innerInset,
+      badgeSize - innerInset * 2,
+      badgeSize - innerInset * 2
+    );
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 40px Montserrat, system-ui, sans-serif';
+    ctx.font = `800 ${Math.round(badgeSize * 0.34)}px Montserrat, system-ui, sans-serif`;
     ctx.textAlign = 'center';
-    ctx.fillText((branding.appShortName || 'SD').slice(0, 2).toUpperCase(), 148, 192);
+    ctx.textBaseline = 'middle';
+    ctx.fillText(
+      (branding.appShortName || 'SD').slice(0, 2).toUpperCase(),
+      padX + badgeSize / 2,
+      headerTopY + badgeSize / 2 + 2
+    );
     ctx.textAlign = 'left';
+    ctx.textBaseline = 'alphabetic';
     ctx.restore();
+
+    logoRightX = padX + badgeSize + Math.round(24 * u);
+    logoBottomY = headerTopY + badgeSize;
   }
 
-  drawTextContent();
+  // Brand title & subtitle next to logo (or stacked cleanly for square/narrow banners)
+  const textX = isCompactStack ? padX : logoRightX;
+  const subFont = Math.max(13, Math.round(22 * u));
+  const nameFont = Math.max(28, Math.round(62 * u));
+  const titleFont = Math.max(16, Math.round(27 * u));
+  const descFont = Math.max(14, Math.round(23 * u));
+  const footerFont = Math.max(12, Math.round(19 * u));
+
+  const subY = isCompactStack ? logoBottomY + Math.round(36 * u) : headerTopY + Math.round(34 * u);
+  const nameY = subY + Math.round(nameFont * 1.08);
+
+  ctx.fillStyle = 'rgba(255,255,255,0.82)';
+  ctx.font = `700 ${subFont}px Montserrat, system-ui, sans-serif`;
+  ctx.fillText((branding.appSubtitle || 'LAYANAN DAI UTUSAN').toUpperCase(), textX, subY);
+
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `800 ${nameFont}px Montserrat, system-ui, sans-serif`;
+  ctx.fillText(branding.appName || 'SAPADAI', textX, nameY);
+
+  const contentMaxW = W - padX * 2;
+  const titleY = Math.max(logoBottomY, nameY) + Math.round(52 * u);
+
+  ctx.fillStyle = '#ebba06';
+  ctx.font = `700 ${titleFont}px Montserrat, system-ui, sans-serif`;
+  wrapCanvasText(
+    ctx,
+    branding.appTitle || 'Sistem Administrasi, Pelayanan, dan Informasi Dai Utusan',
+    padX,
+    titleY,
+    contentMaxW,
+    Math.round(titleFont * 1.38),
+    2
+  );
+
+  const descY = titleY + Math.round(titleFont * 1.38 * 2 + 18 * u);
+  const footerY = H - Math.round(Math.max(frameInset + 22, padY * 0.85));
+
+  if (descY + descFont < footerY - 12) {
+    ctx.fillStyle = 'rgba(255,255,255,0.88)';
+    ctx.font = `500 ${descFont}px Montserrat, system-ui, sans-serif`;
+    const availableDescLines = Math.max(
+      1,
+      Math.min(3, Math.floor((footerY - descY - 14) / Math.round(descFont * 1.48)))
+    );
+    wrapCanvasText(
+      ctx,
+      branding.previewDescription || DEFAULT_BRANDING.previewDescription,
+      padX,
+      descY,
+      contentMaxW,
+      Math.round(descFont * 1.48),
+      availableDescLines
+    );
+  }
+
+  // Bottom domain footer
+  ctx.fillStyle = 'rgba(255,255,255,0.68)';
+  ctx.font = `600 ${footerFont}px Montserrat, system-ui, sans-serif`;
+  ctx.fillText('sapadai.duwd.web.id  ·  Wahdah Islamiyah', padX, footerY);
+
   return canvas.toDataURL('image/png');
 }
 

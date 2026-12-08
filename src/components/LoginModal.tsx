@@ -221,7 +221,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     );
     if (!matched) {
       setForgotError(
-        'Akun tidak ditemukan. Masukkan ID (mis. SDI140402260101), nomor WA, atau email terdaftar.'
+        'Akun tidak ditemukan. Masukkan ID (mis. SDI140420260101), nomor WA, atau email terdaftar.'
       );
       return;
     }
@@ -434,7 +434,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     type="text"
                     value={identifier}
                     onChange={(e) => setIdentifier(e.target.value)}
-                    placeholder='Contoh: SDI140402260101, 0812..., atau "."'
+                    placeholder='Contoh: SDI140420260101, 0812..., atau "."'
                     className="input-field w-full px-3.5 py-2.5 text-sm"
                     required
                   />
@@ -559,7 +559,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     type="text"
                     value={forgotQuery}
                     onChange={(e) => setForgotQuery(e.target.value)}
-                    placeholder="Contoh: SDI140402260101 atau 082188901101"
+                    placeholder="Contoh: SDI140420260101 atau 082188901101"
                     className="input-field flex-1 px-3.5 py-2.5 text-sm"
                     required
                   />

@@ -37,6 +37,7 @@ import {
   downloadDataUrlAsFile,
   generateOgPreviewDataUrl,
   resizeImageFileToDataUrl,
+  resizeImageFileWithMeta,
   triggerPwaUpdateCheck,
 } from '../services/brandingService';
 import {
@@ -141,20 +142,29 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     const file = e.target.files?.[0];
     if (!file) return;
     try {
-      const dataUrl =
-        field === 'ogImageDataUrl'
-          ? await resizeImageFileToDataUrl(file, 1200, 630, 'image/png', 0.92)
-          : field === 'faviconDataUrl'
+      if (field === 'ogImageDataUrl') {
+        const res = await resizeImageFileWithMeta(file, 2400, 2400, 'image/png', 0.92);
+        setDraftBranding((prev) => ({
+          ...prev,
+          ogImageDataUrl: res.dataUrl,
+          ogImageWidth: res.width,
+          ogImageHeight: res.height,
+        }));
+        onToast(
+          `Banner kustom (${res.width}×${res.height} px) berhasil dimuat sesuai proporsi aslinya. Klik Simpan untuk menerapkan.`
+        );
+      } else {
+        const dataUrl =
+          field === 'faviconDataUrl'
             ? await resizeImageFileToDataUrl(file, 192, 192, 'image/png', 0.95)
             : await resizeImageFileToDataUrl(file, 512, 512, 'image/png', 0.95);
-      setDraftBranding((prev) => ({ ...prev, [field]: dataUrl }));
-      onToast(
-        field === 'logoDataUrl'
-          ? 'Logo aplikasi berhasil dimuat. Klik Simpan untuk menerapkan.'
-          : field === 'faviconDataUrl'
-            ? 'Favicon berhasil dimuat. Klik Simpan untuk menerapkan.'
-            : 'Gambar preview link berhasil dimuat. Klik Simpan untuk menerapkan.'
-      );
+        setDraftBranding((prev) => ({ ...prev, [field]: dataUrl }));
+        onToast(
+          field === 'logoDataUrl'
+            ? 'Logo aplikasi berhasil dimuat tanpa mengubah proporsi. Klik Simpan untuk menerapkan.'
+            : 'Favicon berhasil dimuat. Klik Simpan untuk menerapkan.'
+        );
+      }
     } catch {
       onToast('Gagal memproses file gambar. Gunakan format PNG/JPG/SVG/WEBP.');
     } finally {
@@ -165,10 +175,18 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   const handleAutoGenerateOg = async () => {
     setGeneratingOg(true);
     try {
-      const dataUrl = await generateOgPreviewDataUrl(draftBranding);
+      const targetW = Math.max(400, Math.min(2400, Math.round(draftBranding.ogImageWidth || 1200)));
+      const targetH = Math.max(300, Math.min(2400, Math.round(draftBranding.ogImageHeight || 630)));
+      const nextDraft = { ...draftBranding, ogImageWidth: targetW, ogImageHeight: targetH };
+      const dataUrl = await generateOgPreviewDataUrl(nextDraft);
       if (dataUrl) {
-        setDraftBranding((prev) => ({ ...prev, ogImageDataUrl: dataUrl }));
-        onToast('Gambar preview WhatsApp (1200×630) otomatis dibuat!');
+        setDraftBranding((prev) => ({
+          ...prev,
+          ogImageDataUrl: dataUrl,
+          ogImageWidth: targetW,
+          ogImageHeight: targetH,
+        }));
+        onToast(`Banner preview (${targetW}×${targetH} px) otomatis dibuat dengan proporsi logo asli!`);
       }
     } finally {
       setGeneratingOg(false);
@@ -676,16 +694,21 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
               </div>
             </div>
 
-            {/* Card 3: Preview Link WhatsApp (og:image 1200x630) */}
+            {/* Card 3: Preview Link WhatsApp / Banner Kustom (Ukuran Bebas) */}
             <div className="surface-card p-5 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <h2 className="text-sm font-bold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
                     <ImageIcon className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                    <span>3. Gambar Preview Link WhatsApp (1200 × 630)</span>
+                    <span>
+                      3. Banner &amp; Preview Link WhatsApp ({Math.round(draftBranding.ogImageWidth || 1200)} ×{' '}
+                      {Math.round(draftBranding.ogImageHeight || 630)} px)
+                    </span>
                   </h2>
                   <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    Buat otomatis dari Logo &amp; Identitas di atas atau unggah banner kustom 1200×630. Untuk crawler statis WhatsApp di GitHub Pages, unduh <span className="font-mono-code">og-preview.png</span> lalu gantikan di folder <span className="font-mono-code">public/</span>.
+                    Ukuran banner bebas disesuaikan (tidak dikunci 1200×630) dan proporsi asli logo tetap terjaga tanpa gepeng. Untuk crawler statis WhatsApp di GitHub Pages, unduh{' '}
+                    <span className="font-mono-code">og-preview.png</span> lalu gantikan di folder{' '}
+                    <span className="font-mono-code">public/</span>.
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
@@ -723,6 +746,95 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                 </div>
               </div>
 
+              {/* Customizable Banner Size Controls */}
+              <div
+                className="rounded-xl border p-3.5 flex flex-col lg:flex-row lg:items-center justify-between gap-3"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                }}
+              >
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="text-[11px] font-semibold mr-1" style={{ color: 'var(--text-secondary)' }}>
+                    Preset Ukuran:
+                  </span>
+                  {(
+                    [
+                      [1200, 630, '1200×630 (Standar WA)'],
+                      [1280, 720, '1280×720 (16:9)'],
+                      [1080, 1080, '1080×1080 (1:1)'],
+                      [1200, 400, '1200×400 (Header)'],
+                    ] as const
+                  ).map(([w, h, label]) => {
+                    const active =
+                      Math.round(draftBranding.ogImageWidth || 1200) === w &&
+                      Math.round(draftBranding.ogImageHeight || 630) === h;
+                    return (
+                      <button
+                        key={label}
+                        type="button"
+                        onClick={() =>
+                          setDraftBranding((b) => ({
+                            ...b,
+                            ogImageWidth: w,
+                            ogImageHeight: h,
+                          }))
+                        }
+                        className="rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition-all"
+                        style={{
+                          borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                          backgroundColor: active ? 'var(--accent-primary)' : 'var(--bg-surface)',
+                          color: active ? '#ffffff' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex items-center gap-2">
+                  <label className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    <span>Lebar</span>
+                    <input
+                      type="number"
+                      min={400}
+                      max={2400}
+                      step={10}
+                      value={draftBranding.ogImageWidth ?? 1200}
+                      onChange={(e) =>
+                        setDraftBranding((b) => ({
+                          ...b,
+                          ogImageWidth: Number(e.target.value) || 1200,
+                        }))
+                      }
+                      className="w-20 rounded-lg border px-2 py-1 font-mono-code text-xs tabular-nums"
+                      style={inputStyle}
+                    />
+                  </label>
+                  <span className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>×</span>
+                  <label className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                    <span>Tinggi</span>
+                    <input
+                      type="number"
+                      min={300}
+                      max={2400}
+                      step={10}
+                      value={draftBranding.ogImageHeight ?? 630}
+                      onChange={(e) =>
+                        setDraftBranding((b) => ({
+                          ...b,
+                          ogImageHeight: Number(e.target.value) || 630,
+                        }))
+                      }
+                      className="w-20 rounded-lg border px-2 py-1 font-mono-code text-xs tabular-nums"
+                      style={inputStyle}
+                    />
+                  </label>
+                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>px</span>
+                </div>
+              </div>
+
               {/* Live WhatsApp Link Preview Card Mockup */}
               <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-center">
                 <div className="lg:col-span-6">
@@ -733,11 +845,16 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                       backgroundColor: 'var(--bg-surface-muted)',
                     }}
                   >
-                    <div className="aspect-[1200/630] w-full bg-[#016a5c] flex items-center justify-center overflow-hidden">
+                    <div
+                      className="w-full max-h-72 bg-[#016a5c] flex items-center justify-center overflow-hidden"
+                      style={{
+                        aspectRatio: `${Math.max(400, Math.round(draftBranding.ogImageWidth || 1200))} / ${Math.max(300, Math.round(draftBranding.ogImageHeight || 630))}`,
+                      }}
+                    >
                       <img
                         src={draftBranding.ogImageDataUrl || './og-preview.png'}
                         alt="Pratinjau Link WhatsApp"
-                        className="w-full h-full object-cover"
+                        className="w-full h-full object-contain"
                       />
                     </div>
                     <div className="p-3 space-y-1">

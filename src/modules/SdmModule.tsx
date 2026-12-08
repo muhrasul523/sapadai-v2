@@ -224,7 +224,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
     const seenFileIds = new Set<string>();
     const seenFileWas = new Set<string>();
     let nextSeq = getMaxSdmSequence(allUsers);
-    const yy = String(new Date().getFullYear()).slice(-2);
+    const yyyy = String(new Date().getFullYear());
 
     const rows: ParsedPreviewRow[] = [];
 
@@ -311,7 +311,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
       if (!assignedId) {
         nextSeq += 1;
         const prefix = r.gender === 'P' ? 'SDA' : 'SDI';
-        assignedId = `${prefix}140402${yy}${String(nextSeq).padStart(4, '0')}`;
+        assignedId = `${prefix}1404${yyyy}${String(nextSeq).padStart(4, '0')}`;
       }
 
       seenFileIds.add(assignedId);
@@ -495,7 +495,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
       [
         'ID Dai (Opsional)',
         'Opsional',
-        'Biarkan KOSONG agar aplikasi otomatis membuat ID berurutan SDI140402YYNNNN / SDA140402YYNNNN melanjutkan nomor terakhir di database.',
+        'Biarkan KOSONG agar aplikasi otomatis membuat ID berurutan SDI140420260101 / SDA140420260101 (kode 1404 + tahun 4 digit + urutan 0101 dst) melanjutkan nomor terakhir di database.',
       ],
     ];
     const wsGuide = XLSX.utils.aoa_to_sheet(guideData);
@@ -967,13 +967,14 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
                 setFormId(e.target.value.toUpperCase());
                 setIdManuallyEdited(true);
               }}
-              placeholder="SDI140402260101"
+              placeholder="SDI140420260101"
               className="input-field w-full px-3.5 py-2.5 text-sm font-mono-code font-bold"
               required
             />
             <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Format baku: <span className="font-mono-code font-semibold">SDI140402YYNNNN</span> (Dai) /{' '}
-              <span className="font-mono-code font-semibold">SDA140402YYNNNN</span> (Daiyah). Urutan 4 digit otomatis berlanjut.
+              Format baku: <span className="font-mono-code font-semibold">SDI1404YYYYNNNN</span> (Dai) /{' '}
+              <span className="font-mono-code font-semibold">SDA1404YYYYNNNN</span> (Daiyah). Contoh:{' '}
+              <span className="font-mono-code font-semibold">SDI140420260101</span>. Urutan 4 digit otomatis berlanjut.
             </p>
           </div>
 
