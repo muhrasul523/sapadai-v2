@@ -864,10 +864,24 @@ export const apiService = {
 
   /**
    * Import massal 69 kolom profil (kompatibel langsung dengan 03 - EDIT PROFIL - Update Profil.csv).
+   * Di Mode Live GAS, data dikirim per batch (15 baris) agar duplikasi foto ke Google Drive berjalan aman tanpa timeout.
    */
   async batchImportProfiles(
-    flatRows: Record<string, unknown>[]
-  ): Promise<{ snapshot: SapadaiStateSnapshot; added: number; updated: number }> {
+    flatRows: Record<string, unknown>[],
+    onProgress?: (info: {
+      processed: number;
+      total: number;
+      photosCopied: number;
+      photosSkipped: number;
+    }) => void
+  ): Promise<{
+    snapshot: SapadaiStateSnapshot;
+    added: number;
+    updated: number;
+    photosCopied: number;
+    photosSkipped: number;
+    photoErrors: number;
+  }> {
     const snap = this.loadLocalSnapshot();
     const byId = new Map<string, number>();
     snap.users.forEach((u, i) => byId.set(u.id.toUpperCase(), i));
@@ -933,8 +947,126 @@ export const apiService = {
     }
 
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('batchImportProfiles', { rows: syncedFlatRows });
-    return { snapshot: snap, added, updated };
+
+    let photosCopied = 0;
+    let photosSkipped = 0;
+    let photoErrors = 0;
+
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim() && syncedFlatRows.length > 0) {
+      const CHUNK_SIZE = 15;
+      for (let start = 0; start < syncedFlatRows.length; start += CHUNK_SIZE) {
+        const chunk = syncedFlatRows.slice(start, start + CHUNK_SIZE);
+        const res = await this.postToGasIfEnabled('batchImportProfiles', {
+          rows: chunk,
+          duplicatePhotos: true,
+        });
+        if (res.ok && res.data && typeof res.data === 'object') {
+          const d = res.data as Record<string, unknown>;
+          photosCopied += Number(d.photosCopied || 0);
+          photosSkipped += Number(d.photosSkipped || 0);
+          photoErrors += Number(d.photoErrors || 0);
+
+          const photoMap = d.updatedPhotoMap as
+            | Record<string, { foto_ktp_url?: string; foto_wajah_url?: string }>
+            | undefined;
+          if (photoMap && typeof photoMap === 'object') {
+            for (const [idKey, urls] of Object.entries(photoMap)) {
+              const userIdx = byId.get(idKey.trim().toUpperCase());
+              if (userIdx !== undefined && snap.users[userIdx]) {
+                snap.users[userIdx] = {
+                  ...snap.users[userIdx],
+                  profil: {
+                    ...snap.users[userIdx].profil,
+                    fotoKtpUrl: urls.foto_ktp_url || snap.users[userIdx].profil.fotoKtpUrl,
+                    fotoWajahUrl: urls.foto_wajah_url || snap.users[userIdx].profil.fotoWajahUrl,
+                  },
+                };
+              }
+            }
+          }
+        }
+        onProgress?.({
+          processed: Math.min(start + chunk.length, syncedFlatRows.length),
+          total: syncedFlatRows.length,
+          photosCopied,
+          photosSkipped,
+        });
+      }
+      this.saveLocalSnapshot(snap);
+    } else {
+      onProgress?.({
+        processed: syncedFlatRows.length,
+        total: syncedFlatRows.length,
+        photosCopied: 0,
+        photosSkipped: 0,
+      });
+    }
+
+    return { snapshot: snap, added, updated, photosCopied, photosSkipped, photoErrors };
+  },
+
+  /**
+   * Pembaruan khusus Rekening Berkah Mobile (satuan maupun massal) oleh Super Admin.
+   */
+  async batchUpdateBerkahMobile(
+    entries: { daiId: string; rekeningBerkahMobile: string }[]
+  ): Promise<{
+    snapshot: SapadaiStateSnapshot;
+    updated: number;
+    notFound: number;
+    synced: boolean;
+    error?: string;
+  }> {
+    const snap = this.loadLocalSnapshot();
+    const byId = new Map<string, number>();
+    snap.users.forEach((u, i) => byId.set(u.id.trim().toUpperCase(), i));
+
+    let updated = 0;
+    let notFound = 0;
+    const cleanedRows: { dai_id: string; rekening_berkah_mobile: string }[] = [];
+
+    for (const item of entries) {
+      const cleanId = String(item.daiId || '').trim().toUpperCase();
+      if (!cleanId) continue;
+      const cleanRek = String(item.rekeningBerkahMobile || '').replace(/\D/g, '');
+      const idx = byId.get(cleanId);
+      if (idx === undefined) {
+        notFound++;
+        continue;
+      }
+      const existing = snap.users[idx];
+      snap.users[idx] = {
+        ...existing,
+        profil: {
+          ...existing.profil,
+          rekeningBerkahMobile: cleanRek,
+        },
+      };
+      cleanedRows.push({
+        dai_id: existing.id,
+        rekening_berkah_mobile: cleanRek,
+      });
+      updated++;
+    }
+
+    this.saveLocalSnapshot(snap);
+
+    const cfg = this.getConfig();
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim() && cleanedRows.length > 0) {
+      const res = await this.postToGasIfEnabled('batchUpdateBerkahMobile', {
+        rows: cleanedRows,
+      });
+      return {
+        snapshot: snap,
+        updated,
+        notFound,
+        synced: res.ok,
+        error: res.ok ? undefined : res.error || 'Gagal sinkronisasi ke Google Sheets.',
+      };
+    }
+
+    return { snapshot: snap, updated, notFound, synced: true };
   },
 };
 

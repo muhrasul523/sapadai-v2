@@ -18,6 +18,7 @@ import {
   IdCard,
   Image as ImageIcon,
   Loader2,
+  Lock,
   MapPin,
   Plus,
   Search,
@@ -259,7 +260,9 @@ function applyDraftToUser(user: UserAccount, draft: ProfileFormDraft): UserAccou
       namaPimpinan: draft.namaPimpinan.trim().toUpperCase(),
       jabatanPimpinan: draft.jabatanPimpinan.trim().toUpperCase(),
       waPimpinan: draft.waPimpinan ? normalizeWhatsApp(draft.waPimpinan) : '',
-      rekeningBerkahMobile: normalizeDigitsOnly(draft.rekeningBerkahMobile),
+      rekeningBerkahMobile: normalizeDigitsOnly(
+        user.profil?.rekeningBerkahMobile || draft.rekeningBerkahMobile
+      ),
       namaBank: draft.namaBank,
       namaBankLainnya:
         draft.namaBank === 'LAINNYA (input manual)'
@@ -426,7 +429,7 @@ interface ProfileEditorFormProps {
 
 const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
   user,
-  isSuperAdminEditor,
+  isSuperAdminEditor: _isSuperAdminEditor,
   editorEmail,
   wilayahMaster,
   onSaveProfile,
@@ -656,15 +659,28 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
       }
       activeSpouses.forEach((s, idx) => {
         const hasAny = s.nama.trim() || s.wa.trim() || s.nik.trim() || s.tglLahir.trim();
+        const spouseLabel = isFemale ? 'suami' : `istri ke-${idx + 1}`;
         if (idx === 0 || hasAny) {
           if (!s.nama.trim()) {
-            mark('keluarga', `spouse_${idx}_nama`, `Nama ${isFemale ? 'suami' : `istri ke-${idx + 1}`} wajib diisi.`);
+            mark('keluarga', `spouse_${idx}_nama`, `Nama ${spouseLabel} wajib diisi.`);
           }
-          if (s.nik && normalizeDigitsOnly(s.nik).length !== 16) {
-            mark('keluarga', `spouse_${idx}_nik`, 'NIK pasangan harus tepat 16 digit jika diisi.');
+          const normSpouseWa = normalizeWhatsApp(s.wa);
+          if (!normSpouseWa || !normSpouseWa.startsWith('628') || normSpouseWa.length < 10) {
+            mark(
+              'keluarga',
+              `spouse_${idx}_wa`,
+              `Nomor WA ${spouseLabel} wajib diisi (format 628...).`
+            );
+          }
+          if (normalizeDigitsOnly(s.nik).length !== 16) {
+            mark(
+              'keluarga',
+              `spouse_${idx}_nik`,
+              `NIK ${spouseLabel} wajib diisi tepat 16 digit angka.`
+            );
           }
           if (!s.tglLahir) {
-            mark('keluarga', `spouse_${idx}_tglLahir`, 'Tanggal lahir pasangan wajib diisi.');
+            mark('keluarga', `spouse_${idx}_tglLahir`, `Tanggal lahir ${spouseLabel} wajib diisi.`);
           }
         }
       });
@@ -677,8 +693,9 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
     if (!draft.namaMurabbi.trim()) {
       mark('lainnya', 'namaMurabbi', 'Nama murabbi wajib diisi.');
     }
-    if (!draft.waMurabbi.trim() || normalizeDigitsOnly(draft.waMurabbi).length < 9) {
-      mark('lainnya', 'waMurabbi', 'Nomor WA murabbi wajib diisi.');
+    const normWaMurabbi = normalizeWhatsApp(draft.waMurabbi);
+    if (!normWaMurabbi || !normWaMurabbi.startsWith('628') || normWaMurabbi.length < 10) {
+      mark('lainnya', 'waMurabbi', 'Nomor WA murabbi wajib diisi (format 628...).');
     }
     if (!draft.namaPimpinan.trim()) {
       mark('lainnya', 'namaPimpinan', 'Nama pimpinan langsung wajib diisi.');
@@ -686,8 +703,9 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
     if (!draft.jabatanPimpinan.trim()) {
       mark('lainnya', 'jabatanPimpinan', 'Jabatan pimpinan wajib diisi.');
     }
-    if (!draft.waPimpinan.trim() || normalizeDigitsOnly(draft.waPimpinan).length < 9) {
-      mark('lainnya', 'waPimpinan', 'Nomor WA pimpinan wajib diisi.');
+    const normWaPimpinan = normalizeWhatsApp(draft.waPimpinan);
+    if (!normWaPimpinan || !normWaPimpinan.startsWith('628') || normWaPimpinan.length < 10) {
+      mark('lainnya', 'waPimpinan', 'Nomor WA pimpinan wajib diisi (format 628...).');
     }
     if (!draft.namaBank) {
       mark('lainnya', 'namaBank', 'Pilih nama bank rekening.');
@@ -722,11 +740,21 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
     setSaveState('saving');
     try {
       const updatedUser = applyDraftToUser(user, draft);
+      const cleanPhotoName = (draft.namaTanpaGelar || user.namaLengkap || user.id)
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z0-9\s]/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
       const res = await onSaveProfile(updatedUser, {
         base64Ktp: pendingKtpBase64 || undefined,
-        fileNameKtp: pendingKtpBase64 ? `KTP_${user.id}.jpg` : undefined,
+        fileNameKtp: pendingKtpBase64
+          ? `KTP - ${user.id}${cleanPhotoName ? ` - ${cleanPhotoName}` : ''}.jpg`
+          : undefined,
         base64Wajah: pendingWajahBase64 || undefined,
-        fileNameWajah: pendingWajahBase64 ? `Wajah_${user.id}.jpg` : undefined,
+        fileNameWajah: pendingWajahBase64
+          ? `PASFOTO - ${user.id}${cleanPhotoName ? ` - ${cleanPhotoName}` : ''}.jpg`
+          : undefined,
         editorEmail,
       });
       setConfirmOpen(false);
@@ -933,7 +961,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
 
             <div>
               <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Nama Lengkap Tanpa Gelar (HURUF KAPITAL) <span className="text-red-500">*</span>
+                Nama Lengkap Tanpa Gelar <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -942,7 +970,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                   setDraft({ ...draft, namaTanpaGelar: e.target.value.toUpperCase() });
                   clearError('namaTanpaGelar');
                 }}
-                placeholder="NAMA LENGKAP TANPA GELAR"
+                placeholder="Nama lengkap tanpa gelar"
                 className={`input-field w-full px-3.5 py-2.5 text-sm uppercase ${inputBorderClass('namaTanpaGelar')}`}
               />
               {errors.namaTanpaGelar && (
@@ -952,7 +980,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
 
             <div>
               <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Nama Sesuai KTP (HURUF KAPITAL) <span className="text-red-500">*</span>
+                Nama Sesuai KTP <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -1119,7 +1147,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div>
               <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Tempat Lahir (HURUF KAPITAL) <span className="text-red-500">*</span>
+                Tempat Lahir <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -1128,7 +1156,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                   setDraft({ ...draft, tempatLahir: e.target.value.toUpperCase() });
                   clearError('tempatLahir');
                 }}
-                placeholder="Contoh: MAKASSAR"
+                placeholder="Contoh: Makassar"
                 className={`input-field w-full px-3.5 py-2.5 text-sm uppercase ${inputBorderClass('tempatLahir')}`}
               />
               {errors.tempatLahir && (
@@ -1236,8 +1264,8 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
       {/* TAB 3: KELUARGA & ASURANSI */}
       {activeTab === 'keluarga' && (
         <div className="surface-card p-5 space-y-5">
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="md:col-span-3">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="md:col-span-2">
               <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
                 Kepesertaan BPJS Kesehatan <span className="text-red-500">*</span>
               </label>
@@ -1261,9 +1289,9 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
               )}
             </div>
 
-            <div className="md:col-span-1.5 sm:col-span-1">
+            <div>
               <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Nama Ayah Kandung (HURUF KAPITAL) <span className="text-red-500">*</span>
+                Nama Ayah Kandung <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -1272,7 +1300,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                   setDraft({ ...draft, namaAyahKandung: e.target.value.toUpperCase() });
                   clearError('namaAyahKandung');
                 }}
-                placeholder="NAMA AYAH KANDUNG"
+                placeholder="Nama ayah kandung"
                 className={`input-field w-full px-3.5 py-2.5 text-sm uppercase ${inputBorderClass('namaAyahKandung')}`}
               />
               {errors.namaAyahKandung && (
@@ -1280,9 +1308,9 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
               )}
             </div>
 
-            <div className="md:col-span-2 sm:col-span-1">
+            <div>
               <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Nama Ibu Kandung (HURUF KAPITAL) <span className="text-red-500">*</span>
+                Nama Ibu Kandung <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
@@ -1291,7 +1319,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                   setDraft({ ...draft, namaIbuKandung: e.target.value.toUpperCase() });
                   clearError('namaIbuKandung');
                 }}
-                placeholder="NAMA IBU KANDUNG"
+                placeholder="Nama ibu kandung"
                 className={`input-field w-full px-3.5 py-2.5 text-sm uppercase ${inputBorderClass('namaIbuKandung')}`}
               />
               {errors.namaIbuKandung && (
@@ -1383,7 +1411,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                   <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
                     <div className="md:col-span-2 lg:col-span-1">
                       <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                        Nama Lengkap (KAPITAL) <span className="text-red-500">*</span>
+                        Nama Lengkap <span className="text-red-500">*</span>
                       </label>
                       <input
                         type="text"
@@ -1391,7 +1419,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                         onChange={(e) =>
                           updateSpouseField(idx, 'nama', e.target.value.toUpperCase())
                         }
-                        placeholder={isFemale ? 'NAMA SUAMI' : `NAMA ISTRI KE-${idx + 1}`}
+                        placeholder={isFemale ? 'Nama lengkap suami' : `Nama lengkap istri ke-${idx + 1}`}
                         className={`input-field w-full px-3 py-2 text-xs uppercase ${inputBorderClass(`spouse_${idx}_nama`)}`}
                       />
                       {errors[`spouse_${idx}_nama`] && (
@@ -1403,7 +1431,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
 
                     <div>
                       <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                        Nomor WA (628...)
+                        Nomor WA (628...) <span className="text-red-500">*</span>
                       </label>
                       <input
                         type="text"
@@ -1417,15 +1445,33 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                             updateSpouseField(idx, 'wa', normalizeWhatsApp(e.target.value));
                           }
                         }}
-                        placeholder="0812..."
-                        className="input-field w-full px-3 py-2 text-xs font-mono-code tabular-nums"
+                        placeholder="6281234567890"
+                        className={`input-field w-full px-3 py-2 text-xs font-mono-code tabular-nums ${inputBorderClass(`spouse_${idx}_wa`)}`}
                       />
+                      {errors[`spouse_${idx}_wa`] && (
+                        <p className="mt-1 text-[10px] font-semibold text-red-600">
+                          {errors[`spouse_${idx}_wa`]}
+                        </p>
+                      )}
                     </div>
 
                     <div>
-                      <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                        NIK (16 Digit)
-                      </label>
+                      <div className="flex items-center justify-between mb-1">
+                        <label className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                          NIK (16 Digit) <span className="text-red-500">*</span>
+                        </label>
+                        <span
+                          className="text-[10px] font-mono-code font-bold tabular-nums"
+                          style={{
+                            color:
+                              normalizeDigitsOnly(spouse.nik).length === 16
+                                ? 'var(--status-success)'
+                                : 'var(--text-muted)',
+                          }}
+                        >
+                          {normalizeDigitsOnly(spouse.nik).length}/16
+                        </span>
+                      </div>
                       <input
                         type="text"
                         inputMode="numeric"
@@ -1438,7 +1484,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                             normalizeDigitsOnly(e.target.value).slice(0, 16)
                           )
                         }
-                        placeholder="16 digit NIK"
+                        placeholder="16 digit NIK sesuai KTP"
                         className={`input-field w-full px-3 py-2 text-xs font-mono-code tabular-nums ${inputBorderClass(`spouse_${idx}_nik`)}`}
                       />
                       {errors[`spouse_${idx}_nik`] && (
@@ -1536,7 +1582,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Nama Murabbi (HURUF KAPITAL) <span className="text-red-500">*</span>
+                  Nama Murabbi <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -1545,7 +1591,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                     setDraft({ ...draft, namaMurabbi: e.target.value.toUpperCase() });
                     clearError('namaMurabbi');
                   }}
-                  placeholder="NAMA MURABBI"
+                  placeholder="Nama lengkap murabbi"
                   className={`input-field w-full px-3.5 py-2.5 text-sm uppercase ${inputBorderClass('namaMurabbi')}`}
                 />
                 {errors.namaMurabbi && (
@@ -1570,7 +1616,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                       setDraft((prev) => ({ ...prev, waMurabbi: normalizeWhatsApp(e.target.value) }));
                     }
                   }}
-                  placeholder="0812..."
+                  placeholder="6281234567890"
                   className={`input-field w-full px-3.5 py-2.5 text-sm font-mono-code tabular-nums ${inputBorderClass('waMurabbi')}`}
                 />
                 {errors.waMurabbi && (
@@ -1589,7 +1635,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
                 <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Nama Pimpinan (HURUF KAPITAL) <span className="text-red-500">*</span>
+                  Nama Pimpinan <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -1598,7 +1644,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                     setDraft({ ...draft, namaPimpinan: e.target.value.toUpperCase() });
                     clearError('namaPimpinan');
                   }}
-                  placeholder="NAMA PIMPINAN"
+                  placeholder="Nama lengkap pimpinan"
                   className={`input-field w-full px-3.5 py-2.5 text-sm uppercase ${inputBorderClass('namaPimpinan')}`}
                 />
                 {errors.namaPimpinan && (
@@ -1608,7 +1654,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Jabatan Pimpinan (HURUF KAPITAL) <span className="text-red-500">*</span>
+                  Jabatan Pimpinan <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -1617,7 +1663,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                     setDraft({ ...draft, jabatanPimpinan: e.target.value.toUpperCase() });
                     clearError('jabatanPimpinan');
                   }}
-                  placeholder="Contoh: KETUA DPD"
+                  placeholder="Contoh: Ketua DPD"
                   className={`input-field w-full px-3.5 py-2.5 text-sm uppercase ${inputBorderClass('jabatanPimpinan')}`}
                 />
                 {errors.jabatanPimpinan && (
@@ -1642,7 +1688,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                       setDraft((prev) => ({ ...prev, waPimpinan: normalizeWhatsApp(e.target.value) }));
                     }
                   }}
-                  placeholder="0812..."
+                  placeholder="6281234567890"
                   className={`input-field w-full px-3.5 py-2.5 text-sm font-mono-code tabular-nums ${inputBorderClass('waPimpinan')}`}
                 />
                 {errors.waPimpinan && (
@@ -1660,21 +1706,18 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
             </h4>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div>
-                <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Rekening Berkah Mobile {!isSuperAdminEditor && <span className="text-[11px] font-normal opacity-70">(Diatur oleh Pusat)</span>}
+                <label className="flex items-center gap-1.5 text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                  <Lock className="h-3 w-3 opacity-70" />
+                  <span>Rekening Berkah Mobile</span>
+                  <span className="text-[11px] font-normal opacity-70">(Hanya baca · diisi oleh Admin)</span>
                 </label>
                 <input
                   type="text"
-                  inputMode="numeric"
-                  readOnly={!isSuperAdminEditor}
-                  value={draft.rekeningBerkahMobile}
-                  onChange={(e) =>
-                    setDraft({ ...draft, rekeningBerkahMobile: normalizeDigitsOnly(e.target.value) })
-                  }
-                  placeholder={isSuperAdminEditor ? 'Nomor rekening Berkah Mobile' : 'Otomatis dari pusat'}
-                  className={`input-field w-full px-3.5 py-2.5 text-sm font-mono-code tabular-nums ${
-                    !isSuperAdminEditor ? 'opacity-75 cursor-not-allowed' : ''
-                  }`}
+                  readOnly
+                  value={draft.rekeningBerkahMobile || ''}
+                  placeholder="Belum diatur oleh Admin"
+                  className="input-field w-full px-3.5 py-2.5 text-sm font-mono-code tabular-nums opacity-75 cursor-not-allowed select-all"
+                  style={{ backgroundColor: 'var(--bg-surface-muted)' }}
                 />
               </div>
 
@@ -1705,7 +1748,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
               {draft.namaBank === 'LAINNYA (input manual)' && (
                 <div className="md:col-span-2">
                   <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                    Tuliskan Nama Bank Lainnya (HURUF KAPITAL) <span className="text-red-500">*</span>
+                    Tuliskan Nama Bank Lainnya <span className="text-red-500">*</span>
                   </label>
                   <input
                     type="text"
@@ -1714,7 +1757,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                       setDraft({ ...draft, namaBankLainnya: e.target.value.toUpperCase() });
                       clearError('namaBankLainnya');
                     }}
-                    placeholder="Contoh: BANK SULSELBAR SYARIAH"
+                    placeholder="Contoh: Bank Sulselbar Syariah"
                     className={`input-field w-full px-3.5 py-2.5 text-sm uppercase ${inputBorderClass('namaBankLainnya')}`}
                   />
                   {errors.namaBankLainnya && (
@@ -1745,7 +1788,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Nama Pemilik Rekening (HURUF KAPITAL) <span className="text-red-500">*</span>
+                  Nama Pemilik Rekening <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -1754,7 +1797,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                     setDraft({ ...draft, namaPemilik: e.target.value.toUpperCase() });
                     clearError('namaPemilik');
                   }}
-                  placeholder="NAMA SESUAI BUKU REKENING"
+                  placeholder="Nama sesuai buku rekening"
                   className={`input-field w-full px-3.5 py-2.5 text-sm uppercase ${inputBorderClass('namaPemilik')}`}
                 />
                 {errors.namaPemilik && (
@@ -2112,8 +2155,20 @@ export interface ProfileModuleProps {
     extras: ProfileSaveExtras
   ) => Promise<{ synced: boolean; error?: string }>;
   onBatchImportProfiles?: (
-    flatRows: Record<string, unknown>[]
-  ) => Promise<{ added: number; updated: number }>;
+    flatRows: Record<string, unknown>[],
+    onProgress?: (info: {
+      processed: number;
+      total: number;
+      photosCopied: number;
+      photosSkipped: number;
+    }) => void
+  ) => Promise<{
+    added: number;
+    updated: number;
+    photosCopied: number;
+    photosSkipped: number;
+    photoErrors: number;
+  }>;
   onToast: (msg: string) => void;
 }
 
@@ -2149,6 +2204,12 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
   const [importRows, setImportRows] = useState<Record<string, unknown>[]>([]);
   const [importFileName, setImportFileName] = useState('');
   const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{
+    processed: number;
+    total: number;
+    photosCopied: number;
+    photosSkipped: number;
+  } | null>(null);
 
   useEffect(() => {
     wilayahService.loadMaster().then(setWilayahMaster).catch(() => {});
@@ -2295,18 +2356,33 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
   const handleConfirmImport = async () => {
     if (!onBatchImportProfiles || importRows.length === 0) return;
     setImporting(true);
+    setImportProgress({
+      processed: 0,
+      total: importRows.length,
+      photosCopied: 0,
+      photosSkipped: 0,
+    });
     try {
-      const res = await onBatchImportProfiles(importRows);
+      const res = await onBatchImportProfiles(importRows, (prog) => {
+        setImportProgress(prog);
+      });
       setImportOpen(false);
       setImportRows([]);
       setImportFileName('');
+      const photoSummary =
+        res.photosCopied > 0 || res.photosSkipped > 0 || res.photoErrors > 0
+          ? ` · Foto Drive: ${res.photosCopied} diduplikasi ke folder resmi, ${res.photosSkipped} sudah ada${
+              res.photoErrors > 0 ? `, ${res.photoErrors} terkendala akses` : ''
+            }.`
+          : '';
       onToast(
-        `Import profil selesai: ${res.updated} diperbarui, ${res.added} profil baru ditambahkan.`
+        `Import profil selesai: ${res.updated} diperbarui, ${res.added} profil baru ditambahkan.${photoSummary}`
       );
     } catch {
       onToast('Gagal mengimpor data profil.');
     } finally {
       setImporting(false);
+      setImportProgress(null);
     }
   };
 
@@ -2808,7 +2884,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
         onClose={() => setEditingUser(null)}
         maxWidthClass="max-w-4xl"
         title={`Edit Profil — ${editingUser?.namaLengkap || ''}`}
-        subtitle={`Super Admin dapat mengedit seluruh 69 kolom profil termasuk Rekening Berkah Mobile.`}
+        subtitle="Super Admin dapat mengedit seluruh biodata profil Dai/Daiyah. Rekening Berkah Mobile dikelola khusus di menu Rekening Berkah."
         headerLeft={
           editingUser ? (
             <SyariAvatar name={editingUser.namaLengkap} gender={editingUser.gender} size="sm" />
@@ -2894,7 +2970,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
               Pilih file CSV atau Excel (.csv / .xlsx) dengan kolom <code>dai_id</code>
             </p>
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Data otomatis dicocokkan berdasarkan <strong>dai_id</strong> (update jika sudah ada, tambah jika belum ada) tanpa merusak data penempatan &amp; WA yang sudah tersimpan.
+              Data dicocokkan otomatis berdasarkan <strong>dai_id</strong>. Seluruh link foto KTP &amp; Pas Foto yang belum ada di folder Google Drive resmi akan otomatis diduplikasi &amp; dinamai rapi (<code>KTP - ID - NAMA.jpg</code> / <code>PASFOTO - ID - NAMA.jpg</code>).
             </p>
             <label className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer mt-2">
               <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -2903,10 +2979,43 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                 type="file"
                 accept=".csv,.xlsx,.xls"
                 onChange={handleImportFileChange}
+                disabled={importing}
                 className="hidden"
               />
             </label>
           </div>
+
+          {importing && importProgress && (
+            <div
+              className="rounded-xl border p-3.5 space-y-2"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="flex items-center justify-between text-xs font-bold" style={{ color: 'var(--accent-primary)' }}>
+                <span className="inline-flex items-center gap-1.5">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Memproses data &amp; menduplikasi foto ke Google Drive...</span>
+                </span>
+                <span className="tabular-nums">
+                  {importProgress.processed}/{importProgress.total} baris
+                </span>
+              </div>
+              <div className="h-2 rounded-full overflow-hidden bg-black/10 dark:bg-white/10">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.min(100, Math.round((importProgress.processed / Math.max(1, importProgress.total)) * 100))}%`,
+                    backgroundColor: 'var(--accent-primary)',
+                  }}
+                />
+              </div>
+              <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                Foto baru diduplikasi: <strong>{importProgress.photosCopied}</strong> · Sudah ada di folder: <strong>{importProgress.photosSkipped}</strong>
+              </p>
+            </div>
+          )}
 
           {importRows.length > 0 && (
             <div className="space-y-2">

@@ -42,6 +42,7 @@ export type MenuKey =
   | 'perizinan'
   | 'dokumen'
   | 'narahubung'
+  | 'rekening_berkah'
   | 'manajemen_admin'
   | 'manajemen_role_sk'
   // Super Admin Exclusive Control Center Modules (legacy bot keys kept for future re-enablement)

@@ -107,8 +107,8 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   }));
 
   const [activeTab, setActiveTab] = useState<
-    'branding' | 'backend' | 'notifications' | 'codegs'
-  >('branding');
+    'codegs' | 'branding' | 'backend' | 'notifications'
+  >('codegs');
 
   // Visual save button states
   const [backendSaveState, setBackendSaveState] = useState<SaveVisualState>('idle');
@@ -432,10 +432,10 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         }}
       >
         {[
+          { id: 'codegs' as const, label: 'Skrip Code.gs', icon: Code2 },
           { id: 'branding' as const, label: 'Identitas, Logo & PWA', icon: Palette },
           { id: 'backend' as const, label: 'Backend & Data Live (GAS)', icon: Database },
           { id: 'notifications' as const, label: 'Notifikasi WA & Email', icon: Mail },
-          { id: 'codegs' as const, label: 'Skrip Code.gs (7 Sheet)', icon: Code2 },
         ].map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
@@ -1466,53 +1466,11 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         )}
 
         {/* ================================================================
-            TAB 4: SKRIP CODE.GS & 7 SHEET RAMPING
+            TAB 1: SKRIP CODE.GS & STRUKTUR SPREADSHEET
             ================================================================ */}
         {activeTab === 'codegs' && (
           <div className="space-y-5 text-xs">
-            {/* Compact 7 Sheets Schema */}
-            <div className="surface-card p-5 space-y-4">
-              <div>
-                <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                  Struktur Spreadsheet Ramping ({GOOGLE_SHEETS_SCHEMA_REFERENCE.length} Sheet Terpadu)
-                </h2>
-                <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Database disederhanakan menjadi 7 sheet utama (<span className="font-mono-code">SDM</span>,{' '}
-                  <span className="font-mono-code">Penempatan</span>, <span className="font-mono-code">Riwayat</span>,{' '}
-                  <span className="font-mono-code">LaporanKinerja</span>, <span className="font-mono-code">Kafalah</span>,{' '}
-                  <span className="font-mono-code">Perizinan</span>, dan{' '}
-                  <span className="font-mono-code">InformasiPublik</span> yang menggabungkan Dokumen, Narahubung, Master Unit, &amp; Identitas/Logo/PWA).
-                  Sheet lama seperti <span className="font-mono-code">Users</span>, <span className="font-mono-code">Unit</span>,{' '}
-                  <span className="font-mono-code">Dokumen</span>, &amp; <span className="font-mono-code">Narahubung</span> otomatis dimigrasikan oleh{' '}
-                  <span className="font-mono-code">setupSheets()</span>.
-                </p>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                {GOOGLE_SHEETS_SCHEMA_REFERENCE.map((sh) => (
-                  <div
-                    key={sh.sheetName}
-                    className="rounded-xl border p-3.5 space-y-1.5"
-                    style={{
-                      borderColor: 'var(--border-subtle)',
-                      backgroundColor: 'var(--bg-surface-muted)',
-                    }}
-                  >
-                    <div className="font-bold font-mono-code" style={{ color: 'var(--accent-primary)' }}>
-                      {sh.sheetName}
-                    </div>
-                    <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                      {sh.purpose}
-                    </p>
-                    <div className="text-[10px] font-mono-code leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                      {sh.headers.join(' · ')}
-                    </div>
-                  </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Code.gs Copy & Preview */}
+            {/* Code.gs Copy & Preview — PALING ATAS AGAR MUDAH COPAS */}
             <div className="surface-card overflow-hidden">
               <div
                 className="px-5 py-4 border-b flex flex-wrap items-center justify-between gap-3"
@@ -1523,9 +1481,8 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                     Skrip Backend <span className="font-mono-code">Code.gs</span> (Siap Copy-Paste)
                   </h2>
                   <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                    Setelah ditempel di Apps Script, jalankan fungsi{' '}
-                    <span className="font-mono-code font-semibold">setupSheets()</span> (sekaligus otorisasi Gmail), opsional{' '}
-                    <span className="font-mono-code font-semibold">cleanupUnusedSheets()</span>, lalu Deploy New Version.
+                    Tempel di Apps Script, jalankan{' '}
+                    <span className="font-mono-code font-semibold">setupSheets()</span> (membuat sheet termasuk Akun &amp; Update_Profil serta otorisasi Drive + Gmail), lalu Deploy New Version.
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
@@ -1556,6 +1513,41 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
               >
                 {GAS_CODE_GS_TEMPLATE}
               </pre>
+            </div>
+
+            {/* Struktur Sheet Terpadu */}
+            <div className="surface-card p-5 space-y-4">
+              <div>
+                <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Struktur Spreadsheet ({GOOGLE_SHEETS_SCHEMA_REFERENCE.length} Sheet Terpadu)
+                </h2>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Seluruh sheet dibuat otomatis oleh <span className="font-mono-code">setupSheets()</span> dengan pemetaan kolom dinamis berdasarkan header, proteksi angka (NIK/WA/Rekening), dan <span className="font-mono-code">LockService</span>.
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                {GOOGLE_SHEETS_SCHEMA_REFERENCE.map((sh) => (
+                  <div
+                    key={sh.sheetName}
+                    className="rounded-xl border p-3.5 space-y-1.5"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface-muted)',
+                    }}
+                  >
+                    <div className="font-bold font-mono-code" style={{ color: 'var(--accent-primary)' }}>
+                      {sh.sheetName}
+                    </div>
+                    <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      {sh.purpose}
+                    </p>
+                    <div className="text-[10px] font-mono-code leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                      {sh.headers.join(' · ')}
+                    </div>
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         )}

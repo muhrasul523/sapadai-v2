@@ -5,6 +5,7 @@
 export function normalizeWhatsApp(raw: string): string {
   const digits = String(raw || '').replace(/\D/g, '');
   if (!digits) return '';
+  if (digits.startsWith('620')) return `62${digits.slice(3)}`;
   if (digits.startsWith('62')) return digits;
   if (digits.startsWith('0')) return `62${digits.slice(1)}`;
   if (digits.startsWith('8')) return `62${digits}`;

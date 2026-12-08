@@ -7,6 +7,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  CreditCard,
   FileSpreadsheet,
   FolderOpen,
   HeartHandshake,
@@ -126,12 +127,18 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
+    key: 'rekening_berkah',
+    label: 'Rekening Berkah',
+    icon: CreditCard,
+    roles: ['super_admin'],
+    dividerBefore: true,
+    sectionTitle: 'Administrasi Sistem',
+  },
+  {
     key: 'manajemen_admin',
     label: 'Admin & Muslimah',
     icon: ShieldCheck,
     roles: ['super_admin'],
-    dividerBefore: true,
-    sectionTitle: 'Administrasi Sistem',
   },
   {
     key: 'konfigurasi_gas',

@@ -23,6 +23,7 @@ import {
 } from './modules/LeaveDocumentsContactsModule';
 import { PlacementModule } from './modules/PlacementModule';
 import { ProfileModule } from './modules/ProfileModule';
+import { RekeningBerkahModule } from './modules/RekeningBerkahModule';
 import { ReportsUnifiedView } from './modules/ReportsModule';
 import { SdmModule } from './modules/SdmModule';
 import { TanggunganKafalahModule } from './modules/TanggunganKafalahModule';
@@ -348,11 +349,42 @@ export default function App() {
   };
 
   const handleBatchImportProfiles = async (
-    flatRows: Record<string, unknown>[]
-  ): Promise<{ added: number; updated: number }> => {
-    const res = await apiService.batchImportProfiles(flatRows);
+    flatRows: Record<string, unknown>[],
+    onProgress?: (info: {
+      processed: number;
+      total: number;
+      photosCopied: number;
+      photosSkipped: number;
+    }) => void
+  ): Promise<{
+    added: number;
+    updated: number;
+    photosCopied: number;
+    photosSkipped: number;
+    photoErrors: number;
+  }> => {
+    const res = await apiService.batchImportProfiles(flatRows, onProgress);
     setSnapshot(res.snapshot);
-    return { added: res.added, updated: res.updated };
+    return {
+      added: res.added,
+      updated: res.updated,
+      photosCopied: res.photosCopied,
+      photosSkipped: res.photosSkipped,
+      photoErrors: res.photoErrors,
+    };
+  };
+
+  const handleBatchUpdateBerkahMobile = async (
+    entries: { daiId: string; rekeningBerkahMobile: string }[]
+  ) => {
+    const res = await apiService.batchUpdateBerkahMobile(entries);
+    setSnapshot(res.snapshot);
+    return {
+      updated: res.updated,
+      notFound: res.notFound,
+      synced: res.synced,
+      error: res.error,
+    };
   };
 
   const handleSaveSdm = async (user: UserAccount, previousId?: string) => {
@@ -694,6 +726,15 @@ export default function App() {
             onToast={showToast}
           />
         );
+      case 'rekening_berkah':
+        return session.role === 'super_admin' ? (
+          <RekeningBerkahModule
+            allUsers={snapshot.users}
+            isLoading={isDataLoading}
+            onBatchUpdateBerkah={handleBatchUpdateBerkahMobile}
+            onToast={showToast}
+          />
+        ) : null;
       case 'manajemen_admin':
         return session.role === 'super_admin' ? (
           <AdminAccessModule

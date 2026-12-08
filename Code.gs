@@ -147,9 +147,18 @@ function formatDateIso_(val) {
   return String(val).trim();
 }
 
+var DEFAULT_PHOTO_FOLDER_ID = '19N_E9c50XxvwDqnAGXZ8l2-69pKaeu2x';
+var DEFAULT_ARCHIVE_FOLDER_ID = '1ky6F1wdVpRGhIoQD9pQIIfCb_Zd_2IQ8';
+
+function getPhotoTargetFolderId_() {
+  return getProp_('DRIVE_FOLDER_ID', DEFAULT_PHOTO_FOLDER_ID);
+}
+
 function normalizeWhatsApp_(raw) {
   var digits = String(raw || '').replace(/\D/g, '');
   if (!digits) return '';
+  if (digits.indexOf('620') === 0) return '62' + digits.slice(3);
+  if (digits.indexOf('62') === 0) return digits;
   if (digits.indexOf('0') === 0) return '62' + digits.slice(1);
   if (digits.indexOf('8') === 0) return '62' + digits;
   return digits;
@@ -264,11 +273,18 @@ function setupSheets() {
   }
 
   var driveReady = false;
+  var photoFolderName = '';
   try {
-    DriveApp.getRootFolder().getName();
+    var photoFolder = DriveApp.getFolderById(getPhotoTargetFolderId_());
+    photoFolderName = photoFolder.getName();
     driveReady = true;
   } catch (e) {
-    driveReady = false;
+    try {
+      DriveApp.getRootFolder().getName();
+      driveReady = true;
+    } catch (e2) {
+      driveReady = false;
+    }
   }
 
   return {
@@ -276,6 +292,8 @@ function setupSheets() {
     sheets: Object.keys(SAPADAI_SHEETS).length,
     gmailAliases: gmailAliases,
     driveReady: driveReady,
+    photoFolderId: getPhotoTargetFolderId_(),
+    photoFolderName: photoFolderName,
     timestamp: nowWita_()
   };
 }
@@ -1313,10 +1331,108 @@ function processLogin_(payload) {
   return { ok: true, user: fullUser, timestamp: nowWita_() };
 }
 
+function extractDriveFileId_(url) {
+  var s = String(url || '').trim();
+  if (!s) return '';
+  var m = s.match(/(?:\/d\/|id=|\/file\/d\/)([a-zA-Z0-9_-]{15,})/);
+  if (m && m[1]) return m[1];
+  if (/^[a-zA-Z0-9_-]{20,}$/.test(s)) return s;
+  return '';
+}
+
+function buildCleanPhotoFileName_(kind, daiId, nama) {
+  var prefix = String(kind || 'PASFOTO').toUpperCase() === 'KTP' ? 'KTP' : 'PASFOTO';
+  var cleanId = String(daiId || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  var cleanNama = String(nama || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (cleanNama && cleanNama !== cleanId) {
+    return prefix + ' - ' + cleanId + ' - ' + cleanNama + '.jpg';
+  }
+  return prefix + ' - ' + cleanId + '.jpg';
+}
+
+function buildTargetFolderIndex_(folder) {
+  var index = { byId: {}, byPrefix: {} };
+  if (!folder) return index;
+  var files = folder.getFiles();
+  while (files.hasNext()) {
+    var f = files.next();
+    var fid = f.getId();
+    var fname = String(f.getName() || '').trim().toUpperCase();
+    var viewUrl = 'https://drive.google.com/uc?export=view&id=' + fid;
+    index.byId[fid] = viewUrl;
+
+    // Kenali prefix rapi: "KTP - SDI..." atau "PASFOTO - SDI..." (juga format lama "FOTO - SDI...")
+    var mKtp = fname.match(/^KTP\s*[-_]\s*([A-Z0-9]+)/);
+    if (mKtp && mKtp[1] && !index.byPrefix['KTP|' + mKtp[1]]) {
+      index.byPrefix['KTP|' + mKtp[1]] = viewUrl;
+    }
+    var mPas = fname.match(/^(?:PASFOTO|FOTO|WAJAH)\s*[-_]\s*([A-Z0-9]+)/);
+    if (mPas && mPas[1] && !index.byPrefix['PASFOTO|' + mPas[1]]) {
+      index.byPrefix['PASFOTO|' + mPas[1]] = viewUrl;
+    }
+  }
+  return index;
+}
+
+function duplicatePhotoToTargetFolderIfNeeded_(sourceUrl, kind, daiId, nama, targetFolder, folderIndex) {
+  var rawUrl = String(sourceUrl || '').trim();
+  if (!rawUrl) return { url: '', status: 'none' };
+
+  var srcId = extractDriveFileId_(rawUrl);
+  if (!srcId) return { url: rawUrl, status: 'none' };
+
+  var cleanId = String(daiId || '').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+  var normKind = String(kind || 'PASFOTO').toUpperCase() === 'KTP' ? 'KTP' : 'PASFOTO';
+  var prefixKey = normKind + '|' + cleanId;
+
+  // 1. Jika file ID sudah berada di folder tujuan, lewati duplikasi
+  if (folderIndex && folderIndex.byId[srcId]) {
+    return { url: folderIndex.byId[srcId], status: 'skipped' };
+  }
+
+  // 2. Jika foto KTP/PASFOTO untuk ID Dai ini sudah ada di folder tujuan, lewati duplikasi
+  if (folderIndex && cleanId && folderIndex.byPrefix[prefixKey]) {
+    return { url: folderIndex.byPrefix[prefixKey], status: 'skipped' };
+  }
+
+  if (!targetFolder) return { url: rawUrl, status: 'error' };
+
+  try {
+    var srcFile = DriveApp.getFileById(srcId);
+    // Pastikan nama rapi dengan ekstensi asli jika bukan jpg/jpeg
+    var baseCleanName = buildCleanPhotoFileName_(normKind, cleanId, nama);
+    var srcName = String(srcFile.getName() || '').toLowerCase();
+    if (srcName.endsWith('.png')) {
+      baseCleanName = baseCleanName.replace(/\.jpg$/i, '.png');
+    } else if (srcName.endsWith('.webp')) {
+      baseCleanName = baseCleanName.replace(/\.jpg$/i, '.webp');
+    }
+
+    var copied = srcFile.makeCopy(baseCleanName, targetFolder);
+    try {
+      copied.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (shareErr) {}
+
+    var newUrl = 'https://drive.google.com/uc?export=view&id=' + copied.getId();
+    if (folderIndex) {
+      folderIndex.byId[copied.getId()] = newUrl;
+      if (cleanId) folderIndex.byPrefix[prefixKey] = newUrl;
+    }
+    return { url: newUrl, status: 'copied' };
+  } catch (err) {
+    return { url: rawUrl, status: 'error', error: String(err) };
+  }
+}
+
 function uploadProfileImageToDrive_(base64Data, fileName, oldUrl) {
   if (!base64Data || String(base64Data).indexOf('base64,') === -1) return oldUrl || '';
-  var mainFolderId = getProp_('DRIVE_FOLDER_ID', '1OeIusc3wBiHOrdGlkBr5kVfUvcu4NBrn');
-  var archiveFolderId = getProp_('DRIVE_ARCHIVE_ID', '1ky6F1wdVpRGhIoQD9pQIIfCb_Zd_2IQ8');
+  var mainFolderId = getPhotoTargetFolderId_();
+  var archiveFolderId = getProp_('DRIVE_ARCHIVE_ID', DEFAULT_ARCHIVE_FOLDER_ID);
 
   var parts = String(base64Data).split(',');
   var mimeMatch = parts[0].match(/data:([^;]+);/);
@@ -1324,12 +1440,12 @@ function uploadProfileImageToDrive_(base64Data, fileName, oldUrl) {
   var decoded = Utilities.base64Decode(parts[1]);
   var blob = Utilities.newBlob(decoded, contentType, fileName);
 
-  // Hapus file lama bila ada agar tidak menumpuk
+  // Hapus file lama bila berada di folder target agar tidak menumpuk
   if (oldUrl) {
-    var oldMatch = String(oldUrl).match(/(?:\/d\/|id=)([a-zA-Z0-9_-]{15,})/);
-    if (oldMatch && oldMatch[1]) {
+    var oldId = extractDriveFileId_(oldUrl);
+    if (oldId) {
       try {
-        DriveApp.getFileById(oldMatch[1]).setTrashed(true);
+        DriveApp.getFileById(oldId).setTrashed(true);
       } catch (e) {}
     }
   }
@@ -1353,7 +1469,7 @@ function saveProfile_(payload) {
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
-    var daiId = String(payload.dai_id || '').trim();
+    var daiId = String(payload.dai_id || '').trim().toUpperCase();
     if (!daiId) return { ok: false, error: 'dai_id wajib diisi.' };
 
     var ss = getSpreadsheet_();
@@ -1366,7 +1482,7 @@ function saveProfile_(payload) {
     if (sheet.getLastRow() >= 2 && idCol !== undefined) {
       var allVals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
       for (var i = 0; i < allVals.length; i++) {
-        if (String(allVals[i][idCol] || '').trim().toUpperCase() === daiId.toUpperCase()) {
+        if (String(allVals[i][idCol] || '').trim().toUpperCase() === daiId) {
           foundRow = i + 2;
           for (var c = 0; c < hm.headers.length; c++) {
             var hKey = String(hm.headers[c] || '').trim();
@@ -1384,14 +1500,14 @@ function saveProfile_(payload) {
     if (payload.base64_ktp) {
       ktpUrl = uploadProfileImageToDrive_(
         payload.base64_ktp,
-        'KTP - ' + daiId + ' ' + safeName + '.jpg',
+        buildCleanPhotoFileName_('KTP', daiId, safeName),
         oldObj.foto_ktp_url || ''
       );
     }
     if (payload.base64_wajah) {
       wajahUrl = uploadProfileImageToDrive_(
         payload.base64_wajah,
-        'Foto - ' + daiId + ' ' + safeName + '.jpg',
+        buildCleanPhotoFileName_('PASFOTO', daiId, safeName),
         oldObj.foto_wajah_url || ''
       );
     }
@@ -1405,6 +1521,9 @@ function saveProfile_(payload) {
       'asal_prov_id', 'asal_kabkota_id', 'asal_kec_id', 'asal_desakel_id'
     ];
 
+    // Kunci Rekening Berkah Mobile: pertahankan nilai yang sudah diisi Admin di sheet
+    var existingBerkah = String(oldObj.rekening_berkah_mobile || '').trim().replace(/^'/, '');
+
     var rowObj = {};
     SAPADAI_SHEETS.Update_Profil.forEach(function(col) {
       if (col === 'timestamp') {
@@ -1415,6 +1534,9 @@ function saveProfile_(payload) {
         rowObj[col] = ktpUrl;
       } else if (col === 'foto_wajah_url') {
         rowObj[col] = wajahUrl;
+      } else if (col === 'rekening_berkah_mobile') {
+        var finalBerkah = existingBerkah || String(payload[col] || '').trim().replace(/^'/, '');
+        rowObj[col] = finalBerkah ? asSheetTextDigits_(finalBerkah) : '';
       } else if (phoneKeys.indexOf(col) !== -1) {
         rowObj[col] = payload[col] ? asSheetTextPhone_(payload[col]) : '';
       } else if (textDigitKeys.indexOf(col) !== -1) {
@@ -1454,14 +1576,14 @@ function saveProfile_(payload) {
       });
     }
 
-    // Sinkronkan email & nama ke Sheet SDM bila ada
+    // Sinkronkan email ke Sheet SDM bila ada
     var sdmSheet = ss.getSheetByName('SDM');
     if (sdmSheet && sdmSheet.getLastRow() >= 2) {
       var sdmHm = getHeaderMap_(sdmSheet);
       if (sdmHm.map.id !== undefined) {
         var sIds = sdmSheet.getRange(2, sdmHm.map.id + 1, sdmSheet.getLastRow() - 1, 1).getValues();
         for (var sIdx = 0; sIdx < sIds.length; sIdx++) {
-          if (String(sIds[sIdx][0] || '').trim().toUpperCase() === daiId.toUpperCase()) {
+          if (String(sIds[sIdx][0] || '').trim().toUpperCase() === daiId) {
             if (sdmHm.map.email !== undefined && payload.email) {
               sdmSheet.getRange(sIdx + 2, sdmHm.map.email + 1).setValue(String(payload.email).trim());
             }
@@ -1488,19 +1610,49 @@ function batchImportProfiles_(payload) {
   lock.waitLock(25000);
   try {
     var rows = Array.isArray(payload.rows) ? payload.rows : [];
-    if (rows.length === 0) return { ok: true, added: 0, updated: 0 };
+    if (rows.length === 0) {
+      return {
+        ok: true,
+        added: 0,
+        updated: 0,
+        photosCopied: 0,
+        photosSkipped: 0,
+        photoErrors: 0,
+        updatedPhotoMap: {}
+      };
+    }
+
+    var shouldDuplicatePhotos = payload.duplicatePhotos !== false;
+    var targetFolder = null;
+    var folderIndex = null;
+    if (shouldDuplicatePhotos) {
+      try {
+        targetFolder = DriveApp.getFolderById(getPhotoTargetFolderId_());
+        folderIndex = buildTargetFolderIndex_(targetFolder);
+      } catch (driveErr) {
+        targetFolder = null;
+        folderIndex = null;
+      }
+    }
 
     var ss = getSpreadsheet_();
     var sheet = ensureSheetWithHeaders_(ss, 'Update_Profil', SAPADAI_SHEETS.Update_Profil);
     var hm = getHeaderMap_(sheet);
     var idCol = hm.map.dai_id;
+    var berkahCol = hm.map.rekening_berkah_mobile;
     var existingMap = {};
+    var existingBerkahMap = {};
     var lastRow = sheet.getLastRow();
     if (lastRow >= 2 && idCol !== undefined) {
-      var ids = sheet.getRange(2, idCol + 1, lastRow - 1, 1).getValues();
-      for (var i = 0; i < ids.length; i++) {
-        var key = String(ids[i][0] || '').trim().toUpperCase();
-        if (key) existingMap[key] = i + 2;
+      var allExisting = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getValues();
+      for (var i = 0; i < allExisting.length; i++) {
+        var key = String(allExisting[i][idCol] || '').trim().toUpperCase();
+        if (key) {
+          existingMap[key] = i + 2;
+          if (berkahCol !== undefined) {
+            existingBerkahMap[key] = String(allExisting[i][berkahCol] || '').trim().replace(/^'/, '');
+          }
+        }
       }
     }
 
@@ -1513,15 +1665,54 @@ function batchImportProfiles_(payload) {
     ];
     var added = 0;
     var updated = 0;
+    var photosCopied = 0;
+    var photosSkipped = 0;
+    var photoErrors = 0;
+    var updatedPhotoMap = {};
     var toAppend = [];
 
     rows.forEach(function(r) {
       var did = String(r.dai_id || r.id || '').trim().toUpperCase();
       if (!did) return;
+
+      var rowNama = String(r.nama_lengkap_tanpa_gelar || r.nama_sesuai_ktp || did).trim().toUpperCase();
+      var ktpUrl = String(r.foto_ktp_url || '').trim();
+      var wajahUrl = String(r.foto_wajah_url || '').trim();
+
+      if (shouldDuplicatePhotos && targetFolder) {
+        if (ktpUrl) {
+          var ktpRes = duplicatePhotoToTargetFolderIfNeeded_(ktpUrl, 'KTP', did, rowNama, targetFolder, folderIndex);
+          ktpUrl = ktpRes.url;
+          if (ktpRes.status === 'copied') photosCopied++;
+          else if (ktpRes.status === 'skipped') photosSkipped++;
+          else if (ktpRes.status === 'error') photoErrors++;
+        }
+        if (wajahUrl) {
+          var wajahRes = duplicatePhotoToTargetFolderIfNeeded_(wajahUrl, 'PASFOTO', did, rowNama, targetFolder, folderIndex);
+          wajahUrl = wajahRes.url;
+          if (wajahRes.status === 'copied') photosCopied++;
+          else if (wajahRes.status === 'skipped') photosSkipped++;
+          else if (wajahRes.status === 'error') photoErrors++;
+        }
+        if (ktpUrl || wajahUrl) {
+          updatedPhotoMap[did] = {
+            foto_ktp_url: ktpUrl,
+            foto_wajah_url: wajahUrl
+          };
+        }
+      }
+
       var rowArr = hm.headers.map(function(h) {
         var k = String(h || '').trim();
-        var v = r[k];
         if (k === 'dai_id') return did;
+        if (k === 'foto_ktp_url') return ktpUrl;
+        if (k === 'foto_wajah_url') return wajahUrl;
+        var v = r[k];
+        if (k === 'rekening_berkah_mobile') {
+          var cleanIncoming = String(v || '').trim().replace(/^'/, '').replace(/\D/g, '');
+          var finalRek = cleanIncoming || existingBerkahMap[did] || '';
+          return finalRek ? asSheetTextDigits_(finalRek) : '';
+        }
         if (v === undefined || v === null || v === '') return '';
         if (phoneKeys.indexOf(k) !== -1) return asSheetTextPhone_(v);
         if (textDigitKeys.indexOf(k) !== -1) return asSheetTextDigits_(v);
@@ -1541,7 +1732,112 @@ function batchImportProfiles_(payload) {
       sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, hm.headers.length).setValues(toAppend);
     }
 
-    return { ok: true, added: added, updated: updated, timestamp: nowWita_() };
+    return {
+      ok: true,
+      added: added,
+      updated: updated,
+      photosCopied: photosCopied,
+      photosSkipped: photosSkipped,
+      photoErrors: photoErrors,
+      updatedPhotoMap: updatedPhotoMap,
+      timestamp: nowWita_()
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/**
+ * Pembaruan khusus kolom rekening_berkah_mobile di Sheet Update_Profil & SDM (satuan maupun massal).
+ */
+function batchUpdateBerkahMobile_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var rows = Array.isArray(payload.rows) ? payload.rows : [];
+    if (rows.length === 0) return { ok: true, updated: 0, added: 0 };
+
+    var ss = getSpreadsheet_();
+    var profSheet = ensureSheetWithHeaders_(ss, 'Update_Profil', SAPADAI_SHEETS.Update_Profil);
+    var profHm = getHeaderMap_(profSheet);
+    var idCol = profHm.map.dai_id;
+    var berkahCol = profHm.map.rekening_berkah_mobile;
+    if (idCol === undefined || berkahCol === undefined) {
+      return { ok: false, error: 'Kolom dai_id atau rekening_berkah_mobile tidak ditemukan di Sheet Update_Profil.' };
+    }
+
+    var profRowMap = {};
+    var lastProfRow = profSheet.getLastRow();
+    if (lastProfRow >= 2) {
+      var profIds = profSheet.getRange(2, idCol + 1, lastProfRow - 1, 1).getValues();
+      for (var i = 0; i < profIds.length; i++) {
+        var key = String(profIds[i][0] || '').trim().toUpperCase();
+        if (key) profRowMap[key] = i + 2;
+      }
+    }
+
+    // Baca SDM untuk sinkronisasi nama & profilJson bila ada
+    var sdmSheet = ensureSheetWithHeaders_(ss, 'SDM', SAPADAI_SHEETS.SDM);
+    var sdmHm = getHeaderMap_(sdmSheet);
+    var sdmInfoMap = {};
+    if (sdmSheet.getLastRow() >= 2 && sdmHm.map.id !== undefined) {
+      var sdmVals = sdmSheet.getRange(2, 1, sdmSheet.getLastRow() - 1, sdmHm.headers.length).getValues();
+      for (var s = 0; s < sdmVals.length; s++) {
+        var sid = String(sdmVals[s][sdmHm.map.id] || '').trim().toUpperCase();
+        if (sid) {
+          sdmInfoMap[sid] = {
+            rowIdx: s + 2,
+            nama: sdmHm.map.namaLengkap !== undefined ? String(sdmVals[s][sdmHm.map.namaLengkap] || '') : '',
+            profilJson: sdmHm.map.profilJson !== undefined ? String(sdmVals[s][sdmHm.map.profilJson] || '') : ''
+          };
+        }
+      }
+    }
+
+    var tsNow = Utilities.formatDate(new Date(), 'Asia/Makassar', 'dd/MM/yyyy HH:mm:ss');
+    var updated = 0;
+    var added = 0;
+    var toAppend = [];
+
+    rows.forEach(function(item) {
+      var did = String(item.dai_id || item.daiId || item.id || '').trim().toUpperCase();
+      if (!did) return;
+      var cleanRek = String(item.rekening_berkah_mobile || item.rekeningBerkahMobile || '').replace(/\D/g, '');
+      var cellVal = cleanRek ? asSheetTextDigits_(cleanRek) : '';
+
+      if (profRowMap[did]) {
+        profSheet.getRange(profRowMap[did], berkahCol + 1).setValue(cellVal);
+        updated++;
+      } else {
+        var sdmRef = sdmInfoMap[did];
+        var newRowArr = profHm.headers.map(function(h) {
+          var k = String(h || '').trim();
+          if (k === 'timestamp') return tsNow;
+          if (k === 'dai_id') return did;
+          if (k === 'nama_lengkap_tanpa_gelar') return sdmRef ? sdmRef.nama.toUpperCase() : '';
+          if (k === 'rekening_berkah_mobile') return cellVal;
+          return '';
+        });
+        toAppend.push(newRowArr);
+        profRowMap[did] = lastProfRow + toAppend.length;
+        added++;
+      }
+
+      // Sinkronkan juga ke profilJson di Sheet SDM bila baris SDM ditemukan
+      var sInfo = sdmInfoMap[did];
+      if (sInfo && sdmHm.map.profilJson !== undefined) {
+        var pObj = {};
+        try { pObj = sInfo.profilJson ? JSON.parse(sInfo.profilJson) : {}; } catch (e) { pObj = {}; }
+        pObj.rekeningBerkahMobile = cleanRek;
+        sdmSheet.getRange(sInfo.rowIdx, sdmHm.map.profilJson + 1).setValue(JSON.stringify(pObj));
+      }
+    });
+
+    if (toAppend.length > 0) {
+      profSheet.getRange(profSheet.getLastRow() + 1, 1, toAppend.length, profHm.headers.length).setValues(toAppend);
+    }
+
+    return { ok: true, updated: updated, added: added, timestamp: nowWita_() };
   } finally {
     lock.releaseLock();
   }
@@ -1846,6 +2142,7 @@ function doPost(e) {
   if (action === 'processLogin') return jsonOut_(processLogin_(body.payload || {}));
   if (action === 'saveProfile') return jsonOut_(saveProfile_(body.payload || {}));
   if (action === 'batchImportProfiles') return jsonOut_(batchImportProfiles_(body.payload || {}));
+  if (action === 'batchUpdateBerkahMobile') return jsonOut_(batchUpdateBerkahMobile_(body.payload || {}));
 
   return jsonOut_({ ok: false, error: 'Action POST tidak dikenal: ' + action });
 }
