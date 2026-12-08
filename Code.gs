@@ -35,7 +35,7 @@ var SAPADAI_SHEETS = {
     'profilJson', 'tanggunganJson'
   ],
   Akun: [
-    'ID', 'WA', 'Email', 'Password', 'Jenis_Kelamin', 'Nama', 'Status', 'Role'
+    'ID', 'WA', 'Email', 'Password', 'Jenis_Kelamin', 'Nama', 'Status', 'Role', 'Last_Update'
   ],
   Penempatan: [
     'ID_Dai', 'Nama', 'Gender', 'Status', 'ID_Penempatan', 'Unit', 'ID_Wilayah',
@@ -1981,7 +1981,7 @@ function batchUpdateBerkahMobile_(payload) {
 
 function wapisenderApiRequest_(method, path, bodyObj, overrideCreds) {
   var creds = overrideCreds || {};
-  var rawBase = String(creds.wapisenderBaseUrl || getProp_('WAPISENDER_BASE_URL', 'https://wapisender.id/api/v5')).trim().replace(/\/+$/, '');
+  var rawBase = String(creds.wapisenderBaseUrl || getProp_('WAPISENDER_BASE_URL', 'https://wapisender.id/api')).trim().replace(/\/+$/, '');
   var apiKey = String(creds.wapisenderApiKey || getProp_('WAPISENDER_API_KEY', '')).trim();
   var deviceKey = String(creds.wapisenderDeviceKey || getProp_('WAPISENDER_DEVICE_KEY', '')).trim();
 
@@ -1992,17 +1992,15 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds) {
     return { ok: false, status: 0, error: 'WAPISENDER_DEVICE_KEY belum diisi di Pengaturan Super Admin.' };
   }
 
-  // Dukungan otomatis URL Wapisender API v5 (/api/v5/message/text)
-  var url = rawBase;
-  if (path) {
-    if (rawBase.slice(-path.length) === path) {
-      url = rawBase;
-    } else if (/\/api$/i.test(rawBase) && path.indexOf('/v5/') !== 0) {
-      url = rawBase + '/v5' + path;
-    } else {
-      url = rawBase + path;
-    }
-  }
+  // Normalisasi URL Wapisender resmi: https://wapisender.id/api/message/send
+  // Bersihkan akhiran lama /v5, /message/text, atau /message/send bila tersimpan di konfigurasi
+  var cleanBase = rawBase
+    .replace(/\/message\/(send|text)$/i, '')
+    .replace(/\/v5$/i, '')
+    .replace(/\/+$/, '');
+  if (!cleanBase) cleanBase = 'https://wapisender.id/api';
+  var cleanPath = path ? (path.charAt(0) === '/' ? path : '/' + path) : '';
+  var url = cleanBase + cleanPath;
 
   var payload = bodyObj ? Object.assign({}, bodyObj) : {};
   payload.api_key = apiKey;
@@ -2014,7 +2012,8 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds) {
       method: method.toLowerCase(),
       headers: {
         Accept: 'application/json',
-        'Content-Type': 'application/json'
+        'Content-Type': 'application/json',
+        Authorization: 'Bearer ' + apiKey
       },
       muteHttpExceptions: true
     };
@@ -2064,9 +2063,11 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds) {
 function sendWapisenderMessage_(to, message, overrideCreds) {
   var cleanTo = normalizeWhatsApp_(to);
   if (!cleanTo) return { ok: false, error: 'Nomor WhatsApp tujuan kosong/tidak valid.' };
-  return wapisenderApiRequest_('POST', '/message/text', {
-    destination: cleanTo,
-    message: message
+  return wapisenderApiRequest_('POST', '/message/send', {
+    to: cleanTo,
+    message: message,
+    is_priority: true,
+    simulate_typing: false
   }, overrideCreds);
 }
 
@@ -2316,6 +2317,9 @@ function syncAkunRow_(ss, daiId, patch) {
     if (patch.role && hm.map.Role !== undefined) {
       sh.getRange(foundRow, hm.map.Role + 1).setValue(String(patch.role).trim());
     }
+    if (hm.map.Last_Update !== undefined) {
+      sh.getRange(foundRow, hm.map.Last_Update + 1).setValue(nowWita_());
+    }
   } catch (e) {}
 }
 
@@ -2508,6 +2512,7 @@ function accountExecuteChangeWa_(payload) {
     var hm = found.hm;
     if (hm.map.WA !== undefined) sh.getRange(found.rowIdx, hm.map.WA + 1).setValue(asSheetTextPhone_(waBaru));
     if (hm.map.Password !== undefined) sh.getRange(found.rowIdx, hm.map.Password + 1).setValue(sandiBaru);
+    if (hm.map.Last_Update !== undefined) sh.getRange(found.rowIdx, hm.map.Last_Update + 1).setValue(nowWita_());
 
     // Sinkronkan WA & passwordUpdatedAt ke Sheet SDM
     var sdmSheet = ss.getSheetByName('SDM');
@@ -2688,6 +2693,9 @@ function accountExecuteChangePassword_(payload) {
     if (found.hm.map.Password !== undefined) {
       found.sheet.getRange(found.rowIdx, found.hm.map.Password + 1).setValue(sandiBaru);
     }
+    if (found.hm.map.Last_Update !== undefined) {
+      found.sheet.getRange(found.rowIdx, found.hm.map.Last_Update + 1).setValue(nowWita_());
+    }
 
     var sdmSheet = ss.getSheetByName('SDM');
     if (sdmSheet && sdmSheet.getLastRow() >= 2) {
@@ -2794,15 +2802,27 @@ function accountSendInfo_(payload) {
 function getAccountsList_() {
   var akunRows = readSheetObjects_('Akun');
   var penRows = readSheetObjects_('Penempatan', false);
+  var sdmRows = readSheetObjects_('SDM', false);
   var penStatusMap = {};
   penRows.forEach(function(p) {
     var k = String(p.ID_Dai || '').trim().toUpperCase();
     if (k) penStatusMap[k] = String(p.Status || '').trim();
   });
+  var sdmUpdatedMap = {};
+  sdmRows.forEach(function(s) {
+    var k = String(s.id || '').trim().toUpperCase();
+    if (k && s.passwordUpdatedAt) sdmUpdatedMap[k] = formatDateIso_(s.passwordUpdatedAt);
+  });
 
   var rows = akunRows.map(function(r) {
     var id = String(r.ID || r.id || '').trim().toUpperCase();
     var pw = String(r.Password || r.password || '').trim();
+    var rawUpd = r.Last_Update || r.last_update || r.UpdatedAt || r.Timestamp || '';
+    var updatedAt = rawUpd
+      ? (Object.prototype.toString.call(rawUpd) === '[object Date]' && !isNaN(rawUpd.getTime())
+          ? Utilities.formatDate(rawUpd, 'Asia/Makassar', 'yyyy-MM-dd HH:mm:ss') + ' WITA'
+          : String(rawUpd).trim())
+      : (sdmUpdatedMap[id] || '');
     return {
       id: id,
       nama: String(r.Nama || r.nama || id).trim(),
@@ -2812,6 +2832,7 @@ function getAccountsList_() {
       jenisKelamin: String(r.Jenis_Kelamin || '').trim(),
       status: penStatusMap[id] || String(r.Status || 'Aktif').trim() || 'Aktif',
       role: String(r.Role || '').trim(),
+      updatedAt: updatedAt,
       hasDefaultPassword: !pw || pw.toLowerCase().indexOf('silakan ganti kata sandi') !== -1
     };
   });
@@ -2837,11 +2858,13 @@ function adminUpdateAccount_(payload) {
 
     var prevWa = found ? normalizeWhatsApp_(found.obj.WA || '') : '';
     var prevPassExists = found ? Boolean(String(found.obj.Password || '').trim()) : false;
+    var tsNow = nowWita_();
 
     if (found) {
       if (wa && hm.map.WA !== undefined) sh.getRange(found.rowIdx, hm.map.WA + 1).setValue(asSheetTextPhone_(wa));
       if (password && hm.map.Password !== undefined) sh.getRange(found.rowIdx, hm.map.Password + 1).setValue(password);
       if (nama && hm.map.Nama !== undefined) sh.getRange(found.rowIdx, hm.map.Nama + 1).setValue(nama);
+      if (hm.map.Last_Update !== undefined) sh.getRange(found.rowIdx, hm.map.Last_Update + 1).setValue(tsNow);
     } else {
       var gender = inferGenderFromId_(id, '');
       writeRowByHeaderMap_(sh, hm, -1, {
@@ -2852,7 +2875,8 @@ function adminUpdateAccount_(payload) {
         Jenis_Kelamin: gender === 'P' ? 'Perempuan' : 'Laki-laki',
         Nama: nama || id,
         Status: 'Aktif',
-        Role: gender === 'P' ? 'daiyah' : 'dai'
+        Role: gender === 'P' ? 'daiyah' : 'dai',
+        Last_Update: tsNow
       });
     }
 
@@ -2934,7 +2958,8 @@ function batchImportAccounts_(payload) {
         Jenis_Kelamin: gender === 'P' ? 'Perempuan' : 'Laki-laki',
         Nama: String(r.nama || uid).trim(),
         Status: penStatusMap[uid] || String(r.status || 'Aktif').trim() || 'Aktif',
-        Role: String(r.role || (gender === 'P' ? 'daiyah' : 'dai')).trim()
+        Role: String(r.role || (gender === 'P' ? 'daiyah' : 'dai')).trim(),
+        Last_Update: String(r.updatedAt || '').trim() || nowWita_()
       };
       var rowArr = hm.headers.map(function(h) {
         var key = String(h || '').trim();

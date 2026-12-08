@@ -145,6 +145,7 @@ export interface AccountCredentialRow {
   jenisKelamin?: string;
   status?: string;
   role?: string;
+  updatedAt?: string;
   hasDefaultPassword?: boolean;
 }
 

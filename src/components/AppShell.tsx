@@ -12,7 +12,6 @@ import {
   FolderOpen,
   HeartHandshake,
   History,
-  KeyRound,
   LayoutDashboard,
   LogOut,
   MapPin,
@@ -88,7 +87,7 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     key: 'akun',
     label: 'Akun Dai',
     icon: UserCog,
-    roles: ['dai', 'daiyah'],
+    roles: ['super_admin', 'dai', 'daiyah'],
   },
   {
     key: 'profil',
@@ -129,18 +128,12 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
-    key: 'kelola_akun',
-    label: 'Kelola Akun Dai',
-    icon: KeyRound,
-    roles: ['super_admin'],
-    dividerBefore: true,
-    sectionTitle: 'Administrasi Sistem',
-  },
-  {
     key: 'rekening_berkah',
     label: 'Rekening Berkah',
     icon: CreditCard,
     roles: ['super_admin'],
+    dividerBefore: true,
+    sectionTitle: 'Administrasi Sistem',
   },
   {
     key: 'riwayat_aktivitas',

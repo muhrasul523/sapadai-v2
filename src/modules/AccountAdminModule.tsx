@@ -3,6 +3,7 @@ import * as XLSX from 'xlsx';
 import {
   AlertCircle,
   CheckCircle2,
+  Clock,
   Download,
   Edit3,
   Eye,
@@ -25,27 +26,44 @@ import {
   useDataTable,
 } from '../components/DataTableControls';
 import { SaveButton } from '../components/SaveButton';
+import { AccountManagementView } from './AccountProfileModule';
 import { apiService } from '../services/apiService';
 import type {
   AccountCredentialRow,
+  MenuKey,
+  NotificationLogEntry,
   SapadaiStateSnapshot,
   UserAccount,
+  WaGatewaySettings,
 } from '../types/sapadai';
 import { normalizeWhatsApp } from '../utils/formatters';
 
 interface AccountAdminModuleProps {
   allUsers: UserAccount[];
+  currentUser?: UserAccount;
+  gateway?: WaGatewaySettings;
   isLoading?: boolean;
   onSnapshotUpdated: (snapshot: SapadaiStateSnapshot) => void;
+  onNotificationLogged?: (entry: NotificationLogEntry) => void;
+  onNavigate?: (menu: MenuKey) => void;
   onToast: (msg: string) => void;
 }
 
-type AccountSortKey = 'id' | 'nama' | 'gender' | 'wa' | 'email' | 'status' | 'sandiStatus';
+type AccountSortKey =
+  | 'id'
+  | 'nama'
+  | 'gender'
+  | 'wa'
+  | 'email'
+  | 'status'
+  | 'sandiStatus'
+  | 'updatedAt';
 
 interface MergedAccountRow extends AccountCredentialRow {
   genderCode: 'L' | 'P';
   isActive: boolean;
   isDefaultPass: boolean;
+  updatedAtDisplay: string;
 }
 
 interface ParsedAccountImportRow {
@@ -54,6 +72,7 @@ interface ParsedAccountImportRow {
   wa: string;
   email: string;
   password: string;
+  updatedAt?: string;
 }
 
 const DEFAULT_PASS_TEXT = '*Silakan ganti kata sandi sekarang*';
@@ -75,12 +94,18 @@ function generateQuickPassword(): string {
 
 export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   allUsers,
+  currentUser,
+  gateway,
   isLoading = false,
   onSnapshotUpdated,
+  onNotificationLogged,
+  onNavigate,
   onToast,
 }) => {
+  const [viewMode, setViewMode] = useState<'directory' | 'mine'>('directory');
   const [accountRows, setAccountRows] = useState<AccountCredentialRow[]>([]);
   const [fetching, setFetching] = useState(false);
+  const [showAllPasswords, setShowAllPasswords] = useState(false);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
 
   // Filters
@@ -150,6 +175,8 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
       const email = u?.email || acc.email || '';
       const wa = normalizeWhatsApp(acc.wa || u?.whatsapp || '');
 
+      const updatedAtDisplay = (acc.updatedAt || u?.passwordUpdatedAt || '').trim();
+
       list.push({
         ...acc,
         id: u?.id || acc.id,
@@ -158,6 +185,8 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         email,
         status: statusText,
         jenisKelamin: genderCode === 'P' ? 'Perempuan' : 'Laki-laki',
+        updatedAt: updatedAtDisplay,
+        updatedAtDisplay,
         genderCode,
         isActive,
         isDefaultPass: isDefaultPasswordValue(acc.password),
@@ -169,6 +198,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
       const idKey = u.id.trim().toUpperCase();
       if (seen.has(idKey)) continue;
       const isSuper = u.role === 'super_admin' || u.roles?.includes('super_admin');
+      const updatedAtDisplay = (u.passwordUpdatedAt || '').trim();
       list.push({
         id: u.id,
         nama: u.namaLengkap,
@@ -178,6 +208,8 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         jenisKelamin: u.gender === 'P' ? 'Perempuan' : 'Laki-laki',
         status: u.statusKeaktifan || 'Aktif',
         role: u.role,
+        updatedAt: updatedAtDisplay,
+        updatedAtDisplay,
         genderCode: u.gender,
         isActive: isSuper || u.statusKeaktifan === 'Aktif',
         isDefaultPass: true,
@@ -208,7 +240,8 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         r.id.toLowerCase().includes(q) ||
         r.nama.toLowerCase().includes(q) ||
         r.wa.toLowerCase().includes(q) ||
-        r.email.toLowerCase().includes(q)
+        r.email.toLowerCase().includes(q) ||
+        r.updatedAtDisplay.toLowerCase().includes(q)
       );
     });
   }, [mergedRows, search, genderFilter, statusFilter, passFilter]);
@@ -229,6 +262,8 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         return row.isActive ? 'Aktif' : row.status || 'Tidak Aktif';
       case 'sandiStatus':
         return row.isDefaultPass ? 'Default' : 'Kustom';
+      case 'updatedAt':
+        return row.updatedAtDisplay || '';
     }
   }, []);
 
@@ -315,6 +350,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
       Email: r.email,
       Password: r.password,
       'Status Keaktifan': r.status || (r.isActive ? 'Aktif' : 'Tidak Aktif'),
+      'Update Terakhir': r.updatedAtDisplay || '-',
     }));
     const ws = XLSX.utils.json_to_sheet(out);
     const wb = XLSX.utils.book_new();
@@ -363,6 +399,12 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         const waRaw = pickVal(row, [/^wa\s*saat\s*ini$/i, /^wa$/i, /^whatsapp$/i, /^no\s*wa$/i]);
         const email = pickVal(row, [/^email$/i, /^alamat\s*email$/i]);
         const password = pickVal(row, [/^password$/i, /^kata\s*sandi$/i, /^sandi$/i]);
+        const updatedAt = pickVal(row, [
+          /^update\s*terakhir$/i,
+          /^last[\s_]*update$/i,
+          /^timestamp$/i,
+          /^updated[\s_]*at$/i,
+        ]);
 
         if (!id) continue;
         parsed.push({
@@ -371,6 +413,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
           wa: normalizeWhatsApp(waRaw),
           email,
           password: password || DEFAULT_PASS_TEXT,
+          updatedAt: updatedAt || undefined,
         });
       }
 
@@ -412,7 +455,13 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
     }
   };
 
+  const toggleShowAllPasswords = () => {
+    setShowAllPasswords((prev) => !prev);
+    setRevealedIds({});
+  };
+
   const showSkeleton = isLoading || fetching || table.isTransitioning;
+  const canShowSelfTab = Boolean(currentUser && gateway && onNotificationLogged && onNavigate);
 
   return (
     <div className="space-y-5">
@@ -420,56 +469,105 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
         <div>
           <h1 className="text-xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-            Kelola Akun Dai &amp; Daiyah
+            Akun Seluruh Dai &amp; Daiyah
           </h1>
           <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            Khusus Super Admin — Kelola nomor WhatsApp &amp; kata sandi akun login (Sheet{' '}
-            <span className="font-mono-code font-semibold">Akun</span>). Hanya akun berstatus{' '}
+            Khusus Super Admin — Kelola nomor WhatsApp, kata sandi (default tersembunyi), waktu update terakhir, dan import massal Sheet{' '}
+            <span className="font-mono-code font-semibold">Akun</span>. Hanya akun berstatus{' '}
             <strong>Aktif</strong> yang dapat masuk ke aplikasi.
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={loadAccounts}
-            disabled={fetching}
-            className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
-          >
-            <RefreshCw className={`h-3.5 w-3.5 ${fetching ? 'animate-spin' : ''}`} />
-            <span>Muat Ulang</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleDownloadTemplate}
-            className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5" />
-            <span>Template</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              setImportError('');
-              setParsedImportRows([]);
-              setImportFileName('');
-              setImportOpen(true);
-            }}
-            className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer"
-          >
-            <Upload className="h-3.5 w-3.5" />
-            <span>Import Massal Akun</span>
-          </button>
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Export</span>
-          </button>
+          {canShowSelfTab && (
+            <div
+              className="inline-flex items-center rounded-xl border p-0.5 text-xs font-semibold"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface-muted)',
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => setViewMode('directory')}
+                className="rounded-lg px-3 py-1.5 cursor-pointer transition-all"
+                style={{
+                  backgroundColor: viewMode === 'directory' ? 'var(--bg-surface)' : 'transparent',
+                  color: viewMode === 'directory' ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                Direktori ({stats.total})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode('mine')}
+                className="rounded-lg px-3 py-1.5 cursor-pointer transition-all"
+                style={{
+                  backgroundColor: viewMode === 'mine' ? 'var(--bg-surface)' : 'transparent',
+                  color: viewMode === 'mine' ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                Akun Saya
+              </button>
+            </div>
+          )}
+
+          {viewMode === 'directory' && (
+            <>
+              <button
+                type="button"
+                onClick={loadAccounts}
+                disabled={fetching}
+                className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${fetching ? 'animate-spin' : ''}`} />
+                <span>Muat Ulang</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadTemplate}
+                className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" />
+                <span>Template</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleExportExcel}
+                className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export Excel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setImportError('');
+                  setParsedImportRows([]);
+                  setImportFileName('');
+                  setImportOpen(true);
+                }}
+                className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>Import CSV/Excel</span>
+              </button>
+            </>
+          )}
         </div>
       </div>
+
+      {viewMode === 'mine' && currentUser && gateway && onNotificationLogged && onNavigate ? (
+        <AccountManagementView
+          currentUser={currentUser}
+          gateway={gateway}
+          onSnapshotUpdated={onSnapshotUpdated}
+          onNotificationLogged={onNotificationLogged}
+          onNavigate={onNavigate}
+          onToast={onToast}
+        />
+      ) : (
+        <>
 
       {/* KPI Cards */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -569,6 +667,20 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
             <option value="CUSTOM">Sandi Sudah Diatur</option>
             <option value="DEFAULT">Sandi Default / Kosong</option>
           </select>
+
+          <button
+            type="button"
+            onClick={toggleShowAllPasswords}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer transition-colors"
+            style={{
+              borderColor: showAllPasswords ? 'var(--accent-primary)' : 'var(--border-subtle)',
+              backgroundColor: showAllPasswords ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+              color: showAllPasswords ? 'var(--accent-primary)' : 'var(--text-primary)',
+            }}
+          >
+            {showAllPasswords ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+            <span>{showAllPasswords ? 'Sembunyikan Semua Password' : 'Tampilkan Semua Password'}</span>
+          </button>
         </div>
       </div>
 
@@ -614,8 +726,15 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                   onToggle={table.toggleSort}
                 />
                 <SortableHeader
-                  label="Kata Sandi"
+                  label="Password"
                   sortKey="sandiStatus"
+                  activeKey={table.sortKey}
+                  direction={table.sortDir}
+                  onToggle={table.toggleSort}
+                />
+                <SortableHeader
+                  label="Update Terakhir"
+                  sortKey="updatedAt"
                   activeKey={table.sortKey}
                   direction={table.sortDir}
                   onToggle={table.toggleSort}
@@ -632,16 +751,17 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
             </thead>
             <tbody>
               {showSkeleton ? (
-                <TableSkeletonRows rows={8} columns={7} />
+                <TableSkeletonRows rows={8} columns={8} />
               ) : table.paginatedItems.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                  <td colSpan={8} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
                     Tidak ada data akun yang cocok dengan filter pencarian.
                   </td>
                 </tr>
               ) : (
                 table.paginatedItems.map((row) => {
-                  const revealed = Boolean(revealedIds[row.id]);
+                  const revealed =
+                    revealedIds[row.id] !== undefined ? revealedIds[row.id] : showAllPasswords;
                   return (
                     <tr
                       key={row.id}
@@ -667,29 +787,56 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <div className="inline-flex items-center gap-1.5">
-                          {row.isDefaultPass ? (
+                          {!row.password ? (
                             <span className="text-[11px] font-semibold" style={{ color: 'var(--status-warning)' }}>
-                              {row.password ? 'Sandi Default' : 'Belum Diatur'}
+                              Belum Diatur
+                            </span>
+                          ) : revealed ? (
+                            <span
+                              className="font-mono-code font-semibold"
+                              style={{
+                                color: row.isDefaultPass ? 'var(--status-warning)' : 'var(--text-primary)',
+                              }}
+                            >
+                              {row.password}
                             </span>
                           ) : (
-                            <span className="font-mono-code" style={{ color: 'var(--text-primary)' }}>
-                              {revealed ? row.password : '••••••••'}
+                            <span className="inline-flex items-center gap-1.5 font-mono-code" style={{ color: 'var(--text-primary)' }}>
+                              <span>••••••••</span>
+                              {row.isDefaultPass && (
+                                <span className="text-[10px] font-sans font-semibold" style={{ color: 'var(--status-warning)' }}>
+                                  (Default)
+                                </span>
+                              )}
                             </span>
                           )}
                           {row.password && (
                             <button
                               type="button"
                               onClick={() =>
-                                setRevealedIds((prev) => ({ ...prev, [row.id]: !prev[row.id] }))
+                                setRevealedIds((prev) => ({
+                                  ...prev,
+                                  [row.id]: !revealed,
+                                }))
                               }
                               className="p-1 rounded-md opacity-70 hover:opacity-100 cursor-pointer"
                               style={{ color: 'var(--text-muted)' }}
-                              title={revealed ? 'Sembunyikan sandi' : 'Lihat sandi'}
+                              title={revealed ? 'Sembunyikan password' : 'Lihat password'}
                             >
                               {revealed ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                             </button>
                           )}
                         </div>
+                      </td>
+                      <td className="py-3 px-4 font-mono-code text-[11px] tabular-nums whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                        {row.updatedAtDisplay ? (
+                          <span className="inline-flex items-center gap-1">
+                            <Clock className="h-3 w-3 shrink-0 opacity-70" />
+                            <span>{row.updatedAtDisplay}</span>
+                          </span>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)' }}>-</span>
+                        )}
                       </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <span
@@ -736,6 +883,8 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
           itemLabel="akun"
         />
       </div>
+        </>
+      )}
 
       {/* Modal Edit Akun */}
       <AppModal

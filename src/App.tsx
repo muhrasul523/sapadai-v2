@@ -624,7 +624,18 @@ export default function App() {
           />
         );
       case 'akun':
-        return session.role === 'dai' || session.role === 'daiyah' ? (
+        return session.role === 'super_admin' ? (
+          <AccountAdminModule
+            allUsers={snapshot.users}
+            currentUser={currentUser}
+            gateway={suite.gateway}
+            isLoading={isDataLoading}
+            onSnapshotUpdated={(nextSnap) => setSnapshot(nextSnap)}
+            onNotificationLogged={handleAppendNotificationLog}
+            onNavigate={handleSelectMenu}
+            onToast={showToast}
+          />
+        ) : session.role === 'dai' || session.role === 'daiyah' ? (
           <AccountManagementView
             currentUser={currentUser}
             gateway={suite.gateway}
@@ -721,8 +732,12 @@ export default function App() {
         return session.role === 'super_admin' ? (
           <AccountAdminModule
             allUsers={snapshot.users}
+            currentUser={currentUser}
+            gateway={suite.gateway}
             isLoading={isDataLoading}
             onSnapshotUpdated={(nextSnap) => setSnapshot(nextSnap)}
+            onNotificationLogged={handleAppendNotificationLog}
+            onNavigate={handleSelectMenu}
             onToast={showToast}
           />
         ) : null;

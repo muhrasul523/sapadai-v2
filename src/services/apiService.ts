@@ -1860,6 +1860,7 @@ export const apiService = {
         jenisKelamin: u.gender === 'P' ? 'Perempuan' : 'Laki-laki',
         status: u.statusKeaktifan || 'Aktif',
         role: u.role,
+        updatedAt: u.passwordUpdatedAt || '',
         hasDefaultPassword: pw === DEFAULT_PLACEHOLDER_PASS || !pw,
       };
     });
@@ -1946,7 +1947,7 @@ export const apiService = {
   },
 
   async batchImportAccounts(
-    rows: { id: string; nama: string; wa: string; email: string; password: string }[],
+    rows: { id: string; nama: string; wa: string; email: string; password: string; updatedAt?: string }[],
     onProgress?: (info: { processed: number; total: number }) => void
   ): Promise<{
     snapshot: SapadaiStateSnapshot;
@@ -1962,6 +1963,7 @@ export const apiService = {
 
     let added = 0;
     let updated = 0;
+    const todayIso = new Date().toISOString().slice(0, 10);
     const cleanedRows: {
       id: string;
       nama: string;
@@ -1971,6 +1973,7 @@ export const apiService = {
       gender: 'L' | 'P';
       status: string;
       role: string;
+      updatedAt: string;
     }[] = [];
 
     for (const r of rows) {
@@ -1980,6 +1983,7 @@ export const apiService = {
       const cleanWa = normalizeWhatsApp(r.wa || '');
       const cleanEmail = String(r.email || '').trim();
       const cleanPass = String(r.password || '').trim();
+      const cleanUpd = String(r.updatedAt || '').trim() || todayIso;
 
       const existingIdx = byId.get(cleanId);
       if (existingIdx !== undefined) {
@@ -1989,6 +1993,7 @@ export const apiService = {
           namaLengkap: existing.namaLengkap || cleanNama || cleanId,
           whatsapp: cleanWa || existing.whatsapp,
           email: existing.email || cleanEmail,
+          passwordUpdatedAt: cleanUpd,
         };
         if (cleanPass) pwMap[cleanId] = cleanPass;
         cleanedRows.push({
@@ -2000,6 +2005,7 @@ export const apiService = {
           gender: existing.gender,
           status: existing.statusKeaktifan || 'Aktif',
           role: existing.role,
+          updatedAt: cleanUpd,
         });
         updated++;
       } else {
@@ -2016,9 +2022,9 @@ export const apiService = {
           email: cleanEmail,
           statusKeaktifan: 'Aktif',
           akunTerverifikasi: true,
-          passwordUpdatedAt: new Date().toISOString().slice(0, 10),
+          passwordUpdatedAt: cleanUpd,
           nomorSK: '-',
-          tanggalSK: new Date().toISOString().slice(0, 10),
+          tanggalSK: todayIso,
           provinsiPenempatan: '',
           kabupatenPenempatan: '',
           kategoriWilayah: 'Reguler',
@@ -2050,6 +2056,7 @@ export const apiService = {
           gender,
           status: 'Aktif',
           role: defaultRole,
+          updatedAt: cleanUpd,
         });
         added++;
       }
