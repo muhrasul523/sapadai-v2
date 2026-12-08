@@ -5,10 +5,10 @@ export const INITIAL_MOCK_DATA: SapadaiStateSnapshot = {
   units: OFFICIAL_UNITS,
   users: [
     {
-      id: 'SUP-001',
+      id: 'SDI140420260100',
       namaLengkap: 'Ust. H. Abdurrahman Al-Qadri, Lc., M.Ag',
       role: 'super_admin',
-      roles: ['super_admin', 'admin', 'dai'],
+      roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
       gender: 'L',
       whatsapp: '628114410001',
       email: 'superadmin@sapadai.wahdah.or.id',
@@ -1149,7 +1149,7 @@ export const INITIAL_SUPERADMIN_SUITE: SuperAdminSuiteState = {
       logId: 'LOG-20261206-03',
       timestampWita: '2026-12-06 15:02 WITA',
       chatType: 'web_test',
-      senderId: 'SUP-001',
+      senderId: 'SDI140420260100',
       senderName: 'Uji Web Super Admin',
       groupId: '-',
       groupName: 'Simulasi Uji Bot',

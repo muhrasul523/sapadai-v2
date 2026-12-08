@@ -541,7 +541,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {isLoading || table.isTransitioning ? (
+              {isLoading && table.paginatedItems.length === 0 ? (
                 <TableSkeletonRows rows={6} columns={6} />
               ) : table.paginatedItems.length === 0 ? (
                 <tr>

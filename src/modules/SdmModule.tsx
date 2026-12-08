@@ -912,7 +912,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {isLoading || sdmTable.isTransitioning ? (
+              {isLoading && sdmTable.paginatedItems.length === 0 ? (
                 <TableSkeletonRows rows={6} columns={isSuperAdmin ? 7 : 6} />
               ) : (
                 <>

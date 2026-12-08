@@ -328,7 +328,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {isLoading || adminTable.isTransitioning ? (
+              {isLoading && adminTable.paginatedItems.length === 0 ? (
                 <TableSkeletonRows rows={6} columns={5} />
               ) : (
                 <>

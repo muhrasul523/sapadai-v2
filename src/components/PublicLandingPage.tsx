@@ -139,7 +139,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                   onClick={onOpenLogin}
                   className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold whitespace-nowrap shrink-0 cursor-pointer"
                 >
-                  <span>Masuk / Uji Simulasi Role</span>
+                  <span>Masuk Portal</span>
                   <ArrowRight className="h-4 w-4" />
                 </button>
                 <PWAInstallControl variant="hero" />

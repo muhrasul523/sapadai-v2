@@ -1,6 +1,5 @@
 import React, { useEffect, useState } from 'react';
 import {
-  ArrowRight,
   CheckCircle2,
   Eye,
   EyeOff,
@@ -12,9 +11,12 @@ import {
   MessageCircle,
   Trash2,
   UserCheck,
-  Users,
 } from 'lucide-react';
-import { apiService } from '../services/apiService';
+import {
+  apiService,
+  SUPER_ADMIN_ALL_ROLES,
+  SUPER_ADMIN_PRIMARY_ID,
+} from '../services/apiService';
 import {
   DEFAULT_BRANDING,
   loadLoginHistory,
@@ -48,58 +50,10 @@ interface LoginModalProps {
   onSelectSession: (role: UserRole, userId?: string, syncedUser?: UserAccount) => void;
 }
 
-const DEMO_ROLES: {
-  role: UserRole;
-  label: string;
-  userId?: string;
-  multiNote?: string;
-  desc: string;
-}[] = [
-  {
-    role: 'super_admin',
-    label: 'Super Admin',
-    userId: 'SUP-001',
-    multiNote: 'Akses Penuh Laki-laki & Perempuan',
-    desc: 'Kendali penuh: SDM, Penempatan Dai, Kelola Akun, Rekening Berkah, Riwayat Aktivitas, Admin & Pengaturan.',
-  },
-  {
-    role: 'admin',
-    label: 'Admin (Lajnah Dai - Ikhwan)',
-    userId: 'ADM-001',
-    multiNote: 'Scope Dai (Laki-laki) — Lihat Data',
-    desc: 'Melihat data Dai (Ikhwan): SDM, penempatan, profil, laporan kinerja, kafalah, tanggungan, dan perizinan.',
-  },
-  {
-    role: 'admin_muslimah',
-    label: 'Admin Muslimah',
-    userId: 'ADM-M01',
-    multiNote: 'Scope Daiyah (Perempuan) — Lihat Data',
-    desc: 'Melihat data Daiyah (Akhwat): SDM, penempatan, profil, laporan kinerja, kafalah, tanggungan, dan perizinan.',
-  },
-  {
-    role: 'dai',
-    label: 'Dai Utusan',
-    userId: 'DAI-2024-001',
-    desc: 'Layanan mandiri Dai: kelola akun, profil, laporan kinerja, tanggungan kafalah, & perizinan diri sendiri.',
-  },
-  {
-    role: 'daiyah',
-    label: 'Daiyah Utusan',
-    userId: 'DYT-2024-001',
-    desc: 'Layanan mandiri khusus Daiyah: kelola akun, profil, laporan kinerja, tanggungan kafalah, & perizinan.',
-  },
-  {
-    role: 'public',
-    label: 'Publik (Tanpa Login)',
-    desc: 'Halaman informasi publik, dokumen publik, & narahubung resmi.',
-  },
-];
-
 export const LoginModal: React.FC<LoginModalProps> = ({
   open,
   onClose,
   users,
-  currentRole,
   branding = DEFAULT_BRANDING,
   gateway,
   onNotificationLogged,
@@ -107,7 +61,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onToast,
   onSelectSession,
 }) => {
-  const [tab, setTab] = useState<'credentials' | 'role' | 'forgot'>('credentials');
+  const [tab, setTab] = useState<'credentials' | 'forgot'>('credentials');
   const [loginMethod, setLoginMethod] = useState<'wa' | 'email'>('wa');
   const [identifier, setIdentifier] = useState('');
   const [password, setPassword] = useState('');
@@ -117,8 +71,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const [errorMsg, setErrorMsg] = useState('');
   const [loginHistory, setLoginHistory] = useState<LoginHistoryEntry[]>([]);
 
-  const isLiveGas = apiService.getConfig().mode === 'gas';
-
   useEffect(() => {
     if (open) {
       setLoginHistory(loadLoginHistory());
@@ -126,16 +78,63 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
   }, [open]);
 
+  const buildPrimarySuperAdminUser = (): UserAccount => {
+    const existing = users.find(
+      (u) => u.id.trim().toUpperCase() === SUPER_ADMIN_PRIMARY_ID
+    );
+    if (existing) {
+      return {
+        ...existing,
+        id: SUPER_ADMIN_PRIMARY_ID,
+        role: 'super_admin',
+        roles: [...SUPER_ADMIN_ALL_ROLES],
+        statusKeaktifan: 'Aktif',
+      };
+    }
+    return {
+      id: SUPER_ADMIN_PRIMARY_ID,
+      namaLengkap: 'Super Admin SAPADAI',
+      role: 'super_admin',
+      roles: [...SUPER_ADMIN_ALL_ROLES],
+      gender: 'L',
+      whatsapp: '',
+      email: 'lajnahdai.dpp@gmail.com',
+      statusKeaktifan: 'Aktif',
+      akunTerverifikasi: true,
+      passwordUpdatedAt: new Date().toISOString().slice(0, 10),
+      nomorSK: '-',
+      tanggalSK: new Date().toISOString().slice(0, 10),
+      provinsiPenempatan: 'Sulawesi Selatan',
+      kabupatenPenempatan: 'Kota Makassar',
+      kategoriWilayah: 'Reguler',
+      profil: {
+        tempatLahir: '',
+        tanggalLahir: '',
+        nik: '',
+        statusPernikahan: 'Menikah',
+        jumlahTanggungan: 0,
+        pendidikanTerakhir: '',
+        almamater: '',
+        tahunTugasMulai: '',
+        alamatDomisili: '',
+        kompetensiDakwah: '',
+        kontakDaruratNama: '',
+        kontakDaruratWa: '',
+      },
+      tanggungan: [],
+    };
+  };
+
   const handleCredentialLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMsg('');
     const rawId = identifier.trim();
     const rawPass = password.trim();
 
-    // Shortcut Super Admin simulasi (hanya jika ketik titik ".")
-    if (rawId === '.' || (rawId === '' && rawPass === '.')) {
-      const sup = users.find((u) => u.roles?.includes('super_admin') || u.role === 'super_admin');
-      onSelectSession('super_admin', sup?.id || 'SUP-001');
+    // Pintasan akses cepat Super Admin (ketik "." di kolom Email/WA maupun Kata Sandi)
+    if (rawId === '.' || rawPass === '.') {
+      const superUser = buildPrimarySuperAdminUser();
+      onSelectSession('super_admin', SUPER_ADMIN_PRIMARY_ID, superUser);
       setIdentifier('');
       setPassword('');
       onClose();
@@ -172,8 +171,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   };
 
   const handleQuickHistoryLogin = (entry: LoginHistoryEntry) => {
-    const existing = users.find((u) => u.id === entry.userId);
+    const existing = users.find((u) => u.id.toUpperCase() === entry.userId.toUpperCase());
+    const isPrimarySuper = entry.userId.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
     const isSuper =
+      isPrimarySuper ||
       existing?.role === 'super_admin' ||
       existing?.roles?.includes('super_admin') ||
       entry.role === 'super_admin';
@@ -183,7 +184,11 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       );
       return;
     }
-    onSelectSession(existing?.role || entry.role, entry.userId);
+    if (isPrimarySuper) {
+      onSelectSession('super_admin', SUPER_ADMIN_PRIMARY_ID, buildPrimarySuperAdminUser());
+    } else {
+      onSelectSession(existing?.role || entry.role, entry.userId, existing);
+    }
     onClose();
   };
 
@@ -243,20 +248,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           >
             <KeyRound className="h-3.5 w-3.5" />
             <span>Manajemen Akun / Lupa Sandi</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('role')}
-            className={`flex-1 flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-              tab === 'role' ? 'shadow-xs' : 'opacity-75 hover:opacity-100'
-            }`}
-            style={{
-              backgroundColor: tab === 'role' ? 'var(--bg-surface)' : 'transparent',
-              color: 'var(--text-primary)',
-            }}
-          >
-            <Users className="h-3.5 w-3.5" />
-            <span>Simulasi Role</span>
           </button>
         </div>
 
@@ -321,7 +312,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 </div>
               )}
 
-              <form onSubmit={handleCredentialLogin} className="space-y-3.5">
+              <form onSubmit={handleCredentialLogin} noValidate className="space-y-3.5">
                 {/* Pilih Metode Login: Nomor WA vs Email */}
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
@@ -329,7 +320,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       Metode Login (Hanya Dai/Daiyah Aktif)
                     </span>
                     <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {isLiveGas ? 'Terhubung ke Sheet Akun (Live)' : 'Mode Simulasi Lokal'}
+                      Terhubung ke Sheet Akun (Live)
                     </span>
                   </div>
                   <div
@@ -392,12 +383,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       : 'Alamat Email Aktif'}
                   </label>
                   <input
-                    type={loginMethod === 'email' ? 'email' : 'text'}
-                    inputMode={loginMethod === 'wa' ? 'numeric' : 'email'}
+                    type="text"
+                    inputMode={loginMethod === 'wa' ? 'text' : 'email'}
                     value={identifier}
                     onChange={(e) => {
                       const val = e.target.value;
-                      if (loginMethod === 'wa' && val !== '.') {
+                      if (loginMethod === 'wa' && val.trim() !== '.') {
                         setIdentifier(val.replace(/[^\d+]/g, ''));
                       } else {
                         setIdentifier(val);
@@ -416,7 +407,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     className={`input-field w-full px-3.5 py-2.5 text-sm ${
                       loginMethod === 'wa' ? 'font-mono-code tabular-nums' : ''
                     }`}
-                    required
                   />
                 </div>
 
@@ -446,31 +436,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     </button>
                   </div>
                 </div>
-
-                {!isLiveGas && (
-                  <div className="surface-muted p-2.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <span style={{ color: 'var(--text-secondary)' }}>
-                      Mode Simulasi: akses cepat <strong>Super Admin</strong> tersedia di samping.
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const sup = users.find(
-                          (u) => u.roles?.includes('super_admin') || u.role === 'super_admin'
-                        );
-                        onSelectSession('super_admin', sup?.id || 'SUP-001');
-                        onClose();
-                      }}
-                      className="rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
-                      style={{
-                        borderColor: 'var(--accent-primary)',
-                        color: 'var(--accent-primary)',
-                      }}
-                    >
-                      Masuk Super Admin
-                    </button>
-                  </div>
-                )}
 
                 <label
                   className="inline-flex items-center gap-2 text-xs cursor-pointer select-none"
@@ -532,58 +497,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
               onToast={onToast}
               onBackToLogin={() => setTab('credentials')}
             />
-          )}
-
-          {tab === 'role' && (
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              {DEMO_ROLES.map((item) => {
-                const isCurrent = currentRole === item.role;
-                return (
-                  <button
-                    key={item.role}
-                    type="button"
-                    onClick={() => {
-                      const targetRole = item.role;
-                      const matched =
-                        targetRole !== 'public'
-                          ? users.find((u) => u.role === targetRole || u.roles?.includes(targetRole))
-                          : undefined;
-                      onSelectSession(targetRole, matched?.id || item.userId);
-                      onClose();
-                    }}
-                    className="text-left rounded-xl border p-3.5 transition-all cursor-pointer hover:border-teal-600/60"
-                    style={{
-                      borderColor: isCurrent ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                      backgroundColor: isCurrent ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
-                    }}
-                  >
-                    <div className="flex items-center justify-between gap-2">
-                      <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                        {item.label}
-                      </span>
-                      {isCurrent ? (
-                        <span
-                          className="text-[11px] font-semibold"
-                          style={{ color: 'var(--accent-primary)' }}
-                        >
-                          Aktif
-                        </span>
-                      ) : (
-                        <ArrowRight className="h-3.5 w-3.5 opacity-60" style={{ color: 'var(--text-muted)' }} />
-                      )}
-                    </div>
-                    {item.multiNote && (
-                      <p className="mt-0.5 text-[11px] font-semibold" style={{ color: 'var(--accent-gold)' }}>
-                        {item.multiNote}
-                      </p>
-                    )}
-                    <p className="mt-1 text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                      {item.desc}
-                    </p>
-                  </button>
-                );
-              })}
-            </div>
           )}
         </SmoothTabPanel>
       </div>

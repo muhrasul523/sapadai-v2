@@ -77,7 +77,6 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
   );
   const [waBaru, setWaBaru] = useState<string>('');
   const [waToken, setWaToken] = useState<string>('');
-  const [waPreviewOtp, setWaPreviewOtp] = useState<string>('');
   const [waCountdown, setWaCountdown] = useState<number>(0);
   const [waSandiBaru, setWaSandiBaru] = useState<string>('');
   const [waSandiKonfirm, setWaSandiKonfirm] = useState<string>('');
@@ -97,7 +96,6 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
     email: string;
   } | null>(null);
   const [passToken, setPassToken] = useState<string>('');
-  const [passPreviewOtp, setPassPreviewOtp] = useState<string>('');
   const [passCountdown, setPassCountdown] = useState<number>(0);
   const [passSandiBaru, setPassSandiBaru] = useState<string>('');
   const [passSandiKonfirm, setPassSandiKonfirm] = useState<string>('');
@@ -186,14 +184,12 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
     setWaStep(1);
     setWaBaru('');
     setWaToken('');
-    setWaPreviewOtp('');
     setWaCountdown(0);
     setWaSandiBaru('');
     setWaSandiKonfirm('');
     setPassStep(1);
     setPassFoundAccount(null);
     setPassToken('');
-    setPassPreviewOtp('');
     setPassCountdown(0);
     setPassSandiBaru('');
     setPassSandiKonfirm('');
@@ -243,7 +239,6 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
     }
 
     setWaStep(2);
-    setWaPreviewOtp(res.previewOtp || '');
     setWaCountdown((res.ttlMinutes || 5) * 60);
     setAlert({ type: 'success', text: res.message });
     onNotificationLogged?.({
@@ -256,7 +251,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
       senderAlias,
       subject: '[SAPADAI] Kode OTP Ganti Nomor WhatsApp (5 Menit)',
       category: 'Token Sandi (5 Menit)',
-      status: res.previewOtp ? 'Simulasi Lokal' : 'Terkirim',
+      status: 'Terkirim',
     });
     onToast?.('Token OTP Ganti WA berhasil dikirim (berlaku 5 menit).');
   };
@@ -366,7 +361,6 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
       return;
     }
     setPassStep(2);
-    setPassPreviewOtp(res.previewOtp || '');
     setPassCountdown((res.ttlMinutes || 5) * 60);
     setAlert({ type: 'success', text: res.message });
     onNotificationLogged?.({
@@ -379,7 +373,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
       senderAlias,
       subject: '[SAPADAI] Kode OTP Ganti / Reset Kata Sandi (5 Menit)',
       category: 'Token Sandi (5 Menit)',
-      status: res.previewOtp ? 'Simulasi Lokal' : 'Terkirim',
+      status: 'Terkirim',
     });
     onToast?.('Token OTP Ganti Sandi terkirim (berlaku 5 menit).');
   };
@@ -787,20 +781,6 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                     </span>
                   </div>
 
-                  {waPreviewOtp && (
-                    <div
-                      className="rounded-xl border px-3.5 py-2 text-[11px] flex items-center justify-between gap-2"
-                      style={{
-                        borderColor: 'var(--accent-primary)',
-                        backgroundColor: 'var(--accent-soft)',
-                        color: 'var(--accent-primary)',
-                      }}
-                    >
-                      <span>Mode Simulasi Lokal — Kode OTP uji:</span>
-                      <strong className="font-mono-code text-sm tracking-widest">{waPreviewOtp}</strong>
-                    </div>
-                  )}
-
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
                       Masukkan Kode Token OTP (6 Digit)
@@ -1051,20 +1031,6 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                       {passCountdown > 0 ? formatCountdown(passCountdown) : 'Kedaluwarsa'}
                     </span>
                   </div>
-
-                  {passPreviewOtp && (
-                    <div
-                      className="rounded-xl border px-3.5 py-2 text-[11px] flex items-center justify-between gap-2"
-                      style={{
-                        borderColor: 'var(--accent-primary)',
-                        backgroundColor: 'var(--accent-soft)',
-                        color: 'var(--accent-primary)',
-                      }}
-                    >
-                      <span>Mode Simulasi Lokal — Kode OTP uji:</span>
-                      <strong className="font-mono-code text-sm tracking-widest">{passPreviewOtp}</strong>
-                    </div>
-                  )}
 
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>

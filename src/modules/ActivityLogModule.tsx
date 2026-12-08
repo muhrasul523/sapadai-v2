@@ -203,7 +203,7 @@ export const ActivityLogModule: React.FC<ActivityLogModuleProps> = ({
     onToast(`Berhasil mengekspor ${out.length} riwayat aktivitas ke Excel.`);
   };
 
-  const showSkeleton = isLoading || refreshing || table.isTransitioning;
+  const showSkeleton = (isLoading || refreshing) && table.paginatedItems.length === 0;
 
   return (
     <div className="space-y-5">

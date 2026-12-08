@@ -768,7 +768,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
         onToast(
           res.synced
             ? `Profil ${updatedUser.id} berhasil disimpan ke Google Sheets & Drive.`
-            : `Profil ${updatedUser.id} berhasil disimpan (Mode Simulasi Lokal).`
+            : `Profil ${updatedUser.id} berhasil disimpan di cache lokal.`
         );
       }
     } catch {
@@ -2721,7 +2721,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {isLoading || table.isTransitioning ? (
+                  {isLoading && table.paginatedItems.length === 0 ? (
                     <TableSkeletonRows columns={6} rows={8} />
                   ) : table.paginatedItems.length === 0 ? (
                     <tr>

@@ -1769,7 +1769,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {isLoading || placementTable.isTransitioning ? (
+                  {isLoading && paginatedRows.length === 0 ? (
                     <TableSkeletonRows rows={6} columns={6} />
                   ) : (
                     <>

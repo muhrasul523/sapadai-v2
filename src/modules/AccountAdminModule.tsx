@@ -77,10 +77,42 @@ interface ParsedAccountImportRow {
 
 const DEFAULT_PASS_TEXT = '*Silakan ganti kata sandi sekarang*';
 
-function isDefaultPasswordValue(pw: string): boolean {
-  const s = (pw || '').trim();
-  if (!s) return true;
+function cleanAccText(val: unknown): string {
+  if (val === undefined || val === null) return '';
+  return String(val).replace(/^'+/, '').trim();
+}
+
+function isDefaultPasswordValue(pw: unknown): boolean {
+  const s = cleanAccText(pw);
+  if (s === '') return true;
   return s.toLowerCase().includes('silakan ganti kata sandi');
+}
+
+function forceSheetTextColumns(ws: XLSX.WorkSheet, headerNames: string[]): void {
+  const ref = ws['!ref'];
+  if (!ref) return;
+  const range = XLSX.utils.decode_range(ref);
+  const targetCols = new Set<number>();
+  for (let c = range.s.c; c <= range.e.c; c++) {
+    const headerCell = ws[XLSX.utils.encode_cell({ r: range.s.r, c })];
+    const headerText = headerCell ? String(headerCell.v ?? '').trim() : '';
+    if (headerNames.includes(headerText)) {
+      targetCols.add(c);
+    }
+  }
+  for (let r = range.s.r + 1; r <= range.e.r; r++) {
+    targetCols.forEach((c) => {
+      const addr = XLSX.utils.encode_cell({ r, c });
+      const cell = ws[addr];
+      if (cell) {
+        const textVal = cell.v === undefined || cell.v === null ? '' : String(cell.v);
+        cell.t = 's';
+        cell.v = textVal;
+        cell.w = textVal;
+        cell.z = '@';
+      }
+    });
+  }
 }
 
 function generateQuickPassword(): string {
@@ -103,8 +135,11 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   onToast,
 }) => {
   const [viewMode, setViewMode] = useState<'directory' | 'mine'>('directory');
-  const [accountRows, setAccountRows] = useState<AccountCredentialRow[]>([]);
+  const [accountRows, setAccountRows] = useState<AccountCredentialRow[]>(() =>
+    apiService.loadCachedAccounts()
+  );
   const [fetching, setFetching] = useState(false);
+  const [backgroundSyncing, setBackgroundSyncing] = useState(false);
   const [showAllPasswords, setShowAllPasswords] = useState(false);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
 
@@ -131,23 +166,64 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
     null
   );
 
-  const loadAccounts = useCallback(async () => {
-    setFetching(true);
-    try {
-      const res = await apiService.fetchAccountsList();
-      if (res.ok) {
-        setAccountRows(res.rows);
-      } else if (res.error) {
-        onToast(res.error);
+  const loadAccounts = useCallback(
+    async (forceFull = false) => {
+      const hasAnyData = apiService.loadCachedAccounts().length > 0 || allUsers.length > 0;
+      const cfg = apiService.getConfig();
+
+      if (!cfg.gasEndpointUrl.trim()) {
+        const cached = apiService.loadCachedAccounts();
+        if (cached.length > 0) setAccountRows(cached);
+        return;
       }
-    } finally {
-      setFetching(false);
-    }
-  }, [onToast]);
+
+      if (!hasAnyData && !forceFull) {
+        setFetching(true);
+        try {
+          // Tahap 1: muat halaman pertama (25 baris) agar tabel langsung tampil
+          const firstPage = await apiService.fetchAccountsList({ offset: 0, limit: 25 });
+          if (firstPage.ok && firstPage.rows.length > 0) {
+            setAccountRows(firstPage.rows);
+          }
+          setFetching(false);
+
+          // Tahap 2: muat sisa data seluruh akun di balik layar
+          if (!firstPage.ok || firstPage.total > firstPage.rows.length || firstPage.rows.length === 25) {
+            setBackgroundSyncing(true);
+            const fullRes = await apiService.fetchAccountsList();
+            if (fullRes.ok) {
+              setAccountRows(fullRes.rows);
+            } else if (fullRes.error) {
+              onToast(fullRes.error);
+            }
+            setBackgroundSyncing(false);
+          }
+        } finally {
+          setFetching(false);
+          setBackgroundSyncing(false);
+        }
+        return;
+      }
+
+      // Sudah ada cache/data: sinkronkan diam-diam di balik layar tanpa menghapus baris atau menampilkan skeleton
+      setBackgroundSyncing(true);
+      try {
+        const res = await apiService.fetchAccountsList();
+        if (res.ok) {
+          setAccountRows(res.rows);
+        } else if (res.error && forceFull) {
+          onToast(res.error);
+        }
+      } finally {
+        setBackgroundSyncing(false);
+      }
+    },
+    [allUsers.length, onToast]
+  );
 
   useEffect(() => {
-    loadAccounts();
-  }, [loadAccounts, allUsers.length]);
+    loadAccounts(false);
+  }, [loadAccounts]);
 
   // Merge Account rows from Sheet Akun with allUsers (for active status, gender, synced email)
   const mergedRows = useMemo<MergedAccountRow[]>(() => {
@@ -305,7 +381,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
     if (res.ok) {
       setSaveState('saved');
       onSnapshotUpdated(res.snapshot);
-      await loadAccounts();
+      await loadAccounts(true);
       onToast(res.message);
       window.setTimeout(() => {
         setEditingRow(null);
@@ -331,10 +407,11 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         Nama: 'CONTOH DAIYAH',
         'WA Saat Ini': '6281234567890',
         Email: 'daiyah@gmail.com',
-        Password: DEFAULT_PASS_TEXT,
+        Password: '000000',
       },
     ];
     const ws = XLSX.utils.json_to_sheet(sample);
+    forceSheetTextColumns(ws, ['ID Dai', 'WA Saat Ini', 'Password']);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Daftar Dai');
     XLSX.writeFile(wb, 'Template_Import_Akun_Dai_SAPADAI.xlsx');
@@ -343,20 +420,21 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
 
   const handleExportExcel = () => {
     const out = filteredRows.map((r) => ({
-      'ID Dai': r.id,
-      Nama: r.nama,
+      'ID Dai': cleanAccText(r.id),
+      Nama: cleanAccText(r.nama),
       'Jenis Kelamin': r.jenisKelamin || (r.genderCode === 'P' ? 'Perempuan' : 'Laki-laki'),
-      'WA Saat Ini': r.wa,
-      Email: r.email,
-      Password: r.password,
+      'WA Saat Ini': cleanAccText(r.wa),
+      Email: cleanAccText(r.email),
+      Password: cleanAccText(r.password),
       'Status Keaktifan': r.status || (r.isActive ? 'Aktif' : 'Tidak Aktif'),
       'Update Terakhir': r.updatedAtDisplay || '-',
     }));
     const ws = XLSX.utils.json_to_sheet(out);
+    forceSheetTextColumns(ws, ['ID Dai', 'WA Saat Ini', 'Password']);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Daftar Akun');
     XLSX.writeFile(wb, `Daftar_Akun_Dai_SAPADAI_${new Date().toISOString().slice(0, 10)}.xlsx`);
-    onToast(`Berhasil mengekspor ${out.length} data akun ke Excel.`);
+    onToast(`Berhasil mengekspor ${out.length} data akun ke Excel (format teks terjaga).`);
   };
 
   const handleParseImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -387,7 +465,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         const keys = Object.keys(row);
         for (const p of patterns) {
           const found = keys.find((k) => p.test(k.trim()));
-          if (found !== undefined) return String(row[found] ?? '').trim();
+          if (found !== undefined) return cleanAccText(row[found]);
         }
         return '';
       };
@@ -412,7 +490,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
           nama: nama || id,
           wa: normalizeWhatsApp(waRaw),
           email,
-          password: password || DEFAULT_PASS_TEXT,
+          password: password !== '' ? password : DEFAULT_PASS_TEXT,
           updatedAt: updatedAt || undefined,
         });
       }
@@ -440,7 +518,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         setImportProgress(prog);
       });
       onSnapshotUpdated(res.snapshot);
-      await loadAccounts();
+      await loadAccounts(true);
       onToast(
         res.synced
           ? `Import massal selesai: ${res.added} akun baru, ${res.updated} akun diperbarui.`
@@ -460,7 +538,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
     setRevealedIds({});
   };
 
-  const showSkeleton = isLoading || fetching || table.isTransitioning;
+  const showSkeleton = mergedRows.length === 0 && (isLoading || fetching);
   const canShowSelfTab = Boolean(currentUser && gateway && onNotificationLogged && onNavigate);
 
   return (
@@ -516,12 +594,12 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
             <>
               <button
                 type="button"
-                onClick={loadAccounts}
-                disabled={fetching}
+                onClick={() => loadAccounts(true)}
+                disabled={fetching || backgroundSyncing}
                 className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${fetching ? 'animate-spin' : ''}`} />
-                <span>Muat Ulang</span>
+                <RefreshCw className={`h-3.5 w-3.5 ${fetching || backgroundSyncing ? 'animate-spin' : ''}`} />
+                <span>{backgroundSyncing ? 'Menyinkronkan...' : 'Muat Ulang'}</span>
               </button>
               <button
                 type="button"
@@ -731,6 +809,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                   activeKey={table.sortKey}
                   direction={table.sortDir}
                   onToggle={table.toggleSort}
+                  className="w-[225px] min-w-[225px] max-w-[225px]"
                 />
                 <SortableHeader
                   label="Update Terakhir"
@@ -762,10 +841,12 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                 table.paginatedItems.map((row) => {
                   const revealed =
                     revealedIds[row.id] !== undefined ? revealedIds[row.id] : showAllPasswords;
+                  const passStr = cleanAccText(row.password);
+                  const hasPass = passStr !== '';
                   return (
                     <tr
                       key={row.id}
-                      className="border-b last:border-b-0 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                      className="border-b last:border-b-0 hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
                       <td className="py-3 px-4 font-mono-code font-bold whitespace-nowrap" style={{ color: 'var(--accent-primary)' }}>
@@ -785,32 +866,34 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                       <td className="py-3 px-4 font-mono-code text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                         {row.email || <span style={{ color: 'var(--text-muted)' }}>-</span>}
                       </td>
-                      <td className="py-3 px-4 whitespace-nowrap">
-                        <div className="inline-flex items-center gap-1.5">
-                          {!row.password ? (
-                            <span className="text-[11px] font-semibold" style={{ color: 'var(--status-warning)' }}>
+                      <td className="py-3 px-4 w-[225px] min-w-[225px] max-w-[225px] align-middle">
+                        <div className="flex items-center justify-between gap-2 w-[193px]">
+                          {!hasPass ? (
+                            <span className="text-[11px] font-semibold truncate" style={{ color: 'var(--status-warning)' }}>
                               Belum Diatur
                             </span>
                           ) : revealed ? (
-                            <span
-                              className="font-mono-code font-semibold"
+                            <div
+                              title={passStr}
+                              className="min-w-0 flex-1 overflow-x-auto whitespace-nowrap font-mono-code font-semibold select-all"
                               style={{
                                 color: row.isDefaultPass ? 'var(--status-warning)' : 'var(--text-primary)',
+                                scrollbarWidth: 'none',
                               }}
                             >
-                              {row.password}
-                            </span>
+                              {passStr}
+                            </div>
                           ) : (
-                            <span className="inline-flex items-center gap-1.5 font-mono-code" style={{ color: 'var(--text-primary)' }}>
+                            <div className="min-w-0 flex-1 flex items-center gap-1.5 font-mono-code whitespace-nowrap overflow-hidden" style={{ color: 'var(--text-primary)' }}>
                               <span>••••••••</span>
                               {row.isDefaultPass && (
                                 <span className="text-[10px] font-sans font-semibold" style={{ color: 'var(--status-warning)' }}>
                                   (Default)
                                 </span>
                               )}
-                            </span>
+                            </div>
                           )}
-                          {row.password && (
+                          {hasPass && (
                             <button
                               type="button"
                               onClick={() =>
@@ -819,7 +902,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                                   [row.id]: !revealed,
                                 }))
                               }
-                              className="p-1 rounded-md opacity-70 hover:opacity-100 cursor-pointer"
+                              className="p-1 rounded-md opacity-75 hover:opacity-100 cursor-pointer shrink-0"
                               style={{ color: 'var(--text-muted)' }}
                               title={revealed ? 'Sembunyikan password' : 'Lihat password'}
                             >
@@ -1098,7 +1181,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
           {importProgress && (
             <div className="space-y-1.5">
               <div className="flex justify-between text-[11px] font-semibold tabular-nums">
-                <span style={{ color: 'var(--text-primary)' }}>Menyinkronkan ke Google Sheets (Batch 60)...</span>
+                <span style={{ color: 'var(--text-primary)' }}>Menyinkronkan ke Google Sheets (Batch 80)...</span>
                 <span style={{ color: 'var(--accent-primary)' }}>
                   {importProgress.processed} / {importProgress.total}
                 </span>

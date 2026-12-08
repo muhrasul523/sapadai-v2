@@ -66,7 +66,7 @@ export function useDataTable<T, K extends string>({
   const [sortDir, setSortDir] = useState<SortDirection>(initialSortDir);
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSizeState] = useState<PageSizeOption>(defaultPageSize);
-  const [isTransitioning, setIsTransitioning] = useState(false);
+  const isTransitioning = false;
 
   const toggleSort = (key: K) => {
     if (sortKey === key) {
@@ -95,23 +95,14 @@ export function useDataTable<T, K extends string>({
     }
   }, [page, safePage]);
 
-  const triggerMicroSkeleton = (nextTotal: number) => {
-    if (nextTotal > 40) {
-      setIsTransitioning(true);
-      window.setTimeout(() => setIsTransitioning(false), 150);
-    }
-  };
-
   const handleSetPage = (nextPage: number) => {
     const clamped = Math.min(Math.max(1, nextPage), totalPages);
     if (clamped !== safePage) {
-      triggerMicroSkeleton(totalItems);
       setPage(clamped);
     }
   };
 
   const handleSetPageSize = (nextSize: PageSizeOption) => {
-    triggerMicroSkeleton(totalItems);
     setPageSizeState(nextSize);
     setPage(1);
   };

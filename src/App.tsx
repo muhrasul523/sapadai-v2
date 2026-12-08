@@ -33,6 +33,8 @@ import {
   apiService,
   filterRecordsByRole,
   filterUsersByRole,
+  SUPER_ADMIN_ALL_ROLES,
+  SUPER_ADMIN_PRIMARY_ID,
 } from './services/apiService';
 import {
   applyBrandingToDom,
@@ -67,10 +69,10 @@ interface SavedSession {
 }
 
 const FALLBACK_LIVE_SESSION_USER: UserAccount = {
-  id: 'SUP-001',
+  id: SUPER_ADMIN_PRIMARY_ID,
   namaLengkap: 'Super Admin SAPADAI',
   role: 'super_admin',
-  roles: ['super_admin', 'admin', 'dai'],
+  roles: [...SUPER_ADMIN_ALL_ROLES],
   gender: 'L',
   whatsapp: '',
   email: 'lajnahdai.dpp@gmail.com',
@@ -101,10 +103,11 @@ const FALLBACK_LIVE_SESSION_USER: UserAccount = {
 
 function getDefaultUserIdForRole(role: UserRole, users: UserAccount[]): string {
   if (role === 'public') return '';
+  if (role === 'super_admin') return SUPER_ADMIN_PRIMARY_ID;
   const primaryMatch = users.find((u) => u.role === role);
   if (primaryMatch) return primaryMatch.id;
   const multiMatch = users.find((u) => Array.isArray(u.roles) && u.roles.includes(role));
-  return multiMatch?.id || users[0]?.id || 'SUP-001';
+  return multiMatch?.id || users[0]?.id || SUPER_ADMIN_PRIMARY_ID;
 }
 
 export default function App() {
@@ -126,12 +129,17 @@ export default function App() {
       const raw = localStorage.getItem(SESSION_KEY);
       if (raw) {
         const parsed = JSON.parse(raw) as SavedSession;
-        if (parsed?.role) return parsed;
+        if (parsed?.role) {
+          if (parsed.userId === 'SUP-001') {
+            return { ...parsed, userId: SUPER_ADMIN_PRIMARY_ID };
+          }
+          return parsed;
+        }
       }
     } catch {
       // ignore
     }
-    return { role: 'super_admin', userId: 'SUP-001' };
+    return { role: 'super_admin', userId: SUPER_ADMIN_PRIMARY_ID };
   });
 
   const [activeMenu, setActiveMenu] = useState<MenuKey>('dashboard');
@@ -146,9 +154,12 @@ export default function App() {
     label: '',
     seed: 0,
   });
-  const [isBootstrapping, setIsBootstrapping] = useState<boolean>(
-    () => apiService.getConfig().mode === 'gas'
-  );
+  const [isBootstrapping, setIsBootstrapping] = useState<boolean>(() => {
+    const hasEndpoint = Boolean(apiService.getConfig().gasEndpointUrl.trim());
+    const snap = apiService.loadLocalSnapshot();
+    const hasCached = snap.users.length > 0 || snap.reports.length > 0 || snap.documents.length > 0;
+    return hasEndpoint && !hasCached;
+  });
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const navTimerRef = useRef<number | null>(null);
@@ -184,10 +195,8 @@ export default function App() {
     [activeMenu]
   );
 
-  // Initial bootstrap (syncs from GAS if enabled in BackendConfig)
+  // Initial bootstrap (syncs from GAS silently in background if cached data exists)
   useEffect(() => {
-    const isLive = apiService.getConfig().mode === 'gas';
-    if (isLive) setIsBootstrapping(true);
     apiService
       .bootstrap()
       .then((res) => {
@@ -233,8 +242,23 @@ export default function App() {
   );
 
   const currentUser: UserAccount = useMemo(() => {
-    const byId = snapshot.users.find((u) => u.id === session.userId);
-    if (byId) return byId;
+    const sessionUidUpper = (session.userId || '').trim().toUpperCase();
+    const byId = snapshot.users.find((u) => u.id.toUpperCase() === sessionUidUpper);
+    if (byId) {
+      if (byId.id.toUpperCase() === SUPER_ADMIN_PRIMARY_ID) {
+        return {
+          ...byId,
+          id: SUPER_ADMIN_PRIMARY_ID,
+          role: 'super_admin',
+          roles: [...SUPER_ADMIN_ALL_ROLES],
+          statusKeaktifan: 'Aktif',
+        };
+      }
+      return byId;
+    }
+    if (sessionUidUpper === SUPER_ADMIN_PRIMARY_ID) {
+      return FALLBACK_LIVE_SESSION_USER;
+    }
     const byRole = snapshot.users.find((u) => u.role === session.role);
     if (byRole) return byRole;
     if (snapshot.users[0]) return snapshot.users[0];
@@ -322,15 +346,16 @@ export default function App() {
 
   // Seamless 1-click role switching under the SAME ID
   const handleSwitchOwnRole = (nextRole: AuthRole) => {
-    const allowedRoles =
-      Array.isArray(currentUser.roles) && currentUser.roles.length > 0
+    const isPrimarySuper = currentUser.id.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
+    const allowedRoles = isPrimarySuper
+      ? SUPER_ADMIN_ALL_ROLES
+      : Array.isArray(currentUser.roles) && currentUser.roles.length > 0
         ? currentUser.roles
         : [currentUser.role];
     if (!allowedRoles.includes(nextRole)) {
       showToast('ID Anda tidak memiliki hak akses untuk peran tersebut.');
       return;
     }
-    triggerBriefLoader(`Berpindah peran ke ${ROLE_LABELS[nextRole]}...`, 340);
     setSession((prev) => ({ ...prev, role: nextRole }));
     showToast(`Akses aktif ID ${currentUser.id} berpindah ke ${ROLE_LABELS[nextRole]}.`);
   };
@@ -563,20 +588,19 @@ export default function App() {
     );
   };
 
-  const handleResetSampleData = () => {
-    apiService.saveConfig({ mode: 'mock' });
-    const fresh = apiService.resetSampleData();
-    setSnapshot(fresh);
-    showToast('Berpindah ke Mode Simulasi & data contoh dikembalikan.');
-  };
-
   const handleResetSuperAdminSuite = () => {
     const fresh = superAdminService.resetSuite();
     setSuite(fresh);
     showToast('Pengaturan notifikasi dikembalikan ke default.');
   };
 
-  const isDataLoading = isBootstrapping || syncingOverlay.active;
+  const hasAnyCachedRows =
+    snapshot.users.length > 0 ||
+    snapshot.reports.length > 0 ||
+    snapshot.kafalah.length > 0 ||
+    snapshot.leaves.length > 0 ||
+    snapshot.documents.length > 0;
+  const isDataLoading = isBootstrapping && !hasAnyCachedRows;
 
   const renderActiveStandardModule = () => {
     if (session.role === 'public') return null;
@@ -782,7 +806,6 @@ export default function App() {
             onUpdateSuite={handleUpdateSuite}
             onReloadData={handleReloadData}
             onClearDummyData={handleClearDummyData}
-            onResetSampleData={handleResetSampleData}
             onResetSuperAdminSuite={handleResetSuperAdminSuite}
             onToast={showToast}
           />

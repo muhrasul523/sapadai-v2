@@ -467,7 +467,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {isLoading || tanggunganTable.isTransitioning ? (
+              {isLoading && tanggunganTable.paginatedItems.length === 0 ? (
                 <TableSkeletonRows
                   rows={6}
                   columns={isDaiSelf ? 6 : canEditAny ? 7 : 6}

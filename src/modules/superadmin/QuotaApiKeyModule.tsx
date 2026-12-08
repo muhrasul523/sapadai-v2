@@ -225,7 +225,7 @@ export const QuotaApiKeyModule: React.FC<QuotaApiKeyModuleProps> = ({
       logId: `QTA-${Date.now().toString().slice(-5)}`,
       timestampWita: getNowWitaString(),
       chatType: 'group',
-      senderId: 'SUP-001',
+      senderId: 'SDI140420260100',
       senderName: 'Super Admin (Kirim Laporan Manual)',
       groupId: suite.gateway.adminGroupId || '-',
       groupName: suite.gateway.adminGroupName || 'Grup Admin Bot',

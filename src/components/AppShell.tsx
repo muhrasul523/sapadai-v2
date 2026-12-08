@@ -243,8 +243,11 @@ export const AppShell: React.FC<AppShellProps> = ({
   };
 
   const activeNav = visibleItems.find((i) => i.key === activeMenu) || visibleItems[0];
-  const ownRoles =
-    Array.isArray(currentUser.roles) && currentUser.roles.length > 0
+  const isPrimarySuperAdmin =
+    (currentUser.id || '').trim().toUpperCase() === 'SDI140420260100';
+  const ownRoles: AuthRole[] = isPrimarySuperAdmin
+    ? ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah']
+    : Array.isArray(currentUser.roles) && currentUser.roles.length > 0
       ? currentUser.roles
       : [currentUser.role];
 

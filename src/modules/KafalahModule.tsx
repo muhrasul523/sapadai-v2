@@ -457,7 +457,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {isLoading || kafalahTable.isTransitioning ? (
+              {isLoading && kafalahTable.paginatedItems.length === 0 ? (
                 <TableSkeletonRows rows={6} columns={canManage ? 9 : 8} />
               ) : (
                 <>

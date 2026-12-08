@@ -266,7 +266,7 @@ export const AiRagBotModule: React.FC<AiRagBotModuleProps> = ({
       logId: `LOG-${Date.now().toString().slice(-6)}`,
       timestampWita: getNowWitaString(),
       chatType: 'web_test',
-      senderId: 'SUP-001',
+      senderId: 'SDI140420260100',
       senderName: 'Super Admin (Uji Web)',
       groupId: '-',
       groupName: 'Simulasi Panel Uji Bot',
@@ -760,7 +760,7 @@ export const AiRagBotModule: React.FC<AiRagBotModuleProps> = ({
               {testing && (
                 <div className="py-1">
                   <SmartLoader
-                    userId="SUP-001"
+                    userId="SDI140420260100"
                     context="ai"
                     stepSeed={messages.length}
                     size="sm"

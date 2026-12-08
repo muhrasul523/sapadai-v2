@@ -133,7 +133,7 @@ export interface LoginAuthResponse {
   ok: boolean;
   user?: UserAccount;
   error?: string;
-  source: 'gas' | 'local';
+  source: 'gas';
 }
 
 export interface AccountCredentialRow {
@@ -367,7 +367,7 @@ export interface ContactPerson {
 }
 
 export interface BackendConfig {
-  mode: 'mock' | 'gas';
+  mode: 'gas';
   gasEndpointUrl: string;
   apiToken: string;
   driveFolderId: string;
@@ -613,7 +613,7 @@ export interface NotificationLogEntry {
   senderAlias: string;
   subject: string;
   category: 'Token Sandi (5 Menit)' | 'Laporan Kinerja' | 'Kafalah' | 'Perizinan' | 'Uji Notifikasi';
-  status: 'Terkirim' | 'Simulasi Lokal' | 'Gagal';
+  status: 'Terkirim' | 'Gagal';
 }
 
 export interface SuperAdminSuiteState {

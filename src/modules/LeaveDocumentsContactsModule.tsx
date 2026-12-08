@@ -408,7 +408,7 @@ export const LeaveModuleView: React.FC<LeaveModuleProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {isLoading || leaveTable.isTransitioning ? (
+              {isLoading && leaveTable.paginatedItems.length === 0 ? (
                 <TableSkeletonRows rows={6} columns={canApprove ? 5 : 4} />
               ) : (
                 <>
@@ -859,7 +859,7 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
         </div>
       </div>
 
-      {isLoading || docTable.isTransitioning ? (
+      {isLoading && docTable.paginatedItems.length === 0 ? (
         <CardGridSkeleton count={4} gridClassName="grid-cols-1 md:grid-cols-2" />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1236,7 +1236,7 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
         </div>
       </div>
 
-      {isLoading || contactTable.isTransitioning ? (
+      {isLoading && contactTable.paginatedItems.length === 0 ? (
         <CardGridSkeleton count={4} gridClassName="grid-cols-1 md:grid-cols-2" />
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">

@@ -537,7 +537,7 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {isLoading || reportTable.isTransitioning ? (
+              {isLoading && reportTable.paginatedItems.length === 0 ? (
                 <TableSkeletonRows rows={6} columns={5} />
               ) : (
                 <>

@@ -64,7 +64,6 @@ interface BackendConfigModuleProps {
   onUpdateSuite: (updater: (prev: SuperAdminSuiteState) => SuperAdminSuiteState) => void;
   onReloadData: () => Promise<void>;
   onClearDummyData: () => void;
-  onResetSampleData: () => void;
   onResetSuperAdminSuite: () => void;
   onToast: (msg: string) => void;
 }
@@ -76,7 +75,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   onUpdateSuite,
   onReloadData,
   onClearDummyData,
-  onResetSampleData,
   onToast,
 }) => {
   const [config, setConfig] = useState<BackendConfig>(() => apiService.getConfig());
@@ -217,8 +215,8 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
 
   const handleSaveBackend = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (config.mode === 'gas' && !config.gasEndpointUrl.trim()) {
-      onToast('Masukkan URL Web App Google Apps Script (/exec) sebelum mengaktifkan Mode Live.');
+    if (!config.gasEndpointUrl.trim()) {
+      onToast('Masukkan URL Web App Google Apps Script (/exec) terlebih dahulu.');
       return;
     }
 
@@ -226,37 +224,33 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     try {
       const savedGas = apiService.saveConfig({
         ...config,
+        mode: 'gas',
         gasEndpointUrl: config.gasEndpointUrl.trim(),
         apiToken: config.apiToken.trim(),
         driveFolderId: config.driveFolderId.trim(),
       });
       setConfig(savedGas);
 
-      if (savedGas.mode === 'gas') {
-        // Segera bersihkan data dummy agar tidak pernah muncul di mode live, lalu tarik data Spreadsheet live
-        onClearDummyData();
-        // Sinkronkan juga konfigurasi gateway jika sudah diisi
-        if (
-          gateway.wapisenderApiKey?.trim() ||
-          gateway.wapisenderDeviceKey?.trim() ||
-          gateway.emailSenderAlias?.trim()
-        ) {
-          await apiService.saveGatewayConfigToGas({
-            wapisenderBaseUrl: gateway.wapisenderBaseUrl,
-            wapisenderApiKey: gateway.wapisenderApiKey,
-            wapisenderDeviceKey: gateway.wapisenderDeviceKey,
-            emailSenderAlias: gateway.emailSenderAlias,
-            emailSenderName: gateway.emailSenderName,
-            driveFolderId: savedGas.driveFolderId,
-          });
-        }
-        await onReloadData();
-        flashSaved(setBackendSaveState);
-        onToast('Mode Live GAS aktif! Data dummy dihapus dan data live Spreadsheet telah disinkronkan.');
-      } else {
-        flashSaved(setBackendSaveState);
-        onToast('Pengaturan backend tersimpan (Mode Simulasi Lokal).');
+      // Segera bersihkan data dummy agar tidak pernah muncul di mode live, lalu tarik data Spreadsheet live
+      onClearDummyData();
+      // Sinkronkan juga konfigurasi gateway jika sudah diisi
+      if (
+        gateway.wapisenderApiKey?.trim() ||
+        gateway.wapisenderDeviceKey?.trim() ||
+        gateway.emailSenderAlias?.trim()
+      ) {
+        await apiService.saveGatewayConfigToGas({
+          wapisenderBaseUrl: gateway.wapisenderBaseUrl,
+          wapisenderApiKey: gateway.wapisenderApiKey,
+          wapisenderDeviceKey: gateway.wapisenderDeviceKey,
+          emailSenderAlias: gateway.emailSenderAlias,
+          emailSenderName: gateway.emailSenderName,
+          driveFolderId: savedGas.driveFolderId,
+        });
       }
+      await onReloadData();
+      flashSaved(setBackendSaveState);
+      onToast('Konfigurasi Live GAS disimpan & data Spreadsheet berhasil disinkronkan.');
     } catch {
       setBackendSaveState('idle');
       onToast('Gagal menyimpan konfigurasi backend. Periksa koneksi Anda.');
@@ -287,9 +281,9 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         gateway: { ...prev.gateway, ...nextGateway },
       }));
 
-      // Jika Mode Live GAS aktif, simpan langsung ke Script Properties Code.gs agar WA & Email langsung bekerja
+      // Simpan langsung ke Script Properties Code.gs jika URL GAS sudah dikonfigurasi
       const activeCfg = apiService.getConfig();
-      if (activeCfg.mode === 'gas' && activeCfg.gasEndpointUrl) {
+      if (activeCfg.gasEndpointUrl) {
         const pushRes = await apiService.saveGatewayConfigToGas({
           wapisenderBaseUrl: nextGateway.wapisenderBaseUrl,
           wapisenderApiKey: nextGateway.wapisenderApiKey,
@@ -307,7 +301,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         onToast('Pengaturan Wapisender & Email resmi tersimpan sekaligus disinkronkan ke server Code.gs.');
       } else {
         flashSaved(setNotifSaveState);
-        onToast('Pengaturan Wapisender & Email resmi tersimpan (aktifkan Mode Live GAS untuk kirim nyata).');
+        onToast('Pengaturan tersimpan di browser. Isi URL GAS di tab Backend & Data Live untuk sinkronisasi server.');
       }
     } catch {
       setNotifSaveState('idle');
@@ -364,10 +358,8 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       notificationLogs: [res.logEntry, ...(prev.notificationLogs || [])].slice(0, 60),
     }));
 
-    if (activeCfg.mode !== 'gas') {
-      onToast('Mode Simulasi Lokal aktif — aktifkan Mode Live GAS di tab Backend & Data Live untuk kirim WA/Email nyata.');
-    } else if (res.ok) {
-      onToast(res.message);
+    if (!activeCfg.gasEndpointUrl) {
+      onToast('URL Web App GAS belum diatur — lengkapi URL di tab Backend & Data Live untuk kirim WA/Email nyata.');
     } else {
       onToast(res.message);
     }
@@ -391,7 +383,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   };
 
   const recentNotifications: NotificationLogEntry[] = (suite.notificationLogs || []).slice(0, 5);
-  const isLiveMode = config.mode === 'gas';
+  const hasGasEndpoint = Boolean(config.gasEndpointUrl.trim());
 
   return (
     <div className="space-y-6">
@@ -410,16 +402,16 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         <span
           className="inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold self-start"
           style={{
-            borderColor: isLiveMode ? 'var(--status-success)' : 'var(--border-subtle)',
-            backgroundColor: isLiveMode ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
-            color: isLiveMode ? 'var(--accent-primary)' : 'var(--text-secondary)',
+            borderColor: hasGasEndpoint ? 'var(--status-success)' : 'var(--border-subtle)',
+            backgroundColor: hasGasEndpoint ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+            color: hasGasEndpoint ? 'var(--accent-primary)' : 'var(--text-secondary)',
           }}
         >
           <span
             className="h-2 w-2 rounded-full"
-            style={{ backgroundColor: isLiveMode ? 'var(--status-success)' : 'var(--text-muted)' }}
+            style={{ backgroundColor: hasGasEndpoint ? 'var(--status-success)' : 'var(--text-muted)' }}
           />
-          {isLiveMode ? 'Mode Live GAS Aktif' : 'Mode Simulasi Lokal'}
+          {hasGasEndpoint ? 'Live GAS Terhubung' : 'URL GAS Belum Diatur'}
         </span>
       </div>
 
@@ -919,42 +911,11 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
             <div className="surface-card p-5 space-y-5">
               <div>
                 <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                  Mode Sumber Data &amp; Endpoint Google Apps Script
+                  Endpoint Live Google Apps Script
                 </h2>
                 <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Saat <strong>Live Google Apps Script</strong> disimpan, seluruh data dummy langsung dibersihkan dan aplikasi hanya menampilkan data asli dari Spreadsheet Anda.
+                  Aplikasi berjalan langsung dengan <strong>Live Google Apps Script</strong> untuk sinkronisasi real-time Google Sheets, Google Drive, Wapisender WA, &amp; Gmail alias.
                 </p>
-              </div>
-
-              {/* 2-Option Direct Click Mode Selector */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {(['mock', 'gas'] as const).map((m) => {
-                  const selected = config.mode === m;
-                  return (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setConfig((prev) => ({ ...prev, mode: m }))}
-                      className="rounded-xl border p-3.5 text-left cursor-pointer transition-all"
-                      style={{
-                        borderColor: selected ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                        backgroundColor: selected ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
-                      }}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
-                          {m === 'mock' ? 'Simulasi Lokal (Data Contoh)' : 'Live Google Apps Script (Produksi)'}
-                        </span>
-                        {selected && <CheckCircle2 className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />}
-                      </div>
-                      <p className="mt-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                        {m === 'mock'
-                          ? 'Menggunakan data contoh lokal di browser tanpa menghubungi server GAS.'
-                          : 'Terhubung penuh ke Google Sheets, Google Drive, Wapisender WA, & Gmail alias.'}
-                      </p>
-                    </button>
-                  );
-                })}
               </div>
 
               <div className="space-y-3.5">
@@ -1041,7 +1002,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                   <SaveButton
                     type="submit"
                     state={backendSaveState}
-                    label={config.mode === 'gas' ? 'Simpan & Aktifkan Data Live' : 'Simpan Pengaturan Backend'}
+                    label="Simpan & Aktifkan Data Live"
                     savingLabel="Menyimpan & Sinkron..."
                     savedLabel="Tersimpan!"
                   />
@@ -1073,18 +1034,8 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                     style={{ color: 'var(--status-danger)' }}
                   >
                     <Trash2 className="h-3.5 w-3.5" />
-                    <span>Bersihkan Data Dummy</span>
+                    <span>Bersihkan Cache Lokal</span>
                   </button>
-                  {!isLiveMode && (
-                    <button
-                      type="button"
-                      onClick={onResetSampleData}
-                      className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer"
-                    >
-                      <RotateCcw className="h-3.5 w-3.5" />
-                      <span>Muat Ulang Data Contoh</span>
-                    </button>
-                  )}
                 </div>
               </div>
             </div>
@@ -1096,7 +1047,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
             ================================================================ */}
         {activeTab === 'notifications' && (
           <div className="space-y-5 text-xs">
-            {!isLiveMode && (
+            {!hasGasEndpoint && (
               <div
                 className="rounded-xl border p-3.5 flex items-start gap-2.5"
                 style={{
@@ -1107,11 +1058,10 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
               >
                 <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--status-warning)' }} />
                 <div>
-                  <div className="font-bold">Saat ini Mode Simulasi Lokal masih aktif.</div>
+                  <div className="font-bold">URL Web App Google Apps Script belum diatur.</div>
                   <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                     Pengiriman WhatsApp (Wapisender) dan Email nyata berjalan melalui server Google Apps Script (
-                    <span className="font-mono-code">Code.gs</span>). Simpan kredensial di bawah lalu aktifkan{' '}
-                    <strong>Live Google Apps Script</strong> di tab <em>Backend &amp; Data Live</em> agar pesan benar-benar terkirim.
+                    <span className="font-mono-code">Code.gs</span>). Isi URL GAS di tab <em>Backend &amp; Data Live</em> agar pesan dapat dikirim.
                   </p>
                 </div>
               </div>

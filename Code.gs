@@ -159,8 +159,11 @@ function getPhotoTargetFolderId_() {
   return getProp_('DRIVE_FOLDER_ID', DEFAULT_PHOTO_FOLDER_ID);
 }
 
+var SUPER_ADMIN_PRIMARY_ID = 'SDI140420260100';
+var SUPER_ADMIN_ALL_ROLES = ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'];
+
 function normalizeWhatsApp_(raw) {
-  var digits = String(raw || '').replace(/\D/g, '');
+  var digits = String(raw === undefined || raw === null ? '' : raw).replace(/\D/g, '');
   if (!digits) return '';
   if (digits.indexOf('620') === 0) return '62' + digits.slice(3);
   if (digits.indexOf('62') === 0) return digits;
@@ -175,8 +178,27 @@ function asSheetTextPhone_(raw) {
 }
 
 function asSheetTextDigits_(raw) {
-  var clean = String(raw || '').trim().replace(/^'/, '');
+  var clean = String(raw === undefined || raw === null ? '' : raw).trim().replace(/^'/, '');
   return clean ? "'" + clean : '';
+}
+
+function cleanSheetText_(raw) {
+  if (raw === undefined || raw === null) return '';
+  var s = String(raw).trim();
+  if (s.charAt(0) === "'") s = s.slice(1);
+  return s;
+}
+
+function ensureAkunTextColumns_(sheet, hm) {
+  if (!sheet || !hm || !hm.map) return;
+  var maxRows = Math.max(2, sheet.getMaxRows());
+  var textCols = ['ID', 'WA', 'Password'];
+  for (var i = 0; i < textCols.length; i++) {
+    var colIdx = hm.map[textCols[i]];
+    if (colIdx !== undefined) {
+      sheet.getRange(2, colIdx + 1, maxRows - 1, 1).setNumberFormat('@');
+    }
+  }
 }
 
 function jsonOut_(obj) {
@@ -240,6 +262,12 @@ function setupSheets() {
   Object.keys(SAPADAI_SHEETS).forEach(function(name) {
     ensureSheetWithHeaders_(ss, name, SAPADAI_SHEETS[name]);
   });
+
+  // Format kolom ID, WA, dan Password pada Sheet Akun sebagai Plain Text (@) agar nol di depan/angka 000000 tidak hilang
+  var akunSheet = ss.getSheetByName('Akun');
+  if (akunSheet) {
+    ensureAkunTextColumns_(akunSheet, getHeaderMap_(akunSheet));
+  }
 
   // Migrasi aman dari sheet lama "Users" ke "SDM" jika SDM masih kosong
   var sdmSheet = ss.getSheetByName('SDM');
@@ -343,14 +371,21 @@ function readSheetObjects_(sheetName, createIfMissing) {
   var lastRow = sheet.getLastRow();
   if (lastRow < 2) return [];
   var hm = getHeaderMap_(sheet);
-  var values = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getValues();
+  var isAkunSheet = String(sheetName || '').trim().toLowerCase() === 'akun';
+  var range = sheet.getRange(2, 1, lastRow - 1, hm.headers.length);
+  var values = isAkunSheet ? range.getDisplayValues() : range.getValues();
   return values.map(function(row) {
     var obj = {};
     hm.headers.forEach(function(h, idx) {
       var key = String(h || '').trim();
       if (!key) return;
       var val = row[idx];
-      if (key === 'whatsapp') val = normalizeWhatsApp_(val);
+      if (isAkunSheet && (key === 'Password' || key === 'password' || key === 'ID' || key === 'id')) {
+        val = cleanSheetText_(val);
+      }
+      if (key === 'whatsapp' || (isAkunSheet && (key === 'WA' || key === 'wa'))) {
+        val = normalizeWhatsApp_(val);
+      }
       if (key === 'roles' && typeof val === 'string' && val) {
         try { val = JSON.parse(val); } catch (e) { val = val.split(',').map(function(s) { return s.trim(); }); }
       }
@@ -588,10 +623,49 @@ function mergeSdmAndPenempatan_() {
   var akunRows = readSheetObjects_('Akun', false);
   akunRows.forEach(function(ak) {
     var aid = String(ak.ID || ak.id || '').trim();
-    if (!aid || !byId[aid]) return;
+    if (!aid) return;
+    if (!byId[aid] && aid.toUpperCase() === SUPER_ADMIN_PRIMARY_ID) {
+      var saStub = {
+        id: SUPER_ADMIN_PRIMARY_ID,
+        namaLengkap: String(ak.Nama || 'Super Admin SAPADAI').trim(),
+        role: 'super_admin',
+        roles: SUPER_ADMIN_ALL_ROLES.slice(),
+        gender: inferGenderFromId_(aid, ak.Jenis_Kelamin),
+        whatsapp: normalizeWhatsApp_(ak.WA || ''),
+        email: String(ak.Email || '').trim(),
+        statusKeaktifan: 'Aktif',
+        akunTerverifikasi: true,
+        passwordUpdatedAt: todayWita_(),
+        nomorSK: '',
+        tanggalSK: '',
+        provinsiPenempatan: '',
+        kabupatenPenempatan: '',
+        kategoriWilayah: 'Reguler',
+        linkSKDrive: '',
+        profil: {
+          tempatLahir: '', tanggalLahir: '', nik: '', statusPernikahan: 'Menikah',
+          jumlahTanggungan: 0, pendidikanTerakhir: '', almamater: '',
+          tahunTugasMulai: '', alamatDomisili: '',
+          kompetensiDakwah: '', kontakDaruratNama: '', kontakDaruratWa: ''
+        },
+        tanggungan: []
+      };
+      byId[aid] = saStub;
+      merged.push(saStub);
+    }
+    if (!byId[aid]) return;
     var u = byId[aid];
     if (!u.whatsapp && ak.WA) u.whatsapp = normalizeWhatsApp_(ak.WA);
     if (!u.email && ak.Email) u.email = String(ak.Email).trim();
+  });
+
+  // Jamin akun utama Super Admin (SDI140420260100) selalu punya akses penuh semua role
+  merged.forEach(function(u) {
+    if (String(u.id || '').trim().toUpperCase() === SUPER_ADMIN_PRIMARY_ID) {
+      u.role = 'super_admin';
+      u.roles = SUPER_ADMIN_ALL_ROLES.slice();
+      u.statusKeaktifan = 'Aktif';
+    }
   });
 
   return merged;
@@ -876,13 +950,16 @@ function upsertSdm_(payload) {
       }
     }
 
+    var isPrimarySuperAdmin = newId.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
     var gender = inferGenderFromId_(newId, user.gender);
-    var defaultRole = gender === 'P' ? 'daiyah' : 'dai';
-    var rolesArr = Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role || defaultRole];
+    var defaultRole = isPrimarySuperAdmin ? 'super_admin' : (gender === 'P' ? 'daiyah' : 'dai');
+    var rolesArr = isPrimarySuperAdmin
+      ? SUPER_ADMIN_ALL_ROLES.slice()
+      : (Array.isArray(user.roles) && user.roles.length ? user.roles : [user.role || defaultRole]);
     writeRowByHeaderMap_(sdmSheet, sdmHm, foundRow, {
       id: newId,
       namaLengkap: String(user.namaLengkap || '').trim(),
-      role: user.role || defaultRole,
+      role: isPrimarySuperAdmin ? 'super_admin' : (user.role || defaultRole),
       roles: JSON.stringify(rolesArr),
       gender: gender,
       whatsapp: user.whatsapp ? asSheetTextPhone_(user.whatsapp) : '',
@@ -1336,7 +1413,8 @@ function processLogin_(payload) {
     return { ok: false, error: notFoundMsg };
   }
 
-  var matchedId = String(matched.ID || matched.id || '').trim();
+  var matchedId = cleanSheetText_(matched.ID !== undefined ? matched.ID : matched.id);
+  var isPrimarySuperAdmin = matchedId.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
   var mergedUsers = mergeSdmAndPenempatan_();
   var fullUser = null;
   for (var m = 0; m < mergedUsers.length; m++) {
@@ -1349,9 +1427,11 @@ function processLogin_(payload) {
   var gender = inferGenderFromId_(matchedId, matched.Jenis_Kelamin || matched.gender || (fullUser ? fullUser.gender : ''));
   var rawRole = String(matched.Role || matched.role || '').trim().toLowerCase();
   var validRoles = ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'];
-  var resolvedRole = validRoles.indexOf(rawRole) !== -1
-    ? rawRole
-    : (fullUser && fullUser.role ? fullUser.role : (gender === 'P' ? 'daiyah' : 'dai'));
+  var resolvedRole = isPrimarySuperAdmin
+    ? 'super_admin'
+    : (validRoles.indexOf(rawRole) !== -1
+        ? rawRole
+        : (fullUser && fullUser.role ? fullUser.role : (gender === 'P' ? 'daiyah' : 'dai')));
 
   // Aturan Ketat: Hanya Dai/Daiyah Aktif (berdasarkan Penempatan / Akun) yang boleh login
   var activeCheck = isDaiActiveForAuth_(matchedId, matched.Status || matched.status || '', resolvedRole, fullUser);
@@ -1373,8 +1453,9 @@ function processLogin_(payload) {
     return { ok: false, error: inactiveMsg };
   }
 
-  var storedPass = String(matched.Password || matched.password || '').trim();
-  if (storedPass !== password) {
+  var rawStoredPass = matched.Password !== undefined ? matched.Password : matched.password;
+  var storedPass = cleanSheetText_(rawStoredPass);
+  if (storedPass === '' || storedPass !== password) {
     logLoginAttempt_(loginType, userInput, 'GAGAL', 'Kata sandi salah');
     logActivity_({
       actorId: matchedId,
@@ -1396,7 +1477,7 @@ function processLogin_(payload) {
       id: matchedId,
       namaLengkap: String(matched.Nama || matched.nama || matchedId).trim(),
       role: resolvedRole,
-      roles: [resolvedRole],
+      roles: isPrimarySuperAdmin ? SUPER_ADMIN_ALL_ROLES.slice() : [resolvedRole],
       gender: gender,
       whatsapp: normalizeWhatsApp_(matched.WA || ''),
       email: String(matched.Email || '').trim(),
@@ -1418,7 +1499,9 @@ function processLogin_(payload) {
     };
   } else {
     fullUser.role = resolvedRole;
-    if (!Array.isArray(fullUser.roles) || fullUser.roles.indexOf(resolvedRole) === -1) {
+    if (isPrimarySuperAdmin) {
+      fullUser.roles = SUPER_ADMIN_ALL_ROLES.slice();
+    } else if (!Array.isArray(fullUser.roles) || fullUser.roles.indexOf(resolvedRole) === -1) {
       fullUser.roles = Array.isArray(fullUser.roles) ? fullUser.roles.concat([resolvedRole]) : [resolvedRole];
     }
     if (!fullUser.whatsapp && matched.WA) fullUser.whatsapp = normalizeWhatsApp_(matched.WA);
@@ -2250,7 +2333,10 @@ function logActivity_(entry) {
 }
 
 function isDaiActiveForAuth_(daiId, akunStatus, role, preloadedUser) {
-  if (String(role || '').toLowerCase() === 'super_admin') {
+  if (
+    String(role || '').toLowerCase() === 'super_admin' ||
+    String(daiId || '').trim().toUpperCase() === SUPER_ADMIN_PRIMARY_ID
+  ) {
     return { active: true, status: 'Aktif' };
   }
   var resolvedStatus = '';
@@ -2354,11 +2440,18 @@ function findAkunRowByMatch_(ss, predicateFn) {
   var sh = ensureSheetWithHeaders_(ss, 'Akun', SAPADAI_SHEETS.Akun);
   var hm = getHeaderMap_(sh);
   if (sh.getLastRow() < 2) return null;
-  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, hm.headers.length).getValues();
+  var vals = sh.getRange(2, 1, sh.getLastRow() - 1, hm.headers.length).getDisplayValues();
   for (var i = 0; i < vals.length; i++) {
     var obj = {};
     for (var c = 0; c < hm.headers.length; c++) {
-      obj[String(hm.headers[c] || '').trim()] = vals[i][c];
+      var key = String(hm.headers[c] || '').trim();
+      var cellVal = vals[i][c];
+      if (key === 'Password' || key === 'password' || key === 'ID' || key === 'id') {
+        cellVal = cleanSheetText_(cellVal);
+      } else if (key === 'WA' || key === 'wa') {
+        cellVal = normalizeWhatsApp_(cellVal);
+      }
+      obj[key] = cellVal;
     }
     if (predicateFn(obj, i + 2)) {
       return { rowIdx: i + 2, obj: obj, sheet: sh, hm: hm };
@@ -2510,8 +2603,9 @@ function accountExecuteChangeWa_(payload) {
 
     var sh = found.sheet;
     var hm = found.hm;
-    if (hm.map.WA !== undefined) sh.getRange(found.rowIdx, hm.map.WA + 1).setValue(asSheetTextPhone_(waBaru));
-    if (hm.map.Password !== undefined) sh.getRange(found.rowIdx, hm.map.Password + 1).setValue(sandiBaru);
+    ensureAkunTextColumns_(sh, hm);
+    if (hm.map.WA !== undefined) sh.getRange(found.rowIdx, hm.map.WA + 1).setNumberFormat('@').setValue(normalizeWhatsApp_(waBaru));
+    if (hm.map.Password !== undefined) sh.getRange(found.rowIdx, hm.map.Password + 1).setNumberFormat('@').setValue(cleanSheetText_(sandiBaru));
     if (hm.map.Last_Update !== undefined) sh.getRange(found.rowIdx, hm.map.Last_Update + 1).setValue(nowWita_());
 
     // Sinkronkan WA & passwordUpdatedAt ke Sheet SDM
@@ -2691,7 +2785,7 @@ function accountExecuteChangePassword_(payload) {
     if (!found) return { ok: false, error: 'Akun tidak ditemukan di Sheet Akun.' };
 
     if (found.hm.map.Password !== undefined) {
-      found.sheet.getRange(found.rowIdx, found.hm.map.Password + 1).setValue(sandiBaru);
+      found.sheet.getRange(found.rowIdx, found.hm.map.Password + 1).setNumberFormat('@').setValue(cleanSheetText_(sandiBaru));
     }
     if (found.hm.map.Last_Update !== undefined) {
       found.sheet.getRange(found.rowIdx, found.hm.map.Last_Update + 1).setValue(nowWita_());
@@ -2744,10 +2838,10 @@ function accountSendInfo_(payload) {
   });
   if (!found) return { ok: false, error: 'Nomor WhatsApp tidak ditemukan di Sheet Akun.' };
 
-  var id = String(found.obj.ID || '').trim().toUpperCase();
+  var id = cleanSheetText_(found.obj.ID !== undefined ? found.obj.ID : found.obj.id).toUpperCase();
   var nama = String(found.obj.Nama || id).trim();
   var email = String(found.obj.Email || '').trim();
-  var pass = String(found.obj.Password || '').trim();
+  var pass = cleanSheetText_(found.obj.Password !== undefined ? found.obj.Password : found.obj.password);
 
   var activeCheck = isDaiActiveForAuth_(id, found.obj.Status || '', found.obj.Role || '');
   if (!activeCheck.active) {
@@ -2799,7 +2893,8 @@ function accountSendInfo_(payload) {
    SUPER ADMIN: KELOLA AKUN & RIWAYAT AKTIVITAS
    ============================================================================ */
 
-function getAccountsList_() {
+function getAccountsList_(payload) {
+  var opts = payload || {};
   var akunRows = readSheetObjects_('Akun');
   var penRows = readSheetObjects_('Penempatan', false);
   var sdmRows = readSheetObjects_('SDM', false);
@@ -2815,14 +2910,17 @@ function getAccountsList_() {
   });
 
   var rows = akunRows.map(function(r) {
-    var id = String(r.ID || r.id || '').trim().toUpperCase();
-    var pw = String(r.Password || r.password || '').trim();
-    var rawUpd = r.Last_Update || r.last_update || r.UpdatedAt || r.Timestamp || '';
-    var updatedAt = rawUpd
+    var id = cleanSheetText_(r.ID !== undefined ? r.ID : r.id).toUpperCase();
+    var pw = cleanSheetText_(r.Password !== undefined ? r.Password : r.password);
+    var rawUpd = r.Last_Update !== undefined ? r.Last_Update : (r.last_update || r.UpdatedAt || r.Timestamp || '');
+    var updatedAt = rawUpd !== '' && rawUpd !== undefined && rawUpd !== null
       ? (Object.prototype.toString.call(rawUpd) === '[object Date]' && !isNaN(rawUpd.getTime())
           ? Utilities.formatDate(rawUpd, 'Asia/Makassar', 'yyyy-MM-dd HH:mm:ss') + ' WITA'
           : String(rawUpd).trim())
       : (sdmUpdatedMap[id] || '');
+    var resolvedRole = id === SUPER_ADMIN_PRIMARY_ID
+      ? 'super_admin'
+      : String(r.Role !== undefined ? r.Role : (r.role || '')).trim();
     return {
       id: id,
       nama: String(r.Nama || r.nama || id).trim(),
@@ -2830,54 +2928,62 @@ function getAccountsList_() {
       email: String(r.Email || r.email || '').trim(),
       password: pw,
       jenisKelamin: String(r.Jenis_Kelamin || '').trim(),
-      status: penStatusMap[id] || String(r.Status || 'Aktif').trim() || 'Aktif',
-      role: String(r.Role || '').trim(),
+      status: id === SUPER_ADMIN_PRIMARY_ID ? 'Aktif' : (penStatusMap[id] || String(r.Status || 'Aktif').trim() || 'Aktif'),
+      role: resolvedRole,
       updatedAt: updatedAt,
-      hasDefaultPassword: !pw || pw.toLowerCase().indexOf('silakan ganti kata sandi') !== -1
+      hasDefaultPassword: pw === '' || pw.toLowerCase().indexOf('silakan ganti kata sandi') !== -1
     };
   });
-  return { ok: true, rows: rows, timestamp: nowWita_() };
+
+  var total = rows.length;
+  var offset = Math.max(0, Number(opts.offset || 0) || 0);
+  var limit = Number(opts.limit || 0) || 0;
+  var sliced = limit > 0 ? rows.slice(offset, offset + limit) : rows;
+  return { ok: true, rows: sliced, total: total, offset: offset, timestamp: nowWita_() };
 }
 
 function adminUpdateAccount_(payload) {
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
   try {
-    var id = String(payload.id || '').trim().toUpperCase();
+    var id = cleanSheetText_(payload.id).toUpperCase();
     var wa = normalizeWhatsApp_(payload.wa || '');
-    var password = String(payload.password || '').trim();
+    var password = cleanSheetText_(payload.password);
     var nama = String(payload.nama || '').trim();
     if (!id) return { ok: false, error: 'ID Dai wajib diisi.' };
 
     var ss = getSpreadsheet_();
     var sh = ensureSheetWithHeaders_(ss, 'Akun', SAPADAI_SHEETS.Akun);
     var hm = getHeaderMap_(sh);
+    ensureAkunTextColumns_(sh, hm);
     var found = findAkunRowByMatch_(ss, function(obj) {
-      return String(obj.ID || '').trim().toUpperCase() === id;
+      return cleanSheetText_(obj.ID).toUpperCase() === id;
     });
 
     var prevWa = found ? normalizeWhatsApp_(found.obj.WA || '') : '';
-    var prevPassExists = found ? Boolean(String(found.obj.Password || '').trim()) : false;
+    var prevPassExists = found ? cleanSheetText_(found.obj.Password) !== '' : false;
     var tsNow = nowWita_();
 
     if (found) {
-      if (wa && hm.map.WA !== undefined) sh.getRange(found.rowIdx, hm.map.WA + 1).setValue(asSheetTextPhone_(wa));
-      if (password && hm.map.Password !== undefined) sh.getRange(found.rowIdx, hm.map.Password + 1).setValue(password);
+      if (wa && hm.map.WA !== undefined) sh.getRange(found.rowIdx, hm.map.WA + 1).setNumberFormat('@').setValue(wa);
+      if (password !== '' && hm.map.Password !== undefined) sh.getRange(found.rowIdx, hm.map.Password + 1).setNumberFormat('@').setValue(password);
       if (nama && hm.map.Nama !== undefined) sh.getRange(found.rowIdx, hm.map.Nama + 1).setValue(nama);
       if (hm.map.Last_Update !== undefined) sh.getRange(found.rowIdx, hm.map.Last_Update + 1).setValue(tsNow);
     } else {
+      var isPrimarySuper = id === SUPER_ADMIN_PRIMARY_ID;
       var gender = inferGenderFromId_(id, '');
       writeRowByHeaderMap_(sh, hm, -1, {
         ID: id,
-        WA: wa ? asSheetTextPhone_(wa) : '',
+        WA: wa,
         Email: '',
         Password: password,
         Jenis_Kelamin: gender === 'P' ? 'Perempuan' : 'Laki-laki',
         Nama: nama || id,
         Status: 'Aktif',
-        Role: gender === 'P' ? 'daiyah' : 'dai',
+        Role: isPrimarySuper ? 'super_admin' : (gender === 'P' ? 'daiyah' : 'dai'),
         Last_Update: tsNow
       });
+      ensureAkunTextColumns_(sh, hm);
     }
 
     // Sinkronkan nomor WA ke Sheet SDM
@@ -2903,7 +3009,7 @@ function adminUpdateAccount_(payload) {
       targetId: id,
       summary: 'Super Admin memperbarui akun ' + (nama || id) + ' (' + id + ')',
       beforeJson: JSON.stringify({ wa: prevWa, kata_sandi: prevPassExists ? 'Diatur' : '-' }),
-      afterJson: JSON.stringify({ wa: wa, kata_sandi: password ? 'Diperbarui' : 'Tetap' }),
+      afterJson: JSON.stringify({ wa: wa, kata_sandi: password !== '' ? 'Diperbarui' : 'Tetap' }),
       status: 'BERHASIL',
       waInfo: wa
     });
@@ -2924,14 +3030,16 @@ function batchImportAccounts_(payload) {
     var ss = getSpreadsheet_();
     var sh = ensureSheetWithHeaders_(ss, 'Akun', SAPADAI_SHEETS.Akun);
     var hm = getHeaderMap_(sh);
+    ensureAkunTextColumns_(sh, hm);
     var idCol = hm.map.ID;
-    var existingMap = {};
+    var existingIdxById = {};
     var lastRow = sh.getLastRow();
+    var existingGrid = [];
     if (lastRow >= 2 && idCol !== undefined) {
-      var ids = sh.getRange(2, idCol + 1, lastRow - 1, 1).getValues();
-      for (var i = 0; i < ids.length; i++) {
-        var k = String(ids[i][0] || '').trim().toUpperCase();
-        if (k) existingMap[k] = i + 2;
+      existingGrid = sh.getRange(2, 1, lastRow - 1, hm.headers.length).getDisplayValues();
+      for (var i = 0; i < existingGrid.length; i++) {
+        var k = cleanSheetText_(existingGrid[i][idCol]).toUpperCase();
+        if (k) existingIdxById[k] = i;
       }
     }
 
@@ -2945,39 +3053,51 @@ function batchImportAccounts_(payload) {
     var added = 0;
     var updated = 0;
     var toAppend = [];
+    var gridDirty = false;
 
     rows.forEach(function(r) {
-      var uid = String(r.id || r.ID || '').trim().toUpperCase();
+      var uid = cleanSheetText_(r.id !== undefined ? r.id : r.ID).toUpperCase();
       if (!uid) return;
+      var isPrimarySuper = uid === SUPER_ADMIN_PRIMARY_ID;
       var gender = inferGenderFromId_(uid, r.gender || '');
+      var pwVal = cleanSheetText_(r.password !== undefined ? r.password : r.Password);
       var rowObj = {
         ID: uid,
-        WA: r.wa ? asSheetTextPhone_(r.wa) : '',
+        WA: r.wa ? normalizeWhatsApp_(r.wa) : '',
         Email: String(r.email || '').trim(),
-        Password: String(r.password || '').trim(),
+        Password: pwVal,
         Jenis_Kelamin: gender === 'P' ? 'Perempuan' : 'Laki-laki',
         Nama: String(r.nama || uid).trim(),
-        Status: penStatusMap[uid] || String(r.status || 'Aktif').trim() || 'Aktif',
-        Role: String(r.role || (gender === 'P' ? 'daiyah' : 'dai')).trim(),
+        Status: isPrimarySuper ? 'Aktif' : (penStatusMap[uid] || String(r.status || 'Aktif').trim() || 'Aktif'),
+        Role: isPrimarySuper ? 'super_admin' : String(r.role || (gender === 'P' ? 'daiyah' : 'dai')).trim(),
         Last_Update: String(r.updatedAt || '').trim() || nowWita_()
       };
       var rowArr = hm.headers.map(function(h) {
         var key = String(h || '').trim();
         var v = rowObj[key];
-        return v === undefined || v === null ? '' : v;
+        return v === undefined || v === null ? '' : String(v);
       });
-      if (existingMap[uid]) {
-        sh.getRange(existingMap[uid], 1, 1, rowArr.length).setValues([rowArr]);
+      if (existingIdxById[uid] !== undefined) {
+        existingGrid[existingIdxById[uid]] = rowArr;
+        gridDirty = true;
         updated++;
       } else {
         toAppend.push(rowArr);
-        existingMap[uid] = lastRow + toAppend.length;
+        existingIdxById[uid] = -1; // mark seen
         added++;
       }
     });
 
+    if (gridDirty && existingGrid.length > 0) {
+      var updateRange = sh.getRange(2, 1, existingGrid.length, hm.headers.length);
+      ensureAkunTextColumns_(sh, hm);
+      updateRange.setValues(existingGrid);
+    }
     if (toAppend.length > 0) {
-      sh.getRange(sh.getLastRow() + 1, 1, toAppend.length, hm.headers.length).setValues(toAppend);
+      var appendStart = sh.getLastRow() + 1;
+      var appendRange = sh.getRange(appendStart, 1, toAppend.length, hm.headers.length);
+      ensureAkunTextColumns_(sh, hm);
+      appendRange.setValues(toAppend);
     }
 
     logActivity_({
@@ -3173,7 +3293,7 @@ function doPost(e) {
   if (action === 'accountSendInfo') return jsonOut_(accountSendInfo_(body.payload || {}));
 
   // Super Admin: Kelola Akun & Riwayat Aktivitas
-  if (action === 'getAccountsList') return jsonOut_(getAccountsList_());
+  if (action === 'getAccountsList') return jsonOut_(getAccountsList_(body.payload || {}));
   if (action === 'adminUpdateAccount') return jsonOut_(adminUpdateAccount_(body.payload || {}));
   if (action === 'batchImportAccounts') return jsonOut_(batchImportAccounts_(body.payload || {}));
   if (action === 'getActivityLogs') {
