@@ -102,7 +102,7 @@ export const AppModal: React.FC<AppModalProps> = ({
           className="px-5 py-3 border-t flex flex-wrap items-center justify-end gap-2 shrink-0"
           style={{
             borderColor: 'var(--border-subtle)',
-            backgroundColor: 'var(--bg-surface)',
+            backgroundColor: 'var(--bg-popover)',
           }}
         >
           {footer}
@@ -132,6 +132,7 @@ export const AppModal: React.FC<AppModalProps> = ({
             exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ duration: 0.22, ease: SMOOTH_EASE }}
             className={`surface-card w-full ${maxWidthClass} max-h-[88vh] flex flex-col overflow-hidden shadow-2xl`}
+            style={{ backgroundColor: 'var(--bg-popover)' }}
           >
             {onSubmit ? (
               <form

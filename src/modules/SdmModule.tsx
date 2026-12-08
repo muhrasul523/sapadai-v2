@@ -14,6 +14,12 @@ import {
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
 import { SyariAvatar } from '../components/BrandMark';
+import {
+  SortableHeader,
+  TablePagination,
+  TableSkeletonRows,
+  useDataTable,
+} from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { generateSdmId } from '../services/wilayahService';
 import type { AuthRole, GenderCode, UserAccount } from '../types/sapadai';
@@ -28,6 +34,7 @@ interface SdmModuleProps {
   role: AuthRole;
   allUsers: UserAccount[];
   scopedUsers: UserAccount[];
+  isLoading?: boolean;
   onSaveSdm: (user: UserAccount, previousId?: string) => Promise<void>;
   onBatchImportSdm: (rows: UserAccount[]) => Promise<{ added: number; updated: number }>;
   onToast: (msg: string) => void;
@@ -158,6 +165,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
   role,
   allUsers,
   scopedUsers,
+  isLoading = false,
   onSaveSdm,
   onBatchImportSdm,
   onToast,
@@ -166,6 +174,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
 
   const [search, setSearch] = useState('');
   const [filterGender, setFilterGender] = useState<'ALL' | GenderCode>('ALL');
+  const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Tidak Aktif'>('ALL');
 
   // Single Add / Edit Modal state (strictly 4 fields: ID, Jenis Kelamin, Nama Lengkap, Nomor WA)
   const [modalOpen, setModalOpen] = useState(false);
@@ -193,6 +202,9 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
     const base = isSuperAdmin ? allUsers : scopedUsers;
     return base.filter((u) => {
       if (isSuperAdmin && filterGender !== 'ALL' && u.gender !== filterGender) return false;
+      const isAktif = (u.statusKeaktifan || 'Aktif').trim().toLowerCase() === 'aktif';
+      if (filterStatus === 'Aktif' && !isAktif) return false;
+      if (filterStatus === 'Tidak Aktif' && isAktif) return false;
       const q = search.trim().toLowerCase();
       if (!q) return true;
       return (
@@ -201,7 +213,31 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
         (u.whatsapp || '').includes(q)
       );
     });
-  }, [allUsers, scopedUsers, isSuperAdmin, filterGender, search]);
+  }, [allUsers, scopedUsers, isSuperAdmin, filterGender, filterStatus, search]);
+
+  const sdmTable = useDataTable<
+    UserAccount,
+    'id' | 'namaLengkap' | 'gender' | 'whatsapp' | 'statusKeaktifan'
+  >({
+    items: sdmList,
+    initialSortKey: 'id',
+    initialSortDir: 'asc',
+    defaultPageSize: 20,
+    getSortValue: (u, key) => {
+      switch (key) {
+        case 'id':
+          return u.id;
+        case 'namaLengkap':
+          return u.namaLengkap;
+        case 'gender':
+          return u.gender;
+        case 'whatsapp':
+          return u.whatsapp || '';
+        case 'statusKeaktifan':
+          return u.statusKeaktifan || '';
+      }
+    },
+  });
 
   const stats = useMemo(() => {
     const base = isSuperAdmin ? allUsers : scopedUsers;
@@ -735,45 +771,77 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
         </div>
       </div>
 
-      {/* Filter Bar (Instant-click gender toggle + Search) */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        {isSuperAdmin ? (
+      {/* Filter Bar (Instant-click gender & status toggles + Search) */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          {isSuperAdmin && (
+            <div
+              className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border"
+              style={{
+                backgroundColor: 'var(--bg-surface-muted)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              {(
+                [
+                  ['ALL', 'Semua'],
+                  ['L', 'Laki-laki (Dai)'],
+                  ['P', 'Perempuan (Daiyah)'],
+                ] as const
+              ).map(([val, label]) => {
+                const active = filterGender === val;
+                return (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => {
+                      setFilterGender(val);
+                      sdmTable.setPage(1);
+                    }}
+                    className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-all whitespace-nowrap"
+                    style={{
+                      backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
+                      color: active ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+
           <div
-            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border self-start"
+            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border"
             style={{
               backgroundColor: 'var(--bg-surface-muted)',
               borderColor: 'var(--border-subtle)',
             }}
           >
-            {(
-              [
-                ['ALL', 'Semua'],
-                ['L', 'Laki-laki (Dai)'],
-                ['P', 'Perempuan (Daiyah)'],
-              ] as const
-            ).map(([val, label]) => {
-              const active = filterGender === val;
+            {(['ALL', 'Aktif', 'Tidak Aktif'] as const).map((st) => {
+              const active = filterStatus === st;
               return (
                 <button
-                  key={val}
+                  key={st}
                   type="button"
-                  onClick={() => setFilterGender(val)}
-                  className="rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer transition-all whitespace-nowrap"
+                  onClick={() => {
+                    setFilterStatus(st);
+                    sdmTable.setPage(1);
+                  }}
+                  className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-all whitespace-nowrap"
                   style={{
                     backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
                     color: active ? '#ffffff' : 'var(--text-secondary)',
                   }}
                 >
-                  {label}
+                  {st === 'ALL' ? 'Semua Status' : st}
                 </button>
               );
             })}
           </div>
-        ) : (
-          <div />
-        )}
+        </div>
 
-        <div className="relative w-full md:w-80">
+        <div className="relative w-full lg:w-80">
           <Search
             className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
             style={{ color: 'var(--text-muted)' }}
@@ -781,7 +849,10 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
           <input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              sdmTable.setPage(1);
+            }}
             placeholder="Cari nama, ID SDI/SDA, atau nomor WA..."
             className="input-field w-full pl-10 pr-4 py-2 text-xs"
           />
@@ -802,81 +873,128 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
                 }}
               >
                 <th className="py-3 px-4 font-semibold w-12 text-center">No</th>
-                <th className="py-3 px-4 font-semibold">ID Dai / Daiyah</th>
-                <th className="py-3 px-4 font-semibold">Nama Lengkap</th>
-                <th className="py-3 px-4 font-semibold">Jenis Kelamin</th>
-                <th className="py-3 px-4 font-semibold">Nomor WhatsApp</th>
-                <th className="py-3 px-4 font-semibold">Status</th>
+                <SortableHeader
+                  label="ID Dai / Daiyah"
+                  sortKey="id"
+                  activeKey={sdmTable.sortKey}
+                  direction={sdmTable.sortDir}
+                  onToggle={sdmTable.toggleSort}
+                />
+                <SortableHeader
+                  label="Nama Lengkap"
+                  sortKey="namaLengkap"
+                  activeKey={sdmTable.sortKey}
+                  direction={sdmTable.sortDir}
+                  onToggle={sdmTable.toggleSort}
+                />
+                <SortableHeader
+                  label="Jenis Kelamin"
+                  sortKey="gender"
+                  activeKey={sdmTable.sortKey}
+                  direction={sdmTable.sortDir}
+                  onToggle={sdmTable.toggleSort}
+                />
+                <SortableHeader
+                  label="Nomor WhatsApp"
+                  sortKey="whatsapp"
+                  activeKey={sdmTable.sortKey}
+                  direction={sdmTable.sortDir}
+                  onToggle={sdmTable.toggleSort}
+                />
+                <SortableHeader
+                  label="Status"
+                  sortKey="statusKeaktifan"
+                  activeKey={sdmTable.sortKey}
+                  direction={sdmTable.sortDir}
+                  onToggle={sdmTable.toggleSort}
+                />
                 {isSuperAdmin && <th className="py-3 px-5 font-semibold text-right">Aksi</th>}
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {sdmList.map((u, idx) => (
-                <tr key={u.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
-                  <td className="py-3.5 px-4 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                    {idx + 1}
-                  </td>
-                  <td className="py-3.5 px-4 font-mono-code font-bold whitespace-nowrap" style={{ color: 'var(--accent-primary)' }}>
-                    {u.id}
-                  </td>
-                  <td className="py-3.5 px-4">
-                    <div className="flex items-center gap-2.5">
-                      <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
-                      <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        {u.namaLengkap}
-                      </span>
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                    {u.gender === 'P' ? 'Perempuan (Daiyah)' : 'Laki-laki (Dai)'}
-                  </td>
-                  <td className="py-3.5 px-4 whitespace-nowrap">
-                    {u.whatsapp ? (
-                      <a
-                        href={getWhatsAppUrl(u.whatsapp)}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1.5 font-mono-code hover:underline"
-                        style={{ color: 'var(--text-primary)' }}
-                      >
-                        <MessageCircle className="h-3.5 w-3.5" style={{ color: 'var(--status-success)' }} />
-                        <span>{formatWhatsAppDisplay(u.whatsapp)}</span>
-                      </a>
-                    ) : (
-                      <span style={{ color: 'var(--text-muted)' }}>-</span>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-4 whitespace-nowrap">
-                    <StatusText status={u.statusKeaktifan} />
-                  </td>
-                  {isSuperAdmin && (
-                    <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => openEditModal(u)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
-                        style={{
-                          borderColor: 'var(--border-subtle)',
-                          color: 'var(--text-primary)',
-                        }}
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                        <span>Edit</span>
-                      </button>
-                    </td>
+              {isLoading || sdmTable.isTransitioning ? (
+                <TableSkeletonRows rows={6} columns={isSuperAdmin ? 7 : 6} />
+              ) : (
+                <>
+                  {sdmTable.paginatedItems.map((u, idx) => (
+                    <tr key={u.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
+                      <td className="py-3.5 px-4 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {sdmTable.startIndex + idx + 1}
+                      </td>
+                      <td className="py-3.5 px-4 font-mono-code font-bold whitespace-nowrap" style={{ color: 'var(--accent-primary)' }}>
+                        {u.id}
+                      </td>
+                      <td className="py-3.5 px-4">
+                        <div className="flex items-center gap-2.5">
+                          <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
+                          <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {u.namaLengkap}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                        {u.gender === 'P' ? 'Perempuan (Daiyah)' : 'Laki-laki (Dai)'}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        {u.whatsapp ? (
+                          <a
+                            href={getWhatsAppUrl(u.whatsapp)}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1.5 font-mono-code hover:underline"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            <MessageCircle className="h-3.5 w-3.5" style={{ color: 'var(--status-success)' }} />
+                            <span>{formatWhatsAppDisplay(u.whatsapp)}</span>
+                          </a>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)' }}>-</span>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 whitespace-nowrap">
+                        <StatusText status={u.statusKeaktifan} />
+                      </td>
+                      {isSuperAdmin && (
+                        <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(u)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                            style={{
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-primary)',
+                            }}
+                          >
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>Edit</span>
+                          </button>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                  {sdmTable.paginatedItems.length === 0 && (
+                    <tr>
+                      <td colSpan={isSuperAdmin ? 7 : 6} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                        Belum ada data SDM yang sesuai dengan filter.
+                      </td>
+                    </tr>
                   )}
-                </tr>
-              ))}
-              {sdmList.length === 0 && (
-                <tr>
-                  <td colSpan={isSuperAdmin ? 7 : 6} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
-                    Belum ada data SDM yang sesuai dengan filter.
-                  </td>
-                </tr>
+                </>
               )}
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={sdmTable.page}
+          totalPages={sdmTable.totalPages}
+          pageSize={sdmTable.pageSize}
+          totalItems={sdmTable.totalItems}
+          startIndex={sdmTable.startIndex}
+          endIndex={sdmTable.endIndex}
+          onPageChange={sdmTable.setPage}
+          onPageSizeChange={sdmTable.setPageSize}
+          itemLabel="SDM"
+        />
       </div>
 
       {/* Add / Edit SDM Modal — STRICTLY 4 FIELDS ONLY */}

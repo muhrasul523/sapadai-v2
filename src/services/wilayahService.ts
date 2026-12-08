@@ -458,3 +458,149 @@ export const wilayahService = {
     return {};
   },
 };
+
+export interface ParsedWilayahCodeResult {
+  normalizedIdWilayah: string;
+  extractedUnitCode?: string;
+  level: 'pusat' | 'provinsi' | 'kabupaten' | 'kecamatan' | 'kelurahan' | 'unknown';
+  provId?: string;
+  kabId?: string;
+  kecId?: string;
+  kelId?: string;
+}
+
+/**
+ * Menormalkan berbagai format input kode wilayah (atau ID Penempatan) dari Excel:
+ * - "103.73.71.00.0000" (ID Penempatan 5 segmen -> unit 103 + wilayah 73.71.00.0000)
+ * - "73.71.01.1001", "73.71.01.0000", "73.71.00.0000", "73.00.00.0000", "99.99.99.9999"
+ * - "73", "73.71", "73.71.01"
+ * - "7371", "737101", "7371011001", "7371000000", "9999999999"
+ */
+export function parseWilayahCodeInput(raw: string): ParsedWilayahCodeResult {
+  const cleaned = String(raw || '')
+    .trim()
+    .replace(/^'+/, '')
+    .replace(/\s+/g, '');
+
+  if (!cleaned) {
+    return { normalizedIdWilayah: '', level: 'unknown' };
+  }
+
+  let extractedUnitCode: string | undefined;
+  let wilayahPart = cleaned;
+
+  // Handle dotted formats first
+  if (cleaned.includes('.')) {
+    const segs = cleaned.split('.').map((s) => s.trim()).filter(Boolean);
+    // 5 segments -> ID Penempatan (e.g. 103.73.71.00.0000)
+    if (segs.length === 5 && /^\d{3}$/.test(segs[0])) {
+      extractedUnitCode = segs[0];
+      wilayahPart = segs.slice(1).join('.');
+    } else if (segs.length === 3 && /^\d{3}$/.test(segs[0]) && segs[1].length === 2 && segs[2].length === 2) {
+      // e.g. 103.73.71
+      extractedUnitCode = segs[0];
+      wilayahPart = `${segs[1]}.${segs[2]}`;
+    }
+
+    const parts = wilayahPart.split('.').map((s) => s.trim());
+    const p1 = (parts[0] || '').padStart(2, '0');
+    const p2 = parts[1] !== undefined ? parts[1].padStart(2, '0') : '00';
+    const p3 = parts[2] !== undefined ? parts[2].padStart(2, '0') : '00';
+    const p4 = parts[3] !== undefined ? parts[3].padStart(4, '0') : '0000';
+
+    if (!/^\d{2}$/.test(p1) || !/^\d{2}$/.test(p2) || !/^\d{2}$/.test(p3) || !/^\d{4}$/.test(p4)) {
+      return { normalizedIdWilayah: '', extractedUnitCode, level: 'unknown' };
+    }
+
+    const normalizedIdWilayah = `${p1}.${p2}.${p3}.${p4}`;
+    if (p1 === '99') {
+      return { normalizedIdWilayah: '99.99.99.9999', extractedUnitCode, level: 'pusat' };
+    }
+    if (p4 !== '0000' && p3 !== '00' && p2 !== '00') {
+      return {
+        normalizedIdWilayah,
+        extractedUnitCode,
+        level: 'kelurahan',
+        provId: p1,
+        kabId: `${p1}.${p2}`,
+        kecId: `${p1}.${p2}.${p3}`,
+        kelId: `${p1}.${p2}.${p3}.${p4}`,
+      };
+    }
+    if (p3 !== '00' && p2 !== '00') {
+      return {
+        normalizedIdWilayah,
+        extractedUnitCode,
+        level: 'kecamatan',
+        provId: p1,
+        kabId: `${p1}.${p2}`,
+        kecId: `${p1}.${p2}.${p3}`,
+      };
+    }
+    if (p2 !== '00') {
+      return {
+        normalizedIdWilayah,
+        extractedUnitCode,
+        level: 'kabupaten',
+        provId: p1,
+        kabId: `${p1}.${p2}`,
+      };
+    }
+    return {
+      normalizedIdWilayah,
+      extractedUnitCode,
+      level: 'provinsi',
+      provId: p1,
+    };
+  }
+
+  // Handle pure digits without dots
+  const digits = cleaned.replace(/\D/g, '');
+  if (digits.length === 2) {
+    return parseWilayahCodeInput(`${digits}.00.00.0000`);
+  }
+  if (digits.length === 4) {
+    return parseWilayahCodeInput(`${digits.slice(0, 2)}.${digits.slice(2, 4)}.00.0000`);
+  }
+  if (digits.length === 6) {
+    return parseWilayahCodeInput(
+      `${digits.slice(0, 2)}.${digits.slice(2, 4)}.${digits.slice(4, 6)}.0000`
+    );
+  }
+  if (digits.length === 10) {
+    return parseWilayahCodeInput(
+      `${digits.slice(0, 2)}.${digits.slice(2, 4)}.${digits.slice(4, 6)}.${digits.slice(6, 10)}`
+    );
+  }
+  if (digits.length === 13) {
+    // 3-digit unit + 10-digit wilayah
+    return parseWilayahCodeInput(
+      `${digits.slice(0, 3)}.${digits.slice(3, 5)}.${digits.slice(5, 7)}.${digits.slice(7, 9)}.${digits.slice(9, 13)}`
+    );
+  }
+
+  return { normalizedIdWilayah: '', level: 'unknown' };
+}
+
+/**
+ * Menentukan Unit Penempatan otomatis jika kolom Unit kosong di Excel,
+ * berdasarkan kode unit (jika ada di ID_Penempatan), level kode wilayah, dan jenis kelamin SDM.
+ */
+export function inferUnitFromCodeLevel(
+  level: ParsedWilayahCodeResult['level'],
+  gender: GenderCode,
+  extractedUnitCode?: string,
+  unitList: UnitPenempatanRef[] = OFFICIAL_UNITS
+): string {
+  const allowed = getUnitsForGender(gender, unitList);
+  if (extractedUnitCode) {
+    const byCode = allowed.find((u) => u.kode === extractedUnitCode);
+    if (byCode) return byCode.unit;
+  }
+  if (level === 'pusat') return gender === 'P' ? 'MWP' : 'DPP';
+  if (level === 'provinsi') return gender === 'P' ? 'MWW' : 'DPW';
+  if (level === 'kecamatan') return gender === 'P' ? 'MWC' : 'DPC';
+  if (level === 'kelurahan') return gender === 'P' ? 'MWR' : 'DPR';
+  return gender === 'P' ? 'MWD' : 'DPD';
+}
+

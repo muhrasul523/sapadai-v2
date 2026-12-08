@@ -21,6 +21,7 @@ interface SearchableSelectProps {
   onChange: (value: string) => void;
   options: SearchableOption[];
   placeholder?: string;
+  searchPlaceholder?: string;
   emptyText?: string;
   disabled?: boolean;
   loading?: boolean;
@@ -38,6 +39,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
   onChange,
   options,
   placeholder = 'Cari atau pilih...',
+  searchPlaceholder = 'Ketik kata kunci untuk mencari...',
   emptyText = 'Data tidak ditemukan.',
   disabled = false,
   loading = false,
@@ -150,17 +152,17 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
 
       {open && !disabled && (
         <div
-          className="absolute left-0 right-0 mt-1 rounded-xl border shadow-xl overflow-hidden"
+          className="absolute left-0 right-0 mt-1.5 rounded-xl border shadow-2xl overflow-hidden z-[60]"
           style={{
-            backgroundColor: 'var(--bg-surface)',
-            borderColor: 'var(--border-subtle)',
+            backgroundColor: 'var(--bg-popover)',
+            borderColor: 'var(--border-strong)',
           }}
         >
           <div
-            className="p-2 border-b flex items-center gap-2"
+            className="p-2.5 border-b flex items-center gap-2"
             style={{
               borderColor: 'var(--border-subtle)',
-              backgroundColor: 'var(--bg-surface-muted)',
+              backgroundColor: 'var(--bg-popover-muted)',
             }}
           >
             <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
@@ -179,12 +181,15 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
                   setOpen(false);
                 }
               }}
-              placeholder="Ketik nama atau kode wilayah..."
+              placeholder={searchPlaceholder}
               className="w-full bg-transparent text-xs outline-none"
               style={{ color: 'var(--text-primary)' }}
             />
           </div>
-          <div className="max-h-56 overflow-y-auto py-1">
+          <div
+            className="max-h-60 overflow-y-auto py-1"
+            style={{ backgroundColor: 'var(--bg-popover)' }}
+          >
             {minCharsHint && query.trim().length < 2 ? (
               <div className="px-3 py-4 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                 {minCharsHint}
@@ -204,9 +209,9 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
                       onChange(opt.value);
                       setOpen(false);
                     }}
-                    className="w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer"
+                    className="w-full text-left px-3 py-2 text-xs flex items-center justify-between gap-2 transition-colors cursor-pointer hover:bg-black/[0.04] dark:hover:bg-white/[0.06]"
                     style={{
-                      backgroundColor: isSelected ? 'var(--accent-soft)' : 'transparent',
+                      backgroundColor: isSelected ? 'var(--accent-soft)' : undefined,
                       color: isSelected ? 'var(--accent-primary)' : 'var(--text-primary)',
                     }}
                   >

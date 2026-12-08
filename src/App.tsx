@@ -144,6 +144,9 @@ export default function App() {
     label: '',
     seed: 0,
   });
+  const [isBootstrapping, setIsBootstrapping] = useState<boolean>(
+    () => apiService.getConfig().mode === 'gas'
+  );
   const [loginModalOpen, setLoginModalOpen] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
   const navTimerRef = useRef<number | null>(null);
@@ -181,13 +184,20 @@ export default function App() {
 
   // Initial bootstrap (syncs from GAS if enabled in BackendConfig)
   useEffect(() => {
-    apiService.bootstrap().then((res) => {
-      setSnapshot(res.data);
-      if (res.data.branding) {
-        setBranding(res.data.branding);
-      }
-      if (res.notice) showToast(res.notice);
-    });
+    const isLive = apiService.getConfig().mode === 'gas';
+    if (isLive) setIsBootstrapping(true);
+    apiService
+      .bootstrap()
+      .then((res) => {
+        setSnapshot(res.data);
+        if (res.data.branding) {
+          setBranding(res.data.branding);
+        }
+        if (res.notice) showToast(res.notice);
+      })
+      .finally(() => {
+        setIsBootstrapping(false);
+      });
   }, [showToast]);
 
   // Persist active session indefinitely (Login 1x di perangkat / PWA)
@@ -517,6 +527,8 @@ export default function App() {
     );
   };
 
+  const isDataLoading = isBootstrapping || syncingOverlay.active;
+
   const renderActiveStandardModule = () => {
     if (session.role === 'public') return null;
 
@@ -539,6 +551,7 @@ export default function App() {
             role={session.role}
             allUsers={snapshot.users}
             scopedUsers={scopedUsers}
+            isLoading={isDataLoading}
             onSaveSdm={handleSaveSdm}
             onBatchImportSdm={handleBatchImportSdm}
             onToast={showToast}
@@ -553,6 +566,7 @@ export default function App() {
             scopedUsers={scopedUsers}
             units={snapshot.units || []}
             placementHistory={snapshot.placementHistory || []}
+            isLoading={isDataLoading}
             onSavePlacement={handleSavePlacement}
             onBatchImportPlacements={handleBatchImportPlacements}
             onSaveUnit={handleSaveUnit}
@@ -576,6 +590,7 @@ export default function App() {
             role={session.role}
             currentUser={currentUser}
             scopedUsers={scopedUsers}
+            isLoading={isDataLoading}
             onUpdateUser={handleSaveUser}
             onToast={showToast}
           />
@@ -587,6 +602,7 @@ export default function App() {
             role={session.role}
             currentUser={currentUser}
             reports={scopedReports}
+            isLoading={isDataLoading}
             onSubmitReport={handleSaveReport}
             onVerifyReport={handleSaveReport}
             onToast={showToast}
@@ -598,6 +614,7 @@ export default function App() {
             role={session.role}
             scopedUsers={scopedUsers}
             records={scopedKafalah}
+            isLoading={isDataLoading}
             onSaveRecord={handleSaveKafalah}
             onToast={showToast}
           />
@@ -609,6 +626,7 @@ export default function App() {
             currentUser={currentUser}
             allUsers={snapshot.users}
             scopedUsers={scopedUsers}
+            isLoading={isDataLoading}
             onUpdateUser={handleSaveUser}
             onToast={showToast}
           />
@@ -619,6 +637,7 @@ export default function App() {
             role={session.role}
             currentUser={currentUser}
             leaves={scopedLeaves}
+            isLoading={isDataLoading}
             onSaveLeave={handleSaveLeave}
             onToast={showToast}
           />
@@ -630,6 +649,7 @@ export default function App() {
             currentUser={currentUser}
             documents={snapshot.documents}
             contacts={snapshot.contacts}
+            isLoading={isDataLoading}
             onSaveDocument={handleSaveDocument}
             onDeleteDocument={handleDeleteDocument}
             onSaveContact={handleSaveContact}
@@ -641,6 +661,7 @@ export default function App() {
           <ContactsModuleView
             role={session.role}
             contacts={snapshot.contacts}
+            isLoading={isDataLoading}
             onSaveContact={handleSaveContact}
             onToast={showToast}
           />
@@ -649,6 +670,7 @@ export default function App() {
         return session.role === 'super_admin' ? (
           <AdminAccessModule
             allUsers={snapshot.users}
+            isLoading={isDataLoading}
             onSaveUser={handleSaveUser}
             onToast={showToast}
           />

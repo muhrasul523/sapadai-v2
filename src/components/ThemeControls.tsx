@@ -64,7 +64,13 @@ export const ThemeControls: React.FC<ThemeControlsProps> = ({
         </button>
 
         {open && (
-          <div className="surface-card absolute right-0 mt-2 w-72 p-2.5 z-50 shadow-xl">
+          <div
+            className="surface-card absolute right-0 mt-2 w-72 p-2.5 z-50 shadow-2xl"
+            style={{
+              backgroundColor: 'var(--bg-popover)',
+              borderColor: 'var(--border-strong)',
+            }}
+          >
             <div className="px-2 py-1.5 text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
               Pilih Tema Antarmuka
             </div>

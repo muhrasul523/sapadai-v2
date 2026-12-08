@@ -3,11 +3,18 @@ import { CheckCircle2, Edit3, Search, Shield, ShieldCheck, Users } from 'lucide-
 import { AppModal } from '../components/AppModal';
 import { ROLE_LABELS } from '../components/AppShell';
 import { SyariAvatar } from '../components/BrandMark';
+import {
+  SortableHeader,
+  TablePagination,
+  TableSkeletonRows,
+  useDataTable,
+} from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
-import type { AuthRole, UserAccount } from '../types/sapadai';
+import type { AuthRole, GenderCode, UserAccount } from '../types/sapadai';
 
 interface AdminAccessModuleProps {
   allUsers: UserAccount[];
+  isLoading?: boolean;
   onSaveUser: (user: UserAccount) => Promise<void>;
   onToast: (msg: string) => void;
 }
@@ -42,11 +49,13 @@ const ELEVATED_ROLES: { role: AuthRole; label: string; desc: string }[] = [
 
 export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   allUsers,
+  isLoading = false,
   onSaveUser,
   onToast,
 }) => {
   const [search, setSearch] = useState('');
   const [filterScope, setFilterScope] = useState<'pengurus' | 'semua'>('pengurus');
+  const [filterGender, setFilterGender] = useState<'ALL' | GenderCode>('ALL');
   const [editingUser, setEditingUser] = useState<UserAccount | null>(null);
   const [selectedRoles, setSelectedRoles] = useState<AuthRole[]>([]);
   const [saveState, setSaveState] = useState<SaveVisualState>('idle');
@@ -77,6 +86,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
     const q = search.trim().toLowerCase();
     return allUsers.filter((u) => {
       if (filterScope === 'pengurus' && !isAdminAccount(u)) return false;
+      if (filterGender !== 'ALL' && u.gender !== filterGender) return false;
       if (!q) return true;
       return (
         u.namaLengkap.toLowerCase().includes(q) ||
@@ -84,7 +94,24 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
         (u.whatsapp || '').includes(q)
       );
     });
-  }, [allUsers, filterScope, search]);
+  }, [allUsers, filterScope, filterGender, search]);
+
+  const adminTable = useDataTable<UserAccount, 'namaLengkap' | 'gender' | 'roles'>({
+    items: filtered,
+    initialSortKey: 'namaLengkap',
+    initialSortDir: 'asc',
+    defaultPageSize: 20,
+    getSortValue: (u, key) => {
+      switch (key) {
+        case 'namaLengkap':
+          return u.namaLengkap;
+        case 'gender':
+          return u.gender;
+        case 'roles':
+          return (u.roles?.length ? u.roles : [u.role]).join(',');
+      }
+    },
+  });
 
   const openEditor = (u: UserAccount) => {
     setEditingUser(u);
@@ -172,39 +199,79 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       </div>
 
       {/* Filter & Search */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-        <div
-          className="inline-flex items-center gap-1 p-1 rounded-xl border self-start"
-          style={{
-            backgroundColor: 'var(--bg-surface-muted)',
-            borderColor: 'var(--border-subtle)',
-          }}
-        >
-          <button
-            type="button"
-            onClick={() => setFilterScope('pengurus')}
-            className="rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-xl border"
             style={{
-              backgroundColor: filterScope === 'pengurus' ? 'var(--accent-primary)' : 'transparent',
-              color: filterScope === 'pengurus' ? '#ffffff' : 'var(--text-secondary)',
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
             }}
           >
-            Daftar Pengurus &amp; Admin
-          </button>
-          <button
-            type="button"
-            onClick={() => setFilterScope('semua')}
-            className="rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            <button
+              type="button"
+              onClick={() => {
+                setFilterScope('pengurus');
+                adminTable.setPage(1);
+              }}
+              className="rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              style={{
+                backgroundColor: filterScope === 'pengurus' ? 'var(--accent-primary)' : 'transparent',
+                color: filterScope === 'pengurus' ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              Daftar Pengurus &amp; Admin
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setFilterScope('semua');
+                adminTable.setPage(1);
+              }}
+              className="rounded-lg px-3.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              style={{
+                backgroundColor: filterScope === 'semua' ? 'var(--accent-primary)' : 'transparent',
+                color: filterScope === 'semua' ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              Semua Akun SDM ({allUsers.length})
+            </button>
+          </div>
+
+          <div
+            className="inline-flex items-center gap-1 p-1 rounded-xl border"
             style={{
-              backgroundColor: filterScope === 'semua' ? 'var(--accent-primary)' : 'transparent',
-              color: filterScope === 'semua' ? '#ffffff' : 'var(--text-secondary)',
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
             }}
           >
-            Semua Akun SDM ({allUsers.length})
-          </button>
+            {(
+              [
+                ['ALL', 'Semua JK'],
+                ['L', 'Laki-laki'],
+                ['P', 'Perempuan'],
+              ] as const
+            ).map(([val, label]) => (
+              <button
+                key={val}
+                type="button"
+                onClick={() => {
+                  setFilterGender(val);
+                  adminTable.setPage(1);
+                }}
+                className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                style={{
+                  backgroundColor: filterGender === val ? 'var(--accent-primary)' : 'transparent',
+                  color: filterGender === val ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                {label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        <div className="relative w-full sm:w-80">
+        <div className="relative w-full lg:w-80">
           <Search
             className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
             style={{ color: 'var(--text-muted)' }}
@@ -212,7 +279,10 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
           <input
             type="text"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              adminTable.setPage(1);
+            }}
             placeholder="Cari nama atau ID untuk dijadikan Admin..."
             className="input-field w-full pl-10 pr-4 py-2 text-xs"
           />
@@ -232,83 +302,122 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                   color: 'var(--text-muted)',
                 }}
               >
-                <th className="py-3 px-4 font-semibold">Akun SDM</th>
-                <th className="py-3 px-4 font-semibold">Jenis Kelamin</th>
-                <th className="py-3 px-4 font-semibold">Hak Akses Aktif</th>
+                <th className="py-3 px-4 font-semibold w-10 text-center">No</th>
+                <SortableHeader
+                  label="Akun SDM"
+                  sortKey="namaLengkap"
+                  activeKey={adminTable.sortKey}
+                  direction={adminTable.sortDir}
+                  onToggle={adminTable.toggleSort}
+                />
+                <SortableHeader
+                  label="Jenis Kelamin"
+                  sortKey="gender"
+                  activeKey={adminTable.sortKey}
+                  direction={adminTable.sortDir}
+                  onToggle={adminTable.toggleSort}
+                />
+                <SortableHeader
+                  label="Hak Akses Aktif"
+                  sortKey="roles"
+                  activeKey={adminTable.sortKey}
+                  direction={adminTable.sortDir}
+                  onToggle={adminTable.toggleSort}
+                />
                 <th className="py-3 px-5 font-semibold text-right">Kelola Akses</th>
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {filtered.map((u) => {
-                const roles = u.roles?.length ? u.roles : [u.role];
-                return (
-                  <tr key={u.id}>
-                    <td className="py-3.5 px-4">
-                      <div className="flex items-center gap-2.5">
-                        <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
-                        <div>
-                          <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                            {u.namaLengkap}
+              {isLoading || adminTable.isTransitioning ? (
+                <TableSkeletonRows rows={6} columns={5} />
+              ) : (
+                <>
+                  {adminTable.paginatedItems.map((u, idx) => {
+                    const roles = u.roles?.length ? u.roles : [u.role];
+                    return (
+                      <tr key={u.id}>
+                        <td className="py-3.5 px-4 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {adminTable.startIndex + idx + 1}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex items-center gap-2.5">
+                            <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
+                            <div>
+                              <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                                {u.namaLengkap}
+                              </div>
+                              <div className="font-mono-code text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                {u.id}
+                              </div>
+                            </div>
                           </div>
-                          <div className="font-mono-code text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                            {u.id}
+                        </td>
+                        <td className="py-3.5 px-4 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                          {u.gender === 'P' ? 'Perempuan' : 'Laki-laki'}
+                        </td>
+                        <td className="py-3.5 px-4">
+                          <div className="flex flex-wrap gap-1.5">
+                            {roles.map((r) => (
+                              <span
+                                key={r}
+                                className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold"
+                                style={{
+                                  borderColor:
+                                    r === 'super_admin' || r === 'admin' || r === 'admin_muslimah'
+                                      ? 'var(--accent-primary)'
+                                      : 'var(--border-subtle)',
+                                  backgroundColor:
+                                    r === 'super_admin' || r === 'admin' || r === 'admin_muslimah'
+                                      ? 'var(--accent-soft)'
+                                      : 'transparent',
+                                  color:
+                                    r === 'super_admin' || r === 'admin' || r === 'admin_muslimah'
+                                      ? 'var(--accent-primary)'
+                                      : 'var(--text-secondary)',
+                                }}
+                              >
+                                {ROLE_LABELS[r]}
+                              </span>
+                            ))}
                           </div>
-                        </div>
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-4 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                      {u.gender === 'P' ? 'Perempuan' : 'Laki-laki'}
-                    </td>
-                    <td className="py-3.5 px-4">
-                      <div className="flex flex-wrap gap-1.5">
-                        {roles.map((r) => (
-                          <span
-                            key={r}
-                            className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold"
-                            style={{
-                              borderColor:
-                                r === 'super_admin' || r === 'admin' || r === 'admin_muslimah'
-                                  ? 'var(--accent-primary)'
-                                  : 'var(--border-subtle)',
-                              backgroundColor:
-                                r === 'super_admin' || r === 'admin' || r === 'admin_muslimah'
-                                  ? 'var(--accent-soft)'
-                                  : 'transparent',
-                              color:
-                                r === 'super_admin' || r === 'admin' || r === 'admin_muslimah'
-                                  ? 'var(--accent-primary)'
-                                  : 'var(--text-secondary)',
-                            }}
+                        </td>
+                        <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                          <button
+                            type="button"
+                            onClick={() => openEditor(u)}
+                            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                            style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-primary)' }}
                           >
-                            {ROLE_LABELS[r]}
-                          </span>
-                        ))}
-                      </div>
-                    </td>
-                    <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                      <button
-                        type="button"
-                        onClick={() => openEditor(u)}
-                        className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
-                        style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-primary)' }}
-                      >
-                        <Edit3 className="h-3.5 w-3.5" />
-                        <span>Atur Role</span>
-                      </button>
-                    </td>
-                  </tr>
-                );
-              })}
-              {filtered.length === 0 && (
-                <tr>
-                  <td colSpan={4} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
-                    Tidak ada akun yang cocok. Pilih tab &quot;Semua Akun SDM&quot; untuk mengangkat SDM menjadi Admin.
-                  </td>
-                </tr>
+                            <Edit3 className="h-3.5 w-3.5" />
+                            <span>Atur Role</span>
+                          </button>
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {adminTable.paginatedItems.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                        Tidak ada akun yang cocok. Pilih tab &quot;Semua Akun SDM&quot; untuk mengangkat SDM menjadi Admin.
+                      </td>
+                    </tr>
+                  )}
+                </>
               )}
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={adminTable.page}
+          totalPages={adminTable.totalPages}
+          pageSize={adminTable.pageSize}
+          totalItems={adminTable.totalItems}
+          startIndex={adminTable.startIndex}
+          endIndex={adminTable.endIndex}
+          onPageChange={adminTable.setPage}
+          onPageSizeChange={adminTable.setPageSize}
+          itemLabel="akun"
+        />
       </div>
 
       {/* Role Modal */}

@@ -1,15 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
-  ArrowDownUp,
+  AlertCircle,
   BarChart3,
   Building2,
-  ChevronLeft,
-  ChevronRight,
+  CheckCircle2,
   Download,
   Edit3,
   FileSpreadsheet,
   History,
+  Loader2,
   MapPin,
   Plus,
   Printer,
@@ -20,13 +20,21 @@ import {
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
 import { SyariAvatar } from '../components/BrandMark';
+import {
+  SortableHeader,
+  TablePagination,
+  TableSkeletonRows,
+  useDataTable,
+} from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SearchableSelect, WilayahPicker } from '../components/WilayahPicker';
 import {
   computePlacementIds,
   generateAutoSkPenempatan,
   getUnitsForGender,
+  inferUnitFromCodeLevel,
   OFFICIAL_UNITS,
+  parseWilayahCodeInput,
   wilayahService,
   type WilayahMaster,
   type WilayahSelection,
@@ -49,6 +57,7 @@ interface PlacementModuleProps {
   scopedUsers: UserAccount[];
   units: PlacementUnitItem[];
   placementHistory: PlacementHistoryItem[];
+  isLoading?: boolean;
   onSavePlacement: (params: {
     user: UserAccount;
     previousId?: string;
@@ -65,15 +74,90 @@ interface PlacementModuleProps {
 type SortKey =
   | 'namaLengkap'
   | 'unitPenempatan'
-  | 'pulauPenempatan'
   | 'provinsiPenempatan'
-  | 'kabupatenPenempatan';
+  | 'skPenempatan';
 type RekapTab = 'Unit' | 'Pulau' | 'Provinsi' | 'Kabupaten';
 
-const ROWS_PER_PAGE = 50;
+interface PlacementImportPreviewRow {
+  rowNumber: number;
+  idDai: string;
+  namaLengkap: string;
+  gender: GenderCode;
+  rawKodeWilayah: string;
+  idWilayah: string;
+  idPenempatan: string;
+  unitPenempatan: string;
+  pulau: string;
+  provinsi: string;
+  kabupaten: string;
+  kecamatan: string;
+  kelurahan: string;
+  statusKeaktifan: KeaktifanStatus;
+  skPenempatan: string;
+  tanggalMutasi: string;
+  status: 'update' | 'new' | 'invalid';
+  note: string;
+  payload?: UserAccount;
+}
 
 function isStatusAktif(status: string | undefined): boolean {
   return (status || '').trim().toLowerCase() === 'aktif';
+}
+
+function normalizeHeaderKey(key: string): string {
+  return String(key || '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function pickCellValue(row: Record<string, unknown>, aliases: string[]): string {
+  const entries = Object.entries(row);
+  for (const alias of aliases) {
+    const target = normalizeHeaderKey(alias);
+    for (const [k, v] of entries) {
+      if (normalizeHeaderKey(k) === target) {
+        const val = String(v ?? '').trim();
+        if (val !== '') return val;
+      }
+    }
+  }
+  return '';
+}
+
+function parseExcelStatusAktif(raw: string): KeaktifanStatus {
+  const clean = String(raw || '').trim().toLowerCase();
+  if (!clean) return 'Aktif';
+  if (
+    clean === 'tidak aktif' ||
+    clean === 'nonaktif' ||
+    clean === 'non-aktif' ||
+    clean === 'non aktif' ||
+    clean === 'inactive' ||
+    clean === '0' ||
+    clean === 'tidak' ||
+    clean === 'no' ||
+    clean === 'n' ||
+    clean === 'false'
+  ) {
+    return 'Tidak Aktif';
+  }
+  return 'Aktif';
+}
+
+function parseExcelDateIso(raw: string, fallbackIso: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return fallbackIso;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})$/);
+  if (dmy) {
+    return `${dmy[3]}-${dmy[2].padStart(2, '0')}-${dmy[1].padStart(2, '0')}`;
+  }
+  const num = Number(s);
+  if (!Number.isNaN(num) && num > 25000 && num < 80000) {
+    const dt = new Date(Math.round((num - 25569) * 86400 * 1000));
+    if (!Number.isNaN(dt.getTime())) return dt.toISOString().slice(0, 10);
+  }
+  return fallbackIso;
 }
 
 function triggerCleanPrint(title: string, subtitle: string, rows: UserAccount[]) {
@@ -173,6 +257,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
   scopedUsers,
   units,
   placementHistory,
+  isLoading = false,
   onSavePlacement,
   onBatchImportPlacements,
   onSaveUnit,
@@ -193,18 +278,13 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
 
   const [activeTab, setActiveTab] = useState<'penempatan' | 'units'>('penempatan');
 
-  // Filter & Sort states
+  // Filter states
   const [searchQuery, setSearchQuery] = useState('');
   const [filterGender, setFilterGender] = useState<'ALL' | GenderCode>('ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Tidak Aktif'>('ALL');
   const [filterPulau, setFilterPulau] = useState('');
   const [filterProvinsi, setFilterProvinsi] = useState('');
   const [filterUnit, setFilterUnit] = useState('');
-  const [sortConfig, setSortConfig] = useState<{ key: SortKey; asc: boolean }>({
-    key: 'namaLengkap',
-    asc: true,
-  });
-  const [currentPage, setCurrentPage] = useState(1);
 
   // Modals
   const [modalOpen, setModalOpen] = useState(false);
@@ -240,7 +320,17 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
   const [newUnitNama, setNewUnitNama] = useState('');
   const [unitSaveState, setUnitSaveState] = useState<SaveVisualState>('idle');
 
+  // Bulk Excel Import Penempatan state
   const importInputRef = useRef<HTMLInputElement | null>(null);
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importFileName, setImportFileName] = useState('');
+  const [importParsing, setImportParsing] = useState(false);
+  const [importParseStatus, setImportParseStatus] = useState('');
+  const [importRows, setImportRows] = useState<PlacementImportPreviewRow[]>([]);
+  const [importFilterMode, setImportFilterMode] = useState<'all' | 'valid' | 'invalid'>('all');
+  const [importError, setImportError] = useState('');
+  const [importSaveState, setImportSaveState] = useState<SaveVisualState>('idle');
+  const [isDraggingImportFile, setIsDraggingImportFile] = useState(false);
 
   const visibleList = useMemo(() => {
     const base = isSuperAdmin ? allUsers : scopedUsers;
@@ -276,22 +366,35 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
     searchQuery,
   ]);
 
-  const sortedList = useMemo(() => {
-    const arr = [...visibleList];
-    arr.sort((a, b) => {
-      const va = String(a[sortConfig.key] || '').toLowerCase();
-      const vb = String(b[sortConfig.key] || '').toLowerCase();
-      const cmp = va.localeCompare(vb, 'id');
-      return sortConfig.asc ? cmp : -cmp;
-    });
-    return arr;
-  }, [visibleList, sortConfig]);
+  const placementTable = useDataTable<UserAccount, SortKey>({
+    items: visibleList,
+    initialSortKey: 'namaLengkap',
+    initialSortDir: 'asc',
+    defaultPageSize: 20,
+    getSortValue: (u, key) => {
+      switch (key) {
+        case 'namaLengkap':
+          return u.namaLengkap;
+        case 'unitPenempatan':
+          return u.unitPenempatan || '';
+        case 'provinsiPenempatan':
+          return `${u.provinsiPenempatan || ''} ${u.kabupatenPenempatan || ''}`.trim();
+        case 'skPenempatan':
+          return u.skPenempatan || u.nomorSK || '';
+      }
+    },
+  });
 
-  const totalPages = Math.max(1, Math.ceil(sortedList.length / ROWS_PER_PAGE));
-  const paginatedRows = useMemo(() => {
-    const start = (Math.min(currentPage, totalPages) - 1) * ROWS_PER_PAGE;
-    return sortedList.slice(start, start + ROWS_PER_PAGE);
-  }, [sortedList, currentPage, totalPages]);
+  const sortedList = placementTable.sortedItems;
+  const paginatedRows = placementTable.paginatedItems;
+
+  const unitTable = useDataTable<PlacementUnitItem, 'kode' | 'unit'>({
+    items: unitList,
+    initialSortKey: 'kode',
+    initialSortDir: 'asc',
+    defaultPageSize: 20,
+    getSortValue: (u, key) => (key === 'kode' ? u.kode : u.unit),
+  });
 
   const distinctPulau = useMemo(
     () =>
@@ -518,80 +621,665 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
     onToast(`Berhasil ekspor ${data.length} data penempatan ke Excel.`);
   };
 
-  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const handleDownloadPlacementTemplate = () => {
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const sampleRows = [
+      {
+        'ID Dai': allUsers[0]?.id || 'SDI140420260101',
+        'Kode Wilayah': '73.71',
+        'Status Aktif': 'Aktif',
+        'SK Penempatan': 'Dewan Pimpinan Daerah Wahdah Islamiyah Kota Makassar',
+        'Unit Penempatan (Opsional)': 'DPD',
+        'Tanggal Mutasi (Opsional)': todayIso,
+      },
+      {
+        'ID Dai': allUsers[1]?.id || 'SDA140420260102',
+        'Kode Wilayah': '73.06.00.0000',
+        'Status Aktif': 'Aktif',
+        'SK Penempatan': 'Muslimah Wahdah Daerah Kab. Gowa',
+        'Unit Penempatan (Opsional)': 'MWD',
+        'Tanggal Mutasi (Opsional)': todayIso,
+      },
+      {
+        'ID Dai': 'SDI140420260103',
+        'Kode Wilayah': '73.00.00.0000',
+        'Status Aktif': 'Aktif',
+        'SK Penempatan': 'Dewan Pimpinan Wilayah Wahdah Islamiyah Sulawesi Selatan',
+        'Unit Penempatan (Opsional)': 'DPW',
+        'Tanggal Mutasi (Opsional)': todayIso,
+      },
+      {
+        'ID Dai': 'SDI140420260104',
+        'Kode Wilayah': '73.71.01',
+        'Status Aktif': 'Aktif',
+        'SK Penempatan': '',
+        'Unit Penempatan (Opsional)': '',
+        'Tanggal Mutasi (Opsional)': todayIso,
+      },
+      {
+        'ID Dai': 'SDI140420260105',
+        'Kode Wilayah': '99.99.99.9999',
+        'Status Aktif': 'Tidak Aktif',
+        'SK Penempatan': 'Dewan Pimpinan Pusat Wahdah Islamiyah',
+        'Unit Penempatan (Opsional)': 'DPP',
+        'Tanggal Mutasi (Opsional)': todayIso,
+      },
+    ];
+
+    const ws = XLSX.utils.json_to_sheet(sampleRows, {
+      header: [
+        'ID Dai',
+        'Kode Wilayah',
+        'Status Aktif',
+        'SK Penempatan',
+        'Unit Penempatan (Opsional)',
+        'Tanggal Mutasi (Opsional)',
+      ],
+    });
+    ws['!cols'] = [
+      { wch: 20 },
+      { wch: 18 },
+      { wch: 14 },
+      { wch: 48 },
+      { wch: 26 },
+      { wch: 24 },
+    ];
+
+    // Paksa format teks pada kolom ID Dai (A), Kode Wilayah (B), dan Tanggal Mutasi (F)
+    // agar Excel tidak menghilangkan nol di depan atau mengubah kode bertitik menjadi angka.
+    const refRange = XLSX.utils.decode_range(ws['!ref'] || 'A1:F6');
+    for (let r = 1; r <= refRange.e.r; r++) {
+      for (const colIdx of [0, 1, 5]) {
+        const addr = XLSX.utils.encode_cell({ r, c: colIdx });
+        const cell = ws[addr];
+        if (cell) {
+          cell.t = 's';
+          cell.z = '@';
+          cell.v = String(cell.v ?? '');
+        }
+      }
+    }
+
+    const guideRows = [
+      {
+        Kolom: 'ID Dai',
+        Wajib: 'Ya',
+        Keterangan:
+          'ID resmi SDM yang sudah terdaftar di Menu SDM (contoh: SDI140420260101 atau SDA140420260102).',
+      },
+      {
+        Kolom: 'Kode Wilayah',
+        Wajib: 'Ya',
+        Keterangan:
+          'Kode wilayah Kemendagri: 2 digit Provinsi (73 / 73.00.00.0000), 4 digit Kab/Kota (73.71 / 73.71.00.0000), 6 digit Kecamatan (73.71.01), 10 digit Kelurahan (73.71.01.1001), Pusat (99.99.99.9999), atau ID Penempatan 5 segmen (103.73.71.00.0000). Pulau, Provinsi, Kab/Kota, Kecamatan & Kelurahan terisi OTOMATIS!',
+      },
+      {
+        Kolom: 'Status Aktif',
+        Wajib: 'Ya',
+        Keterangan: 'Isi "Aktif" atau "Tidak Aktif" (kosong dianggap Aktif).',
+      },
+      {
+        Kolom: 'SK Penempatan',
+        Wajib: 'Disarankan',
+        Keterangan:
+          'Nomor/Teks SK Penempatan. Jika dikosongkan, sistem otomatis mengisi sesuai Unit & Wilayah terdeteksi.',
+      },
+      {
+        Kolom: 'Unit Penempatan (Opsional)',
+        Wajib: 'Opsional',
+        Keterangan:
+          'Nama Unit (DPP, DPW, DPD, DPC, DPR, MWP, MWW, MWD, MWC, MWR, STIBA, WIZ, dll) atau Kode Unit 3 digit. Jika dikosongkan, otomatis ditentukan dari tingkat Kode Wilayah & Jenis Kelamin SDM.',
+      },
+      {
+        Kolom: 'Tanggal Mutasi (Opsional)',
+        Wajib: 'Opsional',
+        Keterangan: 'Format YYYY-MM-DD (contoh: 2026-07-01). Jika kosong, otomatis memakai tanggal hari ini.',
+      },
+    ];
+    const wsGuide = XLSX.utils.json_to_sheet(guideRows);
+    wsGuide['!cols'] = [{ wch: 26 }, { wch: 12 }, { wch: 92 }];
+
+    const unitSheetRows = unitList.map((u) => ({
+      Kode_Unit: u.kode,
+      Nama_Unit: u.unit,
+    }));
+    const wsUnits = XLSX.utils.json_to_sheet(unitSheetRows);
+    wsUnits['!cols'] = [{ wch: 14 }, { wch: 32 }];
+
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Template_Penempatan');
+    XLSX.utils.book_append_sheet(wb, wsGuide, 'Petunjuk');
+    XLSX.utils.book_append_sheet(wb, wsUnits, 'Daftar_Unit');
+    XLSX.writeFile(wb, 'Template_Import_Penempatan_SAPADAI.xlsx');
+    onToast('Template Excel Penempatan berhasil diunduh.');
+  };
+
+  const openImportModal = () => {
+    setImportFileName('');
+    setImportRows([]);
+    setImportError('');
+    setImportParseStatus('');
+    setImportFilterMode('all');
+    setImportSaveState('idle');
+    setImportParsing(false);
+    setImportModalOpen(true);
+  };
+
+  const processPlacementExcelFile = async (file: File) => {
+    setImportError('');
+    setImportRows([]);
+    setImportFileName(file.name);
+    setImportParsing(true);
+    setImportParseStatus('Membaca file Excel / CSV...');
+
     try {
       const buf = await file.arrayBuffer();
-      const wb = XLSX.read(buf, { type: 'array' });
-      const ws = wb.Sheets[wb.SheetNames[0]];
-      const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
-      const mapped: UserAccount[] = [];
-      for (const row of rows) {
-        const id = String(row.ID_Dai || row.ID || row['ID Dai'] || '').trim();
-        const nama = String(row.Nama || row.Nama_Lengkap || '').trim();
-        if (!id || !nama) continue;
-        const genderRaw = String(row.Gender || row.Jenis_Kelamin || '').toUpperCase();
-        const gender: GenderCode =
-          genderRaw.startsWith('P') || genderRaw.includes('DAIYAH') || id.startsWith('SDA')
-            ? 'P'
-            : 'L';
-        const roleVal: AuthRole = gender === 'P' ? 'daiyah' : 'dai';
-        const statusRaw = String(row.Status || 'Aktif').trim();
-        const status: KeaktifanStatus =
-          statusRaw.toLowerCase() === 'aktif' ? 'Aktif' : 'Tidak Aktif';
-        const sk = String(row.SK_Penempatan || row.SK || '').trim();
-        mapped.push({
-          id,
-          namaLengkap: nama,
-          role: roleVal,
-          roles: [roleVal],
-          gender,
-          whatsapp: '',
-          email: '',
-          statusKeaktifan: status,
-          akunTerverifikasi: true,
-          passwordUpdatedAt: new Date().toISOString().slice(0, 10),
-          nomorSK: sk || '-',
-          tanggalSK: String(row.Tanggal_Mutasi || new Date().toISOString().slice(0, 10)),
-          idPenempatan: String(row.ID_Penempatan || ''),
-          unitPenempatan: String(row.Unit || ''),
-          idWilayah: String(row.ID_Wilayah || ''),
-          pulauPenempatan: String(row.Pulau || ''),
-          provinsiPenempatan: String(row.Provinsi || ''),
-          kabupatenPenempatan: String(row.Kabupaten || ''),
-          kecamatanPenempatan: String(row.Kecamatan || ''),
-          kelurahanPenempatan: String(row.Kelurahan || ''),
-          skPenempatan: sk,
-          tanggalMutasi: String(row.Tanggal_Mutasi || ''),
-          kategoriWilayah: 'Reguler',
-          profil: {
-            tempatLahir: '',
-            tanggalLahir: '',
-            nik: '',
-            statusPernikahan: 'Menikah',
-            jumlahTanggungan: 0,
-            pendidikanTerakhir: '',
-            almamater: '',
-            tahunTugasMulai: '',
-            alamatDomisili: '',
-            kompetensiDakwah: '',
-            kontakDaruratNama: '',
-            kontakDaruratWa: '',
-          },
-          tanggungan: [],
-        });
-      }
-      if (mapped.length === 0) {
-        onToast('File tidak memiliki baris valid (pastikan ada kolom ID_Dai dan Nama).');
+      const wb = XLSX.read(buf, { type: 'array', raw: false });
+      const firstSheetName = wb.SheetNames[0];
+      if (!firstSheetName) {
+        setImportError('File Excel tidak memiliki sheet yang dapat dibaca.');
         return;
       }
-      const res = await onBatchImportPlacements(mapped);
-      onToast(`Import selesai: ${res.added} baru ditambahkan, ${res.updated} diperbarui.`);
+      const ws = wb.Sheets[firstSheetName];
+      const rawRows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, {
+        defval: '',
+        raw: false,
+      });
+
+      if (rawRows.length === 0) {
+        setImportError('Sheet pertama kosong. Pastikan data dimulai pada baris ke-2 di bawah header.');
+        return;
+      }
+
+      setImportParseStatus('Memuat database kode wilayah Kemendagri...');
+      const master = wilayahMaster || (await wilayahService.loadMaster());
+      if (!wilayahMaster) setWilayahMaster(master);
+
+      // Deteksi apakah ada baris yang memakai kode kecamatan (6 digit) atau kelurahan (10 digit)
+      let needsKecIndex = false;
+      let needsKelIndex = false;
+      const preParsed = rawRows.map((row) => {
+        const rawKode = pickCellValue(row, [
+          'Kode Wilayah',
+          'Kode_Wilayah',
+          'ID_Wilayah',
+          'ID Wilayah',
+          'ID_Penempatan',
+          'ID Penempatan',
+          'Kode Kemendagri',
+          'Kode',
+        ]);
+        const parsed = parseWilayahCodeInput(rawKode);
+        if (parsed.level === 'kecamatan' || parsed.level === 'kelurahan') needsKecIndex = true;
+        if (parsed.level === 'kelurahan') needsKelIndex = true;
+        return { row, rawKode, parsed };
+      });
+
+      if (needsKecIndex || needsKelIndex) {
+        setImportParseStatus(
+          needsKelIndex
+            ? 'Memuat indeks resmi Kecamatan & Kelurahan Kemendagri...'
+            : 'Memuat indeks resmi Kecamatan Kemendagri...'
+        );
+      }
+
+      const [kecList, kelList] = await Promise.all([
+        needsKecIndex ? wilayahService.loadKecamatanIndex() : Promise.resolve([]),
+        needsKelIndex ? wilayahService.loadKelurahanIndex() : Promise.resolve([]),
+      ]);
+
+      const provMap = new Map(master.provinsi.map((p) => [p.id, p]));
+      const kabMap = new Map(master.kabupaten.map((k) => [k.id, k]));
+      const kecMap = new Map(kecList.map((k) => [k.id, k]));
+      const kelMap = new Map(kelList.map((k) => [k.id, k]));
+      const existingById = new Map(allUsers.map((u) => [u.id.trim().toUpperCase(), u]));
+      const seenIdsInFile = new Set<string>();
+      const todayIso = new Date().toISOString().slice(0, 10);
+
+      const preview: PlacementImportPreviewRow[] = [];
+
+      preParsed.forEach(({ row, rawKode, parsed }, idx) => {
+        const rowNumber = idx + 2;
+        const idDai = pickCellValue(row, [
+          'ID Dai',
+          'ID_Dai',
+          'ID Dai / Daiyah',
+          'ID',
+          'Kode Dai',
+        ]).toUpperCase();
+        const rawStatus = pickCellValue(row, [
+          'Status Aktif',
+          'Status_Aktif',
+          'Status Keaktifan',
+          'Status',
+          'Keaktifan',
+        ]);
+        const rawSk = pickCellValue(row, [
+          'SK Penempatan',
+          'SK_Penempatan',
+          'Teks SK Penempatan',
+          'Nomor SK',
+          'Nomor_SK',
+          'SK',
+        ]);
+        const rawUnit = pickCellValue(row, [
+          'Unit Penempatan (Opsional)',
+          'Unit Penempatan',
+          'Unit_Penempatan',
+          'Unit',
+          'Kode Unit',
+        ]);
+        const rawTanggal = pickCellValue(row, [
+          'Tanggal Mutasi (Opsional)',
+          'Tanggal Mutasi',
+          'Tanggal_Mutasi',
+          'Tanggal SK',
+          'Tanggal_SK',
+          'Tanggal',
+        ]);
+        const rawNama = pickCellValue(row, ['Nama Lengkap', 'Nama_Lengkap', 'Nama']);
+        const rawGender = pickCellValue(row, ['Jenis Kelamin', 'Jenis_Kelamin', 'Gender']);
+        const rawProvText = pickCellValue(row, ['Provinsi', 'Provinsi_Penempatan']);
+        const rawKabText = pickCellValue(row, ['Kabupaten', 'Kabupaten_Penempatan', 'Kab/Kota']);
+
+        // Lewati baris kosong total
+        if (!idDai && !rawKode && !rawSk && !rawUnit && !rawNama) {
+          return;
+        }
+
+        const statusKeaktifan = parseExcelStatusAktif(rawStatus);
+        const tanggalMutasi = parseExcelDateIso(rawTanggal, todayIso);
+        const existingUser = idDai ? existingById.get(idDai) : undefined;
+
+        const gender: GenderCode = existingUser
+          ? existingUser.gender
+          : rawGender.toUpperCase().startsWith('P') ||
+              rawGender.toUpperCase().includes('DAIYAH') ||
+              idDai.startsWith('SDA')
+            ? 'P'
+            : 'L';
+
+        const namaLengkap = existingUser?.namaLengkap || rawNama || '';
+
+        if (!idDai) {
+          preview.push({
+            rowNumber,
+            idDai: '-',
+            namaLengkap: namaLengkap || '-',
+            gender,
+            rawKodeWilayah: rawKode,
+            idWilayah: '',
+            idPenempatan: '',
+            unitPenempatan: rawUnit,
+            pulau: '',
+            provinsi: '',
+            kabupaten: '',
+            kecamatan: '',
+            kelurahan: '',
+            statusKeaktifan,
+            skPenempatan: rawSk,
+            tanggalMutasi,
+            status: 'invalid',
+            note: 'ID Dai kosong',
+          });
+          return;
+        }
+
+        if (seenIdsInFile.has(idDai)) {
+          preview.push({
+            rowNumber,
+            idDai,
+            namaLengkap: namaLengkap || '(Duplikat)',
+            gender,
+            rawKodeWilayah: rawKode,
+            idWilayah: '',
+            idPenempatan: '',
+            unitPenempatan: rawUnit,
+            pulau: '',
+            provinsi: '',
+            kabupaten: '',
+            kecamatan: '',
+            kelurahan: '',
+            statusKeaktifan,
+            skPenempatan: rawSk,
+            tanggalMutasi,
+            status: 'invalid',
+            note: 'ID Dai duplikat di file Excel',
+          });
+          return;
+        }
+        seenIdsInFile.add(idDai);
+
+        if (!existingUser && !namaLengkap) {
+          preview.push({
+            rowNumber,
+            idDai,
+            namaLengkap: '(Tidak ditemukan di SDM)',
+            gender,
+            rawKodeWilayah: rawKode,
+            idWilayah: '',
+            idPenempatan: '',
+            unitPenempatan: rawUnit,
+            pulau: '',
+            provinsi: '',
+            kabupaten: '',
+            kecamatan: '',
+            kelurahan: '',
+            statusKeaktifan,
+            skPenempatan: rawSk,
+            tanggalMutasi,
+            status: 'invalid',
+            note: 'ID Dai belum terdaftar di Menu SDM',
+          });
+          return;
+        }
+
+        // Resolusi Wilayah dari Kode Wilayah (dengan fallback nama Kab/Prov jika kode kosong)
+        const wilayahSel: WilayahSelection = {
+          provId: '',
+          provinsi: '',
+          pulau: '',
+          kabId: '',
+          kabupaten: '',
+          kecId: '',
+          kecamatan: '',
+          kelId: '',
+          kelurahan: '',
+        };
+
+        let wilayahError = '';
+        let resolvedLevel = parsed.level;
+
+        if (rawKode) {
+          if (parsed.level === 'pusat') {
+            wilayahSel.pulau = 'Nasional';
+            wilayahSel.provinsi = 'Pusat';
+          } else if (parsed.level === 'provinsi' && parsed.provId) {
+            const p = provMap.get(parsed.provId);
+            if (!p) {
+              wilayahError = `Kode provinsi "${rawKode}" tidak ditemukan`;
+            } else {
+              wilayahSel.provId = p.id;
+              wilayahSel.provinsi = p.nama;
+              wilayahSel.pulau = p.pulau;
+            }
+          } else if (parsed.level === 'kabupaten' && parsed.kabId) {
+            const k = kabMap.get(parsed.kabId);
+            if (!k) {
+              wilayahError = `Kode kab/kota "${rawKode}" tidak ditemukan`;
+            } else {
+              wilayahSel.provId = k.provId;
+              wilayahSel.provinsi = k.prov;
+              wilayahSel.pulau = k.pulau;
+              wilayahSel.kabId = k.id;
+              wilayahSel.kabupaten = k.nama;
+            }
+          } else if (parsed.level === 'kecamatan' && parsed.kecId) {
+            const kc = kecMap.get(parsed.kecId);
+            const k = parsed.kabId ? kabMap.get(parsed.kabId) : undefined;
+            if (!kc || !k) {
+              wilayahError = `Kode kecamatan "${rawKode}" tidak ditemukan`;
+            } else {
+              wilayahSel.provId = k.provId;
+              wilayahSel.provinsi = k.prov;
+              wilayahSel.pulau = k.pulau;
+              wilayahSel.kabId = k.id;
+              wilayahSel.kabupaten = k.nama;
+              wilayahSel.kecId = kc.id;
+              wilayahSel.kecamatan = kc.nama;
+            }
+          } else if (parsed.level === 'kelurahan' && parsed.kelId) {
+            const kl = kelMap.get(parsed.kelId);
+            const kc = parsed.kecId ? kecMap.get(parsed.kecId) : undefined;
+            const k = parsed.kabId ? kabMap.get(parsed.kabId) : undefined;
+            if (!kl || !kc || !k) {
+              wilayahError = `Kode kelurahan "${rawKode}" tidak ditemukan`;
+            } else {
+              wilayahSel.provId = k.provId;
+              wilayahSel.provinsi = k.prov;
+              wilayahSel.pulau = k.pulau;
+              wilayahSel.kabId = k.id;
+              wilayahSel.kabupaten = k.nama;
+              wilayahSel.kecId = kc.id;
+              wilayahSel.kecamatan = kc.nama;
+              wilayahSel.kelId = kl.id;
+              wilayahSel.kelurahan = kl.nama;
+            }
+          } else {
+            wilayahError = `Format kode wilayah "${rawKode}" tidak valid`;
+          }
+        } else if (rawKabText || rawProvText) {
+          const kMatch = rawKabText
+            ? wilayahService.findKabupatenByName(master, rawKabText, rawProvText)
+            : undefined;
+          if (kMatch) {
+            wilayahSel.provId = kMatch.provId;
+            wilayahSel.provinsi = kMatch.prov;
+            wilayahSel.pulau = kMatch.pulau;
+            wilayahSel.kabId = kMatch.id;
+            wilayahSel.kabupaten = kMatch.nama;
+            resolvedLevel = 'kabupaten';
+          } else if (rawProvText) {
+            const pMatch = wilayahService.findProvinsiByName(master, rawProvText);
+            if (pMatch) {
+              wilayahSel.provId = pMatch.id;
+              wilayahSel.provinsi = pMatch.nama;
+              wilayahSel.pulau = pMatch.pulau;
+              resolvedLevel = 'provinsi';
+            } else {
+              wilayahError = 'Kode Wilayah kosong & nama wilayah tidak cocok';
+            }
+          } else {
+            wilayahError = 'Kode Wilayah kosong & nama wilayah tidak cocok';
+          }
+        } else {
+          wilayahError = 'Kode Wilayah wajib diisi';
+        }
+
+        if (wilayahError) {
+          preview.push({
+            rowNumber,
+            idDai,
+            namaLengkap,
+            gender,
+            rawKodeWilayah: rawKode,
+            idWilayah: '',
+            idPenempatan: '',
+            unitPenempatan: rawUnit,
+            pulau: '',
+            provinsi: '',
+            kabupaten: '',
+            kecamatan: '',
+            kelurahan: '',
+            statusKeaktifan,
+            skPenempatan: rawSk,
+            tanggalMutasi,
+            status: 'invalid',
+            note: wilayahError,
+          });
+          return;
+        }
+
+        // Tentukan Unit Penempatan (dari kolom Excel jika ada, atau otomatis dari kode wilayah + gender)
+        let resolvedUnit = '';
+        if (rawUnit) {
+          const cleanUnit = rawUnit.trim().toLowerCase();
+          const matchedUnit = unitList.find(
+            (u) => u.unit.toLowerCase() === cleanUnit || u.kode.toLowerCase() === cleanUnit
+          );
+          resolvedUnit = matchedUnit ? matchedUnit.unit : rawUnit.trim();
+        } else {
+          resolvedUnit = inferUnitFromCodeLevel(
+            resolvedLevel,
+            gender,
+            parsed.extractedUnitCode,
+            unitList
+          );
+        }
+
+        const unitKode =
+          unitList.find((u) => u.unit.toLowerCase() === resolvedUnit.toLowerCase())?.kode ||
+          parsed.extractedUnitCode ||
+          '';
+
+        const ids = computePlacementIds(unitKode, resolvedUnit, wilayahSel);
+        const finalIdWilayah = ids.idWilayah || parsed.normalizedIdWilayah || '';
+        const finalIdPenempatan =
+          ids.idPenempatan ||
+          (unitKode && finalIdWilayah ? `${unitKode}.${finalIdWilayah}` : '');
+        const finalSk = rawSk || generateAutoSkPenempatan(resolvedUnit, wilayahSel) || resolvedUnit;
+
+        const baseAccount: UserAccount = existingUser
+          ? {
+              ...existingUser,
+              statusKeaktifan,
+              unitPenempatan: resolvedUnit,
+              idPenempatan: finalIdPenempatan,
+              idWilayah: finalIdWilayah,
+              pulauPenempatan: wilayahSel.pulau,
+              provinsiPenempatan: wilayahSel.provinsi,
+              kabupatenPenempatan: wilayahSel.kabupaten,
+              kecamatanPenempatan: wilayahSel.kecamatan,
+              kelurahanPenempatan: wilayahSel.kelurahan,
+              skPenempatan: finalSk,
+              nomorSK: finalSk,
+              tanggalMutasi,
+              tanggalSK: tanggalMutasi,
+            }
+          : {
+              id: idDai,
+              namaLengkap,
+              role: gender === 'P' ? 'daiyah' : 'dai',
+              roles: [gender === 'P' ? 'daiyah' : 'dai'],
+              gender,
+              whatsapp: '',
+              email: '',
+              statusKeaktifan,
+              akunTerverifikasi: true,
+              passwordUpdatedAt: todayIso,
+              nomorSK: finalSk,
+              tanggalSK: tanggalMutasi,
+              idPenempatan: finalIdPenempatan,
+              unitPenempatan: resolvedUnit,
+              idWilayah: finalIdWilayah,
+              pulauPenempatan: wilayahSel.pulau,
+              provinsiPenempatan: wilayahSel.provinsi,
+              kabupatenPenempatan: wilayahSel.kabupaten,
+              kecamatanPenempatan: wilayahSel.kecamatan,
+              kelurahanPenempatan: wilayahSel.kelurahan,
+              skPenempatan: finalSk,
+              tanggalMutasi,
+              kategoriWilayah: 'Reguler',
+              profil: {
+                tempatLahir: '',
+                tanggalLahir: '',
+                nik: '',
+                statusPernikahan: 'Menikah',
+                jumlahTanggungan: 0,
+                pendidikanTerakhir: '',
+                almamater: '',
+                tahunTugasMulai: '',
+                alamatDomisili: '',
+                kompetensiDakwah: '',
+                kontakDaruratNama: '',
+                kontakDaruratWa: '',
+              },
+              tanggungan: [],
+            };
+
+        preview.push({
+          rowNumber,
+          idDai,
+          namaLengkap,
+          gender,
+          rawKodeWilayah: rawKode,
+          idWilayah: finalIdWilayah,
+          idPenempatan: finalIdPenempatan,
+          unitPenempatan: resolvedUnit,
+          pulau: wilayahSel.pulau || '',
+          provinsi: wilayahSel.provinsi || '',
+          kabupaten: wilayahSel.kabupaten || '',
+          kecamatan: wilayahSel.kecamatan || '',
+          kelurahan: wilayahSel.kelurahan || '',
+          statusKeaktifan,
+          skPenempatan: finalSk,
+          tanggalMutasi,
+          status: existingUser ? 'update' : 'new',
+          note: existingUser ? 'Siap perbarui penempatan' : 'SDM baru + penempatan',
+          payload: baseAccount,
+        });
+      });
+
+      if (preview.length === 0) {
+        setImportError(
+          'Tidak ditemukan baris data. Pastikan kolom "ID Dai" dan "Kode Wilayah" terisi pada sheet pertama.'
+        );
+      } else {
+        setImportRows(preview);
+      }
     } catch {
-      onToast('Gagal membaca file Excel/CSV.');
+      setImportError('Gagal membaca file Excel/CSV. Pastikan format file valid (.xlsx / .xls / .csv).');
     } finally {
+      setImportParsing(false);
+      setImportParseStatus('');
       if (importInputRef.current) importInputRef.current.value = '';
+    }
+  };
+
+  const importSummary = useMemo(() => {
+    let readyUpdate = 0;
+    let readyNew = 0;
+    let invalid = 0;
+    for (const r of importRows) {
+      if (r.status === 'update') readyUpdate += 1;
+      else if (r.status === 'new') readyNew += 1;
+      else invalid += 1;
+    }
+    return {
+      total: importRows.length,
+      readyUpdate,
+      readyNew,
+      readyTotal: readyUpdate + readyNew,
+      invalid,
+    };
+  }, [importRows]);
+
+  const filteredImportPreviewRows = useMemo(() => {
+    if (importFilterMode === 'valid') {
+      return importRows.filter((r) => r.status === 'update' || r.status === 'new');
+    }
+    if (importFilterMode === 'invalid') {
+      return importRows.filter((r) => r.status === 'invalid');
+    }
+    return importRows;
+  }, [importRows, importFilterMode]);
+
+  const handleCommitPlacementImport = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const validPayloads = importRows
+      .filter((r) => (r.status === 'update' || r.status === 'new') && r.payload)
+      .map((r) => r.payload as UserAccount);
+
+    if (validPayloads.length === 0) {
+      setImportError('Belum ada baris valid yang siap diimpor.');
+      return;
+    }
+
+    setImportSaveState('saving');
+    setImportError('');
+    try {
+      const res = await onBatchImportPlacements(validPayloads);
+      setImportSaveState('saved');
+      window.setTimeout(() => {
+        setImportSaveState('idle');
+        setImportModalOpen(false);
+      }, 500);
+      onToast(
+        `Import penempatan selesai: ${res.updated} SDM diperbarui${res.added > 0 ? `, ${res.added} baru ditambahkan` : ''}.`
+      );
+    } catch {
+      setImportSaveState('idle');
+      setImportError('Gagal menyimpan data import penempatan. Silakan coba lagi.');
     }
   };
 
@@ -620,12 +1308,6 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
     if (!targetId) return [];
     return placementHistory.filter((h) => h.idDai === targetId);
   }, [placementHistory, isDaiSelf, currentUser.id, riwayatTarget]);
-
-  const handleSort = (key: SortKey) => {
-    setSortConfig((prev) =>
-      prev.key === key ? { key, asc: !prev.asc } : { key, asc: true }
-    );
-  };
 
   const handleAddUnit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -809,21 +1491,23 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
           </button>
           {isSuperAdmin && (
             <>
-              <input
-                ref={importInputRef}
-                type="file"
-                accept=".xlsx,.xls,.csv"
-                onChange={handleImportFile}
-                className="hidden"
-              />
               <button
                 type="button"
-                onClick={() => importInputRef.current?.click()}
+                onClick={handleDownloadPlacementTemplate}
                 className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
                 style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
               >
-                <Upload className="h-3.5 w-3.5" />
-                <span>Import</span>
+                <Download className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+                <span>Template Excel</span>
+              </button>
+              <button
+                type="button"
+                onClick={openImportModal}
+                className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+                <span>Import Massal</span>
               </button>
               <button
                 type="button"
@@ -917,7 +1601,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                   value={searchQuery}
                   onChange={(e) => {
                     setSearchQuery(e.target.value);
-                    setCurrentPage(1);
+                    placementTable.setPage(1);
                   }}
                   placeholder="Cari nama, ID, unit, wilayah, atau SK..."
                   className="input-field w-full pl-10 pr-4 py-2 text-xs"
@@ -944,7 +1628,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                       type="button"
                       onClick={() => {
                         setFilterGender(val);
-                        setCurrentPage(1);
+                        placementTable.setPage(1);
                       }}
                       className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
                       style={{
@@ -972,7 +1656,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                     type="button"
                     onClick={() => {
                       setFilterStatus(st);
-                      setCurrentPage(1);
+                      placementTable.setPage(1);
                     }}
                     className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
                     style={{
@@ -992,7 +1676,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                 value={filterUnit}
                 onChange={(e) => {
                   setFilterUnit(e.target.value);
-                  setCurrentPage(1);
+                  placementTable.setPage(1);
                 }}
                 className="input-field px-3 py-2 text-xs"
               >
@@ -1009,7 +1693,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                 onChange={(e) => {
                   setFilterPulau(e.target.value);
                   setFilterProvinsi('');
-                  setCurrentPage(1);
+                  placementTable.setPage(1);
                 }}
                 className="input-field px-3 py-2 text-xs"
               >
@@ -1025,7 +1709,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                 value={filterProvinsi}
                 onChange={(e) => {
                   setFilterProvinsi(e.target.value);
-                  setCurrentPage(1);
+                  placementTable.setPage(1);
                 }}
                 className="input-field px-3 py-2 text-xs"
               >
@@ -1053,169 +1737,153 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                     }}
                   >
                     <th className="py-3 px-4 font-semibold w-10 text-center">No</th>
-                    <th className="py-3 px-4 font-semibold">
-                      <button
-                        type="button"
-                        onClick={() => handleSort('namaLengkap')}
-                        className="inline-flex items-center gap-1 cursor-pointer hover:underline"
-                      >
-                        <span>Nama, ID &amp; Status</span>
-                        <ArrowDownUp className="h-3 w-3" />
-                      </button>
-                    </th>
-                    <th className="py-3 px-4 font-semibold">
-                      <button
-                        type="button"
-                        onClick={() => handleSort('unitPenempatan')}
-                        className="inline-flex items-center gap-1 cursor-pointer hover:underline"
-                      >
-                        <span>Unit &amp; Kode</span>
-                        <ArrowDownUp className="h-3 w-3" />
-                      </button>
-                    </th>
-                    <th className="py-3 px-4 font-semibold">
-                      <button
-                        type="button"
-                        onClick={() => handleSort('provinsiPenempatan')}
-                        className="inline-flex items-center gap-1 cursor-pointer hover:underline"
-                      >
-                        <span>Wilayah Penempatan</span>
-                        <ArrowDownUp className="h-3 w-3" />
-                      </button>
-                    </th>
-                    <th className="py-3 px-4 font-semibold">SK Penempatan</th>
+                    <SortableHeader
+                      label="Nama, ID & Status"
+                      sortKey="namaLengkap"
+                      activeKey={placementTable.sortKey}
+                      direction={placementTable.sortDir}
+                      onToggle={placementTable.toggleSort}
+                    />
+                    <SortableHeader
+                      label="Unit & Kode"
+                      sortKey="unitPenempatan"
+                      activeKey={placementTable.sortKey}
+                      direction={placementTable.sortDir}
+                      onToggle={placementTable.toggleSort}
+                    />
+                    <SortableHeader
+                      label="Wilayah Penempatan"
+                      sortKey="provinsiPenempatan"
+                      activeKey={placementTable.sortKey}
+                      direction={placementTable.sortDir}
+                      onToggle={placementTable.toggleSort}
+                    />
+                    <SortableHeader
+                      label="SK Penempatan"
+                      sortKey="skPenempatan"
+                      activeKey={placementTable.sortKey}
+                      direction={placementTable.sortDir}
+                      onToggle={placementTable.toggleSort}
+                    />
                     <th className="py-3 px-4 font-semibold text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {paginatedRows.map((u, idx) => {
-                    const rowNo = (Math.min(currentPage, totalPages) - 1) * ROWS_PER_PAGE + idx + 1;
-                    const detailWilayah = [
-                      u.kelurahanPenempatan,
-                      u.kecamatanPenempatan,
-                      u.kabupatenPenempatan,
-                    ]
-                      .filter(Boolean)
-                      .join(', ');
+                  {isLoading || placementTable.isTransitioning ? (
+                    <TableSkeletonRows rows={6} columns={6} />
+                  ) : (
+                    <>
+                      {paginatedRows.map((u, idx) => {
+                        const rowNo = placementTable.startIndex + idx + 1;
+                        const detailWilayah = [
+                          u.kelurahanPenempatan,
+                          u.kecamatanPenempatan,
+                          u.kabupatenPenempatan,
+                        ]
+                          .filter(Boolean)
+                          .join(', ');
 
-                    return (
-                      <tr key={u.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
-                        <td className="py-3.5 px-4 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                          {rowNo}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="flex items-center gap-2.5">
-                            <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
-                            <div>
+                        return (
+                          <tr key={u.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
+                            <td className="py-3.5 px-4 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                              {rowNo}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="flex items-center gap-2.5">
+                                <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
+                                <div>
+                                  <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                                    {u.namaLengkap}
+                                  </div>
+                                  <div className="flex flex-wrap items-center gap-x-2 text-[11px] mt-0.5">
+                                    <span className="font-mono-code" style={{ color: 'var(--accent-primary)' }}>
+                                      {u.id}
+                                    </span>
+                                    <span style={{ color: 'var(--text-muted)' }}>·</span>
+                                    <StatusText status={u.statusKeaktifan} />
+                                  </div>
+                                </div>
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 whitespace-nowrap">
                               <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                                {u.namaLengkap}
+                                {u.unitPenempatan || <span style={{ color: 'var(--text-muted)' }}>Belum diatur</span>}
                               </div>
-                              <div className="flex flex-wrap items-center gap-x-2 text-[11px] mt-0.5">
-                                <span className="font-mono-code" style={{ color: 'var(--accent-primary)' }}>
-                                  {u.id}
-                                </span>
-                                <span style={{ color: 'var(--text-muted)' }}>·</span>
-                                <StatusText status={u.statusKeaktifan} />
+                              {u.idPenempatan && (
+                                <div className="font-mono-code text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                  {u.idPenempatan}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4">
+                              <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                {detailWilayah || u.provinsiPenempatan || '-'}
                               </div>
-                            </div>
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 whitespace-nowrap">
-                          <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                            {u.unitPenempatan || <span style={{ color: 'var(--text-muted)' }}>Belum diatur</span>}
-                          </div>
-                          {u.idPenempatan && (
-                            <div className="font-mono-code text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                              {u.idPenempatan}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4">
-                          <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {detailWilayah || u.provinsiPenempatan || '-'}
-                          </div>
-                          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                            {[u.provinsiPenempatan, u.pulauPenempatan].filter(Boolean).join(' · ') || '-'}
-                          </div>
-                        </td>
-                        <td className="py-3.5 px-4 max-w-xs">
-                          <div className="font-medium line-clamp-2" style={{ color: 'var(--text-primary)' }}>
-                            {u.skPenempatan || u.nomorSK || '-'}
-                          </div>
-                          {u.tanggalMutasi && (
-                            <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                              Mutasi: {formatDateId(u.tanggalMutasi)}
-                            </div>
-                          )}
-                        </td>
-                        <td className="py-3.5 px-4 text-right whitespace-nowrap">
-                          <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setRiwayatTarget({ id: u.id, nama: u.namaLengkap })}
-                              title="Riwayat Mutasi"
-                              className="p-1.5 rounded-lg border cursor-pointer"
-                              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
-                            >
-                              <History className="h-3.5 w-3.5" />
-                            </button>
-                            {isSuperAdmin && (
-                              <button
-                                type="button"
-                                onClick={() => openModalForUser(u)}
-                                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
-                                style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-primary)' }}
-                              >
-                                <Edit3 className="h-3.5 w-3.5" />
-                                <span>Atur</span>
-                              </button>
-                            )}
-                          </div>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                  {paginatedRows.length === 0 && (
-                    <tr>
-                      <td colSpan={6} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
-                        Tidak ada data penempatan yang sesuai filter.
-                      </td>
-                    </tr>
+                              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                {[u.provinsiPenempatan, u.pulauPenempatan].filter(Boolean).join(' · ') || '-'}
+                              </div>
+                            </td>
+                            <td className="py-3.5 px-4 max-w-xs">
+                              <div className="font-medium line-clamp-2" style={{ color: 'var(--text-primary)' }}>
+                                {u.skPenempatan || u.nomorSK || '-'}
+                              </div>
+                              {u.tanggalMutasi && (
+                                <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                  Mutasi: {formatDateId(u.tanggalMutasi)}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-3.5 px-4 text-right whitespace-nowrap">
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => setRiwayatTarget({ id: u.id, nama: u.namaLengkap })}
+                                  title="Riwayat Mutasi"
+                                  className="p-1.5 rounded-lg border cursor-pointer"
+                                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                                >
+                                  <History className="h-3.5 w-3.5" />
+                                </button>
+                                {isSuperAdmin && (
+                                  <button
+                                    type="button"
+                                    onClick={() => openModalForUser(u)}
+                                    className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer"
+                                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-primary)' }}
+                                  >
+                                    <Edit3 className="h-3.5 w-3.5" />
+                                    <span>Atur</span>
+                                  </button>
+                                )}
+                              </div>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {paginatedRows.length === 0 && (
+                        <tr>
+                          <td colSpan={6} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                            Tidak ada data penempatan yang sesuai filter.
+                          </td>
+                        </tr>
+                      )}
+                    </>
                   )}
                 </tbody>
               </table>
             </div>
 
-            {totalPages > 1 && (
-              <div
-                className="px-4 py-3 border-t flex items-center justify-between text-xs"
-                style={{ borderColor: 'var(--border-subtle)' }}
-              >
-                <span style={{ color: 'var(--text-muted)' }}>
-                  Halaman {currentPage} dari {totalPages} ({sortedList.length} data)
-                </span>
-                <div className="flex items-center gap-1.5">
-                  <button
-                    type="button"
-                    disabled={currentPage <= 1}
-                    onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                    className="p-1.5 rounded-lg border cursor-pointer disabled:opacity-40"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    <ChevronLeft className="h-4 w-4" />
-                  </button>
-                  <button
-                    type="button"
-                    disabled={currentPage >= totalPages}
-                    onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                    className="p-1.5 rounded-lg border cursor-pointer disabled:opacity-40"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    <ChevronRight className="h-4 w-4" />
-                  </button>
-                </div>
-              </div>
-            )}
+            <TablePagination
+              page={placementTable.page}
+              totalPages={placementTable.totalPages}
+              pageSize={placementTable.pageSize}
+              totalItems={placementTable.totalItems}
+              startIndex={placementTable.startIndex}
+              endIndex={placementTable.endIndex}
+              onPageChange={placementTable.setPage}
+              onPageSizeChange={placementTable.setPageSize}
+              itemLabel="penempatan"
+            />
           </div>
         </div>
       ) : (
@@ -1273,13 +1941,25 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                       color: 'var(--text-muted)',
                     }}
                   >
-                    <th className="py-3 px-4 font-semibold">Kode</th>
-                    <th className="py-3 px-4 font-semibold">Nama Unit</th>
+                    <SortableHeader
+                      label="Kode"
+                      sortKey="kode"
+                      activeKey={unitTable.sortKey}
+                      direction={unitTable.sortDir}
+                      onToggle={unitTable.toggleSort}
+                    />
+                    <SortableHeader
+                      label="Nama Unit"
+                      sortKey="unit"
+                      activeKey={unitTable.sortKey}
+                      direction={unitTable.sortDir}
+                      onToggle={unitTable.toggleSort}
+                    />
                     <th className="py-3 px-4 font-semibold text-right">Hapus</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {unitList.map((u) => (
+                  {unitTable.paginatedItems.map((u) => (
                     <tr key={`${u.kode}-${u.unit}`}>
                       <td className="py-2.5 px-4 font-mono-code font-bold">{u.kode}</td>
                       <td className="py-2.5 px-4 font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -1303,6 +1983,17 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              page={unitTable.page}
+              totalPages={unitTable.totalPages}
+              pageSize={unitTable.pageSize}
+              totalItems={unitTable.totalItems}
+              startIndex={unitTable.startIndex}
+              endIndex={unitTable.endIndex}
+              onPageChange={unitTable.setPage}
+              onPageSizeChange={unitTable.setPageSize}
+              itemLabel="unit"
+            />
           </div>
         </div>
       )}
@@ -1344,7 +2035,8 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
             <SearchableSelect
               value={selectedUserId}
               options={sdmSelectOptions}
-              placeholder="Ketik nama atau ID SDI/SDA..."
+              placeholder="Pilih SDM Dai / Daiyah..."
+              searchPlaceholder="Ketik nama atau ID Dai (SDI/SDA)..."
               onChange={(val) => {
                 const found = allUsers.find((u) => u.id === val);
                 if (found) loadUserIntoModal(found);
@@ -1597,6 +2289,373 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
               </tbody>
             </table>
           </div>
+        </div>
+      </AppModal>
+
+      {/* Bulk Excel Import Penempatan Modal */}
+      <AppModal
+        open={importModalOpen}
+        onClose={() => setImportModalOpen(false)}
+        maxWidthClass="max-w-4xl"
+        title="Import Massal Penempatan Dai & Daiyah"
+        subtitle="Unggah Excel (.xlsx / .xls / .csv) berisi ID Dai, Kode Wilayah, Status Aktif, dan SK Penempatan. Pulau sampai Kelurahan otomatis terisi dari Kode Wilayah resmi."
+        onSubmit={handleCommitPlacementImport}
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {importRows.length > 0
+                ? `${importSummary.readyTotal} dari ${importSummary.total} baris valid siap disimpan ke Penempatan.`
+                : 'Unduh template terlebih dahulu bila ingin menyesuaikan format kolom Excel.'}
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setImportModalOpen(false)}
+                className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+              >
+                Batal
+              </button>
+              <SaveButton
+                type="submit"
+                disabled={importParsing || importSummary.readyTotal === 0}
+                state={importSaveState}
+                label={
+                  importSummary.readyTotal > 0
+                    ? `Import ${importSummary.readyTotal} Penempatan`
+                    : 'Import Penempatan'
+                }
+                savingLabel="Menyimpan..."
+                savedLabel="Berhasil Diimpor!"
+              />
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-xs">
+          {/* Step 1: Download Template */}
+          <div
+            className="rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-muted)',
+            }}
+          >
+            <div className="space-y-0.5">
+              <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                1. Unduh Template Excel Penempatan (.xlsx)
+              </div>
+              <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                Kolom utama: <span className="font-semibold">ID Dai</span>,{' '}
+                <span className="font-semibold">Kode Wilayah</span> (mis.{' '}
+                <span className="font-mono-code">73.71</span>,{' '}
+                <span className="font-mono-code">73.71.00.0000</span>,{' '}
+                <span className="font-mono-code">73.71.01</span>,{' '}
+                <span className="font-mono-code">99.99.99.9999</span>),{' '}
+                <span className="font-semibold">Status Aktif</span>, &amp;{' '}
+                <span className="font-semibold">SK Penempatan</span>. Kolom Unit &amp; Tanggal Mutasi bersifat opsional.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={handleDownloadPlacementTemplate}
+              className="btn-secondary inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer shrink-0"
+            >
+              <Download className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+              <span>Unduh Template (.xlsx)</span>
+            </button>
+          </div>
+
+          {/* Step 2: Upload Excel Dropzone */}
+          <div>
+            <div className="font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+              2. Unggah File Excel / CSV Penempatan Anda
+            </div>
+            <input
+              ref={importInputRef}
+              type="file"
+              accept=".xlsx,.xls,.csv"
+              onChange={(e) => {
+                const f = e.target.files?.[0];
+                if (f) void processPlacementExcelFile(f);
+              }}
+              className="hidden"
+            />
+            <div
+              role="button"
+              tabIndex={0}
+              onClick={() => importInputRef.current?.click()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  importInputRef.current?.click();
+                }
+              }}
+              onDragOver={(e) => {
+                e.preventDefault();
+                setIsDraggingImportFile(true);
+              }}
+              onDragLeave={() => setIsDraggingImportFile(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setIsDraggingImportFile(false);
+                const dropped = e.dataTransfer.files?.[0];
+                if (dropped) void processPlacementExcelFile(dropped);
+              }}
+              className="rounded-xl border-2 border-dashed p-5 text-center transition-all cursor-pointer"
+              style={{
+                borderColor: isDraggingImportFile ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                backgroundColor: isDraggingImportFile ? 'var(--accent-soft)' : 'var(--bg-surface)',
+              }}
+            >
+              {importParsing ? (
+                <div className="flex flex-col items-center gap-2 py-1">
+                  <Loader2 className="h-6 w-6 animate-spin" style={{ color: 'var(--accent-primary)' }} />
+                  <div className="font-semibold text-xs" style={{ color: 'var(--text-primary)' }}>
+                    {importParseStatus || 'Memproses file Excel...'}
+                  </div>
+                </div>
+              ) : (
+                <>
+                  <Upload
+                    className="h-6 w-6 mx-auto mb-2"
+                    style={{ color: 'var(--accent-primary)' }}
+                  />
+                  {importFileName ? (
+                    <div className="space-y-1">
+                      <div className="font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
+                        {importFileName}
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--accent-primary)' }}>
+                        Klik atau seret file lain ke sini untuk mengganti file
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      <div className="font-semibold text-xs" style={{ color: 'var(--text-primary)' }}>
+                        Klik untuk memilih file Excel atau seret file ke area ini
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        Mendukung format .xlsx, .xls, dan .csv · Data SDM lama (WA/Email/Nama) tetap aman terjaga
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+
+          {importError && (
+            <div
+              className="rounded-xl border p-3 flex items-start gap-2 text-xs font-medium"
+              style={{
+                borderColor: 'var(--status-danger)',
+                color: 'var(--status-danger)',
+                backgroundColor: 'var(--bg-surface-muted)',
+              }}
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{importError}</span>
+            </div>
+          )}
+
+          {/* Step 3: Live Preview & Validation Summary */}
+          {importRows.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                  3. Pratinjau Hasil Deteksi Kode Wilayah &amp; Validasi
+                </span>
+                <div
+                  className="inline-flex items-center gap-1 p-1 rounded-xl border self-start"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  {(
+                    [
+                      ['all', `Semua (${importSummary.total})`],
+                      ['valid', `Siap Import (${importSummary.readyTotal})`],
+                      ['invalid', `Perlu Cek (${importSummary.invalid})`],
+                    ] as const
+                  ).map(([val, label]) => {
+                    const active = importFilterMode === val;
+                    return (
+                      <button
+                        key={val}
+                        type="button"
+                        onClick={() => setImportFilterMode(val)}
+                        className="rounded-lg px-3 py-1 text-[11px] font-semibold cursor-pointer transition-all"
+                        style={{
+                          backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
+                          color: active ? '#ffffff' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* 4 Summary Counters */}
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div
+                  className="rounded-xl border px-3 py-2"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                >
+                  <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Total Baris</div>
+                  <div className="text-base font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                    {importSummary.total}
+                  </div>
+                </div>
+                <div
+                  className="rounded-xl border px-3 py-2"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                >
+                  <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Siap Update SDM</div>
+                  <div className="text-base font-extrabold tabular-nums" style={{ color: 'var(--status-success)' }}>
+                    {importSummary.readyUpdate}
+                  </div>
+                </div>
+                <div
+                  className="rounded-xl border px-3 py-2"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                >
+                  <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>SDM Baru</div>
+                  <div className="text-base font-extrabold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
+                    {importSummary.readyNew}
+                  </div>
+                </div>
+                <div
+                  className="rounded-xl border px-3 py-2"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                >
+                  <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Error / Perlu Cek</div>
+                  <div className="text-base font-extrabold tabular-nums" style={{ color: 'var(--status-danger)' }}>
+                    {importSummary.invalid}
+                  </div>
+                </div>
+              </div>
+
+              {/* Preview Table (capped to first 200 rows for smooth rendering) */}
+              <div
+                className="rounded-xl border overflow-hidden"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="max-h-64 overflow-auto">
+                  <table className="w-full text-left border-collapse text-[11px]">
+                    <thead className="sticky top-0 z-10">
+                      <tr
+                        className="border-b"
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-popover-muted)',
+                          color: 'var(--text-muted)',
+                        }}
+                      >
+                        <th className="py-2 px-2.5 font-semibold w-10 text-center">Brs</th>
+                        <th className="py-2 px-2.5 font-semibold">ID Dai &amp; Nama</th>
+                        <th className="py-2 px-2.5 font-semibold">Unit &amp; Kode</th>
+                        <th className="py-2 px-2.5 font-semibold">Wilayah Terdeteksi</th>
+                        <th className="py-2 px-2.5 font-semibold">Status</th>
+                        <th className="py-2 px-2.5 font-semibold">SK Penempatan</th>
+                        <th className="py-2 px-2.5 font-semibold">Validasi</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                      {filteredImportPreviewRows.slice(0, 200).map((r) => {
+                        const wilayahLine = [r.kelurahan, r.kecamatan, r.kabupaten, r.provinsi]
+                          .filter(Boolean)
+                          .join(', ');
+                        const validationColor =
+                          r.status === 'update'
+                            ? 'var(--status-success)'
+                            : r.status === 'new'
+                              ? 'var(--accent-primary)'
+                              : 'var(--status-danger)';
+                        return (
+                          <tr key={`${r.rowNumber}-${r.idDai}`}>
+                            <td className="py-2 px-2.5 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                              {r.rowNumber}
+                            </td>
+                            <td className="py-2 px-2.5">
+                              <div className="font-mono-code font-bold whitespace-nowrap" style={{ color: 'var(--accent-primary)' }}>
+                                {r.idDai}
+                              </div>
+                              <div className="font-semibold truncate max-w-[160px]" style={{ color: 'var(--text-primary)' }}>
+                                {r.namaLengkap}
+                              </div>
+                            </td>
+                            <td className="py-2 px-2.5 whitespace-nowrap">
+                              <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                                {r.unitPenempatan || '-'}
+                              </div>
+                              <div className="font-mono-code text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                {r.idWilayah || r.rawKodeWilayah || '-'}
+                              </div>
+                            </td>
+                            <td className="py-2 px-2.5">
+                              <div className="font-medium line-clamp-2 max-w-[190px]" style={{ color: 'var(--text-primary)' }}>
+                                {wilayahLine || '-'}
+                              </div>
+                              {r.pulau && (
+                                <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                  {r.pulau}
+                                </div>
+                              )}
+                            </td>
+                            <td className="py-2 px-2.5 whitespace-nowrap">
+                              <StatusText status={r.statusKeaktifan} />
+                            </td>
+                            <td className="py-2 px-2.5">
+                              <div className="line-clamp-2 max-w-[180px]" style={{ color: 'var(--text-secondary)' }}>
+                                {r.skPenempatan || '-'}
+                              </div>
+                            </td>
+                            <td className="py-2 px-2.5 whitespace-nowrap font-semibold" style={{ color: validationColor }}>
+                              <span className="inline-flex items-center gap-1">
+                                {r.status === 'invalid' ? (
+                                  <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                                ) : (
+                                  <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                                )}
+                                <span>{r.note}</span>
+                              </span>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                      {filteredImportPreviewRows.length === 0 && (
+                        <tr>
+                          <td colSpan={7} className="py-6 text-center" style={{ color: 'var(--text-muted)' }}>
+                            Tidak ada baris pada filter ini.
+                          </td>
+                        </tr>
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+                {filteredImportPreviewRows.length > 200 && (
+                  <div
+                    className="px-3 py-2 text-[11px] border-t"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      color: 'var(--text-muted)',
+                    }}
+                  >
+                    Menampilkan 200 dari {filteredImportPreviewRows.length} baris. Seluruh{' '}
+                    <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                      {importSummary.readyTotal} baris valid
+                    </span>{' '}
+                    tetap akan diproses saat tombol Import diklik.
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </AppModal>
     </div>

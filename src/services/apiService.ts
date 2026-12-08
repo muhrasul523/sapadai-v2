@@ -464,47 +464,70 @@ export const apiService = {
   }> {
     const snap = this.loadLocalSnapshot();
     const byId = new Map<string, number>();
-    snap.users.forEach((u, i) => byId.set(u.id, i));
+    snap.users.forEach((u, i) => byId.set(u.id.trim().toUpperCase(), i));
 
     let added = 0;
     let updated = 0;
     const timestamp = nowTimestampWita();
+    const normalizedBatch: UserAccount[] = [];
 
     for (const incoming of importedUsers) {
-      const cleanId = incoming.id.trim();
+      const cleanId = incoming.id.trim().toUpperCase();
       if (!cleanId) continue;
-      const normIncoming: UserAccount = {
-        ...incoming,
-        id: cleanId,
-        whatsapp: normalizeWhatsApp(incoming.whatsapp),
-        lastUpdatePenempatan: incoming.lastUpdatePenempatan || timestamp,
-      };
+
       const existingIdx = byId.get(cleanId);
       if (existingIdx !== undefined) {
         const existing = snap.users[existingIdx];
-        snap.users[existingIdx] = {
+        const mergedUser: UserAccount = {
           ...existing,
-          ...normIncoming,
-          // Preserve existing multi-roles & detailed profile fields if already filled
+          id: existing.id,
+          namaLengkap: existing.namaLengkap || incoming.namaLengkap,
+          whatsapp: existing.whatsapp || normalizeWhatsApp(incoming.whatsapp),
+          email: existing.email || incoming.email,
+          gender: existing.gender || incoming.gender,
           role: existing.role,
-          roles: existing.roles?.length ? existing.roles : normIncoming.roles,
+          roles: existing.roles?.length ? existing.roles : incoming.roles,
+          statusKeaktifan: incoming.statusKeaktifan || existing.statusKeaktifan,
+          idPenempatan: incoming.idPenempatan || existing.idPenempatan,
+          unitPenempatan: incoming.unitPenempatan || existing.unitPenempatan,
+          idWilayah: incoming.idWilayah || existing.idWilayah,
+          pulauPenempatan: incoming.pulauPenempatan ?? existing.pulauPenempatan,
+          provinsiPenempatan: incoming.provinsiPenempatan ?? existing.provinsiPenempatan,
+          kabupatenPenempatan: incoming.kabupatenPenempatan ?? existing.kabupatenPenempatan,
+          kecamatanPenempatan: incoming.kecamatanPenempatan ?? existing.kecamatanPenempatan,
+          kelurahanPenempatan: incoming.kelurahanPenempatan ?? existing.kelurahanPenempatan,
+          skPenempatan: incoming.skPenempatan || existing.skPenempatan,
+          nomorSK: incoming.skPenempatan || incoming.nomorSK || existing.nomorSK,
+          tanggalMutasi: incoming.tanggalMutasi || existing.tanggalMutasi,
+          tanggalSK: incoming.tanggalMutasi || incoming.tanggalSK || existing.tanggalSK,
+          lastUpdatePenempatan: incoming.lastUpdatePenempatan || timestamp,
           profil: {
-            ...normIncoming.profil,
+            ...incoming.profil,
             ...existing.profil,
-            almamater: existing.profil.almamater || normIncoming.profil.almamater,
-            tahunTugasMulai: existing.profil.tahunTugasMulai || normIncoming.profil.tahunTugasMulai,
+            almamater: existing.profil.almamater || incoming.profil.almamater,
+            tahunTugasMulai: existing.profil.tahunTugasMulai || incoming.profil.tahunTugasMulai,
           },
+          tanggungan: existing.tanggungan?.length ? existing.tanggungan : incoming.tanggungan,
         };
+        snap.users[existingIdx] = mergedUser;
+        normalizedBatch.push(mergedUser);
         updated++;
       } else {
+        const normIncoming: UserAccount = {
+          ...incoming,
+          id: cleanId,
+          whatsapp: normalizeWhatsApp(incoming.whatsapp),
+          lastUpdatePenempatan: incoming.lastUpdatePenempatan || timestamp,
+        };
         snap.users.push(normIncoming);
         byId.set(cleanId, snap.users.length - 1);
+        normalizedBatch.push(normIncoming);
         added++;
       }
     }
 
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('batchImportPenempatan', { rows: importedUsers });
+    await this.postToGasIfEnabled('batchImportPenempatan', { rows: normalizedBatch });
     return { snapshot: snap, added, updated };
   },
 

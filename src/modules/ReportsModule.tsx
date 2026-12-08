@@ -6,6 +6,12 @@ import {
   Search,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
+import {
+  SortableHeader,
+  TablePagination,
+  TableSkeletonRows,
+  useDataTable,
+} from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import {
   REPORT_FORM_SCHEMA,
@@ -250,9 +256,12 @@ interface ReportStatusProps {
   role: Exclude<UserRole, 'public'>;
   currentUser: UserAccount;
   reports: MonthlyReport[];
+  isLoading?: boolean;
   onVerifyReport: (updated: MonthlyReport) => Promise<void>;
   onToast: (msg: string) => void;
 }
+
+type ReportSortKey = 'namaPengirim' | 'jumlahBinaanAktif' | 'status' | 'nilaiKinerja';
 
 const STATUS_FILTERS: ('Semua' | ReportStatus)[] = [
   'Semua',
@@ -266,11 +275,14 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
   role,
   currentUser,
   reports,
+  isLoading = false,
   onVerifyReport,
   onToast,
 }) => {
   const canVerify = role === 'super_admin';
   const [statusFilter, setStatusFilter] = useState<'Semua' | ReportStatus>('Semua');
+  const [periodeFilter, setPeriodeFilter] = useState<string>('Semua');
+  const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<MonthlyReport | null>(null);
 
@@ -279,10 +291,19 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
   const [reviewNotes, setReviewNotes] = useState('');
   const [verifySaveState, setVerifySaveState] = useState<SaveVisualState>('idle');
 
+  const availablePeriods = useMemo(() => {
+    const unique = Array.from(new Set(reports.map((r) => r.periodeBulan).filter(Boolean))).sort((a, b) =>
+      b.localeCompare(a)
+    );
+    return ['Semua', ...unique];
+  }, [reports]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return reports.filter((r) => {
       if (statusFilter !== 'Semua' && r.status !== statusFilter) return false;
+      if (periodeFilter !== 'Semua' && r.periodeBulan !== periodeFilter) return false;
+      if (genderFilter !== 'ALL' && r.gender !== genderFilter) return false;
       if (
         q &&
         !r.namaPengirim.toLowerCase().includes(q) &&
@@ -294,7 +315,26 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
       }
       return true;
     });
-  }, [reports, statusFilter, search]);
+  }, [reports, statusFilter, periodeFilter, genderFilter, search]);
+
+  const reportTable = useDataTable<MonthlyReport, ReportSortKey>({
+    items: filtered,
+    initialSortKey: 'namaPengirim',
+    initialSortDir: 'asc',
+    defaultPageSize: 20,
+    getSortValue: (r, key) => {
+      switch (key) {
+        case 'namaPengirim':
+          return `${r.periodeBulan} ${r.namaPengirim}`;
+        case 'jumlahBinaanAktif':
+          return r.jumlahBinaanAktif;
+        case 'status':
+          return r.status;
+        case 'nilaiKinerja':
+          return r.nilaiKinerja ?? -1;
+      }
+    },
+  });
 
   const openDetail = (r: MonthlyReport) => {
     setSelected(r);
@@ -343,42 +383,110 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
       </div>
 
       {/* Filter Bar */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div
-          className="flex flex-wrap items-center gap-1 p-1 rounded-xl border"
-          style={{
-            backgroundColor: 'var(--bg-surface-muted)',
-            borderColor: 'var(--border-subtle)',
-          }}
-        >
-          {STATUS_FILTERS.map((st) => (
-            <button
-              key={st}
-              type="button"
-              onClick={() => setStatusFilter(st)}
-              className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-              style={{
-                backgroundColor: statusFilter === st ? 'var(--bg-surface)' : 'transparent',
-                color: statusFilter === st ? 'var(--text-primary)' : 'var(--text-muted)',
-              }}
-            >
-              {st}
-            </button>
-          ))}
+      <div className="surface-card p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+          <div
+            className="flex flex-wrap items-center gap-1 p-1 rounded-xl border"
+            style={{
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            {STATUS_FILTERS.map((st) => (
+              <button
+                key={st}
+                type="button"
+                onClick={() => setStatusFilter(st)}
+                className="rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                style={{
+                  backgroundColor: statusFilter === st ? 'var(--accent-primary)' : 'transparent',
+                  color: statusFilter === st ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                {st}
+              </button>
+            ))}
+          </div>
+
+          <div className="relative w-full lg:w-72">
+            <Search
+              className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
+              style={{ color: 'var(--text-muted)' }}
+            />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Cari nama, ID, wilayah, periode..."
+              className="input-field w-full pl-10 pr-4 py-2 text-xs"
+            />
+          </div>
         </div>
 
-        <div className="relative w-full lg:w-72">
-          <Search
-            className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
-            style={{ color: 'var(--text-muted)' }}
-          />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama, ID, periode..."
-            className="input-field w-full pl-10 pr-4 py-2 text-xs"
-          />
+        <div className="flex flex-wrap items-center gap-2">
+          {role === 'super_admin' && (
+            <div
+              className="inline-flex items-center gap-1 p-1 rounded-xl border"
+              style={{
+                backgroundColor: 'var(--bg-surface-muted)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              {(
+                [
+                  ['ALL', 'Semua'],
+                  ['L', 'Dai (L)'],
+                  ['P', 'Daiyah (P)'],
+                ] as const
+              ).map(([val, label]) => (
+                <button
+                  key={val}
+                  type="button"
+                  onClick={() => setGenderFilter(val)}
+                  className="rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                  style={{
+                    backgroundColor: genderFilter === val ? 'var(--accent-primary)' : 'transparent',
+                    color: genderFilter === val ? '#ffffff' : 'var(--text-secondary)',
+                  }}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {availablePeriods.length > 1 &&
+            (availablePeriods.length <= 4 ? (
+              <div className="flex flex-wrap items-center gap-1.5">
+                {availablePeriods.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPeriodeFilter(p)}
+                    className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    style={{
+                      borderColor: periodeFilter === p ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                      backgroundColor: periodeFilter === p ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                      color: periodeFilter === p ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {p === 'Semua' ? 'Semua Periode' : formatPeriodLabel(p)}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <select
+                value={periodeFilter}
+                onChange={(e) => setPeriodeFilter(e.target.value)}
+                className="input-field px-3 py-1.5 text-xs"
+              >
+                {availablePeriods.map((p) => (
+                  <option key={p} value={p}>
+                    {p === 'Semua' ? 'Semua Periode' : formatPeriodLabel(p)}
+                  </option>
+                ))}
+              </select>
+            ))}
         </div>
       </div>
 
@@ -395,65 +503,108 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
                   color: 'var(--text-muted)',
                 }}
               >
-                <th className="py-3 px-5 font-semibold">Pengirim & Periode</th>
-                <th className="py-3 px-4 font-semibold">Ringkasan Kuantitatif</th>
-                <th className="py-3 px-4 font-semibold">Status & Catatan</th>
-                <th className="py-3 px-4 font-semibold text-right">Nilai</th>
+                <SortableHeader
+                  label="Pengirim & Periode"
+                  sortKey="namaPengirim"
+                  activeKey={reportTable.sortKey}
+                  direction={reportTable.sortDir}
+                  onToggle={reportTable.toggleSort}
+                  className="px-5"
+                />
+                <SortableHeader
+                  label="Ringkasan Kuantitatif"
+                  sortKey="jumlahBinaanAktif"
+                  activeKey={reportTable.sortKey}
+                  direction={reportTable.sortDir}
+                  onToggle={reportTable.toggleSort}
+                />
+                <SortableHeader
+                  label="Status & Catatan"
+                  sortKey="status"
+                  activeKey={reportTable.sortKey}
+                  direction={reportTable.sortDir}
+                  onToggle={reportTable.toggleSort}
+                />
+                <SortableHeader
+                  label="Nilai"
+                  sortKey="nilaiKinerja"
+                  activeKey={reportTable.sortKey}
+                  direction={reportTable.sortDir}
+                  onToggle={reportTable.toggleSort}
+                  align="right"
+                />
                 <th className="py-3 px-5 font-semibold text-right">Aksi</th>
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {filtered.map((r) => (
-                <tr key={r.id}>
-                  <td className="py-3.5 px-5">
-                    <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      {r.namaPengirim}
-                    </div>
-                    <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                      <span className="font-mono-code">{r.userId}</span> · {formatPeriodLabel(r.periodeBulan)} · Kirim{' '}
-                      {formatDateId(r.tanggalKirim)}
-                    </div>
-                  </td>
-                  <td className="py-3.5 px-4 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                    {r.jumlahHalaqah} Halaqah · {r.jumlahBinaanAktif} Binaan · {r.jumlahKajianUmum} Kajian
-                  </td>
-                  <td className="py-3.5 px-4 max-w-xs">
-                    <StatusText status={r.status} />
-                    {r.catatanVerifikator && (
-                      <p className="mt-0.5 text-[11px] line-clamp-2" style={{ color: 'var(--text-muted)' }}>
-                        {r.catatanVerifikator}
-                      </p>
-                    )}
-                  </td>
-                  <td className="py-3.5 px-4 text-right font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                    {r.nilaiKinerja ?? '-'}
-                  </td>
-                  <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                    <button
-                      type="button"
-                      onClick={() => openDetail(r)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
-                      style={{
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--accent-primary)',
-                      }}
-                    >
-                      <Eye className="h-3.5 w-3.5" />
-                      <span>{canVerify ? 'Tinjau / Nilai' : 'Detail'}</span>
-                    </button>
-                  </td>
-                </tr>
-              ))}
-              {filtered.length === 0 && (
-                <tr>
-                  <td colSpan={5} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
-                    Tidak ada laporan yang cocok dengan filter saat ini.
-                  </td>
-                </tr>
+              {isLoading || reportTable.isTransitioning ? (
+                <TableSkeletonRows rows={6} columns={5} />
+              ) : (
+                <>
+                  {reportTable.paginatedItems.map((r) => (
+                    <tr key={r.id}>
+                      <td className="py-3.5 px-5">
+                        <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {r.namaPengirim}
+                        </div>
+                        <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          <span className="font-mono-code">{r.userId}</span> · {formatPeriodLabel(r.periodeBulan)} · Kirim{' '}
+                          {formatDateId(r.tanggalKirim)}
+                        </div>
+                      </td>
+                      <td className="py-3.5 px-4 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                        {r.jumlahHalaqah} Halaqah · {r.jumlahBinaanAktif} Binaan · {r.jumlahKajianUmum} Kajian
+                      </td>
+                      <td className="py-3.5 px-4 max-w-xs">
+                        <StatusText status={r.status} />
+                        {r.catatanVerifikator && (
+                          <p className="mt-0.5 text-[11px] line-clamp-2" style={{ color: 'var(--text-muted)' }}>
+                            {r.catatanVerifikator}
+                          </p>
+                        )}
+                      </td>
+                      <td className="py-3.5 px-4 text-right font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                        {r.nilaiKinerja ?? '-'}
+                      </td>
+                      <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                        <button
+                          type="button"
+                          onClick={() => openDetail(r)}
+                          className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--accent-primary)',
+                          }}
+                        >
+                          <Eye className="h-3.5 w-3.5" />
+                          <span>{canVerify ? 'Tinjau / Nilai' : 'Detail'}</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                  {reportTable.totalItems === 0 && (
+                    <tr>
+                      <td colSpan={5} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                        Tidak ada laporan yang cocok dengan filter saat ini.
+                      </td>
+                    </tr>
+                  )}
+                </>
               )}
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={reportTable.page}
+          totalPages={reportTable.totalPages}
+          pageSize={reportTable.pageSize}
+          totalItems={reportTable.totalItems}
+          startIndex={reportTable.startIndex}
+          endIndex={reportTable.endIndex}
+          onPageChange={reportTable.setPage}
+          onPageSizeChange={reportTable.setPageSize}
+          itemLabel="laporan"
+        />
       </div>
 
       {/* Report Detail + Verification Modal */}
@@ -642,6 +793,7 @@ interface ReportsUnifiedProps {
   role: Exclude<UserRole, 'public'>;
   currentUser: UserAccount;
   reports: MonthlyReport[];
+  isLoading?: boolean;
   onSubmitReport: (report: MonthlyReport) => Promise<void>;
   onVerifyReport: (updated: MonthlyReport) => Promise<void>;
   onToast: (msg: string) => void;
@@ -651,6 +803,7 @@ export const ReportsUnifiedView: React.FC<ReportsUnifiedProps> = ({
   role,
   currentUser,
   reports,
+  isLoading = false,
   onSubmitReport,
   onVerifyReport,
   onToast,
@@ -666,6 +819,7 @@ export const ReportsUnifiedView: React.FC<ReportsUnifiedProps> = ({
         role={role}
         currentUser={currentUser}
         reports={reports}
+        isLoading={isLoading}
         onVerifyReport={onVerifyReport}
         onToast={onToast}
       />
@@ -717,6 +871,7 @@ export const ReportsUnifiedView: React.FC<ReportsUnifiedProps> = ({
           role={role}
           currentUser={currentUser}
           reports={reports}
+          isLoading={isLoading}
           onVerifyReport={onVerifyReport}
           onToast={onToast}
         />

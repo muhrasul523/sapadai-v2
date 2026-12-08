@@ -14,6 +14,12 @@ import {
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
 import { SyariAvatar } from '../components/BrandMark';
+import {
+  SortableHeader,
+  TablePagination,
+  TableSkeletonRows,
+  useDataTable,
+} from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
 import { SMOOTH_EASE, SmoothTabPanel } from '../components/SmoothTransition';
@@ -501,20 +507,26 @@ interface ProfileManagementProps {
   role: Exclude<UserRole, 'public'>;
   currentUser: UserAccount;
   scopedUsers: UserAccount[];
+  isLoading?: boolean;
   onUpdateUser: (updated: UserAccount) => Promise<void>;
   onToast: (msg: string) => void;
 }
+
+type ProfileSortKey = 'namaLengkap' | 'kabupatenPenempatan' | 'whatsapp' | 'statusKeaktifan';
 
 export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
   role,
   currentUser,
   scopedUsers,
+  isLoading = false,
   onUpdateUser,
   onToast,
 }) => {
   const isAdminRole = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
   const [activeTab, setActiveTab] = useState<'directory' | 'own'>(isAdminRole ? 'directory' : 'own');
   const [search, setSearch] = useState('');
+  const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Aktif' | 'Tidak Aktif'>('ALL');
   const [inspectUser, setInspectUser] = useState<UserAccount | null>(null);
   const [profileSaveState, setProfileSaveState] = useState<SaveVisualState>('idle');
 
@@ -588,15 +600,42 @@ export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
     const q = search.trim().toLowerCase();
     return scopedUsers
       .filter((u) => (role === 'super_admin' ? true : u.role === 'dai' || u.role === 'daiyah'))
-      .filter(
-        (u) =>
-          !q ||
-          u.namaLengkap.toLowerCase().includes(q) ||
-          u.id.toLowerCase().includes(q) ||
-          u.kabupatenPenempatan.toLowerCase().includes(q) ||
-          u.provinsiPenempatan.toLowerCase().includes(q)
-      );
-  }, [scopedUsers, search, role]);
+      .filter((u) => {
+        if (genderFilter !== 'ALL' && u.gender !== genderFilter) return false;
+        if (statusFilter === 'Aktif' && u.statusKeaktifan !== 'Aktif') return false;
+        if (statusFilter === 'Tidak Aktif' && u.statusKeaktifan === 'Aktif') return false;
+        if (
+          q &&
+          !u.namaLengkap.toLowerCase().includes(q) &&
+          !u.id.toLowerCase().includes(q) &&
+          !u.kabupatenPenempatan.toLowerCase().includes(q) &&
+          !u.provinsiPenempatan.toLowerCase().includes(q) &&
+          !u.whatsapp.includes(q)
+        ) {
+          return false;
+        }
+        return true;
+      });
+  }, [scopedUsers, search, role, genderFilter, statusFilter]);
+
+  const profileTable = useDataTable<UserAccount, ProfileSortKey>({
+    items: filteredDirectory,
+    initialSortKey: 'namaLengkap',
+    initialSortDir: 'asc',
+    defaultPageSize: 20,
+    getSortValue: (u, key) => {
+      switch (key) {
+        case 'namaLengkap':
+          return u.namaLengkap;
+        case 'kabupatenPenempatan':
+          return `${u.kabupatenPenempatan} ${u.provinsiPenempatan}`;
+        case 'whatsapp':
+          return u.whatsapp;
+        case 'statusKeaktifan':
+          return u.statusKeaktifan;
+      }
+    },
+  });
 
   const handleSaveOwnProfile = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -693,18 +732,82 @@ export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
       <SmoothTabPanel tabKey={activeTab}>
       {activeTab === 'directory' && isAdminRole ? (
         <div className="space-y-4">
-          <div className="relative max-w-md">
-            <Search
-              className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
-              style={{ color: 'var(--text-muted)' }}
-            />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari nama, ID, atau wilayah penempatan..."
-              className="input-field w-full pl-10 pr-4 py-2.5 text-xs"
-            />
+          <div className="surface-card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+            <div className="relative flex-1 max-w-md">
+              <Search
+                className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari nama, ID, WA, atau wilayah penempatan..."
+                className="input-field w-full pl-10 pr-4 py-2 text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {role === 'super_admin' && (
+                <div
+                  className="inline-flex items-center gap-1 p-1 rounded-xl border"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  {(
+                    [
+                      ['ALL', 'Semua'],
+                      ['L', 'Dai (L)'],
+                      ['P', 'Daiyah (P)'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setGenderFilter(val)}
+                      className="rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor: genderFilter === val ? 'var(--accent-primary)' : 'transparent',
+                        color: genderFilter === val ? '#ffffff' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <div
+                className="inline-flex items-center gap-1 p-1 rounded-xl border"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                {(
+                  [
+                    ['ALL', 'Semua Status'],
+                    ['Aktif', 'Aktif'],
+                    ['Tidak Aktif', 'Tidak Aktif'],
+                  ] as const
+                ).map(([val, label]) => (
+                  <button
+                    key={val}
+                    type="button"
+                    onClick={() => setStatusFilter(val)}
+                    className="rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    style={{
+                      backgroundColor: statusFilter === val ? 'var(--accent-primary)' : 'transparent',
+                      color: statusFilter === val ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           <div className="surface-card overflow-hidden">
@@ -719,67 +822,109 @@ export const ProfileManagementView: React.FC<ProfileManagementProps> = ({
                       color: 'var(--text-muted)',
                     }}
                   >
-                    <th className="py-3 px-5 font-semibold">Nama & ID</th>
-                    <th className="py-3 px-4 font-semibold">Penempatan & SK</th>
-                    <th className="py-3 px-4 font-semibold">WhatsApp</th>
-                    <th className="py-3 px-4 font-semibold">Keaktifan</th>
+                    <SortableHeader
+                      label="Nama & ID"
+                      sortKey="namaLengkap"
+                      activeKey={profileTable.sortKey}
+                      direction={profileTable.sortDir}
+                      onToggle={profileTable.toggleSort}
+                      className="px-5"
+                    />
+                    <SortableHeader
+                      label="Penempatan & SK"
+                      sortKey="kabupatenPenempatan"
+                      activeKey={profileTable.sortKey}
+                      direction={profileTable.sortDir}
+                      onToggle={profileTable.toggleSort}
+                    />
+                    <SortableHeader
+                      label="WhatsApp"
+                      sortKey="whatsapp"
+                      activeKey={profileTable.sortKey}
+                      direction={profileTable.sortDir}
+                      onToggle={profileTable.toggleSort}
+                    />
+                    <SortableHeader
+                      label="Keaktifan"
+                      sortKey="statusKeaktifan"
+                      activeKey={profileTable.sortKey}
+                      direction={profileTable.sortDir}
+                      onToggle={profileTable.toggleSort}
+                    />
                     <th className="py-3 px-5 font-semibold text-right">Aksi</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {filteredDirectory.map((u) => (
-                    <tr key={u.id}>
-                      <td className="py-3.5 px-5">
-                        <div className="flex items-center gap-3">
-                          <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
-                          <div>
-                            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                              {u.namaLengkap}
+                  {isLoading || profileTable.isTransitioning ? (
+                    <TableSkeletonRows rows={6} columns={5} />
+                  ) : (
+                    <>
+                      {profileTable.paginatedItems.map((u) => (
+                        <tr key={u.id}>
+                          <td className="py-3.5 px-5">
+                            <div className="flex items-center gap-3">
+                              <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
+                              <div>
+                                <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                  {u.namaLengkap}
+                                </div>
+                                <div className="font-mono-code text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                  {u.id} · {u.gender === 'P' ? 'Daiyah' : 'Dai'}
+                                </div>
+                              </div>
                             </div>
-                            <div className="font-mono-code text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                              {u.id} · {u.gender === 'P' ? 'Daiyah' : 'Dai'}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <div style={{ color: 'var(--text-primary)' }}>{u.kabupatenPenempatan}</div>
+                            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {u.provinsiPenempatan} · {u.nomorSK}
                             </div>
-                          </div>
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <div style={{ color: 'var(--text-primary)' }}>{u.kabupatenPenempatan}</div>
-                        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          {u.provinsiPenempatan} · {u.nomorSK}
-                        </div>
-                      </td>
-                      <td className="py-3.5 px-4 font-mono-code" style={{ color: 'var(--text-secondary)' }}>
-                        {formatWhatsAppDisplay(u.whatsapp)}
-                      </td>
-                      <td className="py-3.5 px-4">
-                        <StatusText status={u.statusKeaktifan} />
-                      </td>
-                      <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => setInspectUser(u)}
-                          className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
-                          style={{
-                            borderColor: 'var(--border-subtle)',
-                            color: 'var(--accent-primary)',
-                          }}
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          <span>Detail Profil</span>
-                        </button>
-                      </td>
-                    </tr>
-                  ))}
-                  {filteredDirectory.length === 0 && (
-                    <tr>
-                      <td colSpan={5} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
-                        Tidak ada profil ditemukan untuk pencarian tersebut.
-                      </td>
-                    </tr>
+                          </td>
+                          <td className="py-3.5 px-4 font-mono-code" style={{ color: 'var(--text-secondary)' }}>
+                            {formatWhatsAppDisplay(u.whatsapp)}
+                          </td>
+                          <td className="py-3.5 px-4">
+                            <StatusText status={u.statusKeaktifan} />
+                          </td>
+                          <td className="py-3.5 px-5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setInspectUser(u)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                              style={{
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--accent-primary)',
+                              }}
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              <span>Detail Profil</span>
+                            </button>
+                          </td>
+                        </tr>
+                      ))}
+                      {profileTable.totalItems === 0 && (
+                        <tr>
+                          <td colSpan={5} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
+                            Tidak ada profil ditemukan untuk pencarian atau filter tersebut.
+                          </td>
+                        </tr>
+                      )}
+                    </>
                   )}
                 </tbody>
               </table>
             </div>
+            <TablePagination
+              page={profileTable.page}
+              totalPages={profileTable.totalPages}
+              pageSize={profileTable.pageSize}
+              totalItems={profileTable.totalItems}
+              startIndex={profileTable.startIndex}
+              endIndex={profileTable.endIndex}
+              onPageChange={profileTable.setPage}
+              onPageSizeChange={profileTable.setPageSize}
+              itemLabel="profil"
+            />
           </div>
         </div>
       ) : (
