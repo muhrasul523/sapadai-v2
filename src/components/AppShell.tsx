@@ -507,7 +507,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
         <header
-          className="sticky top-0 z-30 h-14 sm:h-16 border-b px-4 sm:px-6 flex items-center justify-between gap-3 backdrop-blur-md"
+          className="sticky top-0 z-30 h-14 sm:h-16 border-b px-4 sm:px-6 flex items-center justify-between gap-3"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',

@@ -176,12 +176,14 @@ export type KinerjaScheduleStatus =
   | 'OPEN_INSIDENTIL'
   | 'UPCOMING_RUTIN'
   | 'UPCOMING_INSIDENTIL'
-  | 'CLOSED';
+  | 'CLOSED'
+  | 'INACTIVE_USER';
 
 export interface KinerjaScheduleEvaluation {
   status: KinerjaScheduleStatus;
   canSubmit: boolean;
   isSuperAdminBypass: boolean;
+  isInactiveAccount: boolean;
   activeScheduleLabel: string;
   headline: string;
   subtext: string;
@@ -197,20 +199,51 @@ export interface KinerjaScheduleEvaluation {
   incidentalSelectedCount: number;
 }
 
+export function isActiveDaiStatus(statusKeaktifan?: string): boolean {
+  const s = String(statusKeaktifan || '').trim().toLowerCase();
+  return s === '' || s === 'aktif';
+}
+
 /**
  * Evaluasi live 2 Jadwal Laporan Kinerja (WITA UTC+8):
- * - Jadwal 1 (Rutin): tgl 1-5 setiap bulan (atau sesuai pengaturan) -> berlaku untuk SEMUA Dai & Daiyah.
- * - Jadwal 2 (Insidentil): tanggal buka-tutup khusus -> berlaku HANYA untuk Dai/Daiyah terpilih oleh Admin/Super Admin.
+ * - Hanya Dai/Daiyah berstatus "Aktif" yang dapat mengisi laporan.
+ * - Jadwal 1 (Rutin): tgl 1-5 setiap bulan (atau sesuai pengaturan) -> berlaku untuk SEMUA Dai & Daiyah Aktif.
+ * - Jadwal 2 (Insidentil): tanggal buka-tutup khusus -> berlaku HANYA untuk Dai/Daiyah Aktif terpilih.
  */
 export function evaluateKinerjaSchedule(
   config: KinerjaConfig | null | undefined,
   userId: string,
   role: string,
-  nowMs: number
+  nowMs: number,
+  statusKeaktifan?: string
 ): KinerjaScheduleEvaluation {
   const isSuper = role === 'super_admin';
   const isAdmin = role === 'admin' || role === 'admin_muslimah';
+  const isDaiOrDaiyah = role === 'dai' || role === 'daiyah';
   const uid = String(userId || '').trim().toUpperCase();
+
+  // Gerbang Wajib: hanya Dai/Daiyah berstatus Aktif yang bisa mengisi laporan kinerja
+  if (isDaiOrDaiyah && statusKeaktifan && !isActiveDaiStatus(statusKeaktifan)) {
+    return {
+      status: 'INACTIVE_USER',
+      canSubmit: false,
+      isSuperAdminBypass: false,
+      isInactiveAccount: true,
+      activeScheduleLabel: `Status Keaktifan: ${statusKeaktifan}`,
+      headline: 'Pengisian Laporan Khusus Dai/Daiyah Aktif',
+      subtext: `Status akun Anda saat ini tercatat "${statusKeaktifan}". Pengisian Laporan Kinerja hanya dibuka bagi Dai/Daiyah yang berstatus Aktif. Hubungi Admin atau Lajnah Dai apabila terdapat pembaruan status.`,
+      windowStartMs: 0,
+      windowEndMs: 0,
+      countdownTargetMs: 0,
+      countdownDirection: 'none',
+      durationLabel: 'Akses dibatasi berdasarkan status keaktifan',
+      rangeLabel: '-',
+      progressPct: 0,
+      hasIncidentalAccess: false,
+      incidentalOpenForSelected: false,
+      incidentalSelectedCount: 0,
+    };
+  }
 
   // Defaults: Jadwal 1 Rutin Aktif tgl 1 (00:00) s.d. tgl 5 (23:59) WITA
   const rutinAktif = config?.rutinAktif !== undefined ? Boolean(config.rutinAktif) : true;
@@ -258,6 +291,7 @@ export function evaluateKinerjaSchedule(
       status: 'OPEN_RUTIN',
       canSubmit: true,
       isSuperAdminBypass: false,
+      isInactiveAccount: false,
       activeScheduleLabel: `Jadwal Rutin (Tgl ${rutinStartDay}–${rutinEndDay} Setiap Bulan)`,
       headline: 'Pengisian Laporan Kinerja Sedang Dibuka',
       subtext:
@@ -283,6 +317,7 @@ export function evaluateKinerjaSchedule(
       status: 'OPEN_INSIDENTIL',
       canSubmit: true,
       isSuperAdminBypass: false,
+      isInactiveAccount: false,
       activeScheduleLabel: insidentilJudul,
       headline: isAdmin || isSuper
         ? `${insidentilJudul} Sedang Berlangsung`
@@ -313,6 +348,7 @@ export function evaluateKinerjaSchedule(
       status: 'UPCOMING_INSIDENTIL',
       canSubmit: isSuper,
       isSuperAdminBypass: isSuper,
+      isInactiveAccount: false,
       activeScheduleLabel: insidentilJudul,
       headline: `${insidentilJudul} Akan Segera Dibuka`,
       subtext: isAdmin || isSuper
@@ -338,6 +374,7 @@ export function evaluateKinerjaSchedule(
       status: closedThisMonth ? 'CLOSED' : 'UPCOMING_RUTIN',
       canSubmit: isSuper,
       isSuperAdminBypass: isSuper,
+      isInactiveAccount: false,
       activeScheduleLabel: `Jadwal Rutin Berikutnya (Tgl ${rutinStartDay}–${rutinEndDay})`,
       headline: closedThisMonth
         ? 'Pengisian Laporan Kinerja Telah Ditutup'
@@ -365,6 +402,7 @@ export function evaluateKinerjaSchedule(
     status: 'CLOSED',
     canSubmit: isSuper,
     isSuperAdminBypass: isSuper,
+    isInactiveAccount: false,
     activeScheduleLabel: 'Jadwal Ditutup',
     headline: 'Pengisian Laporan Kinerja Telah Ditutup',
     subtext: insIsOpen
@@ -662,7 +700,8 @@ export function buildPimpinanWaMessage(
     | 'jabatan_pimpinan'
   >,
   penempatan: string,
-  persetujuanUrls?: string
+  persetujuanUrls?: string,
+  extraNote?: string
 ): string {
   const pimpinanSapaan = data.nama_pimpinan
     ? `${data.nama_pimpinan}${data.jabatan_pimpinan ? ` (${data.jabatan_pimpinan})` : ''}`
@@ -726,6 +765,11 @@ export function buildPimpinanWaMessage(
   if (urls.length > 0) {
     lines.push('', '*BUKTI PERSETUJUAN PIMPINAN*');
     urls.forEach((u, i) => lines.push(`• Lampiran ${i + 1}: ${u}`));
+  }
+
+  const cleanExtra = String(extraNote || '').trim();
+  if (cleanExtra) {
+    lines.push('', cleanExtra);
   }
 
   lines.push(

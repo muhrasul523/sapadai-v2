@@ -3440,6 +3440,9 @@ function getKinerjaInitData_() {
     nama_tombol_sukses: 'Konfirmasi ke Lajnah Dai',
     link_tombol_sukses: 'https://wa.me/6281243086241',
     durasi_redirect: 0,
+    nama_tombol_pimpinan: 'Konfirmasi ke Pimpinan Tempat Tugas',
+    pimpinan_tampilkan_tombol: true,
+    pimpinan_catatan_tambahan: '',
     rutinAktif: true,
     rutinTanggalMulai: 1,
     rutinJamMulai: '00:00',
@@ -3709,6 +3712,30 @@ function saveKinerjaLaporan_(payload) {
       return { ok: false, error: 'ID Pengguna dan Bulan Laporan wajib diisi.' };
     }
 
+    // Validasi server-side: hanya Dai/Daiyah berstatus Aktif yang boleh mengirim laporan (kecuali Super Admin)
+    var daiIdUpper = daiId.toUpperCase();
+    if (daiIdUpper !== 'SDI140420260100') {
+      var akunSheetCheck = ss.getSheetByName('Akun');
+      if (akunSheetCheck && akunSheetCheck.getLastRow() >= 2) {
+        var hmAkCheck = getHeaderMap_(akunSheetCheck);
+        var idxIdAk = hmAkCheck.map['ID'] !== undefined ? hmAkCheck.map['ID'] : 0;
+        var idxStAk = hmAkCheck.map['Status'] !== undefined ? hmAkCheck.map['Status'] : 6;
+        var rowsAkCheck = akunSheetCheck.getRange(2, 1, akunSheetCheck.getLastRow() - 1, hmAkCheck.headers.length).getDisplayValues();
+        for (var ak = 0; ak < rowsAkCheck.length; ak++) {
+          if (String(rowsAkCheck[ak][idxIdAk] || '').trim().toUpperCase() === daiIdUpper) {
+            var stAk = String(rowsAkCheck[ak][idxStAk] || '').trim();
+            if (stAk && stAk.toLowerCase() !== 'aktif') {
+              return {
+                ok: false,
+                error: 'Pengisian Laporan Kinerja hanya dibuka bagi Dai/Daiyah berstatus Aktif (status Anda: ' + stAk + ').'
+              };
+            }
+            break;
+          }
+        }
+      }
+    }
+
     var fileUrls = uploadPersetujuanImages_(payload.files, daiId, bulanLaporan);
     if (!fileUrls) fileUrls = String(payload.existing_file_urls || '');
 
@@ -3849,7 +3876,7 @@ function saveKinerjaConfig_(payload) {
     var currentInit = getKinerjaInitData_();
     var scopeGender = String(payload.scopeGender || 'ALL').trim().toUpperCase();
 
-    // Mode khusus Admin / Admin Muslimah: HANYA memperbarui daftar Dai/Daiyah terpilih di Jadwal 2 sesuai gendernya
+    // Mode Admin / Admin Muslimah: dapat membuka/mengatur Jadwal 2 (Insidentil) & memilih Dai/Daiyah Aktif sesuai gendernya
     if (scopeGender === 'L' || scopeGender === 'P') {
       var existingIds = Array.isArray(currentInit.config && currentInit.config.insidentilUserIds)
         ? currentInit.config.insidentilUserIds
@@ -3863,8 +3890,21 @@ function saveKinerjaConfig_(payload) {
       }));
       writeChunkedPropIds_(props, 'KINERJA_INSIDENTIL_IDS', mergedIds);
 
-      // Pastikan KINERJA_CONFIG_JSON juga tersimpan agar tidak fallback ke sheet lama
       var cfgToKeep = Object.assign({}, currentInit.config || {});
+      if (payload.config && typeof payload.config === 'object') {
+        if (payload.config.insidentilAktif !== undefined) {
+          cfgToKeep.insidentilAktif = Boolean(payload.config.insidentilAktif);
+        }
+        if (payload.config.insidentilJudul !== undefined) {
+          cfgToKeep.insidentilJudul = String(payload.config.insidentilJudul || 'Jadwal Insidentil / Susulan');
+        }
+        if (payload.config.insidentilBuka !== undefined) {
+          cfgToKeep.insidentilBuka = String(payload.config.insidentilBuka || '');
+        }
+        if (payload.config.insidentilTutup !== undefined) {
+          cfgToKeep.insidentilTutup = String(payload.config.insidentilTutup || '');
+        }
+      }
       delete cfgToKeep.insidentilUserIds;
       props.setProperty('KINERJA_CONFIG_JSON', JSON.stringify(cfgToKeep));
 
@@ -3875,7 +3915,7 @@ function saveKinerjaConfig_(payload) {
         module: 'Laporan Kinerja',
         action: 'EDIT',
         targetId: 'JADWAL_INSIDENTIL_' + scopeGender,
-        summary: 'Perbarui daftar akses Jadwal Insidentil (' + (scopeGender === 'P' ? 'Daiyah' : 'Dai') + ': ' + incomingIds.length + ' orang)',
+        summary: 'Perbarui Jadwal Insidentil (' + (cfgToKeep.insidentilAktif ? 'Dibuka' : 'Nonaktif') + ', ' + (scopeGender === 'P' ? 'Daiyah' : 'Dai') + ': ' + incomingIds.length + ' orang)',
         status: 'BERHASIL'
       });
 

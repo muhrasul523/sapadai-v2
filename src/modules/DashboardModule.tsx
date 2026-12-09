@@ -174,6 +174,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         initData={kinerjaInit}
         role={role}
         userId={currentUser.id}
+        statusKeaktifan={currentUser.statusKeaktifan}
         variant="dashboard"
         onActionClick={() => onNavigate('laporan')}
       />

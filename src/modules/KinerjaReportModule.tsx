@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Calendar,
   CalendarClock,
   Check,
@@ -14,6 +16,7 @@ import {
   RefreshCw,
   Save,
   Search,
+  Send,
   Settings2,
   Sparkles,
   Table2,
@@ -37,6 +40,7 @@ import {
   buildPimpinanWaMessage,
   buildPimpinanWaUrl,
   formatPenempatanLabel,
+  isActiveDaiStatus,
   splitPhotoUrls,
 } from '../utils/kinerjaHelpers';
 import { KinerjaAdminMonitor, type AdminMonitorTab } from './KinerjaAdminMonitor';
@@ -64,9 +68,7 @@ function toNum(v: number | string | undefined): number {
 function normalizeDateTimeLocalValue(raw?: string): string {
   const v = String(raw || '').trim();
   if (!v) return '';
-  // Already YYYY-MM-DDTHH:mm
   if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v)) return v.slice(0, 16);
-  // DD/MM/YYYY HH:mm(:ss)
   const m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);
   if (m) {
     return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}T${m[4].padStart(2, '0')}:${m[5]}`;
@@ -74,11 +76,24 @@ function normalizeDateTimeLocalValue(raw?: string): string {
   return '';
 }
 
+function moveArrayItem<T>(list: T[], fromIndex: number, direction: -1 | 1): T[] {
+  const toIndex = fromIndex + direction;
+  if (toIndex < 0 || toIndex >= list.length) return list;
+  const next = [...list];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
 function defaultConfigFrom(src?: Partial<KinerjaConfig> | null): KinerjaConfig {
   return {
     nama_tombol_sukses: src?.nama_tombol_sukses || 'Konfirmasi ke Lajnah Dai',
     link_tombol_sukses: src?.link_tombol_sukses || 'https://wa.me/6281243086241',
     durasi_redirect: Number(src?.durasi_redirect || 0),
+    nama_tombol_pimpinan: src?.nama_tombol_pimpinan || 'Konfirmasi ke Pimpinan Tempat Tugas',
+    pimpinan_tampilkan_tombol:
+      src?.pimpinan_tampilkan_tombol !== undefined ? Boolean(src.pimpinan_tampilkan_tombol) : true,
+    pimpinan_catatan_tambahan: src?.pimpinan_catatan_tambahan || '',
     rutinAktif: src?.rutinAktif !== undefined ? Boolean(src.rutinAktif) : true,
     rutinTanggalMulai: Number(src?.rutinTanggalMulai || 1),
     rutinJamMulai: src?.rutinJamMulai || '00:00',
@@ -221,7 +236,6 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
     return initData?.bulan?.[0] || availableMonths[0] || '';
   }, [initData, availableMonths]);
 
-  // Set of Dai IDs who already reported in the active month (for 1-click "Pilih yang Belum Lapor")
   const reportedInActiveMonthSet = useMemo(() => {
     const set = new Set<string>();
     if (!activeMonthPrimary) return set;
@@ -234,14 +248,19 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
     return set;
   }, [reports, activeMonthPrimary]);
 
-  // Eligible Dai/Daiyah list for Jadwal 2 Insidentil picker (strictly scoped for Admin & Admin Muslimah)
+  // Eligible Dai/Daiyah list for Jadwal 2 Insidentil picker: HANYA Dai/Daiyah berstatus AKTIF
   const pickerPool = useMemo(() => {
     const source = isSuperAdmin ? allUsers : scopedUsers;
     return source
       .filter((u) => {
         if (!u.id || !u.namaLengkap) return false;
-        const isDai = u.role === 'dai' || u.role === 'daiyah' || u.roles?.includes('dai') || u.roles?.includes('daiyah');
+        const isDai =
+          u.role === 'dai' ||
+          u.role === 'daiyah' ||
+          u.roles?.includes('dai') ||
+          u.roles?.includes('daiyah');
         if (!isDai) return false;
+        if (!isActiveDaiStatus(u.statusKeaktifan)) return false;
         if (role === 'admin') return u.gender === 'L';
         if (role === 'admin_muslimah') return u.gender === 'P';
         return true;
@@ -296,7 +315,9 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
       unreportedIds.forEach((id) => cur.add(id));
       return { ...prev, insidentilUserIds: Array.from(cur) };
     });
-    onToast(`Menambahkan ${unreportedIds.length} Dai/Daiyah yang belum melapor bulan ${activeMonthPrimary || 'aktif'}.`);
+    onToast(
+      `Menambahkan ${unreportedIds.length} Dai/Daiyah Aktif yang belum melapor bulan ${activeMonthPrimary || 'aktif'}.`
+    );
   };
 
   const clearPoolSelection = () => {
@@ -336,7 +357,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
       if (res.ok && res.data) {
         syncEditorFromInit(res.data);
         onInitDataUpdated?.(res.data);
-        onToast('Pengaturan Jadwal, Amanah, dan Akses Laporan Kinerja berhasil disimpan (tersinkron ke semua browser).');
+        onToast('Pengaturan Jadwal, Amanah, dan Tombol Konfirmasi berhasil disimpan.');
       } else {
         onToast(res.error || 'Gagal menyimpan pengaturan Laporan Kinerja.');
       }
@@ -347,7 +368,12 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
     }
   };
 
-  const handleSaveAdminIncidentalAccess = async () => {
+  // Admin & Admin Muslimah dapat membuka/mengatur Jadwal 2 (Insidentil) + memilih Dai/Daiyah Aktif cakupannya
+  const handleSaveAdminIncidentalSchedule = async () => {
+    if (editConfig.insidentilAktif && (!editConfig.insidentilBuka || !editConfig.insidentilTutup)) {
+      onToast('Isi Waktu Buka dan Waktu Tutup (WITA) terlebih dahulu sebelum mengaktifkan Jadwal Insidentil.');
+      return;
+    }
     setSavingConfig(true);
     try {
       const scopeGender: 'L' | 'P' = role === 'admin_muslimah' ? 'P' : 'L';
@@ -360,43 +386,50 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
         actorId: currentUser.id,
         actorName: currentUser.namaLengkap,
         insidentilUserIds: scopedSelectedIds,
+        config: {
+          ...editConfig,
+          insidentilAktif: Boolean(editConfig.insidentilAktif),
+          insidentilJudul: editConfig.insidentilJudul || 'Jadwal Insidentil / Susulan',
+          insidentilBuka: editConfig.insidentilBuka || '',
+          insidentilTutup: editConfig.insidentilTutup || '',
+        },
       });
       if (res.ok && res.data) {
         syncEditorFromInit(res.data);
         onInitDataUpdated?.(res.data);
         onToast(
-          `Daftar akses Jadwal Insidentil berhasil disimpan (${scopedSelectedIds.length} ${
-            scopeGender === 'P' ? 'Daiyah' : 'Dai'
+          `Jadwal Insidentil berhasil diperbarui (${scopedSelectedIds.length} ${
+            scopeGender === 'P' ? 'Daiyah Aktif' : 'Dai Aktif'
           } terpilih).`
         );
       } else {
-        onToast(res.error || 'Gagal menyimpan daftar akses Jadwal Insidentil.');
+        onToast(res.error || 'Gagal menyimpan Jadwal Insidentil.');
       }
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Gagal menyimpan daftar akses.');
+      onToast(err instanceof Error ? err.message : 'Gagal menyimpan Jadwal Insidentil.');
     } finally {
       setSavingConfig(false);
     }
   };
 
-  // Shared Searchable Picker JSX for Jadwal 2 Insidentil (used by Admin, Admin Muslimah, and Super Admin)
+  // Shared Searchable Picker JSX for Jadwal 2 Insidentil (Active Dai/Daiyah only)
   const renderIncidentalUserPicker = () => (
     <div
-      className="p-4 rounded-xl border space-y-3"
+      className="p-4 rounded-xl border space-y-3.5"
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
       }}
     >
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <UserCheck className="w-4 h-4" style={{ color: 'var(--accent-primary)' }} />
             <h4 className="text-xs font-bold">
-              Pilih Dai / Daiyah Akses Jadwal 2 (Insidentil)
+              Pilih Dai / Daiyah Aktif Akses Jadwal 2 (Insidentil)
             </h4>
             <span
-              className="px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums"
+              className="px-2.5 py-0.5 rounded-full text-[11px] font-bold tabular-nums"
               style={{
                 backgroundColor: 'var(--accent-soft)',
                 color: 'var(--accent-primary)',
@@ -405,17 +438,17 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
               {scopedSelectedCount} terpilih
             </span>
           </div>
-          <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            Jadwal 1 (Rutin tgl 1–5) otomatis untuk <strong>semua Dai/Daiyah</strong>. Daftar di bawah khusus untuk yang diberi akses pada <strong>Jadwal 2 (Insidentil)</strong>.
+          <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+            Hanya menampilkan Dai/Daiyah berstatus <strong>Aktif</strong> ({pickerPool.length} orang). Jadwal 1 Rutin otomatis untuk semua Dai/Daiyah Aktif.
           </p>
         </div>
 
-        <div className="flex items-center gap-1.5 flex-wrap">
+        <div className="flex items-center gap-2 flex-wrap">
           {activeMonthPrimary && (
             <button
               type="button"
               onClick={selectAllUnreportedInPool}
-              className="btn-secondary text-[11px] py-1.5 px-2.5 inline-flex items-center gap-1"
+              className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5"
             >
               <Sparkles className="w-3.5 h-3.5" />
               Pilih Belum Lapor ({activeMonthPrimary})
@@ -424,7 +457,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           <button
             type="button"
             onClick={clearPoolSelection}
-            className="btn-secondary text-[11px] py-1.5 px-2.5 text-rose-600"
+            className="btn-secondary text-xs py-2 px-3 text-rose-600"
           >
             Bersihkan
           </button>
@@ -432,10 +465,10 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
       </div>
 
       {/* Search & Filter Row */}
-      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
         <div className="sm:col-span-7 relative">
           <Search
-            className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
             style={{ color: 'var(--text-muted)' }}
           />
           <input
@@ -443,7 +476,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             value={pickerSearch}
             onChange={(e) => setPickerSearch(e.target.value)}
             placeholder="Cari nama Dai/Daiyah, ID, atau wilayah penempatan..."
-            className="input-field pl-8 text-xs py-2"
+            className="input-field pl-9 text-xs"
           />
         </div>
         <div className="sm:col-span-5">
@@ -452,15 +485,15 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             onChange={(e) =>
               setPickerFilter(e.target.value as 'all' | 'selected' | 'unreported' | 'L' | 'P')
             }
-            className="input-field text-xs py-2"
+            className="input-field text-xs"
           >
-            <option value="all">Semua ({pickerPool.length})</option>
+            <option value="all">Semua Aktif ({pickerPool.length})</option>
             <option value="selected">Sudah Dipilih ({scopedSelectedCount})</option>
             <option value="unreported">
               Belum Lapor {activeMonthPrimary ? `(${activeMonthPrimary})` : ''}
             </option>
-            {isSuperAdmin && <option value="L">Khusus Dai (Ikhwan)</option>}
-            {isSuperAdmin && <option value="P">Khusus Daiyah (Akhwat)</option>}
+            {isSuperAdmin && <option value="L">Khusus Dai Aktif (Ikhwan)</option>}
+            {isSuperAdmin && <option value="P">Khusus Daiyah Aktif (Akhwat)</option>}
           </select>
         </div>
       </div>
@@ -472,7 +505,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
       >
         {filteredPickerUsers.length === 0 ? (
           <div className="p-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-            Tidak ada Dai/Daiyah yang cocok dengan pencarian/filter.
+            Tidak ada Dai/Daiyah Aktif yang cocok dengan pencarian/filter.
           </div>
         ) : (
           filteredPickerUsers.slice(0, 150).map((u) => {
@@ -484,7 +517,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                 key={u.id}
                 type="button"
                 onClick={() => toggleIncidentalUser(u.id)}
-                className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 transition-colors hover:opacity-90"
+                className="w-full text-left px-3.5 py-2.5 flex items-center justify-between gap-2 transition-colors hover:opacity-90 cursor-pointer"
                 style={{
                   backgroundColor: checked ? 'var(--accent-soft)' : 'var(--bg-surface)',
                   borderColor: 'var(--border-subtle)',
@@ -500,14 +533,14 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                             borderColor: 'var(--accent-primary)',
                             color: 'var(--accent-on-primary)',
                           }
-                        : { borderColor: 'var(--border-subtle)' }
+                        : { borderColor: 'var(--border-strong)' }
                     }
                   >
                     {checked && <Check className="w-3 h-3" />}
                   </span>
                   <div className="min-w-0">
                     <div className="text-xs font-bold truncate">{u.namaLengkap}</div>
-                    <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                    <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
                       <span className="font-mono" style={{ color: 'var(--accent-primary)' }}>
                         {u.id}
                       </span>{' '}
@@ -517,11 +550,11 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                 </div>
                 <div className="shrink-0 flex items-center gap-1.5">
                   {hasReported ? (
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                    <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
                       Sudah Lapor
                     </span>
                   ) : (
-                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                    <span className="text-[10px] font-semibold px-2.5 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
                       Belum Lapor
                     </span>
                   )}
@@ -539,9 +572,84 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
     </div>
   );
 
+  // Shared Jadwal 2 Insidentil Controls (accessible by Super Admin, Admin, AND Admin Muslimah)
+  const renderIncidentalScheduleFields = () => (
+    <div className="space-y-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div>
+          <div className="flex items-center gap-2">
+            <Sparkles className="w-4 h-4 text-indigo-600 dark:text-indigo-400" />
+            <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+              Jadwal Insidentil / Susulan (Waktu 2 · Khusus Dai/Daiyah Aktif Terpilih)
+            </h3>
+          </div>
+          <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+            Dapat dibuka sewaktu-waktu oleh Super Admin, Admin, atau Admin Muslimah khusus untuk Dai/Daiyah Aktif yang dipilih di bawah ini.
+          </p>
+        </div>
+        <label className="inline-flex items-center gap-2.5 text-xs font-bold cursor-pointer select-none px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
+          <input
+            type="checkbox"
+            checked={Boolean(editConfig.insidentilAktif)}
+            onChange={(e) =>
+              setEditConfig((prev) => ({ ...prev, insidentilAktif: e.target.checked }))
+            }
+            className="w-4 h-4 accent-indigo-600"
+          />
+          <span>{editConfig.insidentilAktif ? 'Dibuka / Terjadwal' : 'Nonaktif'}</span>
+        </label>
+      </div>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+        <div>
+          <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+            Nama / Label Jadwal Insidentil
+          </label>
+          <input
+            type="text"
+            value={editConfig.insidentilJudul || ''}
+            onChange={(e) =>
+              setEditConfig((prev) => ({ ...prev, insidentilJudul: e.target.value }))
+            }
+            placeholder="Contoh: Perpanjangan Susulan Desember"
+            className="input-field text-xs"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+            Waktu Buka (WITA)
+          </label>
+          <input
+            type="datetime-local"
+            value={editConfig.insidentilBuka || ''}
+            onChange={(e) =>
+              setEditConfig((prev) => ({ ...prev, insidentilBuka: e.target.value }))
+            }
+            className="input-field text-xs tabular-nums"
+          />
+        </div>
+        <div>
+          <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+            Waktu Tutup (WITA)
+          </label>
+          <input
+            type="datetime-local"
+            value={editConfig.insidentilTutup || ''}
+            onChange={(e) =>
+              setEditConfig((prev) => ({ ...prev, insidentilTutup: e.target.value }))
+            }
+            className="input-field text-xs tabular-nums"
+          />
+        </div>
+      </div>
+
+      {renderIncidentalUserPicker()}
+    </div>
+  );
+
   // ============================================================================
   // VIEW A: ADMIN & ADMIN MUSLIMAH
-  // (Banner Countdown + Tab Keseluruhan + Tab Per Orang + Tab Akses Insidentil)
+  // (Banner Countdown + Keseluruhan + Per Orang + Jadwal Insidentil & Akses)
   // ============================================================================
   if (isAdminRole) {
     return (
@@ -550,6 +658,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           initData={initData}
           role={role}
           userId={currentUser.id}
+          statusKeaktifan={currentUser.statusKeaktifan}
           variant="module"
         />
 
@@ -566,7 +675,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
               { key: 'per_orang' as const, label: 'Per Orang', icon: User },
               {
                 key: 'akses_insidentil' as const,
-                label: `Akses Insidentil (${scopedSelectedCount})`,
+                label: `Jadwal Insidentil (${scopedSelectedCount})`,
                 icon: KeyRound,
               },
             ].map((item) => {
@@ -577,7 +686,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   key={item.key}
                   type="button"
                   onClick={() => setAdminTab(item.key)}
-                  className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5"
+                  className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
                   style={
                     active
                       ? {
@@ -614,54 +723,53 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
         )}
 
         {adminTab === 'akses_insidentil' && (
-          <div className="surface-card p-4 sm:p-5 space-y-4">
+          <div className="surface-card p-5 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base sm:text-lg font-bold">
-                  Akses Jadwal 2 (Insidentil) —{' '}
-                  {role === 'admin_muslimah' ? 'Khusus Daiyah (Akhwat)' : 'Khusus Dai (Ikhwan)'}
+                  Kelola Jadwal Insidentil (Waktu 2) —{' '}
+                  {role === 'admin_muslimah' ? 'Khusus Daiyah Aktif' : 'Khusus Dai Aktif'}
                 </h2>
-                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                  Pilih {role === 'admin_muslimah' ? 'Daiyah' : 'Dai'} dalam cakupan Anda yang diberikan akses mengisi laporan saat Jadwal Insidentil dibuka oleh Super Admin.
+                <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+                  Anda dapat membuka/menutup Jadwal Insidentil, mengatur waktu buka-tutup (WITA), serta memilih{' '}
+                  {role === 'admin_muslimah' ? 'Daiyah Aktif' : 'Dai Aktif'} dalam cakupan Anda.
                 </p>
               </div>
               <button
                 type="button"
                 disabled={savingConfig}
-                onClick={handleSaveAdminIncidentalAccess}
+                onClick={handleSaveAdminIncidentalSchedule}
                 className="btn-primary text-xs py-2.5 px-4 inline-flex items-center gap-2 shrink-0"
               >
                 <Save className="w-4 h-4" />
-                {savingConfig ? 'Menyimpan...' : 'Simpan Daftar Akses'}
+                {savingConfig ? 'Menyimpan...' : 'Simpan Jadwal Insidentil'}
               </button>
             </div>
 
             <div
-              className="p-3.5 rounded-xl border text-xs grid grid-cols-1 sm:grid-cols-2 gap-3"
+              className="p-3.5 rounded-xl border text-xs"
               style={{
                 backgroundColor: 'var(--bg-surface-muted)',
                 borderColor: 'var(--border-subtle)',
               }}
             >
-              <div>
-                <div className="font-bold">Jadwal 1 · Rutin Bulanan (Semua Dai)</div>
-                <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                  {editConfig.rutinAktif
-                    ? `Aktif setiap tanggal ${editConfig.rutinTanggalMulai} (${editConfig.rutinJamMulai} WITA) s.d. tanggal ${editConfig.rutinTanggalSelesai} (${editConfig.rutinJamSelesai} WITA).`
-                    : 'Sedang dinonaktifkan oleh Super Admin.'}
-                </p>
-              </div>
-              <div>
-                <div className="font-bold">Jadwal 2 · Insidentil ({editConfig.insidentilJudul})</div>
-                <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                  {editConfig.insidentilAktif && editConfig.insidentilBuka && editConfig.insidentilTutup
-                    ? `Aktif: ${editConfig.insidentilBuka.replace('T', ' ')} s.d. ${editConfig.insidentilTutup.replace('T', ' ')} WITA.`
-                    : 'Belum dibuka oleh Super Admin (Anda tetap bisa menyiapkan daftar orang terpilih di bawah).'}
-                </p>
-              </div>
+              <div className="font-bold">Info Jadwal 1 · Rutin Bulanan (Semua Dai & Daiyah Aktif)</div>
+              <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+                {editConfig.rutinAktif
+                  ? `Aktif otomatis setiap tanggal ${editConfig.rutinTanggalMulai} (${editConfig.rutinJamMulai} WITA) s.d. tanggal ${editConfig.rutinTanggalSelesai} (${editConfig.rutinJamSelesai} WITA).`
+                  : 'Saat ini Jadwal Rutin sedang dinonaktifkan oleh Super Admin.'}
+              </p>
             </div>
 
-            {renderIncidentalUserPicker()}
+            <div
+              className="p-4 sm:p-5 rounded-xl border"
+              style={{
+                backgroundColor: 'var(--bg-surface-muted)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              {renderIncidentalScheduleFields()}
+            </div>
           </div>
         )}
       </div>
@@ -678,6 +786,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           initData={initData}
           role={role}
           userId={currentUser.id}
+          statusKeaktifan={currentUser.statusKeaktifan}
           variant="module"
         />
 
@@ -693,7 +802,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             <button
               type="button"
               onClick={() => setDaiTab('input')}
-              className="px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2"
+              className="px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 cursor-pointer"
               style={
                 daiTab === 'input'
                   ? {
@@ -709,7 +818,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             <button
               type="button"
               onClick={() => setDaiTab('riwayat')}
-              className="px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2"
+              className="px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 cursor-pointer"
               style={
                 daiTab === 'riwayat'
                   ? {
@@ -814,7 +923,8 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                     jabatan_pimpinan: rec.jabatan_pimpinan,
                   },
                   penempatan,
-                  rec.upload_persetujuan
+                  rec.upload_persetujuan,
+                  initData?.config?.pimpinan_catatan_tambahan
                 );
                 const pimpinanWaUrl = buildPimpinanWaUrl(waPimpinan, pimpinanText);
                 const lajnahUrl = buildLajnahConfirmUrl(initData?.config, {
@@ -823,6 +933,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   bulan: rec.bulan_laporan,
                 });
                 const photos = splitPhotoUrls(rec.upload_persetujuan);
+                const showPimpinanBtn = initData?.config?.pimpinan_tampilkan_tombol !== false;
 
                 return (
                   <div key={rec.kode_laporan || rec.bulan_laporan} className="surface-card p-4 sm:p-5 space-y-3">
@@ -894,15 +1005,15 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                         <MessageCircle className="w-3.5 h-3.5" />
                         {initData?.config?.nama_tombol_sukses || 'Konfirmasi ke Lajnah Dai'}
                       </a>
-                      {pimpinanWaUrl ? (
+                      {showPimpinanBtn && pimpinanWaUrl ? (
                         <a
                           href={pimpinanWaUrl}
                           target="_blank"
                           rel="noopener noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
                         >
-                          <MessageCircle className="w-3.5 h-3.5" />
-                          Konfirmasi ke Pimpinan Tempat Tugas
+                          <Send className="w-3.5 h-3.5" />
+                          {initData?.config?.nama_tombol_pimpinan || 'Konfirmasi ke Pimpinan Tempat Tugas'}
                         </a>
                       ) : null}
                       <button
@@ -940,6 +1051,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
         initData={initData}
         role={role}
         userId={currentUser.id}
+        statusKeaktifan={currentUser.statusKeaktifan}
         variant="module"
       />
 
@@ -964,7 +1076,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                 key={item.key}
                 type="button"
                 onClick={() => setSuperTab(item.key)}
-                className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5"
+                className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
                 style={
                   active
                     ? {
@@ -1015,14 +1127,14 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
 
       {superTab === 'pengaturan' && (
         <div className="space-y-4">
-          <div className="surface-card p-5 space-y-5">
+          <div className="surface-card p-5 sm:p-6 space-y-6">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h2 className="text-base sm:text-lg font-bold">
-                  Pengaturan Jadwal, Akses & Daftar Amanah (Khusus Super Admin)
+                  Pengaturan Jadwal, Akses, Amanah & Tombol Konfirmasi
                 </h2>
-                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                  Disimpan ringan di server Apps Script (tanpa menambah tab sheet baru di Spreadsheet) dan langsung tersinkron ke seluruh browser & pengguna.
+                <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+                  Disimpan ringan di server Apps Script (tanpa tab sheet tambahan) dan langsung tersinkron ke seluruh browser & pengguna.
                 </p>
               </div>
               <button
@@ -1036,27 +1148,27 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
               </button>
             </div>
 
-            {/* 1. JADWAL 1: RUTIN BULANAN (TGL 1-5 — SEMUA DAI & DAIYAH) */}
+            {/* 1. JADWAL 1: RUTIN BULANAN (TGL 1-5 — SEMUA DAI & DAIYAH AKTIF) */}
             <div
-              className="p-4 rounded-xl border space-y-3"
+              className="p-4 sm:p-5 rounded-xl border space-y-4"
               style={{
                 backgroundColor: 'var(--bg-surface-muted)',
                 borderColor: 'var(--border-subtle)',
               }}
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div>
                   <div className="flex items-center gap-2">
                     <CalendarClock className="w-4 h-4" style={{ color: 'var(--accent-primary)' }} />
                     <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--accent-primary)' }}>
-                      1. Jadwal Rutin Bulanan (Waktu 1 · Semua Dai & Daiyah)
+                      1. Jadwal Rutin Bulanan (Waktu 1 · Semua Dai & Daiyah Aktif)
                     </h3>
                   </div>
-                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                    Otomatis berulang setiap bulan (default tgl 1–5 WITA) dan langsung membuka akses untuk <strong>seluruh Dai & Daiyah</strong>.
+                  <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+                    Otomatis berulang setiap bulan (default tgl 1–5 WITA) dan langsung membuka akses untuk <strong>seluruh Dai & Daiyah berstatus Aktif</strong>.
                   </p>
                 </div>
-                <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
+                <label className="inline-flex items-center gap-2.5 text-xs font-bold cursor-pointer select-none px-3 py-2 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}>
                   <input
                     type="checkbox"
                     checked={Boolean(editConfig.rutinAktif)}
@@ -1069,9 +1181,11 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                 </label>
               </div>
 
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">Tanggal Mulai (1–31)</label>
+                  <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                    Tanggal Mulai (1–31)
+                  </label>
                   <input
                     type="number"
                     min={1}
@@ -1087,7 +1201,9 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">Jam Mulai (WITA)</label>
+                  <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                    Jam Mulai (WITA)
+                  </label>
                   <input
                     type="time"
                     value={editConfig.rutinJamMulai || '00:00'}
@@ -1098,7 +1214,9 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">Tanggal Selesai (1–31)</label>
+                  <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                    Tanggal Selesai (1–31)
+                  </label>
                   <input
                     type="number"
                     min={1}
@@ -1114,7 +1232,9 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   />
                 </div>
                 <div>
-                  <label className="block text-[11px] font-semibold mb-1">Jam Selesai (WITA)</label>
+                  <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                    Jam Selesai (WITA)
+                  </label>
                   <input
                     type="time"
                     value={editConfig.rutinJamSelesai || '23:59'}
@@ -1127,84 +1247,22 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
               </div>
             </div>
 
-            {/* 2. JADWAL 2: INSIDENTIL (KHUSUS DAI/DAIYAH TERPILIH) */}
+            {/* 2. JADWAL 2: INSIDENTIL (KHUSUS DAI/DAIYAH AKTIF TERPILIH) */}
             <div
-              className="p-4 rounded-xl border space-y-3"
+              className="p-4 sm:p-5 rounded-xl border"
               style={{
                 backgroundColor: 'var(--bg-surface-muted)',
                 borderColor: 'var(--border-subtle)',
               }}
             >
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
-                    <Sparkles className="w-4 h-4 text-indigo-600" />
-                    <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
-                      2. Jadwal Insidentil / Susulan (Waktu 2 · Khusus Dai Terpilih)
-                    </h3>
-                  </div>
-                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                    Dibuka sewaktu-waktu hanya untuk Dai/Daiyah tertentu yang dipilih oleh Super Admin, Admin, atau Admin Muslimah.
-                  </p>
-                </div>
-                <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={Boolean(editConfig.insidentilAktif)}
-                    onChange={(e) =>
-                      setEditConfig((prev) => ({ ...prev, insidentilAktif: e.target.checked }))
-                    }
-                    className="w-4 h-4 accent-indigo-600"
-                  />
-                  <span>{editConfig.insidentilAktif ? 'Dibuka / Terjadwal' : 'Nonaktif'}</span>
-                </label>
-              </div>
-
-              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                <div>
-                  <label className="block text-[11px] font-semibold mb-1">Nama / Label Jadwal Insidentil</label>
-                  <input
-                    type="text"
-                    value={editConfig.insidentilJudul || ''}
-                    onChange={(e) =>
-                      setEditConfig((prev) => ({ ...prev, insidentilJudul: e.target.value }))
-                    }
-                    placeholder="Contoh: Perpanjangan Susulan Desember"
-                    className="input-field text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold mb-1">Waktu Buka (WITA)</label>
-                  <input
-                    type="datetime-local"
-                    value={editConfig.insidentilBuka || ''}
-                    onChange={(e) =>
-                      setEditConfig((prev) => ({ ...prev, insidentilBuka: e.target.value }))
-                    }
-                    className="input-field text-xs tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold mb-1">Waktu Tutup (WITA)</label>
-                  <input
-                    type="datetime-local"
-                    value={editConfig.insidentilTutup || ''}
-                    onChange={(e) =>
-                      setEditConfig((prev) => ({ ...prev, insidentilTutup: e.target.value }))
-                    }
-                    className="input-field text-xs tabular-nums"
-                  />
-                </div>
-              </div>
-
-              {renderIncidentalUserPicker()}
+              {renderIncidentalScheduleFields()}
             </div>
 
-            {/* 3. DAFTAR AMANAH (KHUSUS SUPER ADMIN) & DAFTAR BULAN */}
+            {/* 3. DAFTAR AMANAH & 4. PERIODE BULAN (DENGAN URUTAN NAIK / TURUN) */}
             <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Daftar Amanah */}
+              {/* 3. Daftar Amanah */}
               <div
-                className="p-4 rounded-xl border space-y-3"
+                className="p-4 sm:p-5 rounded-xl border space-y-3.5"
                 style={{
                   backgroundColor: 'var(--bg-surface-muted)',
                   borderColor: 'var(--border-subtle)',
@@ -1213,11 +1271,11 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                 <div className="flex items-center gap-2">
                   <Users className="w-4 h-4" style={{ color: 'var(--accent-primary)' }} />
                   <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--accent-primary)' }}>
-                    3. Daftar Amanah Struktural (Menu Laporan)
+                    3. Daftar Amanah Struktural (Urutan Bisa Diatur)
                   </h3>
                 </div>
-                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Diatur langsung oleh Super Admin di aplikasi tanpa perlu tab sheet Amanah di Spreadsheet.
+                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Gunakan tombol panah naik/turun untuk mengatur urutan tampilan pada formulir Laporan Kinerja.
                 </p>
                 <div className="flex gap-2">
                   <input
@@ -1252,59 +1310,94 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                       setEditAmanah((prev) => [...prev, val]);
                       setNewAmanahName('');
                     }}
-                    className="btn-primary text-xs py-2 px-3 inline-flex items-center gap-1"
+                    className="btn-primary text-xs py-2 px-3.5 inline-flex items-center gap-1.5 shrink-0"
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Tambah
                   </button>
                 </div>
-                <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                <div className="space-y-1.5 max-h-72 overflow-y-auto pr-0.5">
                   {editAmanah.map((a, idx) => (
                     <div
                       key={`${a}-${idx}`}
-                      className="flex items-center justify-between gap-2 p-2 rounded-lg border text-xs"
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs"
                       style={{
                         backgroundColor: 'var(--bg-surface)',
                         borderColor: 'var(--border-subtle)',
                       }}
                     >
-                      <span className="font-medium">{a}</span>
-                      <button
-                        type="button"
-                        onClick={() => setEditAmanah((prev) => prev.filter((_, i) => i !== idx))}
-                        className="p-1 rounded text-rose-600 hover:bg-rose-500/10"
-                        aria-label="Hapus amanah"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                      </button>
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="text-[10px] font-bold tabular-nums w-5 text-center shrink-0"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {idx + 1}.
+                        </span>
+                        <span className="font-medium truncate">{a}</span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => setEditAmanah((prev) => moveArrayItem(prev, idx, -1))}
+                          className="p-1.5 rounded-md border hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                          title="Geser Naik"
+                          aria-label="Geser Amanah Naik"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === editAmanah.length - 1}
+                          onClick={() => setEditAmanah((prev) => moveArrayItem(prev, idx, 1))}
+                          className="p-1.5 rounded-md border hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                          title="Geser Turun"
+                          aria-label="Geser Amanah Turun"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditAmanah((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-1.5 rounded-md text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                          title="Hapus Amanah"
+                          aria-label="Hapus Amanah"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     </div>
                   ))}
                 </div>
               </div>
 
-              {/* Daftar Bulan & Tombol Lajnah */}
-              <div className="space-y-4">
-                <div
-                  className="p-4 rounded-xl border space-y-3"
-                  style={{
-                    backgroundColor: 'var(--bg-surface-muted)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                >
+              {/* 4. Periode Bulan Pelaporan Aktif */}
+              <div
+                className="p-4 sm:p-5 rounded-xl border space-y-3.5"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-4 h-4" style={{ color: 'var(--accent-primary)' }} />
                   <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--accent-primary)' }}>
-                    4. Periode Bulan Pelaporan Aktif
+                    4. Periode Bulan Pelaporan (Urutan Bisa Diatur)
                   </h3>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newMonthName}
-                      onChange={(e) => setNewMonthName(e.target.value)}
-                      placeholder="Contoh: Januari 2027"
-                      className="input-field text-xs flex-1"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => {
+                </div>
+                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Bulan berstatus <strong>Aktif</strong> akan tampil pada pilihan formulir sesuai urutan dari atas ke bawah.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newMonthName}
+                    onChange={(e) => setNewMonthName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
                         const val = newMonthName.trim();
                         if (!val) return;
                         if (editMonths.some((m) => m.nama_bulan.toLowerCase() === val.toLowerCase())) {
@@ -1313,94 +1406,219 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                         }
                         setEditMonths((prev) => [{ nama_bulan: val, status: 'Aktif' }, ...prev]);
                         setNewMonthName('');
-                      }}
-                      className="btn-primary text-xs py-2 px-3 inline-flex items-center gap-1"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Tambah
-                    </button>
-                  </div>
-                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
-                    {editMonths.map((item, idx) => (
-                      <div
-                        key={`${item.nama_bulan}-${idx}`}
-                        className="flex items-center justify-between gap-2 p-2 rounded-lg border text-xs"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        <span className="font-semibold">{item.nama_bulan}</span>
-                        <div className="flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setEditMonths((prev) =>
-                                prev.map((m, i) =>
-                                  i === idx
-                                    ? { ...m, status: m.status === 'Aktif' ? 'Tidak Aktif' : 'Aktif' }
-                                    : m
-                                )
-                              )
-                            }
-                            className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
-                              item.status === 'Aktif'
-                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                                : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
-                            }`}
-                          >
-                            {item.status}
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => setEditMonths((prev) => prev.filter((_, i) => i !== idx))}
-                            className="p-1 rounded text-rose-600 hover:bg-rose-500/10"
-                            aria-label="Hapus bulan"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
+                      }
+                    }}
+                    placeholder="Contoh: Januari 2027"
+                    className="input-field text-xs flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = newMonthName.trim();
+                      if (!val) return;
+                      if (editMonths.some((m) => m.nama_bulan.toLowerCase() === val.toLowerCase())) {
+                        onToast('Bulan tersebut sudah ada di daftar.');
+                        return;
+                      }
+                      setEditMonths((prev) => [{ nama_bulan: val, status: 'Aktif' }, ...prev]);
+                      setNewMonthName('');
+                    }}
+                    className="btn-primary text-xs py-2 px-3.5 inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah
+                  </button>
                 </div>
+                <div className="space-y-1.5 max-h-72 overflow-y-auto pr-0.5">
+                  {editMonths.map((item, idx) => (
+                    <div
+                      key={`${item.nama_bulan}-${idx}`}
+                      className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg border text-xs"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="text-[10px] font-bold tabular-nums w-5 text-center shrink-0"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {idx + 1}.
+                        </span>
+                        <span className="font-semibold truncate">{item.nama_bulan}</span>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditMonths((prev) =>
+                              prev.map((m, i) =>
+                                i === idx
+                                  ? { ...m, status: m.status === 'Aktif' ? 'Tidak Aktif' : 'Aktif' }
+                                  : m
+                              )
+                            )
+                          }
+                          className={`px-2.5 py-1 rounded-full text-[10px] font-bold cursor-pointer ${
+                            item.status === 'Aktif'
+                              ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                              : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                          }`}
+                        >
+                          {item.status}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => setEditMonths((prev) => moveArrayItem(prev, idx, -1))}
+                          className="p-1.5 rounded-md border hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                          title="Geser Naik"
+                          aria-label="Geser Bulan Naik"
+                        >
+                          <ArrowUp className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === editMonths.length - 1}
+                          onClick={() => setEditMonths((prev) => moveArrayItem(prev, idx, 1))}
+                          className="p-1.5 rounded-md border hover:opacity-80 disabled:opacity-30 cursor-pointer"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                          title="Geser Turun"
+                          aria-label="Geser Bulan Turun"
+                        >
+                          <ArrowDown className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditMonths((prev) => prev.filter((_, i) => i !== idx))}
+                          className="p-1.5 rounded-md text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                          title="Hapus Bulan"
+                          aria-label="Hapus Bulan"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            </div>
 
-                {/* Tombol Konfirmasi Lajnah Dai */}
-                <div
-                  className="p-4 rounded-xl border space-y-3"
-                  style={{
-                    backgroundColor: 'var(--bg-surface-muted)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                >
+            {/* 5. TOMBOL KONFIRMASI LAJNAH DAI & 6. TOMBOL KONFIRMASI PIMPINAN TEMPAT TUGAS */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* 5. Tombol Konfirmasi ke Lajnah Dai */}
+              <div
+                className="p-4 sm:p-5 rounded-xl border space-y-4"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <MessageCircle className="w-4 h-4" style={{ color: 'var(--accent-primary)' }} />
                   <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--accent-primary)' }}>
                     5. Tombol Konfirmasi ke Lajnah Dai
                   </h3>
-                  <div className="space-y-2.5">
-                    <div>
-                      <label className="block text-[11px] font-semibold mb-1">Label Tombol</label>
-                      <input
-                        type="text"
-                        value={editConfig.nama_tombol_sukses}
-                        onChange={(e) =>
-                          setEditConfig((prev) => ({ ...prev, nama_tombol_sukses: e.target.value }))
-                        }
-                        className="input-field text-xs"
-                        placeholder="Konfirmasi ke Lajnah Dai"
-                      />
-                    </div>
-                    <div>
-                      <label className="block text-[11px] font-semibold mb-1">Link WhatsApp / Tujuan Lajnah</label>
-                      <input
-                        type="url"
-                        value={editConfig.link_tombol_sukses}
-                        onChange={(e) =>
-                          setEditConfig((prev) => ({ ...prev, link_tombol_sukses: e.target.value }))
-                        }
-                        className="input-field text-xs"
-                        placeholder="https://wa.me/6281243086241?text=..."
-                      />
-                    </div>
+                </div>
+                <div className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                      Label Tombol Lajnah Dai
+                    </label>
+                    <input
+                      type="text"
+                      value={editConfig.nama_tombol_sukses}
+                      onChange={(e) =>
+                        setEditConfig((prev) => ({ ...prev, nama_tombol_sukses: e.target.value }))
+                      }
+                      className="input-field text-xs"
+                      placeholder="Konfirmasi ke Lajnah Dai"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                      Link WhatsApp / Tujuan Lajnah Dai
+                    </label>
+                    <input
+                      type="url"
+                      value={editConfig.link_tombol_sukses}
+                      onChange={(e) =>
+                        setEditConfig((prev) => ({ ...prev, link_tombol_sukses: e.target.value }))
+                      }
+                      className="input-field text-xs"
+                      placeholder="https://wa.me/6281243086241?text=..."
+                    />
+                  </div>
+                </div>
+              </div>
+
+              {/* 6. Tombol Konfirmasi ke Pimpinan Tempat Tugas */}
+              <div
+                className="p-4 sm:p-5 rounded-xl border space-y-4"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <div className="flex items-center gap-2">
+                    <Send className="w-4 h-4 text-emerald-600 dark:text-emerald-400" />
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                      6. Tombol Konfirmasi ke Pimpinan Tempat Tugas
+                    </h3>
+                  </div>
+                  <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={editConfig.pimpinan_tampilkan_tombol !== false}
+                      onChange={(e) =>
+                        setEditConfig((prev) => ({
+                          ...prev,
+                          pimpinan_tampilkan_tombol: e.target.checked,
+                        }))
+                      }
+                      className="w-4 h-4 accent-emerald-600"
+                    />
+                    <span>Tampilkan</span>
+                  </label>
+                </div>
+
+                <div className="space-y-3.5">
+                  <div>
+                    <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                      Label Tombol Pimpinan Tempat Tugas
+                    </label>
+                    <input
+                      type="text"
+                      value={editConfig.nama_tombol_pimpinan || ''}
+                      onChange={(e) =>
+                        setEditConfig((prev) => ({
+                          ...prev,
+                          nama_tombol_pimpinan: e.target.value,
+                        }))
+                      }
+                      className="input-field text-xs"
+                      placeholder="Konfirmasi ke Pimpinan Tempat Tugas"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                      Catatan Tambahan Pesan WA Pimpinan (Opsional)
+                    </label>
+                    <input
+                      type="text"
+                      value={editConfig.pimpinan_catatan_tambahan || ''}
+                      onChange={(e) =>
+                        setEditConfig((prev) => ({
+                          ...prev,
+                          pimpinan_catatan_tambahan: e.target.value,
+                        }))
+                      }
+                      className="input-field text-xs"
+                      placeholder="Nomor WA tujuan & daftar isian laporan otomatis diambil dari profil & formulir"
+                    />
                   </div>
                 </div>
               </div>

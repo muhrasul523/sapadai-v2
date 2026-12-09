@@ -315,13 +315,17 @@ export interface KinerjaConfig {
   nama_tombol_sukses: string;
   link_tombol_sukses: string;
   durasi_redirect: number;
-  /** Jadwal 1: Rutin setiap bulan (default tgl 1-5 WITA) — berlaku untuk SEMUA Dai & Daiyah */
+  /** Pengaturan Tombol Konfirmasi ke Pimpinan Tempat Tugas */
+  nama_tombol_pimpinan?: string;
+  pimpinan_tampilkan_tombol?: boolean;
+  pimpinan_catatan_tambahan?: string;
+  /** Jadwal 1: Rutin setiap bulan (default tgl 1-5 WITA) — berlaku untuk SEMUA Dai & Daiyah Aktif */
   rutinAktif?: boolean;
   rutinTanggalMulai?: number;
   rutinJamMulai?: string;
   rutinTanggalSelesai?: number;
   rutinJamSelesai?: string;
-  /** Jadwal 2: Insidentil — berlaku HANYA untuk Dai/Daiyah terpilih oleh Admin/Super Admin */
+  /** Jadwal 2: Insidentil — dapat dibuka Super Admin, Admin, atau Admin Muslimah khusus Dai/Daiyah Aktif terpilih */
   insidentilAktif?: boolean;
   insidentilJudul?: string;
   insidentilBuka?: string;

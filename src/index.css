@@ -243,16 +243,16 @@ html[data-theme="classic"].dark {
   --card-shadow: none;
 }
 
-/* Base typography and smooth theme transitions */
+/* Base typography and smooth hardware-accelerated scrolling */
 html {
   font-family: var(--font-sans);
-  scroll-behavior: smooth;
 }
 
 body {
   background-color: var(--bg-canvas);
   background-image: var(--bg-canvas-accent);
-  background-attachment: fixed;
+  background-repeat: no-repeat;
+  background-size: 100% 900px;
   color: var(--text-primary);
   font-family: var(--font-sans);
   -webkit-font-smoothing: antialiased;
@@ -264,60 +264,102 @@ body {
   letter-spacing: 0.008em;
 }
 
-/* Reusable semantic surface classes */
-.surface-card {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--card-radius);
-  box-shadow: var(--card-shadow);
-  backdrop-filter: blur(var(--card-blur));
-  -webkit-backdrop-filter: blur(var(--card-blur));
-}
+/* Reusable semantic surface & form control classes (in @layer components so Tailwind utilities override cleanly) */
+@layer components {
+  .surface-card {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--card-radius);
+    box-shadow: var(--card-shadow);
+  }
 
-.surface-muted {
-  background-color: var(--bg-surface-muted);
-  border: 1px solid var(--border-subtle);
-  border-radius: calc(var(--card-radius) - 4px);
-}
+  .surface-muted {
+    background-color: var(--bg-surface-muted);
+    border: 1px solid var(--border-subtle);
+    border-radius: calc(var(--card-radius) - 4px);
+  }
 
-.surface-sidebar {
-  background-color: var(--bg-sidebar);
-  color: var(--text-sidebar);
-  border-right: 1px solid var(--border-sidebar);
-  backdrop-filter: blur(var(--card-blur));
-  -webkit-backdrop-filter: blur(var(--card-blur));
-}
+  .surface-sidebar {
+    background-color: var(--bg-sidebar);
+    color: var(--text-sidebar);
+    border-right: 1px solid var(--border-sidebar);
+  }
 
-.btn-primary {
-  background-color: var(--accent-primary);
-  color: var(--accent-on-primary);
-  transition: background-color 160ms cubic-bezier(0.16, 1, 0.3, 1), transform 120ms ease;
-}
+  html[data-theme="glass"] .surface-card,
+  html[data-theme="glass"] .surface-sidebar {
+    backdrop-filter: blur(var(--card-blur));
+    -webkit-backdrop-filter: blur(var(--card-blur));
+  }
 
-.btn-primary:hover:not(:disabled) {
-  background-color: var(--accent-primary-hover);
-}
+  .btn-primary {
+    background-color: var(--accent-primary);
+    color: var(--accent-on-primary);
+    border-radius: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 150ms cubic-bezier(0.16, 1, 0.3, 1), transform 120ms ease;
+  }
 
-.btn-primary:active:not(:disabled) {
-  transform: scale(0.985);
-}
+  .btn-primary:hover:not(:disabled) {
+    background-color: var(--accent-primary-hover);
+  }
 
-.input-field {
-  background-color: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  color: var(--text-primary);
-  border-radius: calc(var(--card-radius) - 4px);
-  transition: border-color 150ms ease, box-shadow 150ms ease;
-}
+  .btn-primary:active:not(:disabled) {
+    transform: scale(0.985);
+  }
 
-.input-field:focus {
-  outline: none;
-  border-color: var(--accent-primary);
-  box-shadow: 0 0 0 3px var(--accent-soft);
-}
+  .btn-primary:disabled {
+    opacity: 0.55;
+    cursor: not-allowed;
+  }
 
-.input-field::placeholder {
-  color: var(--text-muted);
+  .btn-secondary {
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    border-radius: 0.75rem;
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color 150ms ease, border-color 150ms ease;
+  }
+
+  .btn-secondary:hover:not(:disabled) {
+    background-color: var(--bg-surface-hover);
+    border-color: var(--accent-primary);
+  }
+
+  .btn-secondary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
+
+  .input-field {
+    display: block;
+    width: 100%;
+    min-height: 2.375rem;
+    padding: 0.5rem 0.85rem;
+    line-height: 1.4;
+    background-color: var(--bg-surface);
+    border: 1px solid var(--border-strong);
+    color: var(--text-primary);
+    border-radius: 0.625rem;
+    transition: border-color 150ms ease, box-shadow 150ms ease;
+  }
+
+  .input-field:focus {
+    outline: none;
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+
+  .input-field::placeholder {
+    color: var(--text-muted);
+  }
+
+  .input-field:disabled,
+  .input-field[readonly] {
+    opacity: 0.8;
+  }
 }
 
 .tabular-nums {

@@ -18,6 +18,7 @@ interface KinerjaScheduleBannerProps {
   initData: KinerjaInitData | null;
   role: AuthRole;
   userId: string;
+  statusKeaktifan?: string;
   variant?: 'dashboard' | 'module';
   onActionClick?: () => void;
   actionLabel?: string;
@@ -27,6 +28,7 @@ export const KinerjaScheduleBanner: React.FC<KinerjaScheduleBannerProps> = ({
   initData,
   role,
   userId,
+  statusKeaktifan,
   variant = 'module',
   onActionClick,
   actionLabel,
@@ -49,8 +51,8 @@ export const KinerjaScheduleBanner: React.FC<KinerjaScheduleBannerProps> = ({
   const nowWitaMs = nowTick + serverOffsetMs;
 
   const evalRes = useMemo(
-    () => evaluateKinerjaSchedule(initData?.config, userId, role, nowWitaMs),
-    [initData?.config, userId, role, nowWitaMs]
+    () => evaluateKinerjaSchedule(initData?.config, userId, role, nowWitaMs, statusKeaktifan),
+    [initData?.config, userId, role, nowWitaMs, statusKeaktifan]
   );
 
   const countdown = useMemo(() => {
@@ -63,7 +65,7 @@ export const KinerjaScheduleBanner: React.FC<KinerjaScheduleBannerProps> = ({
   const isOpen = evalRes.status === 'OPEN_RUTIN' || evalRes.status === 'OPEN_INSIDENTIL';
   const isInsidentil =
     evalRes.status === 'OPEN_INSIDENTIL' || evalRes.status === 'UPCOMING_INSIDENTIL';
-  const isClosed = evalRes.status === 'CLOSED';
+  const isClosed = evalRes.status === 'CLOSED' || evalRes.status === 'INACTIVE_USER';
 
   const palette = isOpen
     ? isInsidentil

@@ -165,16 +165,17 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     return Number.isNaN(srv) ? 0 : srv - Date.now();
   }, [initData?.serverTimeWita]);
 
-  // Unified 2-Schedule Gate (Jadwal 1 Rutin tgl 1-5 semua Dai + Jadwal 2 Insidentil khusus Dai terpilih)
+  // Unified 2-Schedule Gate (Hanya Dai/Daiyah Aktif · Jadwal 1 Rutin tgl 1-5 + Jadwal 2 Insidentil khusus Dai terpilih)
   const scheduleEval = useMemo(
     () =>
       evaluateKinerjaSchedule(
         initData?.config,
         currentUser.id,
         role,
-        nowTickMs + serverOffsetMs
+        nowTickMs + serverOffsetMs,
+        currentUser.statusKeaktifan
       ),
-    [initData?.config, currentUser.id, role, nowTickMs, serverOffsetMs]
+    [initData?.config, currentUser.id, currentUser.statusKeaktifan, role, nowTickMs, serverOffsetMs]
   );
 
   const scheduleGate = useMemo(() => {
@@ -789,10 +790,14 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
       bulan: lastSubmittedPayload.bulan_laporan,
     });
 
+    const pimpinanBtnLabel =
+      initData?.config?.nama_tombol_pimpinan || 'Konfirmasi ke Pimpinan Tempat Tugas';
+    const showPimpinanBtn = initData?.config?.pimpinan_tampilkan_tombol !== false;
     const pimpinanMessage = buildPimpinanWaMessage(
       lastSubmittedPayload,
       penempatanText,
-      lastSubmittedUrls
+      lastSubmittedUrls,
+      initData?.config?.pimpinan_catatan_tambahan
     );
     const effectivePimpinanWa = overrideWaPimpinan.trim() || lastSubmittedPayload.wa_pimpinan || '';
     const pimpinanHref = buildPimpinanWaUrl(effectivePimpinanWa, pimpinanMessage);
@@ -832,7 +837,9 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
         </div>
 
         {/* 2 Distinct Confirmation Buttons */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2">
+        <div
+          className={`grid grid-cols-1 ${showPimpinanBtn ? 'sm:grid-cols-2' : ''} gap-3 pt-2`}
+        >
           {/* Button 1: Konfirmasi ke Lajnah Dai */}
           <a
             href={lajnahHref}
@@ -850,53 +857,54 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           </a>
 
           {/* Button 2: Konfirmasi ke Pimpinan Tempat Tugas */}
-          {pimpinanHref ? (
-            <a
-              href={pimpinanHref}
-              target="_blank"
-              rel="noopener noreferrer"
-              className="flex flex-col items-center justify-center gap-1.5 rounded-xl px-4 py-4 text-center border-2 transition-colors hover:opacity-95"
-              style={{
-                borderColor: 'var(--accent-primary)',
-                backgroundColor: 'var(--accent-soft)',
-                color: 'var(--accent-primary)',
-              }}
-            >
-              <div className="inline-flex items-center gap-2 text-sm font-bold">
-                <Send className="h-4 w-4 shrink-0" />
-                <span>Konfirmasi ke Pimpinan Tempat Tugas</span>
+          {showPimpinanBtn &&
+            (pimpinanHref ? (
+              <a
+                href={pimpinanHref}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex flex-col items-center justify-center gap-1.5 rounded-xl px-4 py-4 text-center border-2 transition-colors hover:opacity-95"
+                style={{
+                  borderColor: 'var(--accent-primary)',
+                  backgroundColor: 'var(--accent-soft)',
+                  color: 'var(--accent-primary)',
+                }}
+              >
+                <div className="inline-flex items-center gap-2 text-sm font-bold">
+                  <Send className="h-4 w-4 shrink-0" />
+                  <span>{pimpinanBtnLabel}</span>
+                </div>
+                <span className="text-[11px] font-medium opacity-90">
+                  {lastSubmittedPayload.nama_pimpinan
+                    ? `${lastSubmittedPayload.nama_pimpinan} (${normalizeKinerjaWaInput(effectivePimpinanWa)})`
+                    : `WA ${normalizeKinerjaWaInput(effectivePimpinanWa)} · Berisi seluruh daftar isian`}
+                </span>
+              </a>
+            ) : (
+              <div
+                className="rounded-xl border p-3.5 space-y-2 text-left"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                }}
+              >
+                <p className="text-xs font-bold text-amber-700 dark:text-amber-400">
+                  Nomor WA Pimpinan belum terisi di Profil Dai
+                </p>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={overrideWaPimpinan}
+                  onChange={(e) => setOverrideWaPimpinan(normalizeKinerjaWaInput(e.target.value))}
+                  placeholder="Masukkan WA Pimpinan (628...)"
+                  className="input-field w-full px-3 py-2 text-xs"
+                />
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Isi nomor WA di atas untuk langsung mengirim teks lengkap laporan ke Pimpinan, atau
+                  lengkapi di menu <strong>Profil Dai</strong>.
+                </p>
               </div>
-              <span className="text-[11px] font-medium opacity-90">
-                {lastSubmittedPayload.nama_pimpinan
-                  ? `${lastSubmittedPayload.nama_pimpinan} (${normalizeKinerjaWaInput(effectivePimpinanWa)})`
-                  : `WA ${normalizeKinerjaWaInput(effectivePimpinanWa)} · Berisi seluruh daftar isian`}
-              </span>
-            </a>
-          ) : (
-            <div
-              className="rounded-xl border p-3.5 space-y-2 text-left"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-surface-muted)',
-              }}
-            >
-              <p className="text-xs font-bold text-amber-700 dark:text-amber-400">
-                Nomor WA Pimpinan belum terisi di Profil Dai
-              </p>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={overrideWaPimpinan}
-                onChange={(e) => setOverrideWaPimpinan(normalizeKinerjaWaInput(e.target.value))}
-                placeholder="Masukkan WA Pimpinan (628...)"
-                className="input-field w-full px-3 py-2 text-xs"
-              />
-              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Isi nomor WA di atas untuk langsung mengirim teks lengkap laporan ke Pimpinan, atau
-                lengkapi di menu <strong>Profil Dai</strong>.
-              </p>
-            </div>
-          )}
+            ))}
         </div>
 
         {/* Preview & Copy Full Pimpinan Message */}
