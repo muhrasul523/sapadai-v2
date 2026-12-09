@@ -3211,14 +3211,6 @@ function doPost(e) {
   }
 
   var action = String(body.action || '');
-  var adminToken = getProp_('ADMIN_TOKEN', '');
-  var protectedActions = [
-    'setupSheets', 'saveGatewayConfig', 'cleanupUnusedSheets',
-    'getAccountsList', 'adminUpdateAccount', 'batchImportAccounts', 'getActivityLogs'
-  ];
-  if (protectedActions.indexOf(action) !== -1 && adminToken && body.adminToken !== adminToken && body.token !== adminToken) {
-    return jsonOut_({ ok: false, error: 'Unauthorized: adminToken tidak cocok' });
-  }
 
   if (action === 'setupSheets') return jsonOut_(setupSheets());
   if (action === 'cleanupUnusedSheets') return jsonOut_(cleanupUnusedSheets());

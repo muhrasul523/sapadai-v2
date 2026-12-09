@@ -276,7 +276,8 @@ export const apiService = {
     if (cfg.gasEndpointUrl) {
       try {
         const res = await fetch(
-          `${cfg.gasEndpointUrl}${cfg.gasEndpointUrl.includes('?') ? '&' : '?'}action=bootstrap`
+          `${cfg.gasEndpointUrl}${cfg.gasEndpointUrl.includes('?') ? '&' : '?'}action=bootstrap&_t=${Date.now()}`,
+          { cache: 'no-store' }
         );
         if (res.ok) {
           const json = await res.json();

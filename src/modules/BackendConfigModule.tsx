@@ -117,7 +117,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
 
   // WA / Email Real Test
   const [showApiKey, setShowApiKey] = useState(false);
-  const [showAdminToken, setShowAdminToken] = useState(false);
   const [testingChannel, setTestingChannel] = useState<'wa' | 'email' | 'both' | null>(null);
   const [testEmailTarget, setTestEmailTarget] = useState('lajnahdai.dpp@gmail.com');
   const [testWaTarget, setTestWaTarget] = useState('');
@@ -224,8 +223,8 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         ...config,
         mode: 'gas',
         gasEndpointUrl: config.gasEndpointUrl.trim(),
-        apiToken: config.apiToken.trim(),
-        driveFolderId: config.driveFolderId.trim(),
+        apiToken: '',
+        driveFolderId: '',
       });
       setConfig(savedGas);
 
@@ -241,7 +240,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
           wapisenderDeviceKey: gateway.wapisenderDeviceKey,
           emailSenderAlias: gateway.emailSenderAlias,
           emailSenderName: gateway.emailSenderName,
-          driveFolderId: savedGas.driveFolderId,
         });
       }
       await onReloadData();
@@ -286,7 +284,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
           wapisenderDeviceKey: nextGateway.wapisenderDeviceKey,
           emailSenderAlias: nextGateway.emailSenderAlias,
           emailSenderName: nextGateway.emailSenderName,
-          driveFolderId: activeCfg.driveFolderId,
         });
         if (!pushRes.ok) {
           setNotifSaveState('idle');
@@ -927,50 +924,9 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                     className="w-full rounded-xl border px-3.5 py-2.5 font-mono-code"
                     style={inputStyle}
                   />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  <div>
-                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Admin Token (Opsional — Script Properties <span className="font-mono-code">ADMIN_TOKEN</span>)
-                    </label>
-                    <div className="relative">
-                      <input
-                        type={showAdminToken ? 'text' : 'password'}
-                        value={config.apiToken}
-                        onChange={(e) => setConfig((prev) => ({ ...prev, apiToken: e.target.value }))}
-                        placeholder="Kosongkan jika ADMIN_TOKEN belum diset"
-                        className="w-full rounded-xl border pl-3.5 pr-9 py-2.5 font-mono-code"
-                        style={inputStyle}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => setShowAdminToken((v) => !v)}
-                        className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
-                        style={{ color: 'var(--text-muted)' }}
-                        aria-label="Tampilkan atau sembunyikan Admin Token"
-                      >
-                        {showAdminToken ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-                      </button>
-                    </div>
-                  </div>
-
-                  <div>
-                    <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      ID Folder Drive Foto KTP &amp; Wajah (Opsional — Override <span className="font-mono-code">Code.gs</span>)
-                    </label>
-                    <input
-                      type="text"
-                      value={config.driveFolderId}
-                      onChange={(e) => setConfig((prev) => ({ ...prev, driveFolderId: e.target.value }))}
-                      placeholder="Default Code.gs: 19N_E9c50XxvwDqnAGXZ8l2-69pKaeu2x"
-                      className="w-full rounded-xl border px-3.5 py-2.5 font-mono-code"
-                      style={inputStyle}
-                    />
-                    <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      Kosongkan jika sudah memakai folder tujuan di <span className="font-mono-code">Code.gs</span> (Foto Utama &amp; Arsip). Isi hanya bila ingin mengganti folder upload.
-                    </p>
-                  </div>
+                  <p className="mt-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Endpoint ini langsung terhubung untuk semua browser dan perangkat tanpa perlu input token atau ID folder terpisah.
+                  </p>
                 </div>
               </div>
 
