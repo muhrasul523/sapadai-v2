@@ -483,7 +483,8 @@ function readPlacementHistoryForApp_() {
   }).filter(function(item) { return Boolean(item.idDai); });
 }
 
-function mergeSdmAndPenempatan_() {
+function mergeSdmAndPenempatan_(opts) {
+  var isLite = !!(opts && opts.lite);
   var sdmList = readSheetObjects_('SDM');
   // Fallback baca sheet Users lama bila SDM masih kosong
   if (sdmList.length === 0) {
@@ -496,6 +497,9 @@ function mergeSdmAndPenempatan_() {
   sdmList.forEach(function(u) {
     var uid = String(u.id || '').trim();
     if (!uid) return;
+    // Hapus salinan string JSON duplikat agar respon API ringan
+    delete u.profilJson;
+    delete u.tanggunganJson;
     if (!u.profil || typeof u.profil !== 'object') {
       u.profil = {
         tempatLahir: '', tanggalLahir: '', nik: '', statusPernikahan: 'Menikah',
@@ -503,8 +507,30 @@ function mergeSdmAndPenempatan_() {
         tahunTugasMulai: '', alamatDomisili: '',
         kompetensiDakwah: '', kontakDaruratNama: '', kontakDaruratWa: ''
       };
+    } else if (isLite) {
+      var fp = u.profil;
+      u.profil = {
+        tempatLahir: fp.tempatLahir || '',
+        tanggalLahir: fp.tanggalLahir || '',
+        nik: fp.nik || '',
+        statusPernikahan: fp.statusPernikahan || 'Menikah',
+        jumlahTanggungan: Number(fp.jumlahTanggungan || 0),
+        pendidikanTerakhir: fp.pendidikanTerakhir || '',
+        almamater: fp.almamater || '',
+        tahunTugasMulai: fp.tahunTugasMulai || '',
+        alamatDomisili: fp.alamatDomisili || '',
+        kompetensiDakwah: '',
+        kontakDaruratNama: '',
+        kontakDaruratWa: '',
+        namaLengkapBesertaGelar: fp.namaLengkapBesertaGelar || '',
+        fotoWajahUrl: fp.fotoWajahUrl || '',
+        alumni: fp.alumni || '',
+        tahunDiutus: fp.tahunDiutus || '',
+        rekeningBerkahMobile: fp.rekeningBerkahMobile || ''
+      };
     }
     if (!Array.isArray(u.tanggungan)) u.tanggungan = [];
+    if (isLite) u.tanggungan = [];
     u.gender = inferGenderFromId_(uid, u.gender);
     byId[uid] = u;
     merged.push(u);
@@ -578,46 +604,49 @@ function mergeSdmAndPenempatan_() {
     }
   });
 
-  // Gabungkan data lengkap 69 kolom dari Sheet Update_Profil
-  var profilRows = readSheetObjects_('Update_Profil', false);
-  profilRows.forEach(function(pr) {
-    var did = String(pr.dai_id || '').trim();
-    if (!did) return;
-    if (!byId[did]) {
-      var g = inferGenderFromId_(did, '');
-      var defRole = g === 'P' ? 'daiyah' : 'dai';
-      var stub = {
-        id: did,
-        namaLengkap: String(pr.nama_lengkap_tanpa_gelar || pr.nama_sesuai_ktp || did).trim(),
-        role: defRole,
-        roles: [defRole],
-        gender: g,
-        whatsapp: '',
-        email: String(pr.email || '').trim(),
-        statusKeaktifan: 'Aktif',
-        akunTerverifikasi: true,
-        passwordUpdatedAt: todayWita_(),
-        nomorSK: '',
-        tanggalSK: '',
-        provinsiPenempatan: String(pr.domisili_prov || '').trim(),
-        kabupatenPenempatan: String(pr.domisili_kabkota || '').trim(),
-        kategoriWilayah: 'Reguler',
-        linkSKDrive: '',
-        profil: {
-          tempatLahir: '', tanggalLahir: '', nik: '', statusPernikahan: 'BELUM MENIKAH',
-          jumlahTanggungan: 0, pendidikanTerakhir: '', almamater: '',
-          tahunTugasMulai: '', alamatDomisili: '',
-          kompetensiDakwah: '', kontakDaruratNama: '', kontakDaruratWa: ''
-        },
-        tanggungan: []
-      };
-      byId[did] = stub;
-      merged.push(stub);
-    }
+  // Pada mode penuh, gabungkan data lengkap 69 kolom dari Sheet Update_Profil.
+  // Pada mode lite, Update_Profil dimuat di tahap 2 (bootstrapDetails) di latar belakang.
+  if (!isLite) {
+    var profilRows = readSheetObjects_('Update_Profil', false);
+    profilRows.forEach(function(pr) {
+      var did = String(pr.dai_id || '').trim();
+      if (!did) return;
+      if (!byId[did]) {
+        var g = inferGenderFromId_(did, '');
+        var defRole = g === 'P' ? 'daiyah' : 'dai';
+        var stub = {
+          id: did,
+          namaLengkap: String(pr.nama_lengkap_tanpa_gelar || pr.nama_sesuai_ktp || did).trim(),
+          role: defRole,
+          roles: [defRole],
+          gender: g,
+          whatsapp: '',
+          email: String(pr.email || '').trim(),
+          statusKeaktifan: 'Aktif',
+          akunTerverifikasi: true,
+          passwordUpdatedAt: todayWita_(),
+          nomorSK: '',
+          tanggalSK: '',
+          provinsiPenempatan: String(pr.domisili_prov || '').trim(),
+          kabupatenPenempatan: String(pr.domisili_kabkota || '').trim(),
+          kategoriWilayah: 'Reguler',
+          linkSKDrive: '',
+          profil: {
+            tempatLahir: '', tanggalLahir: '', nik: '', statusPernikahan: 'BELUM MENIKAH',
+            jumlahTanggungan: 0, pendidikanTerakhir: '', almamater: '',
+            tahunTugasMulai: '', alamatDomisili: '',
+            kompetensiDakwah: '', kontakDaruratNama: '', kontakDaruratWa: ''
+          },
+          tanggungan: []
+        };
+        byId[did] = stub;
+        merged.push(stub);
+      }
 
-    var target = byId[did];
-    applyUpdateProfilRowToUser_(target, pr);
-  });
+      var target = byId[did];
+      applyUpdateProfilRowToUser_(target, pr);
+    });
+  }
 
   // Sinkronkan nomor WA / email dari Sheet Akun bila di SDM masih kosong
   var akunRows = readSheetObjects_('Akun', false);
@@ -669,6 +698,45 @@ function mergeSdmAndPenempatan_() {
   });
 
   return merged;
+}
+
+function readProfileDetailsForApp_() {
+  var detailsById = {};
+  var sdmList = readSheetObjects_('SDM');
+  sdmList.forEach(function(u) {
+    var uid = String(u.id || '').trim();
+    if (!uid) return;
+    detailsById[uid] = {
+      id: uid,
+      namaLengkap: String(u.namaLengkap || uid).trim(),
+      email: String(u.email || '').trim(),
+      profil: (u.profil && typeof u.profil === 'object') ? u.profil : {},
+      tanggungan: Array.isArray(u.tanggungan) ? u.tanggungan : []
+    };
+  });
+
+  var profilRows = readSheetObjects_('Update_Profil', false);
+  profilRows.forEach(function(pr) {
+    var did = String(pr.dai_id || '').trim();
+    if (!did) return;
+    if (!detailsById[did]) {
+      detailsById[did] = {
+        id: did,
+        namaLengkap: String(pr.nama_lengkap_tanpa_gelar || pr.nama_sesuai_ktp || did).trim(),
+        email: String(pr.email || '').trim(),
+        profil: {
+          tempatLahir: '', tanggalLahir: '', nik: '', statusPernikahan: 'BELUM MENIKAH',
+          jumlahTanggungan: 0, pendidikanTerakhir: '', almamater: '',
+          tahunTugasMulai: '', alamatDomisili: '',
+          kompetensiDakwah: '', kontakDaruratNama: '', kontakDaruratWa: ''
+        },
+        tanggungan: []
+      };
+    }
+    applyUpdateProfilRowToUser_(detailsById[did], pr);
+  });
+
+  return detailsById;
 }
 
 function applyUpdateProfilRowToUser_(user, pr) {
@@ -757,7 +825,7 @@ function applyUpdateProfilRowToUser_(user, pr) {
   p.namaPemilik = s('nama_pemilik') || p.namaPemilik || '';
 }
 
-function readInformasiPublikForApp_() {
+function readInformasiPublikForApp_(includeOgDataUrl) {
   var rows = readSheetObjects_('InformasiPublik');
   var docs = [];
   var contacts = [];
@@ -797,7 +865,11 @@ function readInformasiPublikForApp_() {
       if (kode && unit) customUnits.push({ kode: kode, unit: unit });
     } else if (tipe === 'BRANDING') {
       try {
-        branding = JSON.parse(String(r.deskripsiAtauDivisi || '{}'));
+        var parsedBranding = JSON.parse(String(r.deskripsiAtauDivisi || '{}'));
+        if (!includeOgDataUrl && parsedBranding && parsedBranding.ogImageDataUrl) {
+          parsedBranding = Object.assign({}, parsedBranding, { ogImageDataUrl: '' });
+        }
+        branding = parsedBranding;
       } catch (e) {}
     }
   });
@@ -846,15 +918,23 @@ function upsertInformasiPublik_(tipe, payload) {
     });
   }
   if (tipe === 'BRANDING') {
+    var mergedBranding = Object.assign({}, payload || {});
+    if (!mergedBranding.ogImageDataUrl && !mergedBranding.clearOgImage) {
+      var currentPub = readInformasiPublikForApp_(true);
+      if (currentPub && currentPub.branding && currentPub.branding.ogImageDataUrl) {
+        mergedBranding.ogImageDataUrl = currentPub.branding.ogImageDataUrl;
+      }
+    }
+    delete mergedBranding.clearOgImage;
     return upsertById_('InformasiPublik', 'id', {
       id: 'APP_BRANDING',
       tipe: 'BRANDING',
-      judulAtauNama: String(payload.appName || 'SAPADAI'),
-      kategoriAtauJabatan: String(payload.appShortName || 'SAPADAI'),
-      deskripsiAtauDivisi: JSON.stringify(payload || {}),
+      judulAtauNama: String(mergedBranding.appName || 'SAPADAI'),
+      kategoriAtauJabatan: String(mergedBranding.appShortName || 'SAPADAI'),
+      deskripsiAtauDivisi: JSON.stringify(mergedBranding),
       nomorAtauWa: '',
-      visibilityAtauJam: String(payload.themeColor || '#016a5c'),
-      fileUrlAtauCakupan: String(payload.ogImagePublicUrl || ''),
+      visibilityAtauJam: String(mergedBranding.themeColor || '#016a5c'),
+      fileUrlAtauCakupan: String(mergedBranding.ogImagePublicUrl || ''),
       formatFile: 'JSON',
       ukuranFile: '',
       updatedAt: todayWita_(),
@@ -3178,18 +3258,20 @@ function doGet(e) {
   if (action === 'ping') {
     return jsonOut_({
       ok: true,
-      app: 'SAPADAI GAS API (Terpadu + Wapisender v5 + Audit Log)',
+      app: 'SAPADAI GAS API (Terpadu + Wapisender v5 + Audit Log + Lite Sync)',
       timestamp: nowWita_()
     });
   }
   if (action === 'bootstrap') {
-    var pub = readInformasiPublikForApp_();
+    var isLite = !!(e && e.parameter && String(e.parameter.mode || '').toLowerCase() === 'lite');
+    var pub = readInformasiPublikForApp_(false);
     return jsonOut_({
       ok: true,
+      mode: isLite ? 'lite' : 'full',
       data: {
-        users: mergeSdmAndPenempatan_(),
+        users: mergeSdmAndPenempatan_({ lite: isLite }),
         units: pub.units,
-        placementHistory: readPlacementHistoryForApp_(),
+        placementHistory: isLite ? [] : readPlacementHistoryForApp_(),
         reports: readSheetObjects_('LaporanKinerja'),
         kafalah: readSheetObjects_('Kafalah'),
         leaves: readSheetObjects_('Perizinan'),
@@ -3197,6 +3279,24 @@ function doGet(e) {
         contacts: pub.contacts,
         branding: pub.branding
       },
+      timestamp: nowWita_()
+    });
+  }
+  if (action === 'bootstrapDetails') {
+    return jsonOut_({
+      ok: true,
+      data: {
+        profileDetails: readProfileDetailsForApp_(),
+        placementHistory: readPlacementHistoryForApp_()
+      },
+      timestamp: nowWita_()
+    });
+  }
+  if (action === 'getBrandingFull') {
+    var pubFull = readInformasiPublikForApp_(true);
+    return jsonOut_({
+      ok: true,
+      branding: pubFull.branding,
       timestamp: nowWita_()
     });
   }

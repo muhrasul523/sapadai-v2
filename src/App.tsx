@@ -195,20 +195,46 @@ export default function App() {
     [activeMenu]
   );
 
-  // Initial bootstrap (syncs from GAS silently in background if cached data exists)
+  // Initial 2-stage bootstrap: instant IndexedDB hydrate -> fast Lite sync -> silent full details sync
   useEffect(() => {
+    let cancelled = false;
+    let liveArrived = false;
+
+    void apiService.hydrateFromStore().then((stored) => {
+      if (cancelled || liveArrived || !stored) return;
+      setSnapshot(stored);
+      if (stored.branding) setBranding(stored.branding);
+      setIsBootstrapping(false);
+    });
+
     apiService
-      .bootstrap()
+      .bootstrap({ lite: true })
       .then((res) => {
+        if (cancelled) return;
+        liveArrived = true;
         setSnapshot(res.data);
         if (res.data.branding) {
           setBranding(res.data.branding);
         }
         if (res.notice) showToast(res.notice);
+        setIsBootstrapping(false);
+
+        // Stage 2: hydrate full 69-column profiles & placement history silently in background
+        if (res.mode === 'lite') {
+          void apiService.bootstrapDetails(res.data).then((fullSnap) => {
+            if (!cancelled && fullSnap) {
+              setSnapshot(fullSnap);
+            }
+          });
+        }
       })
       .finally(() => {
-        setIsBootstrapping(false);
+        if (!cancelled) setIsBootstrapping(false);
       });
+
+    return () => {
+      cancelled = true;
+    };
   }, [showToast]);
 
   // Persist active session indefinitely (Login 1x di perangkat / PWA)
@@ -569,13 +595,18 @@ export default function App() {
       label: 'Menyinkronkan data dari Google Apps Script...',
       seed: prev.seed + 1,
     }));
-    const res = await apiService.bootstrap();
+    const res = await apiService.bootstrap({ lite: true });
     setSnapshot(res.data);
     if (res.data.branding) setBranding(res.data.branding);
     setSyncingOverlay((prev) => ({ ...prev, active: false }));
     showToast(
       res.notice || 'Data berhasil disinkronkan dari Google Apps Script.'
     );
+    if (res.mode === 'lite') {
+      void apiService.bootstrapDetails(res.data).then((fullSnap) => {
+        if (fullSnap) setSnapshot(fullSnap);
+      });
+    }
   };
 
   const handleResetSuperAdminSuite = () => {

@@ -42,10 +42,16 @@ export function saveBrandingLocal(next: Partial<AppBrandingSettings>): AppBrandi
   const merged: AppBrandingSettings = {
     ...prev,
     ...next,
+    // Keep existing ogImageDataUrl if incoming lite branding omits it
+    ogImageDataUrl:
+      next.ogImageDataUrl !== undefined && next.ogImageDataUrl !== ''
+        ? next.ogImageDataUrl
+        : prev.ogImageDataUrl || '',
     updatedAt: next.updatedAt || new Date().toISOString(),
   };
   try {
-    localStorage.setItem(BRANDING_STORAGE_KEY, JSON.stringify(merged));
+    const slimForStorage: AppBrandingSettings = { ...merged, ogImageDataUrl: '' };
+    localStorage.setItem(BRANDING_STORAGE_KEY, JSON.stringify(slimForStorage));
   } catch {
     // ignore quota error
   }

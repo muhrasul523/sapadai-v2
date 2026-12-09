@@ -6,9 +6,14 @@ import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
+  const APP_BUILD_ID = new Date().toISOString().replace(/[-:.TZ]/g, '').slice(0, 14);
+
   return {
     // WAJIB './' agar asset JS/CSS tidak 404 di username.github.io/repo maupun domain kustom
     base: './',
+    define: {
+      __APP_BUILD_ID__: JSON.stringify(APP_BUILD_ID),
+    },
     plugins: [
       react(),
       tailwindcss(),
@@ -61,10 +66,35 @@ export default defineConfig(() => {
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,jpg,woff,woff2}'],
-          globIgnores: ['**/assets/aistudio/**', '**/data/wilayah/kelurahan-index.json'],
+          navigateFallback: null,
+          // Jangan precache index.html agar setiap deploy baru langsung aktif di semua browser tanpa nyangkut di versi lama
+          globPatterns: ['**/*.{js,css,ico,png,svg,jpg,woff,woff2}'],
+          globIgnores: [
+            '**/assets/aistudio/**',
+            '**/data/wilayah/kelurahan-index.json',
+            '**/version.json',
+          ],
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           runtimeCaching: [
+            {
+              urlPattern: ({request}) => request.mode === 'navigate',
+              handler: 'NetworkFirst',
+              options: {
+                cacheName: 'sapadai-pages-network-first',
+                networkTimeoutSeconds: 4,
+                expiration: {
+                  maxEntries: 5,
+                  maxAgeSeconds: 60 * 60 * 24,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /\/version\.json(\?.*)?$/i,
+              handler: 'NetworkOnly',
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
@@ -114,6 +144,28 @@ export default defineConfig(() => {
           type: 'module',
         },
       }),
+      // Emit dist/version.json on every production build so all browsers auto-detect new deploys
+      {
+        name: 'emit-version-json',
+        apply: 'build',
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          if (fs.existsSync(distDir)) {
+            const payload = {
+              buildId: APP_BUILD_ID,
+              builtAt: new Date().toISOString(),
+            };
+            fs.writeFileSync(
+              path.resolve(distDir, 'version.json'),
+              JSON.stringify(payload, null, 2),
+              'utf8'
+            );
+          }
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

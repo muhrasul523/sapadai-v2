@@ -1,4 +1,9 @@
 import { loadBranding, saveBrandingLocal } from './brandingService';
+import {
+  clearSnapshotFromIdb,
+  readSnapshotFromIdb,
+  writeSnapshotToIdb,
+} from './snapshotStore';
 import { OFFICIAL_UNITS } from './wilayahService';
 import type {
   AccountCredentialRow,
@@ -94,6 +99,27 @@ export const DEFAULT_GAS_ENDPOINT_URL =
 
 const LEGACY_BROKEN_GAS_URL =
   'https://script.google.com/macros/s/AKfycbw6NpiLmPCSBwo7XB0tMrOArrRlvGjQsh_Ecd2syjxrJF1kAOGkdyCyBxGCb2cE-56M7PA/exec';
+
+let memorySnapshot: SapadaiStateSnapshot | null = null;
+
+function normalizeSnapshot(raw: Partial<SapadaiStateSnapshot> | null | undefined): SapadaiStateSnapshot {
+  if (!raw) return createEmptyLiveSnapshot();
+  return {
+    users: Array.isArray(raw.users) ? normalizeUserRolesList(raw.users) : [],
+    units:
+      Array.isArray(raw.units) && raw.units.length > 0
+        ? raw.units
+        : OFFICIAL_UNITS.map((u) => ({ ...u })),
+    placementHistory: Array.isArray(raw.placementHistory) ? raw.placementHistory : [],
+    reports: Array.isArray(raw.reports) ? raw.reports : [],
+    kafalah: Array.isArray(raw.kafalah) ? raw.kafalah : [],
+    leaves: Array.isArray(raw.leaves) ? raw.leaves : [],
+    documents: Array.isArray(raw.documents) ? raw.documents : [],
+    contacts: Array.isArray(raw.contacts) ? raw.contacts : [],
+    branding: raw.branding || loadBranding(),
+    activityLogs: Array.isArray(raw.activityLogs) ? raw.activityLogs : [],
+  };
+}
 
 const DEFAULT_CONFIG: BackendConfig = {
   mode: 'gas',
@@ -201,48 +227,74 @@ export const apiService = {
   },
 
   loadLocalSnapshot(): SapadaiStateSnapshot {
+    if (memorySnapshot) {
+      return memorySnapshot;
+    }
     try {
       const source = localStorage.getItem(DATA_SOURCE_KEY);
       const raw = localStorage.getItem(DATA_STORAGE_KEY);
       if (!raw || source !== 'gas') {
         const emptyLive = createEmptyLiveSnapshot();
-        localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(emptyLive));
-        localStorage.setItem(DATA_SOURCE_KEY, 'gas');
+        memorySnapshot = emptyLive;
         return emptyLive;
       }
       const parsedLive = JSON.parse(raw) as SapadaiStateSnapshot;
-      return {
-        users: Array.isArray(parsedLive.users) ? normalizeUserRolesList(parsedLive.users) : [],
-        units:
-          Array.isArray(parsedLive.units) && parsedLive.units.length > 0
-            ? parsedLive.units
-            : OFFICIAL_UNITS.map((u) => ({ ...u })),
-        placementHistory: Array.isArray(parsedLive.placementHistory) ? parsedLive.placementHistory : [],
-        reports: Array.isArray(parsedLive.reports) ? parsedLive.reports : [],
-        kafalah: Array.isArray(parsedLive.kafalah) ? parsedLive.kafalah : [],
-        leaves: Array.isArray(parsedLive.leaves) ? parsedLive.leaves : [],
-        documents: Array.isArray(parsedLive.documents) ? parsedLive.documents : [],
-        contacts: Array.isArray(parsedLive.contacts) ? parsedLive.contacts : [],
-        branding: parsedLive.branding || loadBranding(),
-        activityLogs: Array.isArray(parsedLive.activityLogs) ? parsedLive.activityLogs : [],
-      };
+      const normalized = normalizeSnapshot(parsedLive);
+      memorySnapshot = normalized;
+      return normalized;
     } catch {
-      return createEmptyLiveSnapshot();
+      const emptyLive = createEmptyLiveSnapshot();
+      memorySnapshot = emptyLive;
+      return emptyLive;
     }
   },
 
-  saveLocalSnapshot(snapshot: SapadaiStateSnapshot): void {
+  async hydrateFromStore(): Promise<SapadaiStateSnapshot | null> {
     try {
-      localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(snapshot));
-      localStorage.setItem(DATA_SOURCE_KEY, 'gas');
+      const idbSnap = await readSnapshotFromIdb();
+      if (idbSnap && Array.isArray(idbSnap.users) && idbSnap.users.length > 0) {
+        const normalized = normalizeSnapshot(idbSnap);
+        memorySnapshot = normalized;
+        return normalized;
+      }
     } catch {
-      // ignore storage quota errors
+      // ignore idb errors
+    }
+    return null;
+  },
+
+  saveLocalSnapshot(snapshot: SapadaiStateSnapshot): void {
+    const normalized = normalizeSnapshot(snapshot);
+    memorySnapshot = normalized;
+    void writeSnapshotToIdb(normalized);
+    try {
+      localStorage.setItem(DATA_SOURCE_KEY, 'gas');
+      // Only mirror small snapshots to localStorage; large 812+ snapshots live safely in IndexedDB
+      const serialized = JSON.stringify(normalized);
+      if (serialized.length < 1_200_000) {
+        localStorage.setItem(DATA_STORAGE_KEY, serialized);
+      } else {
+        localStorage.removeItem(DATA_STORAGE_KEY);
+      }
+    } catch {
+      try {
+        localStorage.removeItem(DATA_STORAGE_KEY);
+      } catch {
+        // ignore
+      }
     }
   },
 
   clearMockDataForLiveMode(): SapadaiStateSnapshot {
     const empty = createEmptyLiveSnapshot();
-    this.saveLocalSnapshot(empty);
+    memorySnapshot = empty;
+    void clearSnapshotFromIdb();
+    try {
+      localStorage.removeItem(DATA_STORAGE_KEY);
+      localStorage.setItem(DATA_SOURCE_KEY, 'gas');
+    } catch {
+      // ignore
+    }
     return empty;
   },
 
@@ -254,7 +306,9 @@ export const apiService = {
       };
     }
     try {
-      const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}action=ping`);
+      const res = await fetch(`${url}${url.includes('?') ? '&' : '?'}action=ping&_t=${Date.now()}`, {
+        cache: 'no-store',
+      });
       if (!res.ok) {
         return { ok: false, message: `Server merespons dengan status HTTP ${res.status}.` };
       }
@@ -271,26 +325,73 @@ export const apiService = {
     }
   },
 
-  async bootstrap(): Promise<{ data: SapadaiStateSnapshot; source: 'gas'; notice?: string }> {
+  async bootstrap(opts?: { lite?: boolean }): Promise<{
+    data: SapadaiStateSnapshot;
+    source: 'gas';
+    mode: 'lite' | 'full';
+    notice?: string;
+  }> {
     const cfg = this.getConfig();
+    const useLite = opts?.lite !== false;
     if (cfg.gasEndpointUrl) {
       try {
+        const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+        const modeParam = useLite ? '&mode=lite' : '';
         const res = await fetch(
-          `${cfg.gasEndpointUrl}${cfg.gasEndpointUrl.includes('?') ? '&' : '?'}action=bootstrap&_t=${Date.now()}`,
+          `${cfg.gasEndpointUrl}${sep}action=bootstrap${modeParam}&_t=${Date.now()}`,
           { cache: 'no-store' }
         );
         if (res.ok) {
           const json = await res.json();
           if (json?.ok && json.data) {
+            const responseMode: 'lite' | 'full' = json.mode === 'lite' ? 'lite' : 'full';
+            const prevSnap = this.loadLocalSnapshot();
+            const prevUserById = new Map(
+              prevSnap.users.map((u) => [u.id.trim().toUpperCase(), u])
+            );
+
+            const incomingUsers = Array.isArray(json.data.users)
+              ? normalizeUserRolesList(json.data.users)
+              : [];
+
+            // Preserve detailed profile fields & tanggungan already loaded in IndexedDB while Stage 2 hydrates
+            const mergedUsers =
+              responseMode === 'lite'
+                ? incomingUsers.map((u) => {
+                    const prev = prevUserById.get(u.id.trim().toUpperCase());
+                    if (!prev) return u;
+                    return {
+                      ...u,
+                      profil: {
+                        ...prev.profil,
+                        ...Object.fromEntries(
+                          Object.entries(u.profil || {}).filter(([, val]) =>
+                            val !== '' && val !== undefined && val !== null
+                          )
+                        ),
+                      },
+                      tanggungan:
+                        Array.isArray(u.tanggungan) && u.tanggungan.length > 0
+                          ? u.tanggungan
+                          : prev.tanggungan || [],
+                    };
+                  })
+                : incomingUsers;
+
+            const incomingHistory = Array.isArray(json.data.placementHistory)
+              ? json.data.placementHistory
+              : [];
+
             const liveSnapshot: SapadaiStateSnapshot = {
-              users: Array.isArray(json.data.users) ? normalizeUserRolesList(json.data.users) : [],
+              users: mergedUsers,
               units:
                 Array.isArray(json.data.units) && json.data.units.length > 0
                   ? json.data.units
                   : OFFICIAL_UNITS.map((u) => ({ ...u })),
-              placementHistory: Array.isArray(json.data.placementHistory)
-                ? json.data.placementHistory
-                : [],
+              placementHistory:
+                responseMode === 'lite' && incomingHistory.length === 0
+                  ? prevSnap.placementHistory
+                  : incomingHistory,
               reports: Array.isArray(json.data.reports) ? json.data.reports : [],
               kafalah: Array.isArray(json.data.kafalah) ? json.data.kafalah : [],
               leaves: Array.isArray(json.data.leaves) ? json.data.leaves : [],
@@ -299,27 +400,115 @@ export const apiService = {
               branding: json.data.branding
                 ? saveBrandingLocal(json.data.branding as Partial<AppBrandingSettings>)
                 : loadBranding(),
-              activityLogs: Array.isArray(json.data.activityLogs) ? json.data.activityLogs : [],
+              activityLogs: Array.isArray(json.data.activityLogs)
+                ? json.data.activityLogs
+                : prevSnap.activityLogs || [],
             };
             this.saveLocalSnapshot(liveSnapshot);
             this.saveConfig({ lastSyncedAt: new Date().toISOString() });
-            return { data: liveSnapshot, source: 'gas' };
+            return { data: liveSnapshot, source: 'gas', mode: responseMode };
           }
         }
         return {
           data: this.loadLocalSnapshot(),
           source: 'gas',
+          mode: 'full',
           notice: 'Endpoint GAS merespons error. Periksa deployment Web App Apps Script (/exec).',
         };
       } catch {
         return {
           data: this.loadLocalSnapshot(),
           source: 'gas',
+          mode: 'full',
           notice: 'Endpoint GAS belum terjangkau. Periksa URL Web App (/exec) atau koneksi internet.',
         };
       }
     }
-    return { data: this.loadLocalSnapshot(), source: 'gas' };
+    return { data: this.loadLocalSnapshot(), source: 'gas', mode: 'full' };
+  },
+
+  async bootstrapDetails(baseSnapshot?: SapadaiStateSnapshot): Promise<SapadaiStateSnapshot | null> {
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl) return null;
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=bootstrapDetails&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) return null;
+      const json = await res.json();
+      if (!json?.ok || !json.data) return null;
+
+      const current = baseSnapshot ? normalizeSnapshot(baseSnapshot) : this.loadLocalSnapshot();
+      const detailsMap = (json.data.profileDetails || {}) as Record<
+        string,
+        {
+          id?: string;
+          namaLengkap?: string;
+          email?: string;
+          profil?: UserAccount['profil'];
+          tanggungan?: UserAccount['tanggungan'];
+        }
+      >;
+
+      const detailsLookup = new Map<string, (typeof detailsMap)[string]>();
+      Object.entries(detailsMap).forEach(([k, v]) => {
+        if (k) detailsLookup.set(k.trim().toUpperCase(), v);
+      });
+
+      const mergedUsers = current.users.map((u) => {
+        const det = detailsLookup.get(u.id.trim().toUpperCase());
+        if (!det) return u;
+        return {
+          ...u,
+          email: det.email || u.email,
+          profil: {
+            ...u.profil,
+            ...(det.profil || {}),
+          },
+          tanggungan:
+            Array.isArray(det.tanggungan) && det.tanggungan.length > 0
+              ? det.tanggungan
+              : u.tanggungan || [],
+        };
+      });
+
+      const mergedSnapshot: SapadaiStateSnapshot = {
+        ...current,
+        users: normalizeUserRolesList(mergedUsers),
+        placementHistory: Array.isArray(json.data.placementHistory)
+          ? json.data.placementHistory
+          : current.placementHistory,
+      };
+      this.saveLocalSnapshot(mergedSnapshot);
+      return mergedSnapshot;
+    } catch {
+      return null;
+    }
+  },
+
+  async fetchFullBranding(): Promise<AppBrandingSettings | null> {
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl) return null;
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=getBrandingFull&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) return null;
+      const json = await res.json();
+      if (json?.ok && json.branding) {
+        return {
+          ...loadBranding(),
+          ...(json.branding as Partial<AppBrandingSettings>),
+        };
+      }
+      return null;
+    } catch {
+      return null;
+    }
   },
 
   async postToGasIfEnabled(

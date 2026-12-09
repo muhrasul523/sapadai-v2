@@ -88,6 +88,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   useEffect(() => {
     setDraftBranding({ ...DEFAULT_BRANDING, ...branding });
   }, [branding]);
+
   const [gateway, setGateway] = useState<WaGatewaySettings>(() => ({
     ...suite.gateway,
     wapisenderBaseUrl: suite.gateway.wapisenderBaseUrl || 'https://wapisender.id/api',
@@ -105,6 +106,22 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   const [activeTab, setActiveTab] = useState<
     'codegs' | 'branding' | 'backend' | 'notifications'
   >('codegs');
+
+  useEffect(() => {
+    if (activeTab !== 'branding') return;
+    let cancelled = false;
+    void apiService.fetchFullBranding().then((full) => {
+      if (!cancelled && full && full.ogImageDataUrl) {
+        setDraftBranding((prev) => ({
+          ...prev,
+          ogImageDataUrl: prev.ogImageDataUrl || full.ogImageDataUrl,
+        }));
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab]);
 
   // Visual save button states
   const [backendSaveState, setBackendSaveState] = useState<SaveVisualState>('idle');
