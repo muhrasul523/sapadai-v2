@@ -19,7 +19,6 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
-import { MONTHLY_TREND_STATS } from '../data/mockData';
 import type {
   KafalahRecord,
   LeaveRequest,
@@ -37,6 +36,7 @@ interface DashboardModuleProps {
   scopedReports: MonthlyReport[];
   scopedKafalah: KafalahRecord[];
   scopedLeaves: LeaveRequest[];
+  isLoading?: boolean;
   onNavigate: (menu: MenuKey) => void;
 }
 
@@ -47,6 +47,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   scopedReports,
   scopedKafalah,
   scopedLeaves,
+  isLoading = false,
   onNavigate,
 }) => {
   const isPersonal = role === 'dai' || role === 'daiyah';
@@ -85,6 +86,31 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
       nilai: r.nilaiKinerja ?? 0,
       binaan: r.jumlahBinaanAktif,
     }));
+
+  const adminTrend = (() => {
+    if (scopedReports.length === 0) return [];
+    const byPeriod = new Map<string, { total: number; scoreSum: number; scoreCount: number }>();
+    scopedReports.forEach((r) => {
+      const p = String(r.periodeBulan || '').trim();
+      if (!p) return;
+      const cur = byPeriod.get(p) || { total: 0, scoreSum: 0, scoreCount: 0 };
+      cur.total += 1;
+      if (typeof r.nilaiKinerja === 'number') {
+        cur.scoreSum += r.nilaiKinerja;
+        cur.scoreCount += 1;
+      }
+      byPeriod.set(p, cur);
+    });
+    const denom = Math.max(1, daiList.length);
+    return Array.from(byPeriod.entries())
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-6)
+      .map(([periode, stats]) => ({
+        bulan: formatPeriodLabel(periode).split(' ')[0].slice(0, 3),
+        laporanMasuk: Math.min(100, Math.round((stats.total / denom) * 100)),
+        rataKinerja: stats.scoreCount > 0 ? Math.round(stats.scoreSum / stats.scoreCount) : 0,
+      }));
+  })();
 
   const scopeNotice =
     role === 'super_admin'
@@ -208,11 +234,12 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 <Users className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
               </div>
               <p className="mt-2.5 text-3xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {daiList.length}
+                {isLoading && daiList.length === 0 ? '…' : daiList.length}
               </p>
               <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                {daiList.filter((d) => d.statusKeaktifan === 'Aktif').length} Aktif ·{' '}
-                {daiList.filter((d) => d.statusKeaktifan !== 'Aktif').length} Cuti/Mutasi
+                {isLoading && daiList.length === 0
+                  ? 'Memuat data SDM terbaru…'
+                  : `${daiList.filter((d) => d.statusKeaktifan === 'Aktif').length} Aktif · ${daiList.filter((d) => d.statusKeaktifan !== 'Aktif').length} Cuti/Mutasi`}
               </p>
             </div>
 
@@ -222,7 +249,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 <ClipboardCheck className="h-4 w-4" style={{ color: 'var(--accent-gold)' }} />
               </div>
               <p className="mt-2.5 text-3xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {pendingReports.length}
+                {isLoading && scopedReports.length === 0 ? '…' : pendingReports.length}
               </p>
               <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
                 {verifiedReports.length} terverifikasi · {revisionReports.length} perlu revisi
@@ -235,7 +262,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 <CheckCircle2 className="h-4 w-4" style={{ color: 'var(--accent-secondary)' }} />
               </div>
               <p className="mt-2.5 text-3xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {avgScore}
+                {isLoading && scopedReports.length === 0 ? '…' : avgScore}
                 <span className="text-sm font-semibold ml-1" style={{ color: 'var(--text-muted)' }}>/ 100</span>
               </p>
               <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
@@ -249,7 +276,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 <Wallet className="h-4 w-4" style={{ color: 'var(--accent-tertiary)' }} />
               </div>
               <p className="mt-2.5 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {formatRupiah(totalKafalahMonth)}
+                {isLoading && scopedKafalah.length === 0 ? '…' : formatRupiah(totalKafalahMonth)}
               </p>
               <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
                 {pendingLeaves.length} pengajuan izin/cuti menunggu
@@ -278,79 +305,96 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           </div>
 
           <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              {isPersonal ? (
-                <AreaChart data={personalTrend.length ? personalTrend : [{ bulan: 'Nov', nilai: 0, binaan: 0 }]}>
-                  <defs>
-                    <linearGradient id="sapadaiArea" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#0a7b8a" stopOpacity={0.35} />
-                      <stop offset="95%" stopColor="#0a7b8a" stopOpacity={0.02} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
-                  <XAxis dataKey="bulan" tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
-                  <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      borderRadius: '10px',
-                      fontSize: '12px',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="nilai"
-                    name="Nilai Kinerja"
-                    stroke="#016a5c"
-                    strokeWidth={2.5}
-                    fill="url(#sapadaiArea)"
-                  />
-                </AreaChart>
-              ) : (
-                <AreaChart data={MONTHLY_TREND_STATS}>
-                  <defs>
-                    <linearGradient id="gradMasuk" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#1ba7b8" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#1ba7b8" stopOpacity={0.02} />
-                    </linearGradient>
-                    <linearGradient id="gradNilai" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#ebba06" stopOpacity={0.28} />
-                      <stop offset="95%" stopColor="#ebba06" stopOpacity={0.02} />
-                    </linearGradient>
-                  </defs>
-                  <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
-                  <XAxis dataKey="bulan" tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
-                  <YAxis domain={[60, 100]} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
-                  <Tooltip
-                    contentStyle={{
-                      backgroundColor: 'var(--bg-surface)',
-                      borderColor: 'var(--border-subtle)',
-                      borderRadius: '10px',
-                      fontSize: '12px',
-                      color: 'var(--text-primary)',
-                    }}
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="laporanMasuk"
-                    name="Laporan Masuk (%)"
-                    stroke="#0a7b8a"
-                    strokeWidth={2.5}
-                    fill="url(#gradMasuk)"
-                  />
-                  <Area
-                    type="monotone"
-                    dataKey="rataKinerja"
-                    name="Rata-rata Kinerja"
-                    stroke="#cf8b0c"
-                    strokeWidth={2.5}
-                    fill="url(#gradNilai)"
-                  />
-                </AreaChart>
-              )}
-            </ResponsiveContainer>
+            {!isPersonal && adminTrend.length === 0 ? (
+              <div
+                className="h-full w-full flex flex-col items-center justify-center rounded-xl border border-dashed text-center px-6"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-muted)',
+                }}
+              >
+                <p className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Belum ada data laporan kinerja bulanan
+                </p>
+                <p className="mt-1 text-[11px]">
+                  Grafik tren akan terisi otomatis setelah laporan kinerja bulanan masuk.
+                </p>
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                {isPersonal ? (
+                  <AreaChart data={personalTrend.length ? personalTrend : [{ bulan: 'Nov', nilai: 0, binaan: 0 }]}>
+                    <defs>
+                      <linearGradient id="sapadaiArea" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#0a7b8a" stopOpacity={0.35} />
+                        <stop offset="95%" stopColor="#0a7b8a" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
+                    <XAxis dataKey="bulan" tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
+                    <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="nilai"
+                      name="Nilai Kinerja"
+                      stroke="#016a5c"
+                      strokeWidth={2.5}
+                      fill="url(#sapadaiArea)"
+                    />
+                  </AreaChart>
+                ) : (
+                  <AreaChart data={adminTrend}>
+                    <defs>
+                      <linearGradient id="gradMasuk" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#1ba7b8" stopOpacity={0.3} />
+                        <stop offset="95%" stopColor="#1ba7b8" stopOpacity={0.02} />
+                      </linearGradient>
+                      <linearGradient id="gradNilai" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="5%" stopColor="#ebba06" stopOpacity={0.28} />
+                        <stop offset="95%" stopColor="#ebba06" stopOpacity={0.02} />
+                      </linearGradient>
+                    </defs>
+                    <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
+                    <XAxis dataKey="bulan" tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
+                    <YAxis domain={[0, 100]} tick={{ fontSize: 12, fill: 'var(--text-muted)' }} />
+                    <Tooltip
+                      contentStyle={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        borderRadius: '10px',
+                        fontSize: '12px',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="laporanMasuk"
+                      name="Laporan Masuk (%)"
+                      stroke="#0a7b8a"
+                      strokeWidth={2.5}
+                      fill="url(#gradMasuk)"
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="rataKinerja"
+                      name="Rata-rata Kinerja"
+                      stroke="#cf8b0c"
+                      strokeWidth={2.5}
+                      fill="url(#gradNilai)"
+                    />
+                  </AreaChart>
+                )}
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
 

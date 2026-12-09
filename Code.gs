@@ -362,7 +362,7 @@ function getHeaderMap_(sheet) {
   return { headers: headers, map: map };
 }
 
-function readSheetObjects_(sheetName, createIfMissing) {
+function readSheetObjects_(sheetName, createIfMissing, skipHeavyJson) {
   var ss = getSpreadsheet_();
   var sheet = createIfMissing === false
     ? ss.getSheetByName(sheetName)
@@ -379,6 +379,9 @@ function readSheetObjects_(sheetName, createIfMissing) {
     hm.headers.forEach(function(h, idx) {
       var key = String(h || '').trim();
       if (!key) return;
+      if (skipHeavyJson && (key === 'profilJson' || key === 'tanggunganJson')) {
+        return;
+      }
       var val = row[idx];
       if (isAkunSheet && (key === 'Password' || key === 'password' || key === 'ID' || key === 'id')) {
         val = cleanSheetText_(val);
@@ -485,10 +488,10 @@ function readPlacementHistoryForApp_() {
 
 function mergeSdmAndPenempatan_(opts) {
   var isLite = !!(opts && opts.lite);
-  var sdmList = readSheetObjects_('SDM');
+  var sdmList = readSheetObjects_('SDM', true, isLite);
   // Fallback baca sheet Users lama bila SDM masih kosong
   if (sdmList.length === 0) {
-    sdmList = readSheetObjects_('Users', false);
+    sdmList = readSheetObjects_('Users', false, isLite);
   }
   var penempatan = readSheetObjects_('Penempatan');
   var byId = {};
@@ -500,37 +503,20 @@ function mergeSdmAndPenempatan_(opts) {
     // Hapus salinan string JSON duplikat agar respon API ringan
     delete u.profilJson;
     delete u.tanggunganJson;
-    if (!u.profil || typeof u.profil !== 'object') {
-      u.profil = {
-        tempatLahir: '', tanggalLahir: '', nik: '', statusPernikahan: 'Menikah',
-        jumlahTanggungan: 0, pendidikanTerakhir: '', almamater: '',
-        tahunTugasMulai: '', alamatDomisili: '',
-        kompetensiDakwah: '', kontakDaruratNama: '', kontakDaruratWa: ''
-      };
-    } else if (isLite) {
-      var fp = u.profil;
-      u.profil = {
-        tempatLahir: fp.tempatLahir || '',
-        tanggalLahir: fp.tanggalLahir || '',
-        nik: fp.nik || '',
-        statusPernikahan: fp.statusPernikahan || 'Menikah',
-        jumlahTanggungan: Number(fp.jumlahTanggungan || 0),
-        pendidikanTerakhir: fp.pendidikanTerakhir || '',
-        almamater: fp.almamater || '',
-        tahunTugasMulai: fp.tahunTugasMulai || '',
-        alamatDomisili: fp.alamatDomisili || '',
-        kompetensiDakwah: '',
-        kontakDaruratNama: '',
-        kontakDaruratWa: '',
-        namaLengkapBesertaGelar: fp.namaLengkapBesertaGelar || '',
-        fotoWajahUrl: fp.fotoWajahUrl || '',
-        alumni: fp.alumni || '',
-        tahunDiutus: fp.tahunDiutus || '',
-        rekeningBerkahMobile: fp.rekeningBerkahMobile || ''
-      };
+    if (isLite) {
+      u.profil = {};
+      u.tanggungan = [];
+    } else {
+      if (!u.profil || typeof u.profil !== 'object') {
+        u.profil = {
+          tempatLahir: '', tanggalLahir: '', nik: '', statusPernikahan: 'Menikah',
+          jumlahTanggungan: 0, pendidikanTerakhir: '', almamater: '',
+          tahunTugasMulai: '', alamatDomisili: '',
+          kompetensiDakwah: '', kontakDaruratNama: '', kontakDaruratWa: ''
+        };
+      }
+      if (!Array.isArray(u.tanggungan)) u.tanggungan = [];
     }
-    if (!Array.isArray(u.tanggungan)) u.tanggungan = [];
-    if (isLite) u.tanggungan = [];
     u.gender = inferGenderFromId_(uid, u.gender);
     byId[uid] = u;
     merged.push(u);
@@ -591,7 +577,7 @@ function mergeSdmAndPenempatan_(opts) {
         skPenempatan: sk,
         tanggalMutasi: tglMutasi,
         lastUpdatePenempatan: lastUpd,
-        profil: {
+        profil: isLite ? {} : {
           tempatLahir: '', tanggalLahir: '', nik: '', statusPernikahan: 'Menikah',
           jumlahTanggungan: 0, pendidikanTerakhir: '', almamater: '',
           tahunTugasMulai: '', alamatDomisili: '',
@@ -3259,6 +3245,19 @@ function doGet(e) {
     return jsonOut_({
       ok: true,
       app: 'SAPADAI GAS API (Terpadu + Wapisender v5 + Audit Log + Lite Sync)',
+      timestamp: nowWita_()
+    });
+  }
+  if (action === 'publicBootstrap') {
+    var pubFast = readInformasiPublikForApp_(false);
+    return jsonOut_({
+      ok: true,
+      data: {
+        branding: pubFast.branding,
+        documents: pubFast.documents,
+        contacts: pubFast.contacts,
+        units: pubFast.units
+      },
       timestamp: nowWita_()
     });
   }

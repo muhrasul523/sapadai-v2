@@ -139,7 +139,7 @@ export default function App() {
     } catch {
       // ignore
     }
-    return { role: 'super_admin', userId: SUPER_ADMIN_PRIMARY_ID };
+    return { role: 'public', userId: '' };
   });
 
   const [activeMenu, setActiveMenu] = useState<MenuKey>('dashboard');
@@ -195,7 +195,7 @@ export default function App() {
     [activeMenu]
   );
 
-  // Initial 2-stage bootstrap: instant IndexedDB hydrate -> fast Lite sync -> silent full details sync
+  // Initial 2-stage bootstrap: instant IndexedDB hydrate + fast publicBootstrap -> Lite sync -> silent full details sync
   useEffect(() => {
     let cancelled = false;
     let liveArrived = false;
@@ -205,6 +205,19 @@ export default function App() {
       setSnapshot(stored);
       if (stored.branding) setBranding(stored.branding);
       setIsBootstrapping(false);
+    });
+
+    // Fast ~1s public hydration so brand-new browsers immediately get latest logo, branding, docs & contacts
+    void apiService.fetchPublicBootstrap().then((pub) => {
+      if (cancelled || liveArrived || !pub) return;
+      if (pub.branding) setBranding(pub.branding);
+      setSnapshot((prev) => ({
+        ...prev,
+        documents: pub.documents ?? prev.documents,
+        contacts: pub.contacts ?? prev.contacts,
+        units: pub.units ?? prev.units,
+        branding: pub.branding ?? prev.branding,
+      }));
     });
 
     apiService
@@ -636,6 +649,7 @@ export default function App() {
             scopedReports={scopedReports}
             scopedKafalah={scopedKafalah}
             scopedLeaves={scopedLeaves}
+            isLoading={isDataLoading}
             onNavigate={handleSelectMenu}
           />
         );

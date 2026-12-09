@@ -143,9 +143,29 @@ export function createEmptyLiveSnapshot(): SapadaiStateSnapshot {
   };
 }
 
+const EMPTY_USER_PROFIL: UserAccount['profil'] = {
+  tempatLahir: '',
+  tanggalLahir: '',
+  nik: '',
+  statusPernikahan: 'Menikah',
+  jumlahTanggungan: 0,
+  pendidikanTerakhir: '',
+  almamater: '',
+  tahunTugasMulai: '',
+  alamatDomisili: '',
+  kompetensiDakwah: '',
+  kontakDaruratNama: '',
+  kontakDaruratWa: '',
+};
+
 function normalizeUserRolesList(users: UserAccount[]): UserAccount[] {
   return users.map((u) => {
     const uid = String(u.id || '').trim().toUpperCase();
+    const safeProfil: UserAccount['profil'] = {
+      ...EMPTY_USER_PROFIL,
+      ...(u.profil && typeof u.profil === 'object' ? u.profil : {}),
+    };
+    const safeTanggungan = Array.isArray(u.tanggungan) ? u.tanggungan : [];
     if (uid === SUPER_ADMIN_PRIMARY_ID) {
       return {
         ...u,
@@ -153,10 +173,14 @@ function normalizeUserRolesList(users: UserAccount[]): UserAccount[] {
         role: 'super_admin',
         roles: [...SUPER_ADMIN_ALL_ROLES],
         statusKeaktifan: 'Aktif',
+        profil: safeProfil,
+        tanggungan: safeTanggungan,
       };
     }
     return {
       ...u,
+      profil: safeProfil,
+      tanggungan: safeTanggungan,
       roles:
         Array.isArray(u.roles) && u.roles.length > 0
           ? u.roles
@@ -322,6 +346,37 @@ export const apiService = {
         ok: false,
         message: 'Gagal menghubungi endpoint GAS. Pastikan Web App di-deploy dengan akses "Anyone" dan URL sudah benar.',
       };
+    }
+  },
+
+  async fetchPublicBootstrap(): Promise<{
+    branding?: AppBrandingSettings;
+    documents?: DocumentItem[];
+    contacts?: ContactPerson[];
+    units?: PlacementUnitItem[];
+  } | null> {
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl) return null;
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=publicBootstrap&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (!res.ok) return null;
+      const json = await res.json();
+      if (!json?.ok || !json.data) return null;
+      const branding = json.data.branding
+        ? saveBrandingLocal(json.data.branding as Partial<AppBrandingSettings>)
+        : undefined;
+      return {
+        branding,
+        documents: Array.isArray(json.data.documents) ? json.data.documents : undefined,
+        contacts: Array.isArray(json.data.contacts) ? json.data.contacts : undefined,
+        units: Array.isArray(json.data.units) && json.data.units.length > 0 ? json.data.units : undefined,
+      };
+    } catch {
+      return null;
     }
   },
 

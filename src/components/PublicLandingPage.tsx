@@ -21,7 +21,7 @@ import { BrandMark } from './BrandMark';
 import { PWAInstallControl } from './PWAInstallControl';
 import { ThemeControls } from './ThemeControls';
 
-const HERO_IMAGE_URL = '/src/assets/images/sapadai_hero_architecture_1796594552778.jpg';
+const HERO_IMAGE_URL = './src/assets/images/sapadai_hero_architecture_1796594552778.jpg';
 
 interface PublicLandingPageProps {
   documents: DocumentItem[];
