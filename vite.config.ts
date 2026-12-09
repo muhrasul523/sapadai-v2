@@ -20,6 +20,8 @@ export default defineConfig(() => {
       VitePWA({
         registerType: 'autoUpdate',
         includeAssets: [
+          'logo-official.png',
+          'favicon.png',
           'favicon.svg',
           'icon.svg',
           'apple-touch-icon.png',

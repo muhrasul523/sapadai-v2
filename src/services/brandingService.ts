@@ -10,8 +10,8 @@ export const DEFAULT_BRANDING: AppBrandingSettings = {
   appTitle: 'SAPADAI — Sistem Administrasi, Pelayanan, dan Informasi Dai Utusan',
   previewDescription:
     'Portal resmi administrasi SDM, penempatan wilayah, laporan kinerja bulanan, kafalah, dan layanan Dai & Daiyah Utusan Wahdah Islamiyah.',
-  logoDataUrl: '',
-  faviconDataUrl: '',
+  logoDataUrl: './logo-official.png',
+  faviconDataUrl: './favicon.png',
   syncFaviconWithLogo: true,
   ogImageDataUrl: '',
   ogImagePublicUrl: 'https://sapadai.duwd.web.id/og-preview.png',
@@ -31,6 +31,10 @@ export function loadBranding(): AppBrandingSettings {
     return {
       ...DEFAULT_BRANDING,
       ...parsed,
+      logoDataUrl: parsed.logoDataUrl?.trim() ? parsed.logoDataUrl : DEFAULT_BRANDING.logoDataUrl,
+      faviconDataUrl: parsed.faviconDataUrl?.trim()
+        ? parsed.faviconDataUrl
+        : DEFAULT_BRANDING.faviconDataUrl,
     };
   } catch {
     return { ...DEFAULT_BRANDING };
@@ -39,9 +43,19 @@ export function loadBranding(): AppBrandingSettings {
 
 export function saveBrandingLocal(next: Partial<AppBrandingSettings>): AppBrandingSettings {
   const prev = loadBranding();
+  const resolvedLogo =
+    next.logoDataUrl !== undefined && next.logoDataUrl.trim() !== ''
+      ? next.logoDataUrl
+      : prev.logoDataUrl || DEFAULT_BRANDING.logoDataUrl;
+  const resolvedFavicon =
+    next.faviconDataUrl !== undefined && next.faviconDataUrl.trim() !== ''
+      ? next.faviconDataUrl
+      : prev.faviconDataUrl || DEFAULT_BRANDING.faviconDataUrl;
   const merged: AppBrandingSettings = {
     ...prev,
     ...next,
+    logoDataUrl: resolvedLogo,
+    faviconDataUrl: resolvedFavicon,
     // Keep existing ogImageDataUrl if incoming lite branding omits it
     ogImageDataUrl:
       next.ogImageDataUrl !== undefined && next.ogImageDataUrl !== ''
@@ -125,7 +139,11 @@ export function applyBrandingToDom(branding: AppBrandingSettings): void {
   try {
     const manifestLink = document.querySelector('link[rel="manifest"]') as HTMLLinkElement | null;
     if (manifestLink && (effectiveFavicon || branding.appName !== DEFAULT_BRANDING.appName)) {
-      const iconHref = effectiveFavicon || new URL('./pwa-512x512.png', window.location.href).href;
+      const iconHref = effectiveFavicon
+        ? effectiveFavicon.startsWith('data:')
+          ? effectiveFavicon
+          : new URL(effectiveFavicon, window.location.href).href
+        : new URL('./pwa-512x512.png', window.location.href).href;
       const manifestObj = {
         id: '/',
         name: title,
