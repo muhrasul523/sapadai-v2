@@ -1,0 +1,1413 @@
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import {
+  Calendar,
+  CalendarClock,
+  Check,
+  CheckCircle2,
+  ClipboardEdit,
+  Copy,
+  ExternalLink,
+  History,
+  KeyRound,
+  MessageCircle,
+  Plus,
+  RefreshCw,
+  Save,
+  Search,
+  Settings2,
+  Sparkles,
+  Table2,
+  Trash2,
+  User,
+  UserCheck,
+  Users,
+} from 'lucide-react';
+import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
+import { apiService } from '../services/apiService';
+import type {
+  AuthRole,
+  KinerjaConfig,
+  KinerjaInitData,
+  KinerjaMonthItem,
+  KinerjaReportRecord,
+  UserAccount,
+} from '../types/sapadai';
+import {
+  buildLajnahConfirmUrl,
+  buildPimpinanWaMessage,
+  buildPimpinanWaUrl,
+  formatPenempatanLabel,
+  splitPhotoUrls,
+} from '../utils/kinerjaHelpers';
+import { KinerjaAdminMonitor, type AdminMonitorTab } from './KinerjaAdminMonitor';
+import { KinerjaFormSection } from './KinerjaFormSection';
+
+interface KinerjaReportModuleProps {
+  role: AuthRole;
+  currentUser: UserAccount;
+  allUsers: UserAccount[];
+  scopedUsers: UserAccount[];
+  externalInitData?: KinerjaInitData | null;
+  onInitDataUpdated?: (data: KinerjaInitData) => void;
+  onToast: (msg: string) => void;
+}
+
+type DaiTab = 'input' | 'riwayat';
+type AdminTab = 'keseluruhan' | 'per_orang' | 'akses_insidentil';
+type SuperAdminTab = 'keseluruhan' | 'per_orang' | 'input' | 'pengaturan';
+
+function toNum(v: number | string | undefined): number {
+  const n = Number(v);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function normalizeDateTimeLocalValue(raw?: string): string {
+  const v = String(raw || '').trim();
+  if (!v) return '';
+  // Already YYYY-MM-DDTHH:mm
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}/.test(v)) return v.slice(0, 16);
+  // DD/MM/YYYY HH:mm(:ss)
+  const m = v.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})\s+(\d{1,2}):(\d{2})/);
+  if (m) {
+    return `${m[3]}-${m[2].padStart(2, '0')}-${m[1].padStart(2, '0')}T${m[4].padStart(2, '0')}:${m[5]}`;
+  }
+  return '';
+}
+
+function defaultConfigFrom(src?: Partial<KinerjaConfig> | null): KinerjaConfig {
+  return {
+    nama_tombol_sukses: src?.nama_tombol_sukses || 'Konfirmasi ke Lajnah Dai',
+    link_tombol_sukses: src?.link_tombol_sukses || 'https://wa.me/6281243086241',
+    durasi_redirect: Number(src?.durasi_redirect || 0),
+    rutinAktif: src?.rutinAktif !== undefined ? Boolean(src.rutinAktif) : true,
+    rutinTanggalMulai: Number(src?.rutinTanggalMulai || 1),
+    rutinJamMulai: src?.rutinJamMulai || '00:00',
+    rutinTanggalSelesai: Number(src?.rutinTanggalSelesai || 5),
+    rutinJamSelesai: src?.rutinJamSelesai || '23:59',
+    insidentilAktif: Boolean(src?.insidentilAktif),
+    insidentilJudul: src?.insidentilJudul || 'Jadwal Insidentil / Susulan',
+    insidentilBuka: normalizeDateTimeLocalValue(src?.insidentilBuka),
+    insidentilTutup: normalizeDateTimeLocalValue(src?.insidentilTutup),
+    insidentilUserIds: Array.isArray(src?.insidentilUserIds)
+      ? src.insidentilUserIds.map((s) => String(s).trim().toUpperCase()).filter(Boolean)
+      : [],
+    akses_1: src?.akses_1 || '',
+    akses_2: src?.akses_2 || '',
+    jadwal: Array.isArray(src?.jadwal) ? src.jadwal : [],
+  };
+}
+
+export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
+  role,
+  currentUser,
+  allUsers,
+  scopedUsers,
+  externalInitData = null,
+  onInitDataUpdated,
+  onToast,
+}) => {
+  const isDaiRole = role === 'dai' || role === 'daiyah';
+  const isAdminRole = role === 'admin' || role === 'admin_muslimah';
+  const isSuperAdmin = role === 'super_admin';
+
+  const [daiTab, setDaiTab] = useState<DaiTab>('input');
+  const [adminTab, setAdminTab] = useState<AdminTab>('keseluruhan');
+  const [superTab, setSuperTab] = useState<SuperAdminTab>('keseluruhan');
+
+  const [initData, setInitData] = useState<KinerjaInitData | null>(
+    () => externalInitData || apiService.loadCachedKinerjaInit()
+  );
+  const [initLoading, setInitLoading] = useState<boolean>(!externalInitData);
+  const [reports, setReports] = useState<KinerjaReportRecord[]>([]);
+  const [reportsLoading, setReportsLoading] = useState<boolean>(true);
+
+  // Settings & Incidental Access Picker State
+  const [editMonths, setEditMonths] = useState<KinerjaMonthItem[]>(
+    () => externalInitData?.allBulan || []
+  );
+  const [newMonthName, setNewMonthName] = useState<string>('');
+  const [editAmanah, setEditAmanah] = useState<string[]>(() => externalInitData?.amanah || []);
+  const [newAmanahName, setNewAmanahName] = useState<string>('');
+  const [editConfig, setEditConfig] = useState<KinerjaConfig>(() =>
+    defaultConfigFrom(externalInitData?.config)
+  );
+  const [savingConfig, setSavingConfig] = useState<boolean>(false);
+
+  // Incidental User Picker Filter
+  const [pickerSearch, setPickerSearch] = useState<string>('');
+  const [pickerFilter, setPickerFilter] = useState<'all' | 'selected' | 'unreported' | 'L' | 'P'>('all');
+
+  const syncEditorFromInit = useCallback((data: KinerjaInitData) => {
+    setInitData(data);
+    setEditMonths(data.allBulan || []);
+    setEditAmanah(data.amanah || []);
+    setEditConfig(defaultConfigFrom(data.config));
+  }, []);
+
+  const loadInit = useCallback(async () => {
+    setInitLoading(true);
+    try {
+      const res = await apiService.getKinerjaInit();
+      if (res.ok && res.data) {
+        syncEditorFromInit(res.data);
+        onInitDataUpdated?.(res.data);
+      } else if (res.error) {
+        onToast(`Gagal memuat konfigurasi Laporan Kinerja: ${res.error}`);
+      }
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? `Gagal memuat konfigurasi Laporan Kinerja: ${err.message}`
+          : 'Gagal memuat konfigurasi Laporan Kinerja.'
+      );
+    } finally {
+      setInitLoading(false);
+    }
+  }, [onToast, onInitDataUpdated, syncEditorFromInit]);
+
+  const loadReports = useCallback(async () => {
+    setReportsLoading(true);
+    try {
+      const res = await apiService.listKinerjaReports();
+      if (res.ok) {
+        setReports(res.reports || []);
+      } else if (res.error) {
+        onToast(`Gagal memuat daftar Laporan Kinerja: ${res.error}`);
+      }
+    } catch (err) {
+      onToast(
+        err instanceof Error
+          ? `Gagal memuat daftar Laporan Kinerja: ${err.message}`
+          : 'Gagal memuat daftar Laporan Kinerja.'
+      );
+    } finally {
+      setReportsLoading(false);
+    }
+  }, [onToast]);
+
+  useEffect(() => {
+    void loadInit();
+    void loadReports();
+  }, [loadInit, loadReports]);
+
+  // Strict RBAC gender/user scoping
+  const userById = useMemo(() => {
+    const map = new Map<string, UserAccount>();
+    allUsers.forEach((u) => map.set(u.id.toUpperCase(), u));
+    return map;
+  }, [allUsers]);
+
+  const scopedKinerjaReports = useMemo(() => {
+    const myIdUpper = currentUser.id.toUpperCase();
+    return reports.filter((rec) => {
+      const recUid = String(rec.id_pengguna || '').toUpperCase();
+      if (isDaiRole) return recUid === myIdUpper;
+      if (isSuperAdmin) return true;
+      const u = userById.get(recUid);
+      const gender = rec.gender || u?.gender || '';
+      if (role === 'admin') return gender === 'L' || gender === '';
+      if (role === 'admin_muslimah') return gender === 'P';
+      return true;
+    });
+  }, [reports, currentUser.id, isDaiRole, isSuperAdmin, role, userById]);
+
+  const availableMonths = useMemo(() => {
+    const fromInit = (initData?.allBulan || []).map((b) => b.nama_bulan);
+    const fromReports = scopedKinerjaReports.map((r) => r.bulan_laporan);
+    return Array.from(new Set([...fromInit, ...fromReports].filter(Boolean)));
+  }, [initData, scopedKinerjaReports]);
+
+  const activeMonthPrimary = useMemo(() => {
+    return initData?.bulan?.[0] || availableMonths[0] || '';
+  }, [initData, availableMonths]);
+
+  // Set of Dai IDs who already reported in the active month (for 1-click "Pilih yang Belum Lapor")
+  const reportedInActiveMonthSet = useMemo(() => {
+    const set = new Set<string>();
+    if (!activeMonthPrimary) return set;
+    const target = activeMonthPrimary.trim().toLowerCase();
+    reports.forEach((r) => {
+      if (String(r.bulan_laporan || '').trim().toLowerCase() === target) {
+        set.add(String(r.id_pengguna || '').trim().toUpperCase());
+      }
+    });
+    return set;
+  }, [reports, activeMonthPrimary]);
+
+  // Eligible Dai/Daiyah list for Jadwal 2 Insidentil picker (strictly scoped for Admin & Admin Muslimah)
+  const pickerPool = useMemo(() => {
+    const source = isSuperAdmin ? allUsers : scopedUsers;
+    return source
+      .filter((u) => {
+        if (!u.id || !u.namaLengkap) return false;
+        const isDai = u.role === 'dai' || u.role === 'daiyah' || u.roles?.includes('dai') || u.roles?.includes('daiyah');
+        if (!isDai) return false;
+        if (role === 'admin') return u.gender === 'L';
+        if (role === 'admin_muslimah') return u.gender === 'P';
+        return true;
+      })
+      .sort((a, b) => a.namaLengkap.localeCompare(b.namaLengkap, 'id'));
+  }, [allUsers, scopedUsers, isSuperAdmin, role]);
+
+  const selectedIncidentalSet = useMemo(() => {
+    return new Set(
+      (editConfig.insidentilUserIds || []).map((id) => String(id).trim().toUpperCase())
+    );
+  }, [editConfig.insidentilUserIds]);
+
+  const scopedSelectedCount = useMemo(() => {
+    return pickerPool.filter((u) => selectedIncidentalSet.has(u.id.toUpperCase())).length;
+  }, [pickerPool, selectedIncidentalSet]);
+
+  const filteredPickerUsers = useMemo(() => {
+    const q = pickerSearch.trim().toLowerCase();
+    return pickerPool.filter((u) => {
+      const uid = u.id.toUpperCase();
+      if (pickerFilter === 'selected' && !selectedIncidentalSet.has(uid)) return false;
+      if (pickerFilter === 'unreported' && reportedInActiveMonthSet.has(uid)) return false;
+      if (pickerFilter === 'L' && u.gender !== 'L') return false;
+      if (pickerFilter === 'P' && u.gender !== 'P') return false;
+      if (!q) return true;
+      const pen = formatPenempatanLabel(u).toLowerCase();
+      return (
+        u.namaLengkap.toLowerCase().includes(q) ||
+        u.id.toLowerCase().includes(q) ||
+        pen.includes(q)
+      );
+    });
+  }, [pickerPool, pickerSearch, pickerFilter, selectedIncidentalSet, reportedInActiveMonthSet]);
+
+  const toggleIncidentalUser = (userId: string) => {
+    const uid = userId.trim().toUpperCase();
+    setEditConfig((prev) => {
+      const cur = new Set((prev.insidentilUserIds || []).map((s) => s.toUpperCase()));
+      if (cur.has(uid)) cur.delete(uid);
+      else cur.add(uid);
+      return { ...prev, insidentilUserIds: Array.from(cur) };
+    });
+  };
+
+  const selectAllUnreportedInPool = () => {
+    const unreportedIds = pickerPool
+      .filter((u) => !reportedInActiveMonthSet.has(u.id.toUpperCase()))
+      .map((u) => u.id.toUpperCase());
+    setEditConfig((prev) => {
+      const cur = new Set((prev.insidentilUserIds || []).map((s) => s.toUpperCase()));
+      unreportedIds.forEach((id) => cur.add(id));
+      return { ...prev, insidentilUserIds: Array.from(cur) };
+    });
+    onToast(`Menambahkan ${unreportedIds.length} Dai/Daiyah yang belum melapor bulan ${activeMonthPrimary || 'aktif'}.`);
+  };
+
+  const clearPoolSelection = () => {
+    const poolIds = new Set(pickerPool.map((u) => u.id.toUpperCase()));
+    setEditConfig((prev) => ({
+      ...prev,
+      insidentilUserIds: (prev.insidentilUserIds || []).filter(
+        (id) => !poolIds.has(id.toUpperCase())
+      ),
+    }));
+  };
+
+  const handleReportSaved = (savedRecord: KinerjaReportRecord) => {
+    setReports((prev) => {
+      const kode = savedRecord.kode_laporan;
+      const idx = prev.findIndex((r) => r.kode_laporan === kode);
+      if (idx >= 0) {
+        const next = [...prev];
+        next[idx] = savedRecord;
+        return next;
+      }
+      return [savedRecord, ...prev];
+    });
+  };
+
+  const handleSaveSuperAdminSettings = async () => {
+    setSavingConfig(true);
+    try {
+      const res = await apiService.saveKinerjaConfig({
+        scopeGender: 'ALL',
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+        allBulan: editMonths,
+        amanah: editAmanah,
+        config: editConfig,
+      });
+      if (res.ok && res.data) {
+        syncEditorFromInit(res.data);
+        onInitDataUpdated?.(res.data);
+        onToast('Pengaturan Jadwal, Amanah, dan Akses Laporan Kinerja berhasil disimpan (tersinkron ke semua browser).');
+      } else {
+        onToast(res.error || 'Gagal menyimpan pengaturan Laporan Kinerja.');
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan.');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  const handleSaveAdminIncidentalAccess = async () => {
+    setSavingConfig(true);
+    try {
+      const scopeGender: 'L' | 'P' = role === 'admin_muslimah' ? 'P' : 'L';
+      const scopedSelectedIds = pickerPool
+        .filter((u) => selectedIncidentalSet.has(u.id.toUpperCase()))
+        .map((u) => u.id.toUpperCase());
+
+      const res = await apiService.saveKinerjaConfig({
+        scopeGender,
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+        insidentilUserIds: scopedSelectedIds,
+      });
+      if (res.ok && res.data) {
+        syncEditorFromInit(res.data);
+        onInitDataUpdated?.(res.data);
+        onToast(
+          `Daftar akses Jadwal Insidentil berhasil disimpan (${scopedSelectedIds.length} ${
+            scopeGender === 'P' ? 'Daiyah' : 'Dai'
+          } terpilih).`
+        );
+      } else {
+        onToast(res.error || 'Gagal menyimpan daftar akses Jadwal Insidentil.');
+      }
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gagal menyimpan daftar akses.');
+    } finally {
+      setSavingConfig(false);
+    }
+  };
+
+  // Shared Searchable Picker JSX for Jadwal 2 Insidentil (used by Admin, Admin Muslimah, and Super Admin)
+  const renderIncidentalUserPicker = () => (
+    <div
+      className="p-4 rounded-xl border space-y-3"
+      style={{
+        backgroundColor: 'var(--bg-surface)',
+        borderColor: 'var(--border-subtle)',
+      }}
+    >
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+        <div>
+          <div className="flex items-center gap-2 flex-wrap">
+            <UserCheck className="w-4 h-4" style={{ color: 'var(--accent-primary)' }} />
+            <h4 className="text-xs font-bold">
+              Pilih Dai / Daiyah Akses Jadwal 2 (Insidentil)
+            </h4>
+            <span
+              className="px-2 py-0.5 rounded-full text-[10px] font-bold tabular-nums"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent-primary)',
+              }}
+            >
+              {scopedSelectedCount} terpilih
+            </span>
+          </div>
+          <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+            Jadwal 1 (Rutin tgl 1–5) otomatis untuk <strong>semua Dai/Daiyah</strong>. Daftar di bawah khusus untuk yang diberi akses pada <strong>Jadwal 2 (Insidentil)</strong>.
+          </p>
+        </div>
+
+        <div className="flex items-center gap-1.5 flex-wrap">
+          {activeMonthPrimary && (
+            <button
+              type="button"
+              onClick={selectAllUnreportedInPool}
+              className="btn-secondary text-[11px] py-1.5 px-2.5 inline-flex items-center gap-1"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              Pilih Belum Lapor ({activeMonthPrimary})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={clearPoolSelection}
+            className="btn-secondary text-[11px] py-1.5 px-2.5 text-rose-600"
+          >
+            Bersihkan
+          </button>
+        </div>
+      </div>
+
+      {/* Search & Filter Row */}
+      <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+        <div className="sm:col-span-7 relative">
+          <Search
+            className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+            style={{ color: 'var(--text-muted)' }}
+          />
+          <input
+            type="text"
+            value={pickerSearch}
+            onChange={(e) => setPickerSearch(e.target.value)}
+            placeholder="Cari nama Dai/Daiyah, ID, atau wilayah penempatan..."
+            className="input-field pl-8 text-xs py-2"
+          />
+        </div>
+        <div className="sm:col-span-5">
+          <select
+            value={pickerFilter}
+            onChange={(e) =>
+              setPickerFilter(e.target.value as 'all' | 'selected' | 'unreported' | 'L' | 'P')
+            }
+            className="input-field text-xs py-2"
+          >
+            <option value="all">Semua ({pickerPool.length})</option>
+            <option value="selected">Sudah Dipilih ({scopedSelectedCount})</option>
+            <option value="unreported">
+              Belum Lapor {activeMonthPrimary ? `(${activeMonthPrimary})` : ''}
+            </option>
+            {isSuperAdmin && <option value="L">Khusus Dai (Ikhwan)</option>}
+            {isSuperAdmin && <option value="P">Khusus Daiyah (Akhwat)</option>}
+          </select>
+        </div>
+      </div>
+
+      {/* Checklist */}
+      <div
+        className="max-h-72 overflow-y-auto rounded-xl border divide-y"
+        style={{ borderColor: 'var(--border-subtle)' }}
+      >
+        {filteredPickerUsers.length === 0 ? (
+          <div className="p-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+            Tidak ada Dai/Daiyah yang cocok dengan pencarian/filter.
+          </div>
+        ) : (
+          filteredPickerUsers.slice(0, 150).map((u) => {
+            const uid = u.id.toUpperCase();
+            const checked = selectedIncidentalSet.has(uid);
+            const hasReported = reportedInActiveMonthSet.has(uid);
+            return (
+              <button
+                key={u.id}
+                type="button"
+                onClick={() => toggleIncidentalUser(u.id)}
+                className="w-full text-left px-3 py-2.5 flex items-center justify-between gap-2 transition-colors hover:opacity-90"
+                style={{
+                  backgroundColor: checked ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="w-4 h-4 rounded border flex items-center justify-center shrink-0"
+                    style={
+                      checked
+                        ? {
+                            backgroundColor: 'var(--accent-primary)',
+                            borderColor: 'var(--accent-primary)',
+                            color: 'var(--accent-on-primary)',
+                          }
+                        : { borderColor: 'var(--border-subtle)' }
+                    }
+                  >
+                    {checked && <Check className="w-3 h-3" />}
+                  </span>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold truncate">{u.namaLengkap}</div>
+                    <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                      <span className="font-mono" style={{ color: 'var(--accent-primary)' }}>
+                        {u.id}
+                      </span>{' '}
+                      · {formatPenempatanLabel(u)}
+                    </div>
+                  </div>
+                </div>
+                <div className="shrink-0 flex items-center gap-1.5">
+                  {hasReported ? (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                      Sudah Lapor
+                    </span>
+                  ) : (
+                    <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                      Belum Lapor
+                    </span>
+                  )}
+                </div>
+              </button>
+            );
+          })
+        )}
+        {filteredPickerUsers.length > 150 && (
+          <div className="p-2.5 text-center text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            Menampilkan 150 dari {filteredPickerUsers.length} orang. Gunakan pencarian untuk menyaring lebih spesifik.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+
+  // ============================================================================
+  // VIEW A: ADMIN & ADMIN MUSLIMAH
+  // (Banner Countdown + Tab Keseluruhan + Tab Per Orang + Tab Akses Insidentil)
+  // ============================================================================
+  if (isAdminRole) {
+    return (
+      <div className="space-y-4">
+        <KinerjaScheduleBanner
+          initData={initData}
+          role={role}
+          userId={currentUser.id}
+          variant="module"
+        />
+
+        <div className="surface-card p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div
+            className="inline-flex flex-wrap p-1 rounded-xl border gap-1"
+            style={{
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            {[
+              { key: 'keseluruhan' as const, label: 'Keseluruhan (Tabel)', icon: Table2 },
+              { key: 'per_orang' as const, label: 'Per Orang', icon: User },
+              {
+                key: 'akses_insidentil' as const,
+                label: `Akses Insidentil (${scopedSelectedCount})`,
+                icon: KeyRound,
+              },
+            ].map((item) => {
+              const Icon = item.icon;
+              const active = adminTab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setAdminTab(item.key)}
+                  className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5"
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--accent-primary)',
+                          color: 'var(--accent-on-primary)',
+                        }
+                      : { color: 'var(--text-secondary)' }
+                  }
+                >
+                  <Icon className="w-3.5 h-3.5" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {(adminTab === 'keseluruhan' || adminTab === 'per_orang') && (
+          <KinerjaAdminMonitor
+            role={role}
+            reports={scopedKinerjaReports}
+            scopedUsers={scopedUsers}
+            months={availableMonths}
+            isLoading={reportsLoading}
+            activeTab={adminTab as AdminMonitorTab}
+            onChangeTab={(nextTab) => setAdminTab(nextTab)}
+            hideInternalTabs
+            onRefresh={() => {
+              void loadInit();
+              void loadReports();
+            }}
+            onToast={onToast}
+          />
+        )}
+
+        {adminTab === 'akses_insidentil' && (
+          <div className="surface-card p-4 sm:p-5 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold">
+                  Akses Jadwal 2 (Insidentil) —{' '}
+                  {role === 'admin_muslimah' ? 'Khusus Daiyah (Akhwat)' : 'Khusus Dai (Ikhwan)'}
+                </h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Pilih {role === 'admin_muslimah' ? 'Daiyah' : 'Dai'} dalam cakupan Anda yang diberikan akses mengisi laporan saat Jadwal Insidentil dibuka oleh Super Admin.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingConfig}
+                onClick={handleSaveAdminIncidentalAccess}
+                className="btn-primary text-xs py-2.5 px-4 inline-flex items-center gap-2 shrink-0"
+              >
+                <Save className="w-4 h-4" />
+                {savingConfig ? 'Menyimpan...' : 'Simpan Daftar Akses'}
+              </button>
+            </div>
+
+            <div
+              className="p-3.5 rounded-xl border text-xs grid grid-cols-1 sm:grid-cols-2 gap-3"
+              style={{
+                backgroundColor: 'var(--bg-surface-muted)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div>
+                <div className="font-bold">Jadwal 1 · Rutin Bulanan (Semua Dai)</div>
+                <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  {editConfig.rutinAktif
+                    ? `Aktif setiap tanggal ${editConfig.rutinTanggalMulai} (${editConfig.rutinJamMulai} WITA) s.d. tanggal ${editConfig.rutinTanggalSelesai} (${editConfig.rutinJamSelesai} WITA).`
+                    : 'Sedang dinonaktifkan oleh Super Admin.'}
+                </p>
+              </div>
+              <div>
+                <div className="font-bold">Jadwal 2 · Insidentil ({editConfig.insidentilJudul})</div>
+                <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  {editConfig.insidentilAktif && editConfig.insidentilBuka && editConfig.insidentilTutup
+                    ? `Aktif: ${editConfig.insidentilBuka.replace('T', ' ')} s.d. ${editConfig.insidentilTutup.replace('T', ' ')} WITA.`
+                    : 'Belum dibuka oleh Super Admin (Anda tetap bisa menyiapkan daftar orang terpilih di bawah).'}
+                </p>
+              </div>
+            </div>
+
+            {renderIncidentalUserPicker()}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // VIEW B: DAI & DAIYAH (BANNER COUNTDOWN + INPUT LAPORAN + RIWAYAT SAYA)
+  // ============================================================================
+  if (isDaiRole) {
+    return (
+      <div className="space-y-4">
+        <KinerjaScheduleBanner
+          initData={initData}
+          role={role}
+          userId={currentUser.id}
+          variant="module"
+        />
+
+        {/* Compact Mode Switcher */}
+        <div className="surface-card p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div
+            className="inline-flex p-1 rounded-xl border gap-1 self-start"
+            style={{
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setDaiTab('input')}
+              className="px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2"
+              style={
+                daiTab === 'input'
+                  ? {
+                      backgroundColor: 'var(--accent-primary)',
+                      color: 'var(--accent-on-primary)',
+                    }
+                  : { color: 'var(--text-secondary)' }
+              }
+            >
+              <ClipboardEdit className="w-4 h-4" />
+              Input Laporan Kinerja
+            </button>
+            <button
+              type="button"
+              onClick={() => setDaiTab('riwayat')}
+              className="px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2"
+              style={
+                daiTab === 'riwayat'
+                  ? {
+                      backgroundColor: 'var(--accent-primary)',
+                      color: 'var(--accent-on-primary)',
+                    }
+                  : { color: 'var(--text-secondary)' }
+              }
+            >
+              <History className="w-4 h-4" />
+              Riwayat Saya ({scopedKinerjaReports.length})
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              void loadInit();
+              void loadReports();
+            }}
+            className="btn-secondary text-xs py-2 px-3 flex items-center gap-1.5 self-start sm:self-auto"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 ${initLoading || reportsLoading ? 'animate-spin' : ''}`} />
+            Segarkan Data
+          </button>
+        </div>
+
+        {daiTab === 'input' ? (
+          <KinerjaFormSection
+            role={role}
+            currentUser={currentUser}
+            allUsers={allUsers}
+            initData={initData}
+            initLoading={initLoading}
+            onReloadInit={loadInit}
+            onReportSaved={handleReportSaved}
+            onToast={onToast}
+          />
+        ) : (
+          <div className="space-y-3">
+            {reportsLoading && scopedKinerjaReports.length === 0 ? (
+              <div className="surface-card p-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                Memuat riwayat laporan kinerja Anda...
+              </div>
+            ) : scopedKinerjaReports.length === 0 ? (
+              <div className="surface-card p-8 text-center space-y-2">
+                <Calendar className="w-8 h-8 mx-auto" style={{ color: 'var(--text-muted)' }} />
+                <p className="text-sm font-bold">Belum Ada Riwayat Laporan Kinerja</p>
+                <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Silakan buka tab <strong>Input Laporan Kinerja</strong> untuk mengirimkan laporan bulanan Anda.
+                </p>
+              </div>
+            ) : (
+              scopedKinerjaReports.map((rec) => {
+                const penempatan = formatPenempatanLabel(currentUser);
+                const waPimpinan = rec.wa_pimpinan || currentUser.profil?.waPimpinan || '';
+                const pimpinanText = buildPimpinanWaMessage(
+                  {
+                    id_pengguna: rec.id_pengguna,
+                    nama_dai: rec.nama_dai,
+                    bulan_laporan: rec.bulan_laporan,
+                    amanah: rec.amanah,
+                    a1_jml: toNum(rec.a1_jml),
+                    a1_rincian: rec.a1_rincian,
+                    a2_jml: toNum(rec.a2_jml),
+                    a2_rincian: rec.a2_rincian,
+                    a3_jml: toNum(rec.a3_jml),
+                    a3_rincian: rec.a3_rincian,
+                    a4_jml: toNum(rec.a4_jml),
+                    a4_rincian: rec.a4_rincian,
+                    a5_jml: toNum(rec.a5_jml),
+                    a5_rincian: rec.a5_rincian,
+                    waktu_berkantor_jam: String(rec.waktu_berkantor_jam || '0'),
+                    sharing_dai_jml: toNum(rec.sharing_dai_jml),
+                    sharing_dai_rincian: rec.sharing_dai_rincian,
+                    c1_halaqah: toNum(rec.c1_halaqah),
+                    c1_peserta: toNum(rec.c1_peserta),
+                    c1_aktif: toNum(rec.c1_aktif),
+                    c1_rincian: rec.c1_rincian,
+                    c2_dirosa_halaqah: toNum(rec.c2_dirosa_halaqah),
+                    c2_dirosa_peserta: toNum(rec.c2_dirosa_peserta),
+                    c2_dirosa_aktif: toNum(rec.c2_dirosa_aktif),
+                    c2_tahsin_halaqah: toNum(rec.c2_tahsin_halaqah),
+                    c2_tahsin_peserta: toNum(rec.c2_tahsin_peserta),
+                    c2_tahsin_aktif: toNum(rec.c2_tahsin_aktif),
+                    c2_total_halaqah: toNum(rec.c2_total_halaqah),
+                    c2_total_peserta: toNum(rec.c2_total_peserta),
+                    c2_total_aktif: toNum(rec.c2_total_aktif),
+                    c2_rincian: rec.c2_rincian,
+                    khotbah_jumat: String(rec.khotbah_jumat || '0'),
+                    taklim_tablig: String(rec.taklim_tablig || '0'),
+                    silaturahmi_internal_jml: toNum(rec.silaturahmi_internal_jml),
+                    silaturahmi_internal_rincian: rec.silaturahmi_internal_rincian,
+                    silaturahmi_eksternal_jml: toNum(rec.silaturahmi_eksternal_jml),
+                    silaturahmi_eksternal_rincian: rec.silaturahmi_eksternal_rincian,
+                    kegiatan_lainnya: rec.kegiatan_lainnya,
+                    marhalah: rec.marhalah,
+                    nama_murabbi: rec.nama_murabbi,
+                    wa_murabbi: rec.wa_murabbi,
+                    ketidakhadiran_tarbiyah: String(rec.ketidakhadiran_tarbiyah || '0'),
+                    nama_pimpinan: rec.nama_pimpinan,
+                    jabatan_pimpinan: rec.jabatan_pimpinan,
+                  },
+                  penempatan,
+                  rec.upload_persetujuan
+                );
+                const pimpinanWaUrl = buildPimpinanWaUrl(waPimpinan, pimpinanText);
+                const lajnahUrl = buildLajnahConfirmUrl(initData?.config, {
+                  namaDai: rec.nama_dai,
+                  daiId: rec.id_pengguna,
+                  bulan: rec.bulan_laporan,
+                });
+                const photos = splitPhotoUrls(rec.upload_persetujuan);
+
+                return (
+                  <div key={rec.kode_laporan || rec.bulan_laporan} className="surface-card p-4 sm:p-5 space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div>
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            Tersimpan
+                          </span>
+                          <h3 className="text-base font-bold">{rec.bulan_laporan}</h3>
+                        </div>
+                        <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
+                          Amanah: <strong>{rec.amanah || '-'}</strong> · Dikirim: {rec.timestamp || '-'}
+                        </p>
+                      </div>
+                      {photos.length > 0 && (
+                        <a
+                          href={photos[0]}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="text-xs font-semibold inline-flex items-center gap-1 hover:underline"
+                          style={{ color: 'var(--accent-primary)' }}
+                        >
+                          {photos.length} Foto Persetujuan
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
+                      <div className="p-2.5 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
+                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Karya Unggulan</div>
+                        <div className="font-bold tabular-nums mt-0.5">
+                          {toNum(rec.a1_jml) + toNum(rec.a2_jml) + toNum(rec.a3_jml) + toNum(rec.a4_jml) + toNum(rec.a5_jml)}
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
+                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Jam Berkantor</div>
+                        <div className="font-bold tabular-nums mt-0.5">{toNum(rec.waktu_berkantor_jam)} jam</div>
+                      </div>
+                      <div className="p-2.5 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
+                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Halaqah Tarbiyah</div>
+                        <div className="font-bold tabular-nums mt-0.5">
+                          {toNum(rec.c1_halaqah)} HQ ({toNum(rec.c1_peserta)} pst)
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
+                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Halaqah Quran</div>
+                        <div className="font-bold tabular-nums mt-0.5">
+                          {toNum(rec.c2_total_halaqah)} HQ ({toNum(rec.c2_total_peserta)} pst)
+                        </div>
+                      </div>
+                      <div className="p-2.5 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
+                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Khotbah / Taklim</div>
+                        <div className="font-bold tabular-nums mt-0.5">
+                          {toNum(rec.khotbah_jumat)} / {toNum(rec.taklim_tablig)}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <a
+                        href={lajnahUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="btn-primary text-xs py-2 px-3 inline-flex items-center gap-1.5"
+                      >
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        {initData?.config?.nama_tombol_sukses || 'Konfirmasi ke Lajnah Dai'}
+                      </a>
+                      {pimpinanWaUrl ? (
+                        <a
+                          href={pimpinanWaUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
+                        >
+                          <MessageCircle className="w-3.5 h-3.5" />
+                          Konfirmasi ke Pimpinan Tempat Tugas
+                        </a>
+                      ) : null}
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            await navigator.clipboard.writeText(pimpinanText);
+                            onToast('Teks lengkap laporan kinerja disalin untuk dikirim ke Pimpinan.');
+                          } catch {
+                            onToast('Gagal menyalin teks.');
+                          }
+                        }}
+                        className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5"
+                      >
+                        <Copy className="w-3.5 h-3.5" />
+                        Salin Teks Laporan
+                      </button>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // VIEW C: SUPER ADMIN (BANNER + KESELURUHAN, PER ORANG, INPUT, PENGATURAN)
+  // ============================================================================
+  return (
+    <div className="space-y-4">
+      <KinerjaScheduleBanner
+        initData={initData}
+        role={role}
+        userId={currentUser.id}
+        variant="module"
+      />
+
+      <div className="surface-card p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div
+          className="inline-flex flex-wrap p-1 rounded-xl border gap-1"
+          style={{
+            backgroundColor: 'var(--bg-surface-muted)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          {[
+            { key: 'keseluruhan' as const, label: 'Keseluruhan (Tabel)', icon: Table2 },
+            { key: 'per_orang' as const, label: 'Per Orang', icon: User },
+            { key: 'input' as const, label: 'Form Input', icon: ClipboardEdit },
+            { key: 'pengaturan' as const, label: 'Jadwal, Akses & Amanah', icon: Settings2 },
+          ].map((item) => {
+            const Icon = item.icon;
+            const active = superTab === item.key;
+            return (
+              <button
+                key={item.key}
+                type="button"
+                onClick={() => setSuperTab(item.key)}
+                className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5"
+                style={
+                  active
+                    ? {
+                        backgroundColor: 'var(--accent-primary)',
+                        color: 'var(--accent-on-primary)',
+                      }
+                    : { color: 'var(--text-secondary)' }
+                }
+              >
+                <Icon className="w-3.5 h-3.5" />
+                {item.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {(superTab === 'keseluruhan' || superTab === 'per_orang') && (
+        <KinerjaAdminMonitor
+          role={role}
+          reports={scopedKinerjaReports}
+          scopedUsers={scopedUsers}
+          months={availableMonths}
+          isLoading={reportsLoading}
+          activeTab={superTab as AdminMonitorTab}
+          onChangeTab={(nextTab) => setSuperTab(nextTab)}
+          hideInternalTabs
+          onRefresh={() => {
+            void loadInit();
+            void loadReports();
+          }}
+          onToast={onToast}
+        />
+      )}
+
+      {superTab === 'input' && (
+        <KinerjaFormSection
+          role={role}
+          currentUser={currentUser}
+          allUsers={allUsers}
+          initData={initData}
+          initLoading={initLoading}
+          onReloadInit={loadInit}
+          onReportSaved={handleReportSaved}
+          onToast={onToast}
+        />
+      )}
+
+      {superTab === 'pengaturan' && (
+        <div className="space-y-4">
+          <div className="surface-card p-5 space-y-5">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div>
+                <h2 className="text-base sm:text-lg font-bold">
+                  Pengaturan Jadwal, Akses & Daftar Amanah (Khusus Super Admin)
+                </h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Disimpan ringan di server Apps Script (tanpa menambah tab sheet baru di Spreadsheet) dan langsung tersinkron ke seluruh browser & pengguna.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={savingConfig}
+                onClick={handleSaveSuperAdminSettings}
+                className="btn-primary text-xs py-2.5 px-4 inline-flex items-center gap-2 shrink-0"
+              >
+                <Save className="w-4 h-4" />
+                {savingConfig ? 'Menyimpan...' : 'Simpan Semua Pengaturan'}
+              </button>
+            </div>
+
+            {/* 1. JADWAL 1: RUTIN BULANAN (TGL 1-5 — SEMUA DAI & DAIYAH) */}
+            <div
+              className="p-4 rounded-xl border space-y-3"
+              style={{
+                backgroundColor: 'var(--bg-surface-muted)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <CalendarClock className="w-4 h-4" style={{ color: 'var(--accent-primary)' }} />
+                    <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--accent-primary)' }}>
+                      1. Jadwal Rutin Bulanan (Waktu 1 · Semua Dai & Daiyah)
+                    </h3>
+                  </div>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    Otomatis berulang setiap bulan (default tgl 1–5 WITA) dan langsung membuka akses untuk <strong>seluruh Dai & Daiyah</strong>.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editConfig.rutinAktif)}
+                    onChange={(e) =>
+                      setEditConfig((prev) => ({ ...prev, rutinAktif: e.target.checked }))
+                    }
+                    className="w-4 h-4 accent-emerald-600"
+                  />
+                  <span>{editConfig.rutinAktif ? 'Aktif' : 'Nonaktif'}</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Tanggal Mulai (1–31)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={editConfig.rutinTanggalMulai ?? 1}
+                    onChange={(e) =>
+                      setEditConfig((prev) => ({
+                        ...prev,
+                        rutinTanggalMulai: Math.max(1, Math.min(31, Number(e.target.value) || 1)),
+                      }))
+                    }
+                    className="input-field text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Jam Mulai (WITA)</label>
+                  <input
+                    type="time"
+                    value={editConfig.rutinJamMulai || '00:00'}
+                    onChange={(e) =>
+                      setEditConfig((prev) => ({ ...prev, rutinJamMulai: e.target.value }))
+                    }
+                    className="input-field text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Tanggal Selesai (1–31)</label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={31}
+                    value={editConfig.rutinTanggalSelesai ?? 5}
+                    onChange={(e) =>
+                      setEditConfig((prev) => ({
+                        ...prev,
+                        rutinTanggalSelesai: Math.max(1, Math.min(31, Number(e.target.value) || 5)),
+                      }))
+                    }
+                    className="input-field text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Jam Selesai (WITA)</label>
+                  <input
+                    type="time"
+                    value={editConfig.rutinJamSelesai || '23:59'}
+                    onChange={(e) =>
+                      setEditConfig((prev) => ({ ...prev, rutinJamSelesai: e.target.value }))
+                    }
+                    className="input-field text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* 2. JADWAL 2: INSIDENTIL (KHUSUS DAI/DAIYAH TERPILIH) */}
+            <div
+              className="p-4 rounded-xl border space-y-3"
+              style={{
+                backgroundColor: 'var(--bg-surface-muted)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <div className="flex items-center gap-2">
+                    <Sparkles className="w-4 h-4 text-indigo-600" />
+                    <h3 className="text-xs font-bold uppercase tracking-wider text-indigo-600 dark:text-indigo-400">
+                      2. Jadwal Insidentil / Susulan (Waktu 2 · Khusus Dai Terpilih)
+                    </h3>
+                  </div>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                    Dibuka sewaktu-waktu hanya untuk Dai/Daiyah tertentu yang dipilih oleh Super Admin, Admin, atau Admin Muslimah.
+                  </p>
+                </div>
+                <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(editConfig.insidentilAktif)}
+                    onChange={(e) =>
+                      setEditConfig((prev) => ({ ...prev, insidentilAktif: e.target.checked }))
+                    }
+                    className="w-4 h-4 accent-indigo-600"
+                  />
+                  <span>{editConfig.insidentilAktif ? 'Dibuka / Terjadwal' : 'Nonaktif'}</span>
+                </label>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Nama / Label Jadwal Insidentil</label>
+                  <input
+                    type="text"
+                    value={editConfig.insidentilJudul || ''}
+                    onChange={(e) =>
+                      setEditConfig((prev) => ({ ...prev, insidentilJudul: e.target.value }))
+                    }
+                    placeholder="Contoh: Perpanjangan Susulan Desember"
+                    className="input-field text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Waktu Buka (WITA)</label>
+                  <input
+                    type="datetime-local"
+                    value={editConfig.insidentilBuka || ''}
+                    onChange={(e) =>
+                      setEditConfig((prev) => ({ ...prev, insidentilBuka: e.target.value }))
+                    }
+                    className="input-field text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1">Waktu Tutup (WITA)</label>
+                  <input
+                    type="datetime-local"
+                    value={editConfig.insidentilTutup || ''}
+                    onChange={(e) =>
+                      setEditConfig((prev) => ({ ...prev, insidentilTutup: e.target.value }))
+                    }
+                    className="input-field text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+
+              {renderIncidentalUserPicker()}
+            </div>
+
+            {/* 3. DAFTAR AMANAH (KHUSUS SUPER ADMIN) & DAFTAR BULAN */}
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Daftar Amanah */}
+              <div
+                className="p-4 rounded-xl border space-y-3"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="flex items-center gap-2">
+                  <Users className="w-4 h-4" style={{ color: 'var(--accent-primary)' }} />
+                  <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--accent-primary)' }}>
+                    3. Daftar Amanah Struktural (Menu Laporan)
+                  </h3>
+                </div>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Diatur langsung oleh Super Admin di aplikasi tanpa perlu tab sheet Amanah di Spreadsheet.
+                </p>
+                <div className="flex gap-2">
+                  <input
+                    type="text"
+                    value={newAmanahName}
+                    onChange={(e) => setNewAmanahName(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        const val = newAmanahName.trim();
+                        if (!val) return;
+                        if (editAmanah.some((a) => a.toLowerCase() === val.toLowerCase())) {
+                          onToast('Amanah tersebut sudah ada di daftar.');
+                          return;
+                        }
+                        setEditAmanah((prev) => [...prev, val]);
+                        setNewAmanahName('');
+                      }
+                    }}
+                    placeholder="Contoh: Ketua DPD / Pengurus MWC..."
+                    className="input-field text-xs flex-1"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const val = newAmanahName.trim();
+                      if (!val) return;
+                      if (editAmanah.some((a) => a.toLowerCase() === val.toLowerCase())) {
+                        onToast('Amanah tersebut sudah ada di daftar.');
+                        return;
+                      }
+                      setEditAmanah((prev) => [...prev, val]);
+                      setNewAmanahName('');
+                    }}
+                    className="btn-primary text-xs py-2 px-3 inline-flex items-center gap-1"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    Tambah
+                  </button>
+                </div>
+                <div className="space-y-1.5 max-h-64 overflow-y-auto">
+                  {editAmanah.map((a, idx) => (
+                    <div
+                      key={`${a}-${idx}`}
+                      className="flex items-center justify-between gap-2 p-2 rounded-lg border text-xs"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <span className="font-medium">{a}</span>
+                      <button
+                        type="button"
+                        onClick={() => setEditAmanah((prev) => prev.filter((_, i) => i !== idx))}
+                        className="p-1 rounded text-rose-600 hover:bg-rose-500/10"
+                        aria-label="Hapus amanah"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              {/* Daftar Bulan & Tombol Lajnah */}
+              <div className="space-y-4">
+                <div
+                  className="p-4 rounded-xl border space-y-3"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--accent-primary)' }}>
+                    4. Periode Bulan Pelaporan Aktif
+                  </h3>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newMonthName}
+                      onChange={(e) => setNewMonthName(e.target.value)}
+                      placeholder="Contoh: Januari 2027"
+                      className="input-field text-xs flex-1"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const val = newMonthName.trim();
+                        if (!val) return;
+                        if (editMonths.some((m) => m.nama_bulan.toLowerCase() === val.toLowerCase())) {
+                          onToast('Bulan tersebut sudah ada di daftar.');
+                          return;
+                        }
+                        setEditMonths((prev) => [{ nama_bulan: val, status: 'Aktif' }, ...prev]);
+                        setNewMonthName('');
+                      }}
+                      className="btn-primary text-xs py-2 px-3 inline-flex items-center gap-1"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      Tambah
+                    </button>
+                  </div>
+                  <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                    {editMonths.map((item, idx) => (
+                      <div
+                        key={`${item.nama_bulan}-${idx}`}
+                        className="flex items-center justify-between gap-2 p-2 rounded-lg border text-xs"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        <span className="font-semibold">{item.nama_bulan}</span>
+                        <div className="flex items-center gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditMonths((prev) =>
+                                prev.map((m, i) =>
+                                  i === idx
+                                    ? { ...m, status: m.status === 'Aktif' ? 'Tidak Aktif' : 'Aktif' }
+                                    : m
+                                )
+                              )
+                            }
+                            className={`px-2.5 py-1 rounded-full text-[10px] font-bold ${
+                              item.status === 'Aktif'
+                                ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                            }`}
+                          >
+                            {item.status}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setEditMonths((prev) => prev.filter((_, i) => i !== idx))}
+                            className="p-1 rounded text-rose-600 hover:bg-rose-500/10"
+                            aria-label="Hapus bulan"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Tombol Konfirmasi Lajnah Dai */}
+                <div
+                  className="p-4 rounded-xl border space-y-3"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--accent-primary)' }}>
+                    5. Tombol Konfirmasi ke Lajnah Dai
+                  </h3>
+                  <div className="space-y-2.5">
+                    <div>
+                      <label className="block text-[11px] font-semibold mb-1">Label Tombol</label>
+                      <input
+                        type="text"
+                        value={editConfig.nama_tombol_sukses}
+                        onChange={(e) =>
+                          setEditConfig((prev) => ({ ...prev, nama_tombol_sukses: e.target.value }))
+                        }
+                        className="input-field text-xs"
+                        placeholder="Konfirmasi ke Lajnah Dai"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-[11px] font-semibold mb-1">Link WhatsApp / Tujuan Lajnah</label>
+                      <input
+                        type="url"
+                        value={editConfig.link_tombol_sukses}
+                        onChange={(e) =>
+                          setEditConfig((prev) => ({ ...prev, link_tombol_sukses: e.target.value }))
+                        }
+                        className="input-field text-xs"
+                        placeholder="https://wa.me/6281243086241?text=..."
+                      />
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

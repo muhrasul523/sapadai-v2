@@ -26,7 +26,7 @@ import {
 import { PlacementModule } from './modules/PlacementModule';
 import { ProfileModule } from './modules/ProfileModule';
 import { RekeningBerkahModule } from './modules/RekeningBerkahModule';
-import { ReportsUnifiedView } from './modules/ReportsModule';
+import { KinerjaReportModule } from './modules/KinerjaReportModule';
 import { SdmModule } from './modules/SdmModule';
 import { TanggunganKafalahModule } from './modules/TanggunganKafalahModule';
 import {
@@ -49,9 +49,9 @@ import type {
   ContactPerson,
   DocumentItem,
   KafalahRecord,
+  KinerjaInitData,
   LeaveRequest,
   MenuKey,
-  MonthlyReport,
   NotificationLogEntry,
   PlacementUnitItem,
   ProfileSaveExtras,
@@ -118,6 +118,9 @@ export default function App() {
   );
 
   const [branding, setBranding] = useState<AppBrandingSettings>(() => loadBranding());
+  const [kinerjaInit, setKinerjaInit] = useState<KinerjaInitData | null>(() =>
+    apiService.loadCachedKinerjaInit()
+  );
 
   // Super Admin Control Center State (Wapisender, Email Alias, Notification Logs)
   const [suite, setSuite] = useState<SuperAdminSuiteState>(() =>
@@ -218,6 +221,13 @@ export default function App() {
         units: pub.units ?? prev.units,
         branding: pub.branding ?? prev.branding,
       }));
+    });
+
+    // Load live Laporan Kinerja schedule, Amanah, and active months for Dashboard countdown & form
+    void apiService.getKinerjaInit().then((kRes) => {
+      if (!cancelled && kRes.ok && kRes.data) {
+        setKinerjaInit(kRes.data);
+      }
     });
 
     apiService
@@ -378,7 +388,7 @@ export default function App() {
     setActiveMenu('dashboard');
     showToast(
       role === 'public'
-        ? 'Berpindah ke tampilan Halaman Publik (tanpa login).'
+        ? 'Anda telah keluar (Log Out) dari akun SAPADAI.'
         : `Masuk sebagai ${ROLE_LABELS[role]} (${resolvedId}). Sesi tersimpan di perangkat ini.`
     );
   };
@@ -510,33 +520,6 @@ export default function App() {
     return res;
   };
 
-  const handleSaveReport = async (report: MonthlyReport) => {
-    const next = await apiService.upsertReport(report);
-    setSnapshot(next);
-
-    if (
-      suite.gateway.emailNotificationEnabled !== false &&
-      suite.gateway.notifyEmailOnReport !== false &&
-      (report.status === 'Diverifikasi' ||
-        report.status === 'Revisi' ||
-        report.status === 'Ditolak')
-    ) {
-      const targetUser = next.users.find((u) => u.id === report.userId);
-      if (targetUser) {
-        const res = await sendDualNotification({
-          recipientName: targetUser.namaLengkap,
-          recipientEmail: targetUser.email,
-          recipientWa: targetUser.whatsapp,
-          subject: `[${branding.appShortName || 'SAPADAI'}] Status Laporan Kinerja ${report.periodeBulan}: ${report.status}`,
-          bodyText: `Assalamualaikum ${targetUser.namaLengkap}, laporan kinerja bulan ${report.periodeBulan} berstatus ${report.status}${report.nilaiKinerja ? ` (Nilai: ${report.nilaiKinerja})` : ''}. Catatan: ${report.catatanVerifikator || '-'}.`,
-          category: 'Laporan Kinerja',
-          gateway: suite.gateway,
-        });
-        handleAppendNotificationLog(res.logEntry);
-      }
-    }
-  };
-
   const handleSaveKafalah = async (record: KafalahRecord) => {
     const next = await apiService.upsertKafalah(record);
     setSnapshot(next);
@@ -649,6 +632,7 @@ export default function App() {
             scopedReports={scopedReports}
             scopedKafalah={scopedKafalah}
             scopedLeaves={scopedLeaves}
+            kinerjaInit={kinerjaInit}
             isLoading={isDataLoading}
             onNavigate={handleSelectMenu}
           />
@@ -719,13 +703,13 @@ export default function App() {
       case 'laporan':
       case 'status_laporan':
         return (
-          <ReportsUnifiedView
+          <KinerjaReportModule
             role={session.role}
             currentUser={currentUser}
-            reports={scopedReports}
-            isLoading={isDataLoading}
-            onSubmitReport={handleSaveReport}
-            onVerifyReport={handleSaveReport}
+            allUsers={snapshot.users}
+            scopedUsers={scopedUsers}
+            externalInitData={kinerjaInit}
+            onInitDataUpdated={setKinerjaInit}
             onToast={showToast}
           />
         );

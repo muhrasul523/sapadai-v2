@@ -1,0 +1,837 @@
+import type {
+  KinerjaConfig,
+  KinerjaReportRecord,
+  KinerjaSavePayload,
+  UserAccount,
+} from '../types/sapadai';
+import { normalizeWhatsApp } from './formatters';
+
+export interface KaryaRowItem {
+  id: string;
+  nama: string;
+  wa: string;
+}
+
+export interface SilaRowItem {
+  id: string;
+  nama: string;
+  hasil: string;
+}
+
+export interface SharingRowItem {
+  id: string;
+  daiVal: string; // "ID - Nama"
+  daiDisplay: string; // "Nama"
+  hasil: string;
+}
+
+export interface HalaqahTarbiyahRow {
+  id: string;
+  peserta: string;
+  aktif: string;
+}
+
+export interface HalaqahQuranRow {
+  id: string;
+  jenis: '' | 'Dirosa' | 'Tahsin';
+  peserta: string;
+  aktif: string;
+}
+
+export function createRowUid(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`;
+}
+
+/**
+ * Validasi ketat nama orang/tokoh (persis konsep V2):
+ * minimal 3 huruf, tanpa angka, bukan kata negatif/kosong.
+ */
+export function isValidName(str: string): boolean {
+  if (!str) return false;
+  if (/\d/.test(str)) return false;
+  const s = str.toLowerCase().trim();
+  const badWords = ['belum ada', 'tidak ada', 'kosong', 'nihil', 'na', '-'];
+  if (badWords.includes(s)) return false;
+  const alphaCount = (str.match(/[a-zA-Z]/g) || []).length;
+  return alphaCount >= 3;
+}
+
+/**
+ * Validasi ketat WA (format 628..., minimal 9 digit).
+ */
+export function isValidWA(str: string): boolean {
+  const clean = normalizeKinerjaWaInput(str);
+  if (!clean || clean.length < 9) return false;
+  return clean.startsWith('628');
+}
+
+export function normalizeKinerjaWaInput(raw: string): string {
+  let v = String(raw || '').replace(/[^0-9]/g, '');
+  if (v.startsWith('08')) v = '628' + v.substring(2);
+  return v;
+}
+
+/**
+ * Parse tanggal jadwal format DD/MM/YYYY HH:mm:ss ATAU YYYY-MM-DDTHH:mm ke timestamp WITA (+08:00).
+ */
+export function parseWaktuMakassar(dateStr?: string): number {
+  if (!dateStr) return 0;
+  const raw = String(dateStr).trim();
+  if (!raw) return 0;
+  try {
+    // Support HTML datetime-local: YYYY-MM-DDTHH:mm or YYYY-MM-DD HH:mm(:ss)
+    if (/^\d{4}-\d{2}-\d{2}[T\s]\d{2}:\d{2}/.test(raw)) {
+      const normalized = raw.replace(' ', 'T');
+      const withSeconds = normalized.length === 16 ? `${normalized}:00` : normalized;
+      const hasTz = /[+-]\d{2}:\d{2}$|Z$/i.test(withSeconds);
+      const ms = new Date(hasTz ? withSeconds : `${withSeconds}+08:00`).getTime();
+      return Number.isNaN(ms) ? 0 : ms;
+    }
+    const parts = raw.split(/\s+/);
+    const dateParts = parts[0].split('/');
+    if (dateParts.length !== 3) return 0;
+    const timeParts = parts[1] || '00:00:00';
+    const fullTime = timeParts.length === 5 ? `${timeParts}:00` : timeParts;
+    const isoStr = `${dateParts[2]}-${dateParts[1].padStart(2, '0')}-${dateParts[0].padStart(2, '0')}T${fullTime}+08:00`;
+    const ms = new Date(isoStr).getTime();
+    return Number.isNaN(ms) ? 0 : ms;
+  } catch {
+    return 0;
+  }
+}
+
+const SHORT_ID_MONTHS = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+  'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+];
+
+export interface CountdownParts {
+  days: number;
+  hours: number;
+  minutes: number;
+  seconds: number;
+  compactText: string;
+}
+
+export function formatCountdownParts(diffMs: number): CountdownParts {
+  const safe = Math.max(0, Math.floor(diffMs / 1000));
+  const days = Math.floor(safe / 86400);
+  const hours = Math.floor((safe % 86400) / 3600);
+  const minutes = Math.floor((safe % 3600) / 60);
+  const seconds = safe % 60;
+  const parts: string[] = [];
+  if (days > 0) parts.push(`${days} hari`);
+  if (hours > 0 || days > 0) parts.push(`${hours} jam`);
+  parts.push(`${minutes} mnt`);
+  if (days === 0) parts.push(`${seconds} dtk`);
+  return {
+    days,
+    hours,
+    minutes,
+    seconds,
+    compactText: parts.join(' '),
+  };
+}
+
+export function formatDurationHuman(durationMs: number): string {
+  const totalMinutes = Math.max(0, Math.round(durationMs / 60000));
+  const days = Math.floor(totalMinutes / (60 * 24));
+  const hours = Math.floor((totalMinutes % (60 * 24)) / 60);
+  const mins = totalMinutes % 60;
+  if (days > 0 && hours === 0) return `${days} hari`;
+  if (days > 0) return `${days} hari ${hours} jam`;
+  if (hours > 0 && mins === 0) return `${hours} jam`;
+  if (hours > 0) return `${hours} jam ${mins} menit`;
+  return `${mins} menit`;
+}
+
+export function formatWitaDateTimeShort(ms: number): string {
+  if (!ms || Number.isNaN(ms)) return '-';
+  // Convert to WITA (+08:00) by shifting +8h and reading UTC getters
+  const d = new Date(ms + 8 * 3600 * 1000);
+  const day = d.getUTCDate();
+  const mon = SHORT_ID_MONTHS[d.getUTCMonth()] || '';
+  const yr = d.getUTCFullYear();
+  const hh = String(d.getUTCHours()).padStart(2, '0');
+  const mm = String(d.getUTCMinutes()).padStart(2, '0');
+  return `${day} ${mon} ${yr} · ${hh}:${mm} WITA`;
+}
+
+function getWitaYearMonth(nowMs: number): { year: number; month: number } {
+  const d = new Date(nowMs + 8 * 3600 * 1000);
+  return { year: d.getUTCFullYear(), month: d.getUTCMonth() + 1 };
+}
+
+function buildWitaEpochMs(year: number, month1Based: number, day: number, hhmm: string, isEnd = false): number {
+  const daysInMonth = new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+  const clampedDay = Math.max(1, Math.min(day, daysInMonth));
+  const cleanTime = /^\d{2}:\d{2}/.test(hhmm || '') ? hhmm.trim().slice(0, 5) : isEnd ? '23:59' : '00:00';
+  const sec = isEnd ? '59' : '00';
+  const iso = `${year}-${String(month1Based).padStart(2, '0')}-${String(clampedDay).padStart(2, '0')}T${cleanTime}:${sec}+08:00`;
+  return new Date(iso).getTime();
+}
+
+export type KinerjaScheduleStatus =
+  | 'OPEN_RUTIN'
+  | 'OPEN_INSIDENTIL'
+  | 'UPCOMING_RUTIN'
+  | 'UPCOMING_INSIDENTIL'
+  | 'CLOSED';
+
+export interface KinerjaScheduleEvaluation {
+  status: KinerjaScheduleStatus;
+  canSubmit: boolean;
+  isSuperAdminBypass: boolean;
+  activeScheduleLabel: string;
+  headline: string;
+  subtext: string;
+  windowStartMs: number;
+  windowEndMs: number;
+  countdownTargetMs: number;
+  countdownDirection: 'closing' | 'opening' | 'none';
+  durationLabel: string;
+  rangeLabel: string;
+  progressPct: number;
+  hasIncidentalAccess: boolean;
+  incidentalOpenForSelected: boolean;
+  incidentalSelectedCount: number;
+}
+
+/**
+ * Evaluasi live 2 Jadwal Laporan Kinerja (WITA UTC+8):
+ * - Jadwal 1 (Rutin): tgl 1-5 setiap bulan (atau sesuai pengaturan) -> berlaku untuk SEMUA Dai & Daiyah.
+ * - Jadwal 2 (Insidentil): tanggal buka-tutup khusus -> berlaku HANYA untuk Dai/Daiyah terpilih oleh Admin/Super Admin.
+ */
+export function evaluateKinerjaSchedule(
+  config: KinerjaConfig | null | undefined,
+  userId: string,
+  role: string,
+  nowMs: number
+): KinerjaScheduleEvaluation {
+  const isSuper = role === 'super_admin';
+  const isAdmin = role === 'admin' || role === 'admin_muslimah';
+  const uid = String(userId || '').trim().toUpperCase();
+
+  // Defaults: Jadwal 1 Rutin Aktif tgl 1 (00:00) s.d. tgl 5 (23:59) WITA
+  const rutinAktif = config?.rutinAktif !== undefined ? Boolean(config.rutinAktif) : true;
+  const rutinStartDay = Math.max(1, Math.min(31, Number(config?.rutinTanggalMulai || 1)));
+  const rutinEndDay = Math.max(rutinStartDay, Math.min(31, Number(config?.rutinTanggalSelesai || 5)));
+  const rutinStartTime = config?.rutinJamMulai || '00:00';
+  const rutinEndTime = config?.rutinJamSelesai || '23:59';
+
+  const insidentilAktif = Boolean(config?.insidentilAktif);
+  const insidentilJudul = (config?.insidentilJudul || '').trim() || 'Jadwal Insidentil / Susulan';
+  const insBukaMs = insidentilAktif ? parseWaktuMakassar(config?.insidentilBuka) : 0;
+  const insTutupMs = insidentilAktif ? parseWaktuMakassar(config?.insidentilTutup) : 0;
+  const insValid = insidentilAktif && insBukaMs > 0 && insTutupMs > insBukaMs;
+
+  const insIds = Array.isArray(config?.insidentilUserIds)
+    ? config.insidentilUserIds.map((s) => String(s).trim().toUpperCase()).filter(Boolean)
+    : [];
+  const hasIncidentalAccess = isSuper || isAdmin || (uid !== '' && insIds.includes(uid));
+
+  const { year, month } = getWitaYearMonth(nowMs);
+  const curRutinStart = rutinAktif ? buildWitaEpochMs(year, month, rutinStartDay, rutinStartTime, false) : 0;
+  const curRutinEnd = rutinAktif ? buildWitaEpochMs(year, month, rutinEndDay, rutinEndTime, true) : 0;
+
+  const nextMonth = month === 12 ? 1 : month + 1;
+  const nextYear = month === 12 ? year + 1 : year;
+  const nextRutinStart = rutinAktif
+    ? nowMs < curRutinStart
+      ? curRutinStart
+      : buildWitaEpochMs(nextYear, nextMonth, rutinStartDay, rutinStartTime, false)
+    : 0;
+  const nextRutinEnd = rutinAktif
+    ? nowMs < curRutinStart
+      ? curRutinEnd
+      : buildWitaEpochMs(nextYear, nextMonth, rutinEndDay, rutinEndTime, true)
+    : 0;
+
+  const rutinIsOpen = rutinAktif && nowMs >= curRutinStart && nowMs <= curRutinEnd;
+  const insIsOpen = insValid && nowMs >= insBukaMs && nowMs <= insTutupMs;
+
+  // 1. Jika Jadwal 1 Rutin sedang BUKA -> terbuka untuk SEMUA Dai & Daiyah!
+  if (rutinIsOpen) {
+    const durMs = Math.max(1, curRutinEnd - curRutinStart);
+    const elapsed = Math.max(0, Math.min(durMs, nowMs - curRutinStart));
+    return {
+      status: 'OPEN_RUTIN',
+      canSubmit: true,
+      isSuperAdminBypass: false,
+      activeScheduleLabel: `Jadwal Rutin (Tgl ${rutinStartDay}–${rutinEndDay} Setiap Bulan)`,
+      headline: 'Pengisian Laporan Kinerja Sedang Dibuka',
+      subtext:
+        'Jadwal rutin bulanan berlaku untuk seluruh Dai & Daiyah. Segera lengkapi dan kirim laporan sebelum waktu ditutup.',
+      windowStartMs: curRutinStart,
+      windowEndMs: curRutinEnd,
+      countdownTargetMs: curRutinEnd,
+      countdownDirection: 'closing',
+      durationLabel: `Durasi buka: ${formatDurationHuman(durMs)}`,
+      rangeLabel: `${formatWitaDateTimeShort(curRutinStart)} s.d. ${formatWitaDateTimeShort(curRutinEnd)}`,
+      progressPct: Math.round((elapsed / durMs) * 100),
+      hasIncidentalAccess,
+      incidentalOpenForSelected: insIsOpen,
+      incidentalSelectedCount: insIds.length,
+    };
+  }
+
+  // 2. Jika Jadwal 2 Insidentil sedang BUKA dan pengguna termasuk terpilih (atau Admin/Super Admin)
+  if (insIsOpen && hasIncidentalAccess) {
+    const durMs = Math.max(1, insTutupMs - insBukaMs);
+    const elapsed = Math.max(0, Math.min(durMs, nowMs - insBukaMs));
+    return {
+      status: 'OPEN_INSIDENTIL',
+      canSubmit: true,
+      isSuperAdminBypass: false,
+      activeScheduleLabel: insidentilJudul,
+      headline: isAdmin || isSuper
+        ? `${insidentilJudul} Sedang Berlangsung`
+        : `Akses Khusus Dibuka · ${insidentilJudul}`,
+      subtext: isAdmin || isSuper
+        ? `Terbuka khusus untuk ${insIds.length} Dai/Daiyah terpilih pada jadwal insidentil.`
+        : 'Akun Anda mendapatkan akses khusus pengisian laporan pada jadwal insidentil. Harap kirim sebelum batas waktu berakhir.',
+      windowStartMs: insBukaMs,
+      windowEndMs: insTutupMs,
+      countdownTargetMs: insTutupMs,
+      countdownDirection: 'closing',
+      durationLabel: `Durasi buka: ${formatDurationHuman(durMs)}`,
+      rangeLabel: `${formatWitaDateTimeShort(insBukaMs)} s.d. ${formatWitaDateTimeShort(insTutupMs)}`,
+      progressPct: Math.round((elapsed / durMs) * 100),
+      hasIncidentalAccess: true,
+      incidentalOpenForSelected: true,
+      incidentalSelectedCount: insIds.length,
+    };
+  }
+
+  // 3. Cek apakah ada jadwal AKAN DIBUKA terdekat (Insidentil jika punya akses, atau Rutin berikutnya)
+  const insUpcoming = insValid && nowMs < insBukaMs && hasIncidentalAccess;
+  const rutinUpcoming = rutinAktif && nextRutinStart > nowMs;
+
+  if (insUpcoming && (!rutinUpcoming || insBukaMs <= nextRutinStart)) {
+    const durMs = Math.max(1, insTutupMs - insBukaMs);
+    return {
+      status: 'UPCOMING_INSIDENTIL',
+      canSubmit: isSuper,
+      isSuperAdminBypass: isSuper,
+      activeScheduleLabel: insidentilJudul,
+      headline: `${insidentilJudul} Akan Segera Dibuka`,
+      subtext: isAdmin || isSuper
+        ? `Dijadwalkan khusus untuk ${insIds.length} Dai/Daiyah terpilih.`
+        : 'Anda terdaftar pada jadwal insidentil. Pengisian akan otomatis terbuka saat hitung mundur selesai.',
+      windowStartMs: insBukaMs,
+      windowEndMs: insTutupMs,
+      countdownTargetMs: insBukaMs,
+      countdownDirection: 'opening',
+      durationLabel: `Durasi buka: ${formatDurationHuman(durMs)}`,
+      rangeLabel: `${formatWitaDateTimeShort(insBukaMs)} s.d. ${formatWitaDateTimeShort(insTutupMs)}`,
+      progressPct: 0,
+      hasIncidentalAccess,
+      incidentalOpenForSelected: false,
+      incidentalSelectedCount: insIds.length,
+    };
+  }
+
+  if (rutinUpcoming) {
+    const durMs = Math.max(1, nextRutinEnd - nextRutinStart);
+    const closedThisMonth = nowMs > curRutinEnd;
+    return {
+      status: closedThisMonth ? 'CLOSED' : 'UPCOMING_RUTIN',
+      canSubmit: isSuper,
+      isSuperAdminBypass: isSuper,
+      activeScheduleLabel: `Jadwal Rutin Berikutnya (Tgl ${rutinStartDay}–${rutinEndDay})`,
+      headline: closedThisMonth
+        ? 'Pengisian Laporan Kinerja Telah Ditutup'
+        : 'Pengisian Laporan Kinerja Akan Dibuka',
+      subtext: insIsOpen
+        ? 'Jadwal rutin telah ditutup. Saat ini hanya dibuka jadwal insidentil khusus Dai/Daiyah terpilih oleh Admin.'
+        : closedThisMonth
+          ? `Periode rutin bulan ini telah berakhir. Jadwal rutin berikutnya dibuka otomatis tgl ${rutinStartDay}–${rutinEndDay}.`
+          : `Jadwal rutin bulanan untuk seluruh Dai & Daiyah akan segera dibuka pada tgl ${rutinStartDay}–${rutinEndDay}.`,
+      windowStartMs: nextRutinStart,
+      windowEndMs: nextRutinEnd,
+      countdownTargetMs: nextRutinStart,
+      countdownDirection: 'opening',
+      durationLabel: `Durasi buka: ${formatDurationHuman(durMs)}`,
+      rangeLabel: `${formatWitaDateTimeShort(nextRutinStart)} s.d. ${formatWitaDateTimeShort(nextRutinEnd)}`,
+      progressPct: 0,
+      hasIncidentalAccess,
+      incidentalOpenForSelected: insIsOpen,
+      incidentalSelectedCount: insIds.length,
+    };
+  }
+
+  // 4. Kedua jadwal tidak aktif / sudah lewat semua
+  return {
+    status: 'CLOSED',
+    canSubmit: isSuper,
+    isSuperAdminBypass: isSuper,
+    activeScheduleLabel: 'Jadwal Ditutup',
+    headline: 'Pengisian Laporan Kinerja Telah Ditutup',
+    subtext: insIsOpen
+      ? 'Saat ini hanya dibuka jadwal insidentil khusus Dai/Daiyah terpilih oleh Admin.'
+      : 'Menunggu pembukaan jadwal pelaporan berikutnya oleh Admin / Lajnah Dai.',
+    windowStartMs: 0,
+    windowEndMs: 0,
+    countdownTargetMs: 0,
+    countdownDirection: 'none',
+    durationLabel: 'Tidak ada jadwal aktif',
+    rangeLabel: '-',
+    progressPct: 0,
+    hasIncidentalAccess,
+    incidentalOpenForSelected: insIsOpen,
+    incidentalSelectedCount: insIds.length,
+  };
+}
+
+export function parseKaryaRincian(text?: string): KaryaRowItem[] {
+  if (!text || text.trim() === '' || text.trim() === '-') return [];
+  const rows: KaryaRowItem[] = [];
+  text.split(/\r?\n/).forEach((line) => {
+    const l = line.trim();
+    if (!l || l === '-') return;
+    const idx = l.lastIndexOf(' - ');
+    if (idx !== -1) {
+      rows.push({
+        id: createRowUid(),
+        nama: l.substring(0, idx).trim(),
+        wa: l.substring(idx + 3).trim(),
+      });
+    } else {
+      const p = l.split(' - ');
+      rows.push({
+        id: createRowUid(),
+        nama: (p[0] || '').trim(),
+        wa: (p[1] || '').trim(),
+      });
+    }
+  });
+  return rows;
+}
+
+export function parseSilaRincian(text?: string): SilaRowItem[] {
+  if (!text || text.trim() === '' || text.trim() === '-') return [];
+  const rows: SilaRowItem[] = [];
+  text.split(/\r?\n/).forEach((line) => {
+    const l = line.trim();
+    if (!l || l === '-') return;
+    const p = l.split(' - ');
+    rows.push({
+      id: createRowUid(),
+      nama: (p[0] || '').trim(),
+      hasil: p.slice(1).join(' - ').trim(),
+    });
+  });
+  return rows;
+}
+
+export function parseSharingRincian(text?: string): SharingRowItem[] {
+  if (!text || text.trim() === '' || text.trim() === '-') return [];
+  const rows: SharingRowItem[] = [];
+  text.split(/\r?\n/).forEach((line) => {
+    const l = line.trim();
+    if (!l || l === '-') return;
+    const p = l.split(' - ');
+    if (p.length >= 3) {
+      const daiVal = `${p[0].trim()} - ${p[1].trim()}`;
+      rows.push({
+        id: createRowUid(),
+        daiVal,
+        daiDisplay: p[1].trim(),
+        hasil: p.slice(2).join(' - ').trim(),
+      });
+    } else if (p.length === 2) {
+      rows.push({
+        id: createRowUid(),
+        daiVal: p[0].trim(),
+        daiDisplay: p[0].trim(),
+        hasil: p[1].trim(),
+      });
+    }
+  });
+  return rows;
+}
+
+export function parseHalaqahTarbiyahRincian(
+  text?: string,
+  fallbackHalaqah?: number | string,
+  fallbackPeserta?: number | string,
+  fallbackAktif?: number | string
+): HalaqahTarbiyahRow[] {
+  const rows: HalaqahTarbiyahRow[] = [];
+  if (text && text.trim() !== '' && text.trim() !== '-') {
+    text.split(/\r?\n/).forEach((line) => {
+      const l = line.trim();
+      if (!l) return;
+      const m = l.match(/Peserta:\s*(\d+)\s*-\s*Aktif:\s*(\d+)/i);
+      if (m) {
+        rows.push({ id: createRowUid(), peserta: m[1], aktif: m[2] });
+      }
+    });
+  }
+  if (rows.length === 0 && Number(fallbackHalaqah || 0) > 0) {
+    rows.push({
+      id: createRowUid(),
+      peserta: String(fallbackPeserta || '0'),
+      aktif: String(fallbackAktif || '0'),
+    });
+  }
+  return rows;
+}
+
+export function parseHalaqahQuranRincian(
+  text?: string,
+  fallback?: {
+    dirosaHalaqah?: number | string;
+    dirosaPeserta?: number | string;
+    dirosaAktif?: number | string;
+    tahsinHalaqah?: number | string;
+    tahsinPeserta?: number | string;
+    tahsinAktif?: number | string;
+  }
+): HalaqahQuranRow[] {
+  const rows: HalaqahQuranRow[] = [];
+  if (text && text.trim() !== '' && text.trim() !== '-') {
+    text.split(/\r?\n/).forEach((line) => {
+      const l = line.trim();
+      if (!l) return;
+      const m = l.match(/^(Dirosa|Tahsin)\s*-\s*Peserta:\s*(\d+)\s*-\s*Aktif:\s*(\d+)$/i);
+      if (m) {
+        rows.push({
+          id: createRowUid(),
+          jenis: m[1].toLowerCase() === 'dirosa' ? 'Dirosa' : 'Tahsin',
+          peserta: m[2],
+          aktif: m[3],
+        });
+      }
+    });
+  }
+  if (rows.length === 0 && fallback) {
+    if (Number(fallback.dirosaHalaqah || 0) > 0) {
+      rows.push({
+        id: createRowUid(),
+        jenis: 'Dirosa',
+        peserta: String(fallback.dirosaPeserta || '0'),
+        aktif: String(fallback.dirosaAktif || '0'),
+      });
+    }
+    if (Number(fallback.tahsinHalaqah || 0) > 0) {
+      rows.push({
+        id: createRowUid(),
+        jenis: 'Tahsin',
+        peserta: String(fallback.tahsinPeserta || '0'),
+        aktif: String(fallback.tahsinAktif || '0'),
+      });
+    }
+  }
+  return rows;
+}
+
+export function buildHalaqahTarbiyahRincian(rows: HalaqahTarbiyahRow[]): string {
+  if (rows.length === 0) return '-';
+  return rows
+    .map((r, idx) => `Halaqah ${idx + 1} - Peserta: ${r.peserta.trim() || '0'} - Aktif: ${r.aktif.trim() || '0'}`)
+    .join('\n');
+}
+
+export function buildHalaqahQuranRincian(rows: HalaqahQuranRow[]): string {
+  if (rows.length === 0) return '-';
+  return rows
+    .map((r) => `${r.jenis} - Peserta: ${r.peserta.trim() || '0'} - Aktif: ${r.aktif.trim() || '0'}`)
+    .join('\n');
+}
+
+/**
+ * Kompres foto persetujuan maksimal lebar 1280px & < 1.4MB (konsep V2).
+ */
+export function compressApprovalPhoto(file: File): Promise<{ name: string; base64: string }> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
+    reader.onload = (evt) => {
+      const img = new Image();
+      img.onerror = () => reject(new Error('Format gambar tidak valid.'));
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        let w = img.width;
+        let h = img.height;
+        const MAX_WIDTH = 1280;
+        if (w > MAX_WIDTH) {
+          h = Math.floor(h * (MAX_WIDTH / w));
+          w = MAX_WIDTH;
+        }
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          resolve({ name: file.name, base64: String(evt.target?.result || '') });
+          return;
+        }
+        ctx.drawImage(img, 0, 0, w, h);
+        let q = 0.9;
+        let b64 = canvas.toDataURL('image/jpeg', q);
+        while (b64.length > 1400000 && q > 0.4) {
+          q -= 0.1;
+          b64 = canvas.toDataURL('image/jpeg', q);
+        }
+        resolve({ name: file.name, base64: b64 });
+      };
+      img.src = String(evt.target?.result || '');
+    };
+    reader.readAsDataURL(file);
+  });
+}
+
+export function formatPenempatanLabel(user?: UserAccount | null): string {
+  if (!user) return '-';
+  const parts = [
+    user.unitPenempatan,
+    user.kabupatenPenempatan,
+    user.provinsiPenempatan,
+  ].filter((x) => x && x.trim() !== '');
+  return parts.length > 0 ? parts.join(' · ') : '-';
+}
+
+export function splitPhotoUrls(raw?: string): string[] {
+  if (!raw) return [];
+  return String(raw)
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter((s) => s.startsWith('http'));
+}
+
+function indentBlock(text?: string): string {
+  const clean = String(text || '').trim();
+  if (!clean || clean === '-') return '  -';
+  return clean
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .map((line, i) => `  ${i + 1}. ${line}`)
+    .join('\n');
+}
+
+/**
+ * Membangun teks lengkap seluruh isian Laporan Kinerja untuk dikonfirmasi via WA ke Pimpinan Tempat Tugas.
+ */
+export function buildPimpinanWaMessage(
+  data: Pick<
+    KinerjaSavePayload,
+    | 'id_pengguna'
+    | 'nama_dai'
+    | 'bulan_laporan'
+    | 'amanah'
+    | 'a1_jml'
+    | 'a1_rincian'
+    | 'a2_jml'
+    | 'a2_rincian'
+    | 'a3_jml'
+    | 'a3_rincian'
+    | 'a4_jml'
+    | 'a4_rincian'
+    | 'a5_jml'
+    | 'a5_rincian'
+    | 'waktu_berkantor_jam'
+    | 'sharing_dai_jml'
+    | 'sharing_dai_rincian'
+    | 'c1_halaqah'
+    | 'c1_peserta'
+    | 'c1_aktif'
+    | 'c1_rincian'
+    | 'c2_dirosa_halaqah'
+    | 'c2_dirosa_peserta'
+    | 'c2_dirosa_aktif'
+    | 'c2_tahsin_halaqah'
+    | 'c2_tahsin_peserta'
+    | 'c2_tahsin_aktif'
+    | 'c2_total_halaqah'
+    | 'c2_total_peserta'
+    | 'c2_total_aktif'
+    | 'c2_rincian'
+    | 'khotbah_jumat'
+    | 'taklim_tablig'
+    | 'silaturahmi_internal_jml'
+    | 'silaturahmi_internal_rincian'
+    | 'silaturahmi_eksternal_jml'
+    | 'silaturahmi_eksternal_rincian'
+    | 'kegiatan_lainnya'
+    | 'marhalah'
+    | 'nama_murabbi'
+    | 'wa_murabbi'
+    | 'ketidakhadiran_tarbiyah'
+    | 'nama_pimpinan'
+    | 'jabatan_pimpinan'
+  >,
+  penempatan: string,
+  persetujuanUrls?: string
+): string {
+  const pimpinanSapaan = data.nama_pimpinan
+    ? `${data.nama_pimpinan}${data.jabatan_pimpinan ? ` (${data.jabatan_pimpinan})` : ''}`
+    : 'Pimpinan Tempat Tugas';
+
+  const lines = [
+    `Assalamu'alaikum warahmatullahi wabarakatuh.`,
+    `Yth. ${pimpinanSapaan}`,
+    ``,
+    `Berikut kami sampaikan laporan kinerja bulanan Dai Utusan untuk periode *${data.bulan_laporan}* yang telah kami input melalui portal SAPADAI:`,
+    ``,
+    `*IDENTITAS*`,
+    `• Nama Dai: ${data.nama_dai}`,
+    `• ID Dai: ${data.id_pengguna}`,
+    `• Penempatan: ${penempatan || '-'}`,
+    `• Amanah Struktural: ${data.amanah || '-'}`,
+    ``,
+    `*A. KARYA UNGGULAN*`,
+    `1. Pengajar Al-Quran (${data.a1_jml || 0}):`,
+    indentBlock(data.a1_rincian),
+    `2. Murabbi / Pra Murabbi (${data.a2_jml || 0}):`,
+    indentBlock(data.a2_rincian),
+    `3. Pengurus / Pra Pengurus (${data.a3_jml || 0}):`,
+    indentBlock(data.a3_rincian),
+    `4. Camaba STIBA (${data.a4_jml || 0}):`,
+    indentBlock(data.a4_rincian),
+    `5. Camaba Sekolah Dai (${data.a5_jml || 0}):`,
+    indentBlock(data.a5_rincian),
+    ``,
+    `*B. AKTIVITAS BERKANTOR*`,
+    `• Jumlah Jam Berkantor: ${data.waktu_berkantor_jam || 0} jam`,
+    `• Sharing Inspirasi Bersama Dai DPW Lain (${data.sharing_dai_jml || 0}):`,
+    indentBlock(data.sharing_dai_rincian),
+    ``,
+    `*C. HALAQAH TARBIYAH & QURAN*`,
+    `• Halaqah Tarbiyah: ${data.c1_halaqah || 0} Halaqah | ${data.c1_peserta || 0} Peserta | ${data.c1_aktif || 0} Aktif`,
+    indentBlock(data.c1_rincian),
+    `• Halaqah Quran (Total): ${data.c2_total_halaqah || 0} HQ | ${data.c2_total_peserta || 0} Peserta | ${data.c2_total_aktif || 0} Aktif`,
+    `  - Dirosa: ${data.c2_dirosa_halaqah || 0} HQ (${data.c2_dirosa_peserta || 0} peserta, ${data.c2_dirosa_aktif || 0} aktif)`,
+    `  - Tahsin: ${data.c2_tahsin_halaqah || 0} HQ (${data.c2_tahsin_peserta || 0} peserta, ${data.c2_tahsin_aktif || 0} aktif)`,
+    indentBlock(data.c2_rincian),
+    ``,
+    `*D. DAKWAH UMUM*`,
+    `• Khotbah Jumat: ${data.khotbah_jumat || 0} kali`,
+    `• Taklim / Tablig Akbar: ${data.taklim_tablig || 0} kali`,
+    ``,
+    `*E. SILATURAHMI*`,
+    `• Internal (${data.silaturahmi_internal_jml || 0}):`,
+    indentBlock(data.silaturahmi_internal_rincian),
+    `• Eksternal (${data.silaturahmi_eksternal_jml || 0}):`,
+    indentBlock(data.silaturahmi_eksternal_rincian),
+    ``,
+    `*F. LAINNYA & PEMBINAAN*`,
+    `• Kegiatan Lainnya: ${data.kegiatan_lainnya?.trim() || '-'}`,
+    `• Ketidakhadiran Tarbiyah: ${data.ketidakhadiran_tarbiyah || 0} kali`,
+    `• Marhalah: ${data.marhalah || '-'}`,
+    `• Murabbi: ${data.nama_murabbi || '-'}${data.wa_murabbi ? ` (${data.wa_murabbi})` : ''}`,
+  ];
+
+  const urls = splitPhotoUrls(persetujuanUrls);
+  if (urls.length > 0) {
+    lines.push('', '*BUKTI PERSETUJUAN PIMPINAN*');
+    urls.forEach((u, i) => lines.push(`• Lampiran ${i + 1}: ${u}`));
+  }
+
+  lines.push(
+    ``,
+    `Demikian laporan kinerja ini kami sampaikan. Mohon arahan dan bimbingannya. Jazakumullahu khairan katsiran.`,
+    `Wassalamu'alaikum warahmatullahi wabarakatuh.`
+  );
+
+  return lines.join('\n');
+}
+
+export function buildPimpinanWaUrl(waPimpinan: string, messageText: string): string {
+  const cleanWa = normalizeWhatsApp(waPimpinan || '');
+  if (!cleanWa) return '';
+  return `https://wa.me/${cleanWa}?text=${encodeURIComponent(messageText)}`;
+}
+
+/**
+ * Link konfirmasi ke Lajnah Dai (mengikuti pengaturan `link_tombol_sukses` persis seperti aplikasi sebelumnya).
+ */
+export function buildLajnahConfirmUrl(
+  config?: KinerjaConfig | null,
+  fallbackInfo?: { namaDai: string; daiId: string; bulan: string }
+): string {
+  const configured = String(config?.link_tombol_sukses || '').trim();
+  if (configured && configured !== '#') {
+    return configured;
+  }
+  const text = fallbackInfo
+    ? `Assalamu'alaikum Lajnah Dai, saya ${fallbackInfo.namaDai} (${fallbackInfo.daiId}) mengonfirmasi telah mengirimkan Laporan Kinerja bulan ${fallbackInfo.bulan}. Jazakumullahu khairan.`
+    : `Assalamu'alaikum Lajnah Dai, saya mengonfirmasi telah mengirimkan Laporan Kinerja bulanan.`;
+  return `https://wa.me/6281243086241?text=${encodeURIComponent(text)}`;
+}
+
+export function exportKinerjaToCsv(records: KinerjaReportRecord[], filename: string): void {
+  const headers: (keyof KinerjaReportRecord)[] = [
+    'timestamp',
+    'id_laporan',
+    'bulan_laporan',
+    'id_pengguna',
+    'nama_dai',
+    'amanah',
+    'a1_jml',
+    'a1_rincian',
+    'a2_jml',
+    'a2_rincian',
+    'a3_jml',
+    'a3_rincian',
+    'a4_jml',
+    'a4_rincian',
+    'a5_jml',
+    'a5_rincian',
+    'waktu_berkantor_jam',
+    'sharing_dai_jml',
+    'sharing_dai_rincian',
+    'c1_halaqah',
+    'c1_peserta',
+    'c1_aktif',
+    'c1_rincian',
+    'c2_dirosa_halaqah',
+    'c2_dirosa_peserta',
+    'c2_dirosa_aktif',
+    'c2_tahsin_halaqah',
+    'c2_tahsin_peserta',
+    'c2_tahsin_aktif',
+    'c2_total_halaqah',
+    'c2_total_peserta',
+    'c2_total_aktif',
+    'c2_rincian',
+    'khotbah_jumat',
+    'taklim_tablig',
+    'silaturahmi_internal_jml',
+    'silaturahmi_internal_rincian',
+    'silaturahmi_eksternal_jml',
+    'silaturahmi_eksternal_rincian',
+    'kegiatan_lainnya',
+    'marhalah',
+    'nama_murabbi',
+    'wa_murabbi',
+    'ketidakhadiran_tarbiyah',
+    'nama_pimpinan',
+    'jabatan_pimpinan',
+    'wa_pimpinan',
+    'upload_persetujuan',
+  ];
+
+  const escapeCsv = (val: unknown) => {
+    const str = String(val ?? '');
+    if (str.includes('"') || str.includes(',') || str.includes('\n')) {
+      return `"${str.replace(/"/g, '""')}"`;
+    }
+    return str;
+  };
+
+  const lines = [
+    headers.join(','),
+    ...records.map((rec) => headers.map((h) => escapeCsv(rec[h])).join(',')),
+  ];
+
+  const blob = new Blob(['\uFEFF' + lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  URL.revokeObjectURL(url);
+}

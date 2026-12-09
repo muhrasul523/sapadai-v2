@@ -16,6 +16,8 @@ import {
   LogOut,
   MapPin,
   Menu,
+  PanelLeftClose,
+  PanelLeftOpen,
   Settings,
   ShieldCheck,
   UserCog,
@@ -198,9 +200,28 @@ export const AppShell: React.FC<AppShellProps> = ({
   children,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
+  const [sidebarHidden, setSidebarHidden] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('sapadai_sidebar_hidden') === '1';
+    } catch {
+      return false;
+    }
+  });
   const [mobileOpen, setMobileOpen] = useState(false);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
   const roleMenuRef = useRef<HTMLDivElement>(null);
+
+  const toggleSidebarHidden = () => {
+    setSidebarHidden((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('sapadai_sidebar_hidden', next ? '1' : '0');
+      } catch {
+        // ignore
+      }
+      return next;
+    });
+  };
 
   useEffect(() => {
     const close = (e: MouseEvent) => {
@@ -426,15 +447,17 @@ export const AppShell: React.FC<AppShellProps> = ({
           <PWAInstallControl variant="sidebar" collapsed={isMini} />
           <button
             type="button"
-            onClick={onLogoutToPublic}
-            title="Keluar ke Beranda Publik"
-            className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-white/10 transition-colors cursor-pointer whitespace-nowrap ${
+            onClick={() => {
+              setMobileOpen(false);
+              onLogoutToPublic();
+            }}
+            title="Keluar (Log Out)"
+            className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-semibold hover:bg-red-500/15 transition-colors cursor-pointer whitespace-nowrap text-red-500 dark:text-red-400 ${
               isMini ? 'justify-center px-2' : ''
             }`}
-            style={{ color: 'var(--text-sidebar-muted)' }}
           >
             <LogOut className="h-4 w-4 shrink-0" />
-            {!isMini && <span>Halaman Publik</span>}
+            {!isMini && <span>Keluar</span>}
           </button>
         </div>
       </div>
@@ -443,14 +466,16 @@ export const AppShell: React.FC<AppShellProps> = ({
 
   return (
     <div className="min-h-screen flex">
-      {/* Desktop Collapsible Left Sidebar */}
-      <aside
-        className={`hidden lg:flex flex-col surface-sidebar sticky top-0 h-screen shrink-0 transition-[width] duration-200 ${
-          collapsed ? 'w-[76px]' : 'w-[258px]'
-        }`}
-      >
-        {renderSidebarBody(false)}
-      </aside>
+      {/* Desktop Collapsible & Hideable Left Sidebar */}
+      {!sidebarHidden && (
+        <aside
+          className={`hidden lg:flex flex-col surface-sidebar sticky top-0 h-screen shrink-0 transition-[width] duration-200 ${
+            collapsed ? 'w-[76px]' : 'w-[258px]'
+          }`}
+        >
+          {renderSidebarBody(false)}
+        </aside>
+      )}
 
       {/* Mobile Slide-Out Drawer (Smooth Glide) */}
       <AnimatePresence>
@@ -488,18 +513,37 @@ export const AppShell: React.FC<AppShellProps> = ({
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="flex items-center gap-3 min-w-0">
+          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer"
+              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer shrink-0"
               style={{
                 borderColor: 'var(--border-subtle)',
                 color: 'var(--text-primary)',
               }}
               aria-label="Buka menu navigasi"
+              title="Tampilkan Menu"
             >
               <Menu className="h-5 w-5" />
+            </button>
+            <button
+              type="button"
+              onClick={toggleSidebarHidden}
+              className="hidden lg:inline-flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer shrink-0 hover:opacity-80 transition-opacity"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface-muted)',
+                color: 'var(--text-primary)',
+              }}
+              aria-label={sidebarHidden ? 'Tampilkan menu kiri' : 'Sembunyikan menu kiri'}
+              title={sidebarHidden ? 'Tampilkan Menu Kiri' : 'Sembunyikan Menu Kiri'}
+            >
+              {sidebarHidden ? (
+                <PanelLeftOpen className="h-4 w-4" />
+              ) : (
+                <PanelLeftClose className="h-4 w-4" />
+              )}
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-xs truncate" style={{ color: 'var(--text-muted)' }}>
@@ -523,30 +567,20 @@ export const AppShell: React.FC<AppShellProps> = ({
             <div className="relative" ref={roleMenuRef}>
               <button
                 type="button"
-                onClick={() => {
-                  if (ownRoles.length > 1) {
-                    setRoleMenuOpen((o) => !o);
-                  } else {
-                    onOpenRoleSwitcher();
-                  }
-                }}
+                onClick={() => setRoleMenuOpen((o) => !o)}
                 className="inline-flex h-9 items-center gap-2 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 style={{
                   borderColor: 'var(--border-subtle)',
                   backgroundColor: 'var(--bg-surface-muted)',
                   color: 'var(--text-primary)',
                 }}
-                title="Pindah Akses Role atau Ganti Akun"
+                title="Menu Akun, Pindah Role & Keluar"
               >
                 <SyariAvatar name={currentUser.namaLengkap} gender={currentUser.gender} size="sm" />
                 <span className="hidden xl:inline max-w-[140px] truncate">
                   {ROLE_LABELS[role]}
                 </span>
-                {ownRoles.length > 1 ? (
-                  <ChevronDown className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
-                ) : (
-                  <ArrowLeftRight className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
-                )}
+                <ChevronDown className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
               </button>
 
               <AnimatePresence>
@@ -567,33 +601,35 @@ export const AppShell: React.FC<AppShellProps> = ({
                       </div>
                     </div>
 
-                    <div>
-                      <div className="px-2 pb-1 text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                        Pindah Akses Role ID Ini
+                    {ownRoles.length > 1 && (
+                      <div>
+                        <div className="px-2 pb-1 text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                          Pindah Akses Role ID Ini
+                        </div>
+                        <div className="space-y-1">
+                          {ownRoles.map((r) => (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => {
+                                onSwitchOwnRole(r);
+                                setRoleMenuOpen(false);
+                              }}
+                              className="w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer text-left transition-colors"
+                              style={{
+                                backgroundColor: role === r ? 'var(--accent-soft)' : 'transparent',
+                                color: role === r ? 'var(--accent-primary)' : 'var(--text-primary)',
+                              }}
+                            >
+                              <span>{ROLE_LABELS[r]}</span>
+                              {role === r && <span className="text-[10px]">Aktif</span>}
+                            </button>
+                          ))}
+                        </div>
                       </div>
-                      <div className="space-y-1">
-                        {ownRoles.map((r) => (
-                          <button
-                            key={r}
-                            type="button"
-                            onClick={() => {
-                              onSwitchOwnRole(r);
-                              setRoleMenuOpen(false);
-                            }}
-                            className="w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer text-left transition-colors"
-                            style={{
-                              backgroundColor: role === r ? 'var(--accent-soft)' : 'transparent',
-                              color: role === r ? 'var(--accent-primary)' : 'var(--text-primary)',
-                            }}
-                          >
-                            <span>{ROLE_LABELS[r]}</span>
-                            {role === r && <span className="text-[10px]">Aktif</span>}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
+                    )}
 
-                    <div className="pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <div className="pt-1 border-t space-y-1" style={{ borderColor: 'var(--border-subtle)' }}>
                       <button
                         type="button"
                         onClick={() => {
@@ -606,11 +642,37 @@ export const AppShell: React.FC<AppShellProps> = ({
                         <ArrowLeftRight className="h-3.5 w-3.5" />
                         <span>Ganti Akun / Portal Login</span>
                       </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setRoleMenuOpen(false);
+                          onLogoutToPublic();
+                        }}
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer text-red-600 dark:text-red-400 hover:bg-red-500/10"
+                      >
+                        <LogOut className="h-3.5 w-3.5" />
+                        <span>Keluar (Log Out)</span>
+                      </button>
                     </div>
                   </motion.div>
                 )}
               </AnimatePresence>
             </div>
+
+            {/* Direct 1-Click Logout Button */}
+            <button
+              type="button"
+              onClick={onLogoutToPublic}
+              className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer text-red-600 dark:text-red-400 hover:bg-red-500/10"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface-muted)',
+              }}
+              title="Keluar dari akun"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+              <span className="hidden md:inline">Keluar</span>
+            </button>
           </div>
         </header>
 

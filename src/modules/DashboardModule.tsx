@@ -19,8 +19,10 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
+import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
 import type {
   KafalahRecord,
+  KinerjaInitData,
   LeaveRequest,
   MenuKey,
   MonthlyReport,
@@ -36,6 +38,7 @@ interface DashboardModuleProps {
   scopedReports: MonthlyReport[];
   scopedKafalah: KafalahRecord[];
   scopedLeaves: LeaveRequest[];
+  kinerjaInit?: KinerjaInitData | null;
   isLoading?: boolean;
   onNavigate: (menu: MenuKey) => void;
 }
@@ -47,6 +50,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   scopedReports,
   scopedKafalah,
   scopedLeaves,
+  kinerjaInit = null,
   isLoading = false,
   onNavigate,
 }) => {
@@ -164,6 +168,15 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           )}
         </div>
       </div>
+
+      {/* Live WITA Laporan Kinerja Schedule & Countdown Reminder */}
+      <KinerjaScheduleBanner
+        initData={kinerjaInit}
+        role={role}
+        userId={currentUser.id}
+        variant="dashboard"
+        onActionClick={() => onNavigate('laporan')}
+      />
 
       {/* 4-Column KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

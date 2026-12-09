@@ -14,6 +14,11 @@ import type {
   ContactPerson,
   DocumentItem,
   KafalahRecord,
+  KinerjaConfig,
+  KinerjaInitData,
+  KinerjaMonthItem,
+  KinerjaReportRecord,
+  KinerjaSavePayload,
   LeaveRequest,
   LoginAuthResponse,
   MonthlyReport,
@@ -2122,6 +2127,195 @@ export const apiService = {
       logs: this.loadLocalSnapshot().activityLogs || [],
       source: 'gas',
     };
+  },
+
+  /* ==========================================================================
+     LAPORAN KINERJA DAI V2 (Bulan, Amanah, Jadwal, Form, Riwayat, Monitoring)
+     ========================================================================== */
+
+  loadCachedKinerjaInit(): KinerjaInitData | null {
+    try {
+      const raw = localStorage.getItem('sapadai_kinerja_init_v1');
+      if (!raw) return null;
+      return JSON.parse(raw) as KinerjaInitData;
+    } catch {
+      return null;
+    }
+  },
+
+  async getKinerjaInit(): Promise<{ ok: boolean; data?: KinerjaInitData; error?: string }> {
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: false, error: 'Endpoint GAS belum dikonfigurasi.' };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(`${cfg.gasEndpointUrl}${sep}action=getKinerjaInit&_t=${Date.now()}`, {
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok) {
+          const data: KinerjaInitData = {
+            bulan: Array.isArray(json.bulan) ? json.bulan : [],
+            allBulan: Array.isArray(json.allBulan) ? json.allBulan : [],
+            amanah: Array.isArray(json.amanah) ? json.amanah : [],
+            config: json.config || {
+              nama_tombol_sukses: 'Konfirmasi ke Lajnah Dai',
+              link_tombol_sukses: 'https://wa.me/6281243086241',
+              durasi_redirect: 0,
+              rutinAktif: true,
+              rutinTanggalMulai: 1,
+              rutinJamMulai: '00:00',
+              rutinTanggalSelesai: 5,
+              rutinJamSelesai: '23:59',
+              insidentilAktif: false,
+              insidentilJudul: 'Jadwal Insidentil / Susulan',
+              insidentilBuka: '',
+              insidentilTutup: '',
+              insidentilUserIds: [],
+              jadwal: [],
+            },
+            serverTimeWita: json.serverTimeWita || new Date().toISOString(),
+          };
+          try {
+            localStorage.setItem('sapadai_kinerja_init_v1', JSON.stringify(data));
+          } catch {
+            // ignore storage quota errors
+          }
+          return { ok: true, data };
+        }
+        return { ok: false, error: json?.error || 'Respons getKinerjaInit tidak valid.' };
+      }
+      return { ok: false, error: `HTTP ${res.status}` };
+    } catch {
+      return { ok: false, error: 'Gagal memuat konfigurasi Laporan Kinerja dari server.' };
+    }
+  },
+
+  async checkKinerjaBulan(
+    daiId: string,
+    bulan: string
+  ): Promise<{
+    ok: boolean;
+    found: boolean;
+    data: KinerjaReportRecord | null;
+    latest_karya: Partial<KinerjaReportRecord> | null;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('checkKinerjaBulan', {
+      dai_id: daiId,
+      bulan,
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        found: Boolean(res.data.found),
+        data: (res.data.data as KinerjaReportRecord | null) || null,
+        latest_karya: (res.data.latest_karya as Partial<KinerjaReportRecord> | null) || null,
+      };
+    }
+    return {
+      ok: false,
+      found: false,
+      data: null,
+      latest_karya: null,
+      error: res.error || 'Gagal mengecek riwayat laporan bulan ini.',
+    };
+  },
+
+  async saveKinerjaLaporan(payload: KinerjaSavePayload): Promise<{
+    ok: boolean;
+    id_laporan?: string;
+    upload_persetujuan?: string;
+    record?: KinerjaReportRecord;
+    message?: string;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('saveKinerjaLaporan', payload);
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        id_laporan: String(res.data.id_laporan || ''),
+        upload_persetujuan: String(res.data.upload_persetujuan || payload.existing_file_urls || ''),
+        record: res.data.record as KinerjaReportRecord | undefined,
+        message: String(res.data.message || `Laporan bulan ${payload.bulan_laporan} berhasil dikirim.`),
+      };
+    }
+    return {
+      ok: false,
+      error: res.error || 'Gagal menyimpan laporan kinerja ke Google Sheets.',
+    };
+  },
+
+  async listKinerjaReports(
+    bulan?: string
+  ): Promise<{ ok: boolean; reports: KinerjaReportRecord[]; error?: string }> {
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: false, reports: [], error: 'Endpoint GAS belum dikonfigurasi.' };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const bParam = bulan ? `&bulan=${encodeURIComponent(bulan)}` : '';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=listKinerjaReports${bParam}&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && Array.isArray(json.reports)) {
+          return { ok: true, reports: json.reports as KinerjaReportRecord[] };
+        }
+        return { ok: false, reports: [], error: json?.error || 'Respons listKinerjaReports tidak valid.' };
+      }
+      return { ok: false, reports: [], error: `HTTP ${res.status}` };
+    } catch {
+      return { ok: false, reports: [], error: 'Gagal memuat daftar laporan kinerja dari server.' };
+    }
+  },
+
+  async saveKinerjaConfig(payload: {
+    scopeGender?: 'L' | 'P' | 'ALL';
+    actorId?: string;
+    actorName?: string;
+    allBulan?: KinerjaMonthItem[];
+    amanah?: string[];
+    insidentilUserIds?: string[];
+    config?: KinerjaConfig;
+  }): Promise<{ ok: boolean; data?: KinerjaInitData; error?: string }> {
+    const res = await this.postToGasIfEnabled('saveKinerjaConfig', payload);
+    if (res.ok && res.data) {
+      const data: KinerjaInitData = {
+        bulan: Array.isArray(res.data.bulan) ? (res.data.bulan as string[]) : [],
+        allBulan: Array.isArray(res.data.allBulan) ? (res.data.allBulan as KinerjaMonthItem[]) : [],
+        amanah: Array.isArray(res.data.amanah) ? (res.data.amanah as string[]) : [],
+        config: (res.data.config as KinerjaConfig) || {
+          nama_tombol_sukses: 'Konfirmasi ke Lajnah Dai',
+          link_tombol_sukses: 'https://wa.me/6281243086241',
+          durasi_redirect: 0,
+          rutinAktif: true,
+          rutinTanggalMulai: 1,
+          rutinJamMulai: '00:00',
+          rutinTanggalSelesai: 5,
+          rutinJamSelesai: '23:59',
+          insidentilAktif: false,
+          insidentilJudul: 'Jadwal Insidentil / Susulan',
+          insidentilBuka: '',
+          insidentilTutup: '',
+          insidentilUserIds: [],
+          jadwal: [],
+        },
+        serverTimeWita: String(res.data.serverTimeWita || new Date().toISOString()),
+      };
+      try {
+        localStorage.setItem('sapadai_kinerja_init_v1', JSON.stringify(data));
+      } catch {
+        // ignore
+      }
+      return { ok: true, data };
+    }
+    return { ok: false, error: res.error || 'Gagal menyimpan pengaturan Laporan Kinerja.' };
   },
 };
 

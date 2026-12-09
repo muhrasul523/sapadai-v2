@@ -300,6 +300,150 @@ export interface MonthlyReport {
   customAnswers?: Record<string, string | number>;
 }
 
+export interface KinerjaScheduleSlot {
+  id: number;
+  buka: string;
+  tutup: string;
+}
+
+export interface KinerjaMonthItem {
+  nama_bulan: string;
+  status: string;
+}
+
+export interface KinerjaConfig {
+  nama_tombol_sukses: string;
+  link_tombol_sukses: string;
+  durasi_redirect: number;
+  /** Jadwal 1: Rutin setiap bulan (default tgl 1-5 WITA) — berlaku untuk SEMUA Dai & Daiyah */
+  rutinAktif?: boolean;
+  rutinTanggalMulai?: number;
+  rutinJamMulai?: string;
+  rutinTanggalSelesai?: number;
+  rutinJamSelesai?: string;
+  /** Jadwal 2: Insidentil — berlaku HANYA untuk Dai/Daiyah terpilih oleh Admin/Super Admin */
+  insidentilAktif?: boolean;
+  insidentilJudul?: string;
+  insidentilBuka?: string;
+  insidentilTutup?: string;
+  insidentilUserIds?: string[];
+  /** Legacy fields kept for backwards compatibility */
+  akses_1?: string;
+  akses_2?: string;
+  jadwal: KinerjaScheduleSlot[];
+}
+
+export interface KinerjaInitData {
+  bulan: string[];
+  allBulan: KinerjaMonthItem[];
+  amanah: string[];
+  config: KinerjaConfig;
+  serverTimeWita: string;
+}
+
+export interface KinerjaReportRecord {
+  timestamp: string;
+  kode_laporan: string;
+  id_laporan: string;
+  bulan_laporan: string;
+  id_pengguna: string;
+  nama_dai: string;
+  amanah: string;
+  upload_persetujuan: string;
+  a1_jml: number | string;
+  a1_rincian: string;
+  a2_jml: number | string;
+  a2_rincian: string;
+  a3_jml: number | string;
+  a3_rincian: string;
+  a4_jml: number | string;
+  a4_rincian: string;
+  a5_jml: number | string;
+  a5_rincian: string;
+  waktu_berkantor_jam: number | string;
+  sharing_dai_jml: number | string;
+  sharing_dai_rincian: string;
+  c1_halaqah: number | string;
+  c1_peserta: number | string;
+  c1_aktif: number | string;
+  c2_dirosa_halaqah: number | string;
+  c2_dirosa_peserta: number | string;
+  c2_dirosa_aktif: number | string;
+  c2_tahsin_halaqah: number | string;
+  c2_tahsin_peserta: number | string;
+  c2_tahsin_aktif: number | string;
+  c2_total_halaqah: number | string;
+  c2_total_peserta: number | string;
+  c2_total_aktif: number | string;
+  khotbah_jumat: number | string;
+  taklim_tablig: number | string;
+  silaturahmi_internal_jml: number | string;
+  silaturahmi_internal_rincian: string;
+  silaturahmi_eksternal_jml: number | string;
+  silaturahmi_eksternal_rincian: string;
+  kegiatan_lainnya: string;
+  marhalah: string;
+  nama_murabbi: string;
+  wa_murabbi: string;
+  ketidakhadiran_tarbiyah: number | string;
+  nama_pimpinan: string;
+  jabatan_pimpinan: string;
+  wa_pimpinan: string;
+  c1_rincian: string;
+  c2_rincian: string;
+  gender?: GenderCode;
+}
+
+export interface KinerjaSavePayload {
+  id_pengguna: string;
+  nama_dai: string;
+  bulan_laporan: string;
+  amanah: string;
+  files: { name: string; base64: string }[];
+  existing_file_urls: string;
+  a1_jml: number;
+  a1_rincian: string;
+  a2_jml: number;
+  a2_rincian: string;
+  a3_jml: number;
+  a3_rincian: string;
+  a4_jml: number;
+  a4_rincian: string;
+  a5_jml: number;
+  a5_rincian: string;
+  waktu_berkantor_jam: string;
+  sharing_dai_jml: number;
+  sharing_dai_rincian: string;
+  c1_halaqah: number;
+  c1_peserta: number;
+  c1_aktif: number;
+  c1_rincian: string;
+  c2_dirosa_halaqah: number;
+  c2_dirosa_peserta: number;
+  c2_dirosa_aktif: number;
+  c2_tahsin_halaqah: number;
+  c2_tahsin_peserta: number;
+  c2_tahsin_aktif: number;
+  c2_total_halaqah: number;
+  c2_total_peserta: number;
+  c2_total_aktif: number;
+  c2_rincian: string;
+  khotbah_jumat: string;
+  taklim_tablig: string;
+  silaturahmi_internal_jml: number;
+  silaturahmi_internal_rincian: string;
+  silaturahmi_eksternal_jml: number;
+  silaturahmi_eksternal_rincian: string;
+  kegiatan_lainnya: string;
+  marhalah: string;
+  nama_murabbi: string;
+  wa_murabbi: string;
+  ketidakhadiran_tarbiyah: string;
+  nama_pimpinan: string;
+  jabatan_pimpinan: string;
+  wa_pimpinan: string;
+}
+
 export interface KafalahRecord {
   id: string;
   userId: string;

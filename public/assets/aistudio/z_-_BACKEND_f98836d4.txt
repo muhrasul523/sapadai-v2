@@ -1,0 +1,502 @@
+const FOLDER_ID = '1EYWfyWlm-dDA3iuPOX1rIi5tfTfQKYW9';
+
+function doGet(e) {
+  return ContentService.createTextOutput("Backend Sapadai V2 Aktif")
+    .setMimeType(ContentService.MimeType.TEXT);
+}
+
+function doPost(e) {
+  try {
+    if (!e || !e.postData || !e.postData.contents) {
+      return ContentService.createTextOutput(JSON.stringify({success: false, message: 'Payload kosong'}))
+        .setMimeType(ContentService.MimeType.JSON);
+    }
+
+    let params = JSON.parse(e.postData.contents);
+    let action = params.action;
+    let result;
+
+    if (action === 'getInitData') {
+      result = getInitData();
+    } else if (action === 'processLogin') {
+      result = processLogin(params.type, params.user, params.pass);
+    } else if (action === 'checkLaporanBulan') {
+      result = checkLaporanBulan(params.dai_id, params.bulan);
+    } else if (action === 'saveLaporan') {
+      result = saveLaporan(params.data);
+    } else {
+      result = {success: false, message: 'Fungsi tidak ditemukan'};
+    }
+
+    return ContentService.createTextOutput(JSON.stringify(result))
+      .setMimeType(ContentService.MimeType.JSON);
+
+  } catch (error) {
+    return ContentService.createTextOutput(JSON.stringify({success: false, message: error.toString()}))
+      .setMimeType(ContentService.MimeType.JSON);
+  }
+}
+
+function setupDatabase() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  
+  // 1. Sheet Users
+  let sheetUsers = ss.getSheetByName("Users");
+  if (!sheetUsers) {
+    sheetUsers = ss.insertSheet("Users");
+    sheetUsers.appendRow([
+      "dai_id", "nomor_wa", "email", "password", "nama_dai", "gender", 
+      "penempatan", "marhalah", "nama_murabbi", "wa_murabbi", 
+      "nama_pimpinan", "jabatan_pimpinan", "wa_pimpinan"
+    ]);
+    sheetUsers.appendRow([
+      "DAI-001", "628123456789", "dai@mail.com", "123456", "SUPER ADMIN", "L", 
+      "PUSAT", "Takwin 2", "Ust. Budi", "628111", "Ust. Hasan", "Ketua DPD", "628999"
+    ]);
+  }
+
+  // 2. Sheet Bulan
+  let sheetBulan = ss.getSheetByName("Bulan");
+  if (!sheetBulan) {
+    sheetBulan = ss.insertSheet("Bulan");
+    sheetBulan.appendRow(["nama_bulan", "status"]);
+    sheetBulan.appendRow(["Juli 2026", "Aktif"]);
+    sheetBulan.appendRow(["Agustus 2026", "Tidak Aktif"]);
+  }
+
+  // 3. Sheet Amanah
+  let sheetAmanah = ss.getSheetByName("Amanah");
+  if (!sheetAmanah) {
+    sheetAmanah = ss.insertSheet("Amanah");
+    sheetAmanah.appendRow(["nama_amanah"]);
+    sheetAmanah.appendRow(["Pengurus DPW / DPD"]);
+    sheetAmanah.appendRow(["Pengurus MWC / MWRa"]);
+    sheetAmanah.appendRow(["Guru / Pengajar"]);
+    sheetAmanah.appendRow(["Lainnya"]);
+  }
+
+  // 4. Sheet Pengaturan
+  let sheetPengaturan = ss.getSheetByName("Pengaturan");
+  if (!sheetPengaturan) {
+    sheetPengaturan = ss.insertSheet("Pengaturan");
+    sheetPengaturan.appendRow(["nama_pengaturan", "nilai"]);
+    sheetPengaturan.appendRow(["nama_tombol_sukses", "Konfirmasi Laporan"]);
+    sheetPengaturan.appendRow(["link_tombol_sukses", "https://wa.me/628123456789"]);
+    sheetPengaturan.appendRow(["durasi_redirect", "5"]); 
+  }
+
+  // 5. Header untuk Laporan dan Riwayat Laporan (Kolom c1_rincian & c2_rincian ditambahkan di ujung)
+  let headersLaporan = [
+    "timestamp", "kode_laporan", "id_laporan", "bulan_laporan", "id_pengguna", "nama_dai", "amanah", 
+    "upload_persetujuan", "a1_jml", "a1_rincian", "a2_jml", "a2_rincian", 
+    "a3_jml", "a3_rincian", "a4_jml", "a4_rincian", "a5_jml", "a5_rincian", 
+    "waktu_berkantor_jam", "sharing_dai_jml", "sharing_dai_rincian", "c1_halaqah", "c1_peserta", "c1_aktif", 
+    "c2_dirosa_halaqah", "c2_dirosa_peserta", "c2_dirosa_aktif", 
+    "c2_tahsin_halaqah", "c2_tahsin_peserta", "c2_tahsin_aktif", 
+    "c2_total_halaqah", "c2_total_peserta", "c2_total_aktif", 
+    "khotbah_jumat", "taklim_tablig", "silaturahmi_internal_jml", 
+    "silaturahmi_internal_rincian", "silaturahmi_eksternal_jml", 
+    "silaturahmi_eksternal_rincian", "kegiatan_lainnya", "marhalah", "nama_murabbi", 
+    "wa_murabbi", "ketidakhadiran_tarbiyah", "nama_pimpinan", 
+    "jabatan_pimpinan", "wa_pimpinan", "c1_rincian", "c2_rincian"
+  ];
+
+  // 6. Sheet Laporan (Bebas duplikat)
+  let sheetLaporan = ss.getSheetByName("Laporan");
+  if (!sheetLaporan) {
+    sheetLaporan = ss.insertSheet("Laporan");
+    sheetLaporan.appendRow(headersLaporan);
+  }
+
+  // 7. Sheet Riwayat Laporan (Khusus input semua riwayat tanpa hapus)
+  let sheetRiwayatLap = ss.getSheetByName("Riwayat_Laporan");
+  if (!sheetRiwayatLap) {
+    sheetRiwayatLap = ss.insertSheet("Riwayat_Laporan");
+    sheetRiwayatLap.appendRow(headersLaporan);
+  }
+
+  // 8. Sheet Riwayat Login
+  let sheetLogin = ss.getSheetByName("Riwayat_Login");
+  if (!sheetLogin) {
+    sheetLogin = ss.insertSheet("Riwayat_Login");
+    sheetLogin.appendRow(["timestamp", "id_pengguna", "wa_atau_email", "password_input", "status", "keterangan"]);
+  }
+  
+  SpreadsheetApp.flush();
+  return "Database berhasil di-setup!";
+}
+
+function getInitData() {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let bulanAktif = [];
+  let amanahList = [];
+  let daiList = [];
+  let config = { nama_tombol_sukses: "Konfirmasi", link_tombol_sukses: "#", durasi_redirect: 0, jadwal: [] };
+  
+  let serverTimeIsoWita = Utilities.formatDate(new Date(), "Asia/Makassar", "yyyy-MM-dd'T'HH:mm:ss'+08:00'");
+  
+  try {
+    let sheetBulan = ss.getSheetByName("Bulan");
+    if (sheetBulan) {
+      const data = sheetBulan.getDataRange().getDisplayValues();
+      for (let i = 1; i < data.length; i++) {
+        if (String(data[i][1]).trim().toLowerCase() === 'aktif') {
+          bulanAktif.push(String(data[i][0]).trim());
+        }
+      }
+    }
+    
+    let sheetAmanah = ss.getSheetByName("Amanah");
+    if (sheetAmanah) {
+      const data = sheetAmanah.getDataRange().getDisplayValues();
+      for (let i = 1; i < data.length; i++) {
+        if (String(data[i][0]).trim() !== '') {
+          amanahList.push(String(data[i][0]).trim());
+        }
+      }
+    }
+
+    let sheetUsers = ss.getSheetByName("Users");
+    if (sheetUsers) {
+      const data = sheetUsers.getDataRange().getDisplayValues();
+      for (let i = 1; i < data.length; i++) {
+        let daiId = String(data[i][0]).trim();
+        let namaDai = String(data[i][4]).trim();
+        
+        // Memastikan ID dan Nama tidak kosong sebelum dimasukkan ke daftar
+        if (daiId !== '' && namaDai !== '') {
+          daiList.push({ id: daiId, nama: namaDai });
+        }
+      }
+    }
+
+    let sheetPengaturan = ss.getSheetByName("Pengaturan");
+    if (sheetPengaturan) {
+      const data = sheetPengaturan.getDataRange().getDisplayValues();
+      let tempJadwal = {};
+
+      for (let i = 1; i < data.length; i++) {
+        let key = String(data[i][0]).trim();
+        let val = String(data[i][1]).trim();
+        
+        if (key === 'nama_tombol_sukses') config.nama_tombol_sukses = val;
+        else if (key === 'link_tombol_sukses') config.link_tombol_sukses = val;
+        else if (key === 'durasi_redirect') config.durasi_redirect = parseInt(val) || 0;
+        else if (key === 'akses_1') config.akses_1 = val;
+        else if (key === 'akses_2') config.akses_2 = val;
+        else if (key.startsWith('jadwal_buka_')) {
+          let id = key.split('_')[2];
+          if(!tempJadwal[id]) tempJadwal[id] = {};
+          tempJadwal[id].buka = val;
+        }
+        else if (key.startsWith('jadwal_tutup_')) {
+          let id = key.split('_')[2];
+          if(!tempJadwal[id]) tempJadwal[id] = {};
+          tempJadwal[id].tutup = val;
+        }
+      }
+
+      for (let id in tempJadwal) {
+        config.jadwal.push({
+          id: parseInt(id),
+          buka: tempJadwal[id].buka || "",
+          tutup: tempJadwal[id].tutup || ""
+        });
+      }
+      config.jadwal.sort((a, b) => a.id - b.id);
+    }
+  } catch(e) {}
+
+  return { 
+    success: true, 
+    bulan: bulanAktif, 
+    amanah: amanahList, 
+    daiList: daiList, 
+    config: config,
+    serverTimeWita: serverTimeIsoWita
+  };
+}
+
+function processLogin(loginType, username, password) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  let cleanUser = String(username).trim();
+  let userData = null;
+  
+  let foundUser = false;
+  let status = "Gagal";
+  let keterangan = "Kredensial tidak valid";
+  let daiIdLog = "-";
+
+  try {
+    let sheetUsers = ss.getSheetByName("Users");
+    if (!sheetUsers) throw new Error("Database belum siap.");
+
+    const data = sheetUsers.getDataRange().getDisplayValues();
+    const headers = data[0];
+
+    for (let i = 1; i < data.length; i++) {
+      let dbWa = String(data[i][1]).trim();
+      let dbEmail = String(data[i][2]).trim();
+      let dbPass = String(data[i][3]).trim();
+      let currentDaiId = String(data[i][0]).trim();
+
+      let match = false;
+      if (loginType === 'wa' && cleanUser === dbWa) match = true;
+      if (loginType === 'email' && cleanUser.toLowerCase() === dbEmail.toLowerCase()) match = true;
+
+      if (match) {
+        foundUser = true;
+        daiIdLog = currentDaiId;
+        if (password === dbPass) {
+          userData = {};
+          for (let j = 0; j < headers.length; j++) {
+            userData[headers[j]] = data[i][j];
+          }
+          status = "Sukses";
+          keterangan = "-";
+          break;
+        } else {
+          keterangan = "Kata sandi salah";
+        }
+      }
+    }
+
+    if (!foundUser) keterangan = "Nomor WA atau Email tidak ditemukan";
+
+    try {
+      let sheetLogin = ss.getSheetByName("Riwayat_Login");
+      if (sheetLogin) {
+        const timestamp = Utilities.formatDate(new Date(), "Asia/Makassar", "d/M/yyyy HH:mm:ss");
+        sheetLogin.appendRow([timestamp, daiIdLog, cleanUser, password, status, keterangan]);
+      }
+    } catch (e) {}
+
+    if (userData) return { success: true, data: userData };
+    else return { success: false, message: keterangan };
+    
+  } catch(e) {
+    return { success: false, message: "Error: " + e.message };
+  }
+}
+
+function checkLaporanBulan(dai_id, bulan) {
+  const ss = SpreadsheetApp.getActiveSpreadsheet();
+  try {
+    const sheet = ss.getSheetByName("Laporan"); 
+    if (!sheet) return { success: true, found: false };
+
+    const data = sheet.getDataRange().getDisplayValues();
+    if (data.length < 2) return { success: true, found: false };
+    const headers = data[0].map(h => String(h).trim());
+
+    let targetData = null;
+    let latestKarya = null;
+
+    let cleanDaiId = String(dai_id).trim();
+    let cleanBulan = String(bulan).trim().toLowerCase();
+
+    for (let i = data.length - 1; i >= 1; i--) {
+      if (String(data[i][4]).trim() === cleanDaiId) {
+        
+        if (!latestKarya) {
+          latestKarya = {};
+          for (let j = 0; j < headers.length; j++) {
+            if(["a1_rincian", "a2_rincian", "a3_rincian", "a4_rincian", "a5_rincian"].includes(headers[j])) {
+              latestKarya[headers[j]] = data[i][j];
+            }
+          }
+        }
+        
+        if (!targetData && String(data[i][3]).trim().toLowerCase() === cleanBulan) {
+          targetData = {};
+          for (let j = 0; j < headers.length; j++) {
+            targetData[headers[j]] = data[i][j];
+          }
+        }
+
+        if (targetData && latestKarya) break;
+      }
+    }
+    
+    return { success: true, found: !!targetData, data: targetData, latest_karya: latestKarya };
+  } catch (e) {
+    return { success: false, message: e.message };
+  }
+}
+
+function uploadImages(filesBase64, daiId, bulan) {
+  if (!filesBase64 || filesBase64.length === 0) return "";
+  let urls = [];
+  try {
+    let folder = DriveApp.getFolderById(FOLDER_ID);
+    for (let i = 0; i < filesBase64.length; i++) {
+      let fileObj = filesBase64[i];
+      let contentType = fileObj.base64.substring(5, fileObj.base64.indexOf(';'));
+      let bytes = Utilities.base64Decode(fileObj.base64.split(',')[1]);
+      
+      let fileName = `Persetujuan_${daiId}_${bulan.replace(/\s+/g, '_')}_${i+1}.jpg`;
+      let blob = Utilities.newBlob(bytes, contentType, fileName);
+      let file = folder.createFile(blob);
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      urls.push("https://drive.google.com/uc?export=view&id=" + file.getId());
+    }
+  } catch(e) { Logger.log("Error upload: " + e.toString()); }
+  return urls.join(" \n"); 
+}
+
+function getBulanFormatYYYYMM(bulanLaporan) {
+  const mapBulan = {
+    "januari": "01", "februari": "02", "maret": "03", "april": "04",
+    "mei": "05", "juni": "06", "juli": "07", "agustus": "08",
+    "september": "09", "oktober": "10", "november": "11", "desember": "12"
+  };
+  let str = String(bulanLaporan).trim().toLowerCase();
+  let parts = str.split(' ');
+  if (parts.length >= 2) {
+    let bln = mapBulan[parts[0]];
+    if (bln) return parts[1] + bln;
+  }
+  return Utilities.formatDate(new Date(), "Asia/Makassar", "yyyyMM");
+}
+
+function ensureExtraHeaders(sheet, extraCols) {
+  let lastCol = sheet.getLastColumn();
+  if (lastCol === 0) return [];
+  let headers = sheet.getRange(1, 1, 1, lastCol).getDisplayValues()[0].map(h => String(h).trim());
+  extraCols.forEach(colName => {
+    if (headers.indexOf(colName) === -1) {
+      lastCol++;
+      sheet.getRange(1, lastCol).setValue(colName);
+      headers.push(colName);
+    }
+  });
+  return headers;
+}
+
+function buildRowByHeaders(headers, rowMap, existingValues, existingFormulas) {
+  return headers.map((h, idx) => {
+    if (Object.prototype.hasOwnProperty.call(rowMap, h)) {
+      return rowMap[h];
+    }
+    if (existingFormulas && existingFormulas[idx]) {
+      return existingFormulas[idx];
+    }
+    return existingValues && existingValues[idx] !== undefined ? existingValues[idx] : "";
+  });
+}
+
+function saveLaporan(payload) {
+  try {
+    const ss = SpreadsheetApp.getActiveSpreadsheet();
+    let sheetLaporan = ss.getSheetByName("Laporan");
+    let sheetRiwayat = ss.getSheetByName("Riwayat_Laporan");
+    
+    if(!sheetLaporan || !sheetRiwayat) {
+      setupDatabase();
+      sheetLaporan = ss.getSheetByName("Laporan");
+      sheetRiwayat = ss.getSheetByName("Riwayat_Laporan");
+    }
+
+    let headersRiwayat = ensureExtraHeaders(sheetRiwayat, ["c1_rincian", "c2_rincian"]);
+    let headersLaporan = ensureExtraHeaders(sheetLaporan, ["c1_rincian", "c2_rincian"]);
+
+    const timestamp = Utilities.formatDate(new Date(), "Asia/Makassar", "d/M/yyyy HH:mm:ss");
+    
+    let fileUrls = uploadImages(payload.files, payload.id_pengguna, payload.bulan_laporan);
+    if(!fileUrls) fileUrls = payload.existing_file_urls || "";
+    
+    let kodeLaporan = payload.bulan_laporan + " - " + payload.id_pengguna;
+    let kodeLaporanLower = kodeLaporan.trim().toLowerCase();
+    
+    let yyyymm = getBulanFormatYYYYMM(payload.bulan_laporan);
+    let dataRiwayat = sheetRiwayat.getDataRange().getDisplayValues();
+    let counterRiwayat = 0;
+    
+    for (let i = 1; i < dataRiwayat.length; i++) {
+      if (String(dataRiwayat[i][1]).trim().toLowerCase() === kodeLaporanLower) {
+        counterRiwayat++;
+      }
+    }
+    
+    let urutan = String(counterRiwayat + 1).padStart(2, '0');
+    let idLaporanDynamic = "LAP-" + yyyymm + "-" + payload.id_pengguna + "-" + urutan;
+
+    let rowMap = {
+      timestamp: timestamp,
+      kode_laporan: kodeLaporan,
+      id_laporan: idLaporanDynamic,
+      bulan_laporan: payload.bulan_laporan,
+      id_pengguna: payload.id_pengguna,
+      nama_dai: payload.nama_dai,
+      amanah: payload.amanah,
+      upload_persetujuan: fileUrls,
+      a1_jml: payload.a1_jml,
+      a1_rincian: payload.a1_rincian,
+      a2_jml: payload.a2_jml,
+      a2_rincian: payload.a2_rincian,
+      a3_jml: payload.a3_jml,
+      a3_rincian: payload.a3_rincian,
+      a4_jml: payload.a4_jml,
+      a4_rincian: payload.a4_rincian,
+      a5_jml: payload.a5_jml,
+      a5_rincian: payload.a5_rincian,
+      waktu_berkantor_jam: payload.waktu_berkantor_jam,
+      sharing_dai_jml: payload.sharing_dai_jml,
+      sharing_dai_rincian: payload.sharing_dai_rincian,
+      c1_halaqah: payload.c1_halaqah,
+      c1_peserta: payload.c1_peserta,
+      c1_aktif: payload.c1_aktif,
+      c2_dirosa_halaqah: payload.c2_dirosa_halaqah,
+      c2_dirosa_peserta: payload.c2_dirosa_peserta,
+      c2_dirosa_aktif: payload.c2_dirosa_aktif,
+      c2_tahsin_halaqah: payload.c2_tahsin_halaqah,
+      c2_tahsin_peserta: payload.c2_tahsin_peserta,
+      c2_tahsin_aktif: payload.c2_tahsin_aktif,
+      c2_total_halaqah: payload.c2_total_halaqah,
+      c2_total_peserta: payload.c2_total_peserta,
+      c2_total_aktif: payload.c2_total_aktif,
+      khotbah_jumat: payload.khotbah_jumat,
+      taklim_tablig: payload.taklim_tablig,
+      silaturahmi_internal_jml: payload.silaturahmi_internal_jml,
+      silaturahmi_internal_rincian: payload.silaturahmi_internal_rincian,
+      silaturahmi_eksternal_jml: payload.silaturahmi_eksternal_jml,
+      silaturahmi_eksternal_rincian: payload.silaturahmi_eksternal_rincian,
+      kegiatan_lainnya: payload.kegiatan_lainnya,
+      marhalah: payload.marhalah,
+      nama_murabbi: payload.nama_murabbi,
+      wa_murabbi: payload.wa_murabbi,
+      ketidakhadiran_tarbiyah: payload.ketidakhadiran_tarbiyah,
+      nama_pimpinan: payload.nama_pimpinan,
+      jabatan_pimpinan: payload.jabatan_pimpinan,
+      wa_pimpinan: payload.wa_pimpinan,
+      c1_rincian: payload.c1_rincian || "-",
+      c2_rincian: payload.c2_rincian || "-"
+    };
+
+    let rowDataRiwayat = buildRowByHeaders(headersRiwayat, rowMap, null, null);
+    sheetRiwayat.appendRow(rowDataRiwayat);
+
+    const rangeLaporan = sheetLaporan.getDataRange();
+    const dataLaporan = rangeLaporan.getValues();
+    const formulasLaporan = rangeLaporan.getFormulas();
+    let isUpdate = false;
+    
+    for (let i = 1; i < dataLaporan.length; i++) {
+      if (String(dataLaporan[i][1]).trim().toLowerCase() === kodeLaporanLower) { 
+        let rowDataLaporan = buildRowByHeaders(headersLaporan, rowMap, dataLaporan[i], formulasLaporan[i]);
+        sheetLaporan.getRange(i + 1, 1, 1, rowDataLaporan.length).setValues([rowDataLaporan]);
+        isUpdate = true;
+        break;
+      }
+    }
+    
+    if(!isUpdate) {
+      let rowDataLaporan = buildRowByHeaders(headersLaporan, rowMap, null, null);
+      sheetLaporan.appendRow(rowDataLaporan);
+    }
+    
+    return { success: true, message: "Laporan bulan " + payload.bulan_laporan + " berhasil dikirim." };
+  } catch(e) {
+    return { success: false, message: "Gagal: " + e.message };
+  }
+}
