@@ -90,6 +90,9 @@ const CONFIG_STORAGE_KEY = 'sapadai_backend_config_v1';
 
 export const DEFAULT_GAS_ENDPOINT_URL =
   import.meta.env.VITE_GAS_ENDPOINT_URL ||
+  'https://script.google.com/macros/s/AKfycbw6NpiLmPCSBwo7XBOtMrOArRlvGjQSh_Ecd2syjxrJFlKAOGKdyCyBxGCb2cE-56M7PA/exec';
+
+const LEGACY_BROKEN_GAS_URL =
   'https://script.google.com/macros/s/AKfycbw6NpiLmPCSBwo7XB0tMrOArrRlvGjQsh_Ecd2syjxrJF1kAOGkdyCyBxGCb2cE-56M7PA/exec';
 
 const DEFAULT_CONFIG: BackendConfig = {
@@ -159,10 +162,15 @@ export const apiService = {
       const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
       if (!raw) return { ...DEFAULT_CONFIG };
       const parsed = JSON.parse(raw) as Partial<BackendConfig>;
+      const rawUrl = String(parsed.gasEndpointUrl || '').trim();
+      const resolvedUrl =
+        !rawUrl || rawUrl === LEGACY_BROKEN_GAS_URL
+          ? DEFAULT_GAS_ENDPOINT_URL
+          : rawUrl;
       return {
         ...DEFAULT_CONFIG,
         ...parsed,
-        gasEndpointUrl: String(parsed.gasEndpointUrl || '').trim() || DEFAULT_GAS_ENDPOINT_URL,
+        gasEndpointUrl: resolvedUrl,
         mode: 'gas',
       };
     } catch {
@@ -300,13 +308,13 @@ export const apiService = {
         return {
           data: this.loadLocalSnapshot(),
           source: 'gas',
-          notice: 'Endpoint GAS merespons error; menampilkan data tersimpan terakhir.',
+          notice: 'Endpoint GAS merespons error. Periksa deployment Web App Apps Script (/exec).',
         };
       } catch {
         return {
           data: this.loadLocalSnapshot(),
           source: 'gas',
-          notice: 'Endpoint GAS belum terjangkau; menampilkan data tersimpan terakhir.',
+          notice: 'Endpoint GAS belum terjangkau. Periksa URL Web App (/exec) atau koneksi internet.',
         };
       }
     }
