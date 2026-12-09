@@ -354,7 +354,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
       await navigator.clipboard.writeText(text);
       onToast(`Ringkasan laporan ${rec.nama_dai} (${rec.bulan_laporan}) berhasil disalin.`);
     } catch {
-      onToast('Gagal menyalin teks ke clipboard.');
+      onToast('Gagal menyalin teks secara otomatis.');
     }
   };
 
@@ -602,13 +602,13 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
               </span>
             </div>
             <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Geser tabel ke kanan/kiri — kolom <strong>Nama Dai</strong> terkunci (sticky).
+              Geser tabel ke kanan atau kiri — kolom <strong>Nama Dai</strong> tetap di sisi kiri agar mudah dibaca.
             </span>
           </div>
 
           {isLoading && reports.length === 0 ? (
             <div className="py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-              Memuat data laporan kinerja dari Google Sheets...
+              Memuat daftar laporan kinerja...
             </div>
           ) : paginatedReports.length === 0 ? (
             <div

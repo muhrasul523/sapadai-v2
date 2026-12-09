@@ -531,7 +531,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
       [
         'ID Dai (Opsional)',
         'Opsional',
-        'Biarkan KOSONG agar aplikasi otomatis membuat ID berurutan SDI140420260101 / SDA140420260101 (kode 1404 + tahun 4 digit + urutan 0101 dst) melanjutkan nomor terakhir di database.',
+        'Biarkan KOSONG agar nomor ID dibuat otomatis berurutan (SDI/SDA) melanjutkan nomor terakhir pada daftar SDM.',
       ],
     ];
     const wsGuide = XLSX.utils.aoa_to_sheet(guideData);
@@ -558,7 +558,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
       const workbook = XLSX.read(buffer, { type: 'array', raw: false });
       const firstSheetName = workbook.SheetNames[0];
       if (!firstSheetName) {
-        setImportError('File Excel tidak memiliki sheet yang dapat dibaca.');
+        setImportError('File Excel tidak memiliki lembar data yang dapat dibaca.');
         return;
       }
 
@@ -569,7 +569,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
       });
 
       if (jsonRows.length === 0) {
-        setImportError('Sheet pertama kosong. Pastikan data dimulai di bawah baris judul kolom.');
+        setImportError('Lembar pertama kosong. Pastikan data dimulai di bawah baris judul kolom.');
         return;
       }
 
@@ -1152,7 +1152,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
               {rawImportRows.length > 0
-                ? `${readyToImportCount} dari ${importPreview.counts.total} baris siap disimpan ke Sheet SDM.`
+                ? `${readyToImportCount} dari ${importPreview.counts.total} baris siap disimpan ke daftar SDM.`
                 : 'Unduh template terlebih dahulu bila belum menyiapkan file Excel.'}
             </span>
             <div className="flex items-center gap-2">

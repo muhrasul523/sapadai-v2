@@ -763,9 +763,9 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
       setSaveState('saved');
       window.setTimeout(() => setSaveState('idle'), 2200);
       if (res.error) {
-        onToast(`Sinkronisasi ke Google Sheets gagal: ${res.error}`);
+        onToast(`Pembaruan profil belum tersimpan: ${res.error}`);
       } else {
-        onToast(`Profil ${updatedUser.id} berhasil disimpan ke Google Sheets & Drive.`);
+        onToast(`Profil ${updatedUser.id} berhasil disimpan.`);
       }
     } catch {
       setSaveState('idle');
@@ -1926,7 +1926,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
           </div>
           {(pendingKtpBase64 || pendingWajahBase64) && (
             <p className="text-[11px]" style={{ color: 'var(--accent-primary)' }}>
-              Foto baru yang di-crop akan otomatis diunggah ke Google Drive &amp; dicatat arsipnya saat Mode Live aktif.
+              Foto baru yang sudah disesuaikan akan otomatis disimpan saat Anda menekan Simpan Profil.
             </p>
           )}
         </div>
@@ -2966,7 +2966,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
               Pilih file CSV atau Excel (.csv / .xlsx) dengan kolom <code>dai_id</code>
             </p>
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Data dicocokkan otomatis berdasarkan <strong>dai_id</strong>. Seluruh link foto KTP &amp; Pas Foto yang belum ada di folder Google Drive resmi akan otomatis diduplikasi &amp; dinamai rapi (<code>KTP - ID - NAMA.jpg</code> / <code>PASFOTO - ID - NAMA.jpg</code>).
+              Data dicocokkan otomatis berdasarkan <strong>ID Dai</strong>. Seluruh tautan foto KTP &amp; Pas Foto akan disalin dan dirapikan otomatis ke arsip foto resmi.
             </p>
             <label className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer mt-2">
               <FileSpreadsheet className="h-3.5 w-3.5" />
@@ -2992,7 +2992,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
               <div className="flex items-center justify-between text-xs font-bold" style={{ color: 'var(--accent-primary)' }}>
                 <span className="inline-flex items-center gap-1.5">
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Memproses data &amp; menduplikasi foto ke Google Drive...</span>
+                  <span>Memproses data &amp; merapikan arsip foto...</span>
                 </span>
                 <span className="tabular-nums">
                   {importProgress.processed}/{importProgress.total} baris

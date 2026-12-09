@@ -579,44 +579,70 @@ export function buildHalaqahQuranRincian(rows: HalaqahQuranRow[]): string {
 }
 
 /**
- * Kompres foto persetujuan maksimal lebar 1280px & < 1.4MB (konsep V2).
+ * Membaca file foto persetujuan sesuai file aslinya TANPA kompresi / resize.
+ * Menjaga resolusi, ukuran, tipe MIME, dan nama file asli.
  */
-export function compressApprovalPhoto(file: File): Promise<{ name: string; base64: string }> {
+export function readOriginalApprovalPhoto(
+  file: File
+): Promise<{ name: string; base64: string; mimeType: string; size: number }> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
-    reader.onerror = () => reject(new Error('Gagal membaca file gambar.'));
-    reader.onload = (evt) => {
-      const img = new Image();
-      img.onerror = () => reject(new Error('Format gambar tidak valid.'));
-      img.onload = () => {
-        const canvas = document.createElement('canvas');
-        let w = img.width;
-        let h = img.height;
-        const MAX_WIDTH = 1280;
-        if (w > MAX_WIDTH) {
-          h = Math.floor(h * (MAX_WIDTH / w));
-          w = MAX_WIDTH;
-        }
-        canvas.width = w;
-        canvas.height = h;
-        const ctx = canvas.getContext('2d');
-        if (!ctx) {
-          resolve({ name: file.name, base64: String(evt.target?.result || '') });
-          return;
-        }
-        ctx.drawImage(img, 0, 0, w, h);
-        let q = 0.9;
-        let b64 = canvas.toDataURL('image/jpeg', q);
-        while (b64.length > 1400000 && q > 0.4) {
-          q -= 0.1;
-          b64 = canvas.toDataURL('image/jpeg', q);
-        }
-        resolve({ name: file.name, base64: b64 });
-      };
-      img.src = String(evt.target?.result || '');
+    reader.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
+    reader.onload = () => {
+      const result = String(reader.result || '');
+      if (!result || !result.includes('base64,')) {
+        reject(new Error('Format berkas gambar tidak valid.'));
+        return;
+      }
+      resolve({
+        name: file.name || `lampiran_${Date.now()}.jpg`,
+        base64: result,
+        mimeType: file.type || 'image/jpeg',
+        size: file.size || 0,
+      });
     };
     reader.readAsDataURL(file);
   });
+}
+
+/** Alias kompatibilitas agar pemanggil lama tetap memakai berkas asli tanpa kompresi */
+export const compressApprovalPhoto = readOriginalApprovalPhoto;
+
+/** Ekstrak ID berkas dari berbagai format tautan Google Drive */
+export function extractDriveFileIdFromUrl(rawUrl?: string): string {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  const m1 = s.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  if (m1?.[1]) return m1[1];
+  const m2 = s.match(/\/file\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (m2?.[1]) return m2[1];
+  const m3 = s.match(/\/d\/([a-zA-Z0-9_-]{10,})/);
+  if (m3?.[1]) return m3[1];
+  return '';
+}
+
+/** Konversi tautan foto lampiran menjadi URL gambar thumbnail yang andal untuk pratinjau <img> */
+export function toDriveImagePreviewUrl(rawUrl?: string, size = 1000): string {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  if (s.startsWith('data:image/')) return s;
+  const fid = extractDriveFileIdFromUrl(s);
+  if (fid) {
+    return `https://drive.google.com/thumbnail?id=${fid}&sz=w${size}`;
+  }
+  return s;
+}
+
+/** Ekstrak ID Folder dari URL folder Google Drive atau ID langsung */
+export function extractDriveFolderIdFromUrl(raw?: string): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+  const m1 = s.match(/\/folders\/([a-zA-Z0-9_-]{10,})/);
+  if (m1?.[1]) return m1[1];
+  const m2 = s.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  if (m2?.[1]) return m2[1];
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(s)) return s;
+  return '';
 }
 
 export function formatPenempatanLabel(user?: UserAccount | null): string {
@@ -787,20 +813,59 @@ export function buildPimpinanWaUrl(waPimpinan: string, messageText: string): str
   return `https://wa.me/${cleanWa}?text=${encodeURIComponent(messageText)}`;
 }
 
+export const DEFAULT_LAJNAH_WA_TEMPLATE =
+  "Assalamu'alaikum warahmatullahi wabarakatuh.\n\nSaya *{nama}* ({id}), penempatan *{penempatan}*, mengonfirmasi telah mengirimkan Laporan Kinerja bulan *{bulan}* melalui portal SAPADAI.\n\nJazakumullahu khairan katsiran.";
+
 /**
- * Link konfirmasi ke Lajnah Dai (mengikuti pengaturan `link_tombol_sukses` persis seperti aplikasi sebelumnya).
+ * Membangun teks pesan konfirmasi ke Lajnah Dai (tidak pernah kosong).
+ */
+export function buildLajnahWaMessage(
+  config?: KinerjaConfig | null,
+  info?: { namaDai: string; daiId: string; bulan: string; penempatan?: string }
+): string {
+  const rawTemplate = String(config?.pesan_tombol_lajnah || '').trim() || DEFAULT_LAJNAH_WA_TEMPLATE;
+  if (!info) {
+    return rawTemplate
+      .replace(/\{nama\}/gi, 'Dai Utusan')
+      .replace(/\{id\}/gi, '-')
+      .replace(/\{bulan\}/gi, 'periode berjalan')
+      .replace(/\{penempatan\}/gi, '-');
+  }
+  return rawTemplate
+    .replace(/\{nama\}/gi, info.namaDai || 'Dai Utusan')
+    .replace(/\{id\}/gi, info.daiId || '-')
+    .replace(/\{bulan\}/gi, info.bulan || '-')
+    .replace(/\{penempatan\}/gi, info.penempatan || '-');
+}
+
+/**
+ * Link konfirmasi ke Lajnah Dai — SELALU menyertakan teks konfirmasi (tidak pernah kosong)
+ * meskipun tautan yang diatur hanya berupa https://wa.me/628... atau nomor WhatsApp.
  */
 export function buildLajnahConfirmUrl(
   config?: KinerjaConfig | null,
-  fallbackInfo?: { namaDai: string; daiId: string; bulan: string }
+  fallbackInfo?: { namaDai: string; daiId: string; bulan: string; penempatan?: string }
 ): string {
+  const text = buildLajnahWaMessage(config, fallbackInfo);
   const configured = String(config?.link_tombol_sukses || '').trim();
+
   if (configured && configured !== '#') {
+    // Jika admin mengisi nomor WA langsung (mis. 0812... / 62812...)
+    if (/^[+\d\s-]+$/.test(configured)) {
+      const cleanWa = normalizeWhatsApp(configured) || '6281243086241';
+      return `https://wa.me/${cleanWa}?text=${encodeURIComponent(text)}`;
+    }
+    // Jika tautan WhatsApp (wa.me atau api.whatsapp.com) belum punya parameter text=
+    const isWaLink = /wa\.me\/|whatsapp\.com\//i.test(configured);
+    if (isWaLink) {
+      const hasTextParam = /[?&]text=[^&]+/i.test(configured);
+      if (hasTextParam) return configured;
+      const sep = configured.includes('?') ? '&' : '?';
+      return `${configured}${sep}text=${encodeURIComponent(text)}`;
+    }
     return configured;
   }
-  const text = fallbackInfo
-    ? `Assalamu'alaikum Lajnah Dai, saya ${fallbackInfo.namaDai} (${fallbackInfo.daiId}) mengonfirmasi telah mengirimkan Laporan Kinerja bulan ${fallbackInfo.bulan}. Jazakumullahu khairan.`
-    : `Assalamu'alaikum Lajnah Dai, saya mengonfirmasi telah mengirimkan Laporan Kinerja bulanan.`;
+
   return `https://wa.me/6281243086241?text=${encodeURIComponent(text)}`;
 }
 

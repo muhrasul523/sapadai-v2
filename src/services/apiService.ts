@@ -13,6 +13,7 @@ import type {
   BackendConfig,
   ContactPerson,
   DocumentItem,
+  DriveFolderEntry,
   KafalahRecord,
   KinerjaConfig,
   KinerjaInitData,
@@ -37,6 +38,42 @@ import {
 } from '../utils/profileHelpers';
 
 export const SUPER_ADMIN_PRIMARY_ID = 'SDI140420260100';
+export const DEFAULT_DRIVE_FOLDERS: DriveFolderEntry[] = [
+  {
+    key: 'draf',
+    label: 'Draf (Semua File Asli)',
+    folderId: '1Bdte_WQ0J8b1Apm67gAB3COaxgE17CSc',
+    folderUrl: 'https://drive.google.com/drive/folders/1Bdte_WQ0J8b1Apm67gAB3COaxgE17CSc?usp=drive_link',
+    role: 'draf',
+    namingFormat: 'YYYYMMDD_HHmmss_<ID_DAI>_<nama_file_asli>',
+    description: 'Menyimpan seluruh file asli (ukuran & resolusi penuh tanpa kompresi) dari setiap unggahan di aplikasi.',
+    isSystem: true,
+    active: true,
+  },
+  {
+    key: 'ktp_wajah',
+    label: 'Foto KTP dan Wajah',
+    folderId: '19N_E9c50XxvwDqnAGXZ8l2-69pKaeu2x',
+    folderUrl: 'https://drive.google.com/drive/folders/19N_E9c50XxvwDqnAGXZ8l2-69pKaeu2x?usp=drive_link',
+    role: 'formatted',
+    namingFormat: 'KTP / PASFOTO - <ID_DAI> - <NAMA_DAI>.<ext>',
+    description: 'Salinan foto KTP dan Pas Foto Wajah Dai/Daiyah dengan nama file terformat rapi.',
+    isSystem: true,
+    active: true,
+  },
+  {
+    key: 'persetujuan_pimpinan',
+    label: 'Foto Screenshot Laporan (Persetujuan Pimpinan)',
+    folderId: '1ocg5Wg2vlQ_p0C5hVw3eBh6zJTkkf3AJ',
+    folderUrl: 'https://drive.google.com/drive/folders/1ocg5Wg2vlQ_p0C5hVw3eBh6zJTkkf3AJ?usp=drive_link',
+    role: 'formatted',
+    namingFormat: 'PERSETUJUAN - <BULAN> - <ID_DAI> - <NAMA_DAI> - <NO>.<ext>',
+    description: 'Salinan screenshot persetujuan pimpinan pada Laporan Kinerja dengan nama file terformat rapi.',
+    isSystem: true,
+    active: true,
+  },
+];
+
 export const SUPER_ADMIN_ALL_ROLES: AuthRole[] = [
   'super_admin',
   'admin',
@@ -1176,10 +1213,10 @@ export const apiService = {
             },
           };
         } else {
-          error = json?.error || json?.message || 'Gagal menyimpan profil ke Google Sheets.';
+          error = json?.error || json?.message || 'Profil belum berhasil tersimpan. Silakan coba kembali.';
         }
       } catch (err) {
-        error = err instanceof Error ? err.message : 'Gagal terhubung ke Web App GAS.';
+        error = err instanceof Error ? err.message : 'Koneksi terganggu. Silakan coba beberapa saat lagi.';
       }
     }
 
@@ -2189,7 +2226,7 @@ export const apiService = {
       }
       return { ok: false, error: `HTTP ${res.status}` };
     } catch {
-      return { ok: false, error: 'Gagal memuat konfigurasi Laporan Kinerja dari server.' };
+      return { ok: false, error: 'Gagal memuat jadwal dan pengaturan laporan kinerja.' };
     }
   },
 
@@ -2244,7 +2281,7 @@ export const apiService = {
     }
     return {
       ok: false,
-      error: res.error || 'Gagal menyimpan laporan kinerja ke Google Sheets.',
+      error: res.error || 'Laporan kinerja belum berhasil disimpan. Silakan coba kembali.',
     };
   },
 
@@ -2253,7 +2290,7 @@ export const apiService = {
   ): Promise<{ ok: boolean; reports: KinerjaReportRecord[]; error?: string }> {
     const cfg = this.getConfig();
     if (!cfg.gasEndpointUrl.trim()) {
-      return { ok: false, reports: [], error: 'Endpoint GAS belum dikonfigurasi.' };
+      return { ok: false, reports: [], error: 'Layanan pelaporan belum aktif.' };
     }
     try {
       const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
@@ -2267,11 +2304,11 @@ export const apiService = {
         if (json?.ok && Array.isArray(json.reports)) {
           return { ok: true, reports: json.reports as KinerjaReportRecord[] };
         }
-        return { ok: false, reports: [], error: json?.error || 'Respons listKinerjaReports tidak valid.' };
+        return { ok: false, reports: [], error: json?.error || 'Daftar laporan belum dapat dibaca.' };
       }
-      return { ok: false, reports: [], error: `HTTP ${res.status}` };
+      return { ok: false, reports: [], error: `Koneksi bermasalah (${res.status})` };
     } catch {
-      return { ok: false, reports: [], error: 'Gagal memuat daftar laporan kinerja dari server.' };
+      return { ok: false, reports: [], error: 'Gagal memuat daftar laporan kinerja. Periksa koneksi internet Anda.' };
     }
   },
 
@@ -2316,6 +2353,78 @@ export const apiService = {
       return { ok: true, data };
     }
     return { ok: false, error: res.error || 'Gagal menyimpan pengaturan Laporan Kinerja.' };
+  },
+
+  getCachedDriveFolders(): DriveFolderEntry[] {
+    try {
+      const raw = localStorage.getItem('sapadai_drive_folders_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed as DriveFolderEntry[];
+      }
+    } catch {
+      // ignore
+    }
+    return DEFAULT_DRIVE_FOLDERS;
+  },
+
+  async getDriveFolders(): Promise<{ ok: boolean; folders: DriveFolderEntry[]; error?: string }> {
+    const cfg = this.getConfig();
+    const cached = this.getCachedDriveFolders();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, folders: cached };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(`${cfg.gasEndpointUrl}${sep}action=getDriveFolders&_t=${Date.now()}`, {
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && Array.isArray(json.folders)) {
+          const list = json.folders as DriveFolderEntry[];
+          try {
+            localStorage.setItem('sapadai_drive_folders_v1', JSON.stringify(list));
+          } catch {
+            // ignore
+          }
+          return { ok: true, folders: list };
+        }
+      }
+    } catch {
+      // fallback to cache
+    }
+    return { ok: false, folders: cached, error: 'Menggunakan daftar folder tersimpan lokal.' };
+  },
+
+  async saveDriveFolders(
+    folders: DriveFolderEntry[],
+    actor?: { actorId?: string; actorName?: string }
+  ): Promise<{ ok: boolean; folders: DriveFolderEntry[]; error?: string }> {
+    try {
+      localStorage.setItem('sapadai_drive_folders_v1', JSON.stringify(folders));
+    } catch {
+      // ignore
+    }
+    const res = await this.postToGasIfEnabled('saveDriveFolders', {
+      folders,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+    });
+    if (res.ok && res.data && Array.isArray(res.data.folders)) {
+      const list = res.data.folders as DriveFolderEntry[];
+      try {
+        localStorage.setItem('sapadai_drive_folders_v1', JSON.stringify(list));
+      } catch {
+        // ignore
+      }
+      return { ok: true, folders: list };
+    }
+    return {
+      ok: false,
+      folders,
+      error: res.error || 'Tersimpan lokal, namun belum tersinkron ke Google Apps Script.',
+    };
   },
 };
 

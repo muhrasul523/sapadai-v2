@@ -240,7 +240,7 @@ export const LeaveModuleView: React.FC<LeaveModuleProps> = ({
             </div>
             <div>
               <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
-                Lampiran Surat (Opsional URL Drive)
+                Tautan Lampiran Surat (Opsional)
               </label>
               <input
                 type="url"
@@ -756,7 +756,7 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
             Dokumen &amp; Informasi Resmi
           </h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Unduh panduan pelaporan, SOP kafalah, formulir, dan dokumen resmi dari Google Drive.
+            Unduh panduan pelaporan, panduan kafalah, formulir, dan dokumen resmi Lajnah Dai.
           </p>
         </div>
         {canManage && (
@@ -1043,13 +1043,13 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
               </div>
             </div>
             <div>
-              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>URL File Google Drive</label>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Tautan Berkas Dokumen</label>
               <input
                 type="url"
                 required
                 value={editing.fileUrl}
                 onChange={(e) => setEditing({ ...editing, fileUrl: e.target.value })}
-                placeholder="https://drive.google.com/file/d/..."
+                placeholder="https://..."
                 className="input-field w-full px-3 py-2"
               />
             </div>

@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowLeft,
   ArrowRight,
+  BadgeCheck,
   Building2,
   Calendar,
   Camera,
@@ -11,8 +12,8 @@ import {
   Clock,
   Copy,
   ExternalLink,
-  BadgeCheck,
   Handshake,
+  Image as ImageIcon,
   ListChecks,
   Loader2,
   Lock,
@@ -41,7 +42,6 @@ import {
   buildLajnahConfirmUrl,
   buildPimpinanWaMessage,
   buildPimpinanWaUrl,
-  compressApprovalPhoto,
   createRowUid,
   evaluateKinerjaSchedule,
   formatCountdownParts,
@@ -54,7 +54,9 @@ import {
   parseKaryaRincian,
   parseSharingRincian,
   parseSilaRincian,
+  readOriginalApprovalPhoto,
   splitPhotoUrls,
+  toDriveImagePreviewUrl,
   type HalaqahQuranRow,
   type HalaqahTarbiyahRow,
   type KaryaRowItem,
@@ -66,6 +68,7 @@ interface KinerjaFormSectionProps {
   role: AuthRole;
   currentUser: UserAccount;
   allUsers: UserAccount[];
+  existingReports?: KinerjaReportRecord[];
   initData: KinerjaInitData | null;
   initLoading: boolean;
   onReloadInit: () => void;
@@ -74,6 +77,20 @@ interface KinerjaFormSectionProps {
 }
 
 type FormStep = 'month' | 'form' | 'success';
+
+interface UploadedPhotoItem {
+  name: string;
+  base64: string;
+  mimeType: string;
+  size: number;
+}
+
+interface FieldErrorItem {
+  fieldId: string;
+  section: string;
+  message: string;
+  solution: string;
+}
 
 const FALLBACK_AMANAH = [
   'Pengurus DPW / DPD',
@@ -101,10 +118,74 @@ function getDefaultCurrentMonthLabel(): string {
   return `${months[now.getMonth()]} ${now.getFullYear()}`;
 }
 
+function formatBytesReadable(bytes?: number): string {
+  if (!bytes || bytes <= 0) return 'Ukuran asli';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(0)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+const SectionHeading: React.FC<{
+  stepNo: string;
+  icon: React.ReactNode;
+  title: string;
+  subtitle?: string;
+  rightSlot?: React.ReactNode;
+}> = ({ stepNo, icon, title, subtitle, rightSlot }) => (
+  <div
+    className="flex flex-wrap items-start justify-between gap-3 pb-3.5 border-b"
+    style={{ borderColor: 'var(--border-subtle)' }}
+  >
+    <div className="flex items-start gap-3 min-w-0">
+      <div
+        className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0"
+        style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+      >
+        {icon}
+      </div>
+      <div className="min-w-0">
+        <div className="flex items-center gap-2">
+          <span
+            className="text-[10px] font-extrabold uppercase tracking-wider tabular-nums"
+            style={{ color: 'var(--accent-primary)' }}
+          >
+            Bagian {stepNo}
+          </span>
+        </div>
+        <h3 className="text-sm sm:text-base font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          {title}
+        </h3>
+        {subtitle && (
+          <p className="text-xs mt-0.5 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            {subtitle}
+          </p>
+        )}
+      </div>
+    </div>
+    {rightSlot && <div className="shrink-0">{rightSlot}</div>}
+  </div>
+);
+
+const FieldErrorInline: React.FC<{ err?: FieldErrorItem }> = ({ err }) => {
+  if (!err) return null;
+  return (
+    <div className="mt-1.5 rounded-lg border border-red-300 dark:border-red-800/80 bg-red-50/90 dark:bg-red-950/40 px-2.5 py-2 text-[11px] leading-relaxed text-red-700 dark:text-red-300">
+      <div className="font-bold flex items-center gap-1.5">
+        <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+        <span>{err.message}</span>
+      </div>
+      <div className="mt-0.5 opacity-95">
+        <span className="font-semibold">Solusi:</span> {err.solution}
+      </div>
+    </div>
+  );
+};
+
 export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
   role,
   currentUser,
   allUsers,
+  existingReports = [],
   initData,
   initLoading,
   onReloadInit,
@@ -116,13 +197,16 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
   const [checkingHistory, setCheckingHistory] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
-  const [validationError, setValidationError] = useState<string | null>(null);
+  const [submitErrorMsg, setSubmitErrorMsg] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, FieldErrorItem>>({});
+  const [errorOrder, setErrorOrder] = useState<FieldErrorItem[]>([]);
   const [historyLoadedNotice, setHistoryLoadedNotice] = useState(false);
 
-  // Uploaded / existing approval photos
-  const [existingFileUrls, setExistingFileUrls] = useState('');
-  const [uploadedFiles, setUploadedFiles] = useState<{ name: string; base64: string }[]>([]);
-  const [compressingPhotos, setCompressingPhotos] = useState(false);
+  // Uploaded / existing approval photos (NO compression — original files preserved)
+  const [existingPhotoUrls, setExistingPhotoUrls] = useState<string[]>([]);
+  const [brokenPreviewUrls, setBrokenPreviewUrls] = useState<Record<string, boolean>>({});
+  const [uploadedFiles, setUploadedFiles] = useState<UploadedPhotoItem[]>([]);
+  const [readingPhotos, setReadingPhotos] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Core form fields
@@ -165,7 +249,6 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     return Number.isNaN(srv) ? 0 : srv - Date.now();
   }, [initData?.serverTimeWita]);
 
-  // Unified 2-Schedule Gate (Hanya Dai/Daiyah Aktif · Jadwal 1 Rutin tgl 1-5 + Jadwal 2 Insidentil khusus Dai terpilih)
   const scheduleEval = useMemo(
     () =>
       evaluateKinerjaSchedule(
@@ -216,7 +299,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
       }));
   }, [allUsers]);
 
-  // Readonly identity & profile fields pulled directly from Profile (Update_Profil / SDM)
+  // Readonly identity & profile fields pulled directly from Profile
   const penempatanText = useMemo(() => formatPenempatanLabel(currentUser), [currentUser]);
   const marhalahVal = currentUser.profil?.marhalah || '';
   const namaMurabbiVal = currentUser.profil?.namaMurabbi || '';
@@ -269,8 +352,47 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     };
   }, [halaqahQuran]);
 
+  const totalPhotoCount = existingPhotoUrls.length + uploadedFiles.length;
+
+  const clearFieldError = (...fieldIds: string[]) => {
+    setFieldErrors((prev) => {
+      let changed = false;
+      const next = { ...prev };
+      fieldIds.forEach((id) => {
+        if (next[id]) {
+          delete next[id];
+          changed = true;
+        }
+      });
+      if (!changed) return prev;
+      return next;
+    });
+    setErrorOrder((prev) => prev.filter((item) => !fieldIds.includes(item.fieldId)));
+  };
+
+  const smoothScrollToField = (fieldId: string) => {
+    window.requestAnimationFrame(() => {
+      const container = document.querySelector<HTMLElement>(`[data-field-id="${fieldId}"]`);
+      if (!container) return;
+      container.scrollIntoView({ behavior: 'smooth', block: 'center' });
+      window.setTimeout(() => {
+        const focusable = container.matches('input, select, textarea, button')
+          ? container
+          : container.querySelector<HTMLElement>('input:not([type="hidden"]), select, textarea, button');
+        if (focusable && typeof focusable.focus === 'function') {
+          try {
+            focusable.focus({ preventScroll: true });
+          } catch {
+            focusable.focus();
+          }
+        }
+      }, 340);
+    });
+  };
+
   const resetFormFields = () => {
-    setExistingFileUrls('');
+    setExistingPhotoUrls([]);
+    setBrokenPreviewUrls({});
     setUploadedFiles([]);
     setAmanah('');
     setKaryaQuran([]);
@@ -288,7 +410,9 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     setSilaEksternal([]);
     setKegiatanLainnya('');
     setKetidakhadiranTarbiyah('');
-    setValidationError(null);
+    setSubmitErrorMsg(null);
+    setFieldErrors({});
+    setErrorOrder([]);
     setHistoryLoadedNotice(false);
   };
 
@@ -301,12 +425,23 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     resetFormFields();
     try {
       const res = await apiService.checkKinerjaBulan(currentUser.id, selectedBulan);
-      const hist = res.found ? res.data : null;
-      const latestKarya = res.latest_karya;
+      const localMatch =
+        existingReports.find(
+          (r) =>
+            String(r.id_pengguna || '').trim().toUpperCase() === currentUser.id.toUpperCase() &&
+            String(r.bulan_laporan || '').trim().toLowerCase() === selectedBulan.trim().toLowerCase()
+        ) || null;
+      const localLatest =
+        existingReports.find(
+          (r) => String(r.id_pengguna || '').trim().toUpperCase() === currentUser.id.toUpperCase()
+        ) || null;
+
+      const hist = (res.ok && res.found && res.data ? res.data : null) || localMatch;
+      const latestKarya = (res.ok ? res.latest_karya : null) || localLatest;
 
       if (hist) {
         setHistoryLoadedNotice(true);
-        setExistingFileUrls(String(hist.upload_persetujuan || '').trim());
+        setExistingPhotoUrls(splitPhotoUrls(hist.upload_persetujuan));
         setAmanah(String(hist.amanah || '').trim());
         setWaktuBerkantorJam(String(hist.waktu_berkantor_jam ?? ''));
         setKhotbahJumat(String(hist.khotbah_jumat ?? ''));
@@ -335,7 +470,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
         setSilaInternal(parseSilaRincian(hist.silaturahmi_internal_rincian));
         setSilaEksternal(parseSilaRincian(hist.silaturahmi_eksternal_rincian));
         setSharingRows(parseSharingRincian(hist.sharing_dai_rincian));
-        onToast(`Riwayat laporan ${selectedBulan} dimuat otomatis (mode pembaruan).`);
+        onToast(`Data terakhir bulan ${selectedBulan} berhasil dimuat termasuk lampiran foto.`);
       }
 
       const sourceKarya = hist || latestKarya || null;
@@ -354,23 +489,32 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     }
   };
 
-  // Photo upload & Canvas compression (max 5 photos)
+  // Original photo upload — ZERO compression, preserves original resolution & file size (max 5 total)
   const handleFilesChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-    if (files.length + uploadedFiles.length > 5) {
-      onToast('Maksimal 5 foto persetujuan pimpinan.');
+    if (files.length + totalPhotoCount > 5) {
+      onToast(
+        `Maksimal 5 foto persetujuan (saat ini sudah ada ${totalPhotoCount} foto). Hapus sebagian jika ingin mengganti.`
+      );
       e.target.value = '';
       return;
     }
-    setCompressingPhotos(true);
+    const oversized = files.find((f) => f.size > 15 * 1024 * 1024);
+    if (oversized) {
+      onToast(`Ukuran foto "${oversized.name}" melebihi 15 MB. Pilih berkas maksimal 15 MB.`);
+      e.target.value = '';
+      return;
+    }
+    setReadingPhotos(true);
     try {
-      const compressed = await Promise.all(files.map((f) => compressApprovalPhoto(f)));
-      setUploadedFiles((prev) => [...prev, ...compressed].slice(0, 5));
+      const loaded = await Promise.all(files.map((f) => readOriginalApprovalPhoto(f)));
+      setUploadedFiles((prev) => [...prev, ...loaded].slice(0, Math.max(0, 5 - existingPhotoUrls.length)));
+      clearFieldError('upload_persetujuan');
     } catch {
-      onToast('Sebagian foto gagal diproses. Pastikan format JPG atau PNG.');
+      onToast('Sebagian berkas gambar gagal dibaca. Pastikan format JPG, PNG, atau WEBP.');
     } finally {
-      setCompressingPhotos(false);
+      setReadingPhotos(false);
       e.target.value = '';
     }
   };
@@ -383,7 +527,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     if (list.length > 0) {
       const last = list[list.length - 1];
       if (!last.nama.trim() || !last.wa.trim()) {
-        onToast('Isi Nama dan No WA pada baris sebelumnya terlebih dahulu.');
+        onToast('Lengkapi Nama Lengkap dan Nomor WhatsApp pada baris sebelumnya terlebih dahulu.');
         return;
       }
     }
@@ -397,7 +541,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     if (list.length > 0) {
       const last = list[list.length - 1];
       if (!last.nama.trim() || !last.hasil.trim()) {
-        onToast('Isi Nama Tokoh/Instansi dan Hasil pada baris sebelumnya terlebih dahulu.');
+        onToast('Lengkapi Nama Tokoh/Instansi dan Hasil pada baris sebelumnya terlebih dahulu.');
         return;
       }
     }
@@ -408,7 +552,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     if (sharingRows.length > 0) {
       const last = sharingRows[sharingRows.length - 1];
       if (!last.daiVal.includes(' - ') || !last.hasil.trim()) {
-        onToast('Pilih Dai dari daftar dan isi Hasil Sharing pada baris sebelumnya terlebih dahulu.');
+        onToast('Pilih nama Dai dari daftar dan isi Hasil Sharing pada baris sebelumnya terlebih dahulu.');
         return;
       }
     }
@@ -422,7 +566,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     if (halaqahTarbiyah.length > 0) {
       const last = halaqahTarbiyah[halaqahTarbiyah.length - 1];
       if (!last.peserta.trim() || !last.aktif.trim()) {
-        onToast('Isi data Halaqah Tarbiyah sebelumnya terlebih dahulu.');
+        onToast('Lengkapi jumlah peserta dan peserta aktif pada Halaqah sebelumnya terlebih dahulu.');
         return;
       }
     }
@@ -433,7 +577,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     if (halaqahQuran.length > 0) {
       const last = halaqahQuran[halaqahQuran.length - 1];
       if (!last.jenis || !last.peserta.trim() || !last.aktif.trim()) {
-        onToast('Isi data Halaqah Quran sebelumnya terlebih dahulu.');
+        onToast('Lengkapi jenis, peserta, dan peserta aktif pada Halaqah Quran sebelumnya terlebih dahulu.');
         return;
       }
     }
@@ -443,208 +587,333 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     ]);
   };
 
-  // Strict validation & payload builder
-  const buildValidatedPayload = (): { payload?: KinerjaSavePayload; error?: string } => {
-    if (uploadedFiles.length === 0 && !existingFileUrls.trim()) {
-      return { error: 'Upload minimal 1 foto persetujuan pimpinan terlebih dahulu.' };
-    }
-    if (!amanah.trim()) {
-      return { error: 'Amanah Struktural wajib dipilih.' };
-    }
-    if (!waktuBerkantorJam.trim()) {
-      return { error: 'Jumlah Jam Berkantor wajib diisi (isi 0 jika belum ada).' };
-    }
-    if (!khotbahJumat.trim()) {
-      return { error: 'Khotbah Jumat (Kali) wajib diisi (isi 0 jika tidak ada, maks 5).' };
-    }
-    if (!taklimTablig.trim()) {
-      return { error: 'Taklim / Tablig Akbar (Kali) wajib diisi (isi 0 jika tidak ada).' };
-    }
-    if (!ketidakhadiranTarbiyah.trim()) {
-      return { error: 'Ketidakhadiran Tarbiyah (Kali) wajib diisi (isi 0 jika hadir penuh, maks 5).' };
+  // Comprehensive field-level validation collecting ALL errors + actionable solutions
+  const validateAndBuildPayload = (): {
+    payload?: KinerjaSavePayload;
+    errors: FieldErrorItem[];
+  } => {
+    const errors: FieldErrorItem[] = [];
+    const addErr = (fieldId: string, section: string, message: string, solution: string) => {
+      errors.push({ fieldId, section, message, solution });
+    };
+
+    // 1. Foto Persetujuan
+    if (uploadedFiles.length === 0 && existingPhotoUrls.length === 0) {
+      addErr(
+        'upload_persetujuan',
+        'Persetujuan Pimpinan',
+        'Bukti screenshot persetujuan pimpinan belum dilampirkan.',
+        'Klik tombol "Pilih Foto Persetujuan" lalu unggah minimal 1 foto tangkapan layar persetujuan pimpinan.'
+      );
     }
 
-    const validateKaryaList = (rows: KaryaRowItem[], label: string) => {
+    // 2. Amanah Struktural
+    if (!amanah.trim()) {
+      addErr(
+        'amanah',
+        'Identitas & Amanah',
+        'Amanah Struktural belum dipilih.',
+        'Buka pilihan "Amanah Struktural" dan pilih amanah yang paling sesuai dengan tugas Anda saat ini.'
+      );
+    }
+
+    // 3. Karya Unggulan (5 kategori)
+    const validateKaryaGroup = (rows: KaryaRowItem[], prefix: string, label: string) => {
       if (rows.length === 0) return { jml: 0, rincian: '-' };
       const lines: string[] = [];
-      for (const r of rows) {
+      rows.forEach((r, idx) => {
         const n = r.nama.trim().toUpperCase();
         const w = normalizeKinerjaWaInput(r.wa);
+        let rowOk = true;
         if (!isValidName(n)) {
-          throw new Error(
-            `${label}: Nama "${r.nama || '(kosong)'}" tidak valid (minimal 3 huruf tanpa angka, dan bukan kata negatif).`
+          rowOk = false;
+          addErr(
+            `karya_${prefix}_${r.id}_nama`,
+            `Karya Unggulan (${label})`,
+            `Nama pada baris #${idx + 1} belum valid.`,
+            'Tulis nama lengkap minimal 3 huruf tanpa angka dan bukan kata seperti "tidak ada" atau "kosong".'
           );
         }
         if (!isValidWA(w)) {
-          throw new Error(
-            `${label}: Nomor WA "${r.wa || '(kosong)'}" tidak valid (gunakan format nomor HP 08.../628... yang benar).`
+          rowOk = false;
+          addErr(
+            `karya_${prefix}_${r.id}_wa`,
+            `Karya Unggulan (${label})`,
+            `Nomor WhatsApp pada baris #${idx + 1} belum sesuai format.`,
+            'Masukkan nomor WhatsApp aktif diawali 08... atau 628... (10–14 digit angka tanpa huruf).'
           );
         }
-        lines.push(`${n} - ${w}`);
-      }
-      return { jml: rows.length, rincian: lines.join('\n') };
+        if (rowOk) lines.push(`${n} - ${w}`);
+      });
+      return { jml: rows.length, rincian: lines.length > 0 ? lines.join('\n') : '-' };
     };
 
-    const validateSilaList = (rows: SilaRowItem[], label: string) => {
+    const dQuran = validateKaryaGroup(karyaQuran, 'a1', 'Pengajar Al-Quran');
+    const dMurabbi = validateKaryaGroup(karyaMurabbi, 'a2', 'Murabbi / Pra Murabbi');
+    const dPengurus = validateKaryaGroup(karyaPengurus, 'a3', 'Pengurus / Pra Pengurus');
+    const dStiba = validateKaryaGroup(karyaStiba, 'a4', 'Camaba STIBA');
+    const dDai = validateKaryaGroup(karyaDai, 'a5', 'Camaba Sekolah Dai');
+
+    // 4. Aktivitas Berkantor & Sharing
+    if (!waktuBerkantorJam.trim()) {
+      addErr(
+        'waktu_berkantor_jam',
+        'Aktivitas Berkantor',
+        'Jumlah Jam Berkantor masih kosong.',
+        'Isi total jam berkantor bulan ini dengan angka (tulis 0 jika belum ada aktivitas berkantor).'
+      );
+    }
+
+    let sharingJml = 0;
+    let sharingRincian = '-';
+    if (sharingRows.length > 0) {
+      const arr: string[] = [];
+      sharingRows.forEach((r, idx) => {
+        let rowOk = true;
+        if (!r.daiVal.includes(' - ')) {
+          rowOk = false;
+          addErr(
+            `sharing_${r.id}_dai`,
+            'Sharing Inspirasi Dai',
+            `Nama Dai pada baris #${idx + 1} belum dipilih dari daftar.`,
+            'Ketik beberapa huruf nama Dai lalu KLIK salah satu nama dari daftar pilihan yang muncul.'
+          );
+        }
+        if (r.hasil.trim().length < 10) {
+          rowOk = false;
+          addErr(
+            `sharing_${r.id}_hasil`,
+            'Sharing Inspirasi Dai',
+            `Ringkasan hasil sharing baris #${idx + 1} terlalu singkat.`,
+            'Tuliskan inti pembelajaran atau hasil sharing minimal 10 karakter (contoh: "Berbagi metode pembinaan halaqah remaja").'
+          );
+        }
+        if (rowOk) arr.push(`${r.daiVal} - ${r.hasil.trim()}`);
+      });
+      sharingJml = arr.length;
+      sharingRincian = arr.length > 0 ? arr.join('\n') : '-';
+    }
+
+    // 5. Halaqah Tarbiyah
+    halaqahTarbiyah.forEach((r, idx) => {
+      if (!r.peserta.trim()) {
+        addErr(
+          `tarb_${r.id}_peserta`,
+          'Halaqah Tarbiyah',
+          `Jumlah peserta Halaqah #${idx + 1} masih kosong.`,
+          'Isi total jumlah peserta terdaftar pada Halaqah ini dengan angka.'
+        );
+      }
+      if (!r.aktif.trim()) {
+        addErr(
+          `tarb_${r.id}_aktif`,
+          'Halaqah Tarbiyah',
+          `Jumlah peserta aktif Halaqah #${idx + 1} masih kosong.`,
+          'Isi jumlah peserta yang aktif hadir bulan ini dengan angka (boleh 0).'
+        );
+      } else if (r.peserta.trim() && parseInt(r.aktif, 10) > parseInt(r.peserta, 10)) {
+        addErr(
+          `tarb_${r.id}_aktif`,
+          'Halaqah Tarbiyah',
+          `Peserta aktif Halaqah #${idx + 1} melebihi total peserta.`,
+          `Pastikan angka Peserta Aktif tidak lebih besar dari Jumlah Peserta (${r.peserta}).`
+        );
+      }
+    });
+
+    // 5b. Halaqah Quran
+    halaqahQuran.forEach((r, idx) => {
+      if (!r.jenis) {
+        addErr(
+          `quran_${r.id}_jenis`,
+          'Halaqah Quran',
+          `Jenis Halaqah Quran #${idx + 1} belum dipilih.`,
+          'Pilih kategori halaqah: Dirosa atau Tahsin.'
+        );
+      }
+      if (!r.peserta.trim()) {
+        addErr(
+          `quran_${r.id}_peserta`,
+          'Halaqah Quran',
+          `Jumlah peserta Halaqah Quran #${idx + 1} masih kosong.`,
+          'Isi total jumlah peserta Halaqah Quran ini dalam angka.'
+        );
+      }
+      if (!r.aktif.trim()) {
+        addErr(
+          `quran_${r.id}_aktif`,
+          'Halaqah Quran',
+          `Jumlah peserta aktif Halaqah Quran #${idx + 1} masih kosong.`,
+          'Isi jumlah peserta aktif bulan ini dalam angka (boleh 0).'
+        );
+      } else if (r.peserta.trim() && parseInt(r.aktif, 10) > parseInt(r.peserta, 10)) {
+        addErr(
+          `quran_${r.id}_aktif`,
+          'Halaqah Quran',
+          `Peserta aktif Halaqah Quran #${idx + 1} melebihi total peserta.`,
+          `Kurangi angka Peserta Aktif agar maksimal sama dengan Jumlah Peserta (${r.peserta}).`
+        );
+      }
+    });
+
+    // 6. Dakwah Umum
+    if (!khotbahJumat.trim()) {
+      addErr(
+        'khotbah_jumat',
+        'Dakwah Umum',
+        'Jumlah Khotbah Jumat masih kosong.',
+        'Isi frekuensi Khotbah Jumat bulan ini (tulis 0 jika tidak ada, maksimal 5).'
+      );
+    }
+    if (!taklimTablig.trim()) {
+      addErr(
+        'taklim_tablig',
+        'Dakwah Umum',
+        'Jumlah Taklim / Tablig Akbar masih kosong.',
+        'Isi jumlah kegiatan Taklim atau Tablig Akbar bulan ini (tulis 0 jika tidak ada).'
+      );
+    }
+
+    // 7. Silaturahmi
+    const validateSilaGroup = (rows: SilaRowItem[], prefix: string, label: string) => {
       if (rows.length === 0) return { jml: 0, rincian: '-' };
       const lines: string[] = [];
-      for (const r of rows) {
+      rows.forEach((r, idx) => {
         const n = r.nama.trim().toUpperCase();
         const h = r.hasil.trim();
+        let rowOk = true;
         if (!isValidName(n)) {
-          throw new Error(
-            `${label}: Nama "${r.nama || '(kosong)'}" tidak valid (minimal 3 huruf tanpa angka, bukan kata negatif).`
+          rowOk = false;
+          addErr(
+            `sila_${prefix}_${r.id}_nama`,
+            `Silaturahmi ${label}`,
+            `Nama tokoh/instansi baris #${idx + 1} belum valid.`,
+            'Tuliskan nama tokoh atau instansi minimal 3 huruf tanpa angka.'
           );
         }
         if (h.length < 10) {
-          throw new Error(
-            `${label}: Jelaskan hasil silaturahmi dengan ${n} minimal 10 karakter.`
+          rowOk = false;
+          addErr(
+            `sila_${prefix}_${r.id}_hasil`,
+            `Silaturahmi ${label}`,
+            `Hasil silaturahmi baris #${idx + 1} terlalu singkat.`,
+            'Jelaskan hasil pertemuan minimal 10 karakter agar laporan mudah dievaluasi.'
           );
         }
-        lines.push(`${n} - ${h}`);
-      }
-      return { jml: rows.length, rincian: lines.join('\n') };
+        if (rowOk) lines.push(`${n} - ${h}`);
+      });
+      return { jml: rows.length, rincian: lines.length > 0 ? lines.join('\n') : '-' };
     };
 
-    try {
-      const dQuran = validateKaryaList(karyaQuran, 'Pengajar Al-Quran');
-      const dMurabbi = validateKaryaList(karyaMurabbi, 'Murabbi / Pra Murabbi');
-      const dPengurus = validateKaryaList(karyaPengurus, 'Pengurus / Pra Pengurus');
-      const dStiba = validateKaryaList(karyaStiba, 'Camaba STIBA');
-      const dDai = validateKaryaList(karyaDai, 'Camaba Sekolah Dai');
-      const dSilaIn = validateSilaList(silaInternal, 'Silaturahmi Internal');
-      const dSilaEx = validateSilaList(silaEksternal, 'Silaturahmi Eksternal');
+    const dSilaIn = validateSilaGroup(silaInternal, 'in', 'Internal');
+    const dSilaEx = validateSilaGroup(silaEksternal, 'ex', 'Eksternal');
 
-      // Validate Sharing Dai
-      let sharingJml = 0;
-      let sharingRincian = '-';
-      if (sharingRows.length > 0) {
-        const arr: string[] = [];
-        for (const r of sharingRows) {
-          if (!r.daiVal.includes(' - ')) {
-            throw new Error(
-              'Terdapat pilihan Sharing Dai yang belum sempurna. Ketik nama Dai lalu WAJIB klik namanya dari daftar dropdown.'
-            );
-          }
-          if (r.hasil.trim().length < 10) {
-            throw new Error(
-              `Hasil sharing bersama ${r.daiDisplay} harus dijelaskan minimal 10 karakter.`
-            );
-          }
-          arr.push(`${r.daiVal} - ${r.hasil.trim()}`);
-        }
-        sharingJml = arr.length;
-        sharingRincian = arr.join('\n');
-      }
-
-      // Validate Halaqah Tarbiyah
-      for (let i = 0; i < halaqahTarbiyah.length; i++) {
-        const r = halaqahTarbiyah[i];
-        if (!r.peserta.trim() || !r.aktif.trim()) {
-          throw new Error(`Halaqah Tarbiyah baris #${i + 1}: Jumlah peserta dan aktif wajib diisi.`);
-        }
-        if (parseInt(r.aktif, 10) > parseInt(r.peserta, 10)) {
-          throw new Error(
-            `Halaqah Tarbiyah baris #${i + 1}: Peserta aktif tidak boleh melebihi jumlah peserta.`
-          );
-        }
-      }
-
-      // Validate Halaqah Quran
-      for (let i = 0; i < halaqahQuran.length; i++) {
-        const r = halaqahQuran[i];
-        if (!r.jenis || !r.peserta.trim() || !r.aktif.trim()) {
-          throw new Error(
-            `Halaqah Quran baris #${i + 1}: Jenis (Dirosa/Tahsin), peserta, dan aktif wajib diisi.`
-          );
-        }
-        if (parseInt(r.aktif, 10) > parseInt(r.peserta, 10)) {
-          throw new Error(
-            `Halaqah Quran baris #${i + 1}: Peserta aktif tidak boleh melebihi jumlah peserta.`
-          );
-        }
-      }
-
-      const payload: KinerjaSavePayload = {
-        id_pengguna: currentUser.id,
-        nama_dai: currentUser.namaLengkap,
-        bulan_laporan: selectedBulan,
-        amanah: amanah.trim(),
-        files: uploadedFiles,
-        existing_file_urls: existingFileUrls,
-
-        a1_jml: dQuran.jml,
-        a1_rincian: dQuran.rincian,
-        a2_jml: dMurabbi.jml,
-        a2_rincian: dMurabbi.rincian,
-        a3_jml: dPengurus.jml,
-        a3_rincian: dPengurus.rincian,
-        a4_jml: dStiba.jml,
-        a4_rincian: dStiba.rincian,
-        a5_jml: dDai.jml,
-        a5_rincian: dDai.rincian,
-
-        waktu_berkantor_jam: waktuBerkantorJam.trim(),
-        sharing_dai_jml: sharingJml,
-        sharing_dai_rincian: sharingRincian,
-
-        c1_halaqah: c1Totals.halaqah,
-        c1_peserta: c1Totals.peserta,
-        c1_aktif: c1Totals.aktif,
-        c1_rincian: buildHalaqahTarbiyahRincian(halaqahTarbiyah),
-
-        c2_dirosa_halaqah: c2Totals.dirosaH,
-        c2_dirosa_peserta: c2Totals.dirosaP,
-        c2_dirosa_aktif: c2Totals.dirosaA,
-        c2_tahsin_halaqah: c2Totals.tahsinH,
-        c2_tahsin_peserta: c2Totals.tahsinP,
-        c2_tahsin_aktif: c2Totals.tahsinA,
-        c2_total_halaqah: c2Totals.totalH,
-        c2_total_peserta: c2Totals.totalP,
-        c2_total_aktif: c2Totals.totalA,
-        c2_rincian: buildHalaqahQuranRincian(halaqahQuran),
-
-        khotbah_jumat: khotbahJumat.trim(),
-        taklim_tablig: taklimTablig.trim(),
-
-        silaturahmi_internal_jml: dSilaIn.jml,
-        silaturahmi_internal_rincian: dSilaIn.rincian,
-        silaturahmi_eksternal_jml: dSilaEx.jml,
-        silaturahmi_eksternal_rincian: dSilaEx.rincian,
-
-        kegiatan_lainnya: kegiatanLainnya.trim(),
-        marhalah: marhalahVal,
-        nama_murabbi: namaMurabbiVal,
-        wa_murabbi: waMurabbiVal,
-        ketidakhadiran_tarbiyah: ketidakhadiranTarbiyah.trim(),
-        nama_pimpinan: namaPimpinanVal,
-        jabatan_pimpinan: jabatanPimpinanVal,
-        wa_pimpinan: waPimpinanVal,
-      };
-
-      return { payload };
-    } catch (err) {
-      return { error: err instanceof Error ? err.message : String(err) };
+    // 8. Ketidakhadiran Tarbiyah
+    if (!ketidakhadiranTarbiyah.trim()) {
+      addErr(
+        'ketidakhadiran_tarbiyah',
+        'Pembinaan & Tarbiyah',
+        'Ketidakhadiran Tarbiyah masih kosong.',
+        'Isi jumlah ketidakhadiran tarbiyah bulan ini (tulis 0 jika hadir penuh, maksimal 5).'
+      );
     }
+
+    if (errors.length > 0) {
+      return { errors };
+    }
+
+    const payload: KinerjaSavePayload = {
+      id_pengguna: currentUser.id,
+      nama_dai: currentUser.namaLengkap,
+      bulan_laporan: selectedBulan,
+      amanah: amanah.trim(),
+      files: uploadedFiles,
+      existing_file_urls: existingPhotoUrls.join('\n'),
+
+      a1_jml: dQuran.jml,
+      a1_rincian: dQuran.rincian,
+      a2_jml: dMurabbi.jml,
+      a2_rincian: dMurabbi.rincian,
+      a3_jml: dPengurus.jml,
+      a3_rincian: dPengurus.rincian,
+      a4_jml: dStiba.jml,
+      a4_rincian: dStiba.rincian,
+      a5_jml: dDai.jml,
+      a5_rincian: dDai.rincian,
+
+      waktu_berkantor_jam: waktuBerkantorJam.trim(),
+      sharing_dai_jml: sharingJml,
+      sharing_dai_rincian: sharingRincian,
+
+      c1_halaqah: c1Totals.halaqah,
+      c1_peserta: c1Totals.peserta,
+      c1_aktif: c1Totals.aktif,
+      c1_rincian: buildHalaqahTarbiyahRincian(halaqahTarbiyah),
+
+      c2_dirosa_halaqah: c2Totals.dirosaH,
+      c2_dirosa_peserta: c2Totals.dirosaP,
+      c2_dirosa_aktif: c2Totals.dirosaA,
+      c2_tahsin_halaqah: c2Totals.tahsinH,
+      c2_tahsin_peserta: c2Totals.tahsinP,
+      c2_tahsin_aktif: c2Totals.tahsinA,
+      c2_total_halaqah: c2Totals.totalH,
+      c2_total_peserta: c2Totals.totalP,
+      c2_total_aktif: c2Totals.totalA,
+      c2_rincian: buildHalaqahQuranRincian(halaqahQuran),
+
+      khotbah_jumat: khotbahJumat.trim(),
+      taklim_tablig: taklimTablig.trim(),
+
+      silaturahmi_internal_jml: dSilaIn.jml,
+      silaturahmi_internal_rincian: dSilaIn.rincian,
+      silaturahmi_eksternal_jml: dSilaEx.jml,
+      silaturahmi_eksternal_rincian: dSilaEx.rincian,
+
+      kegiatan_lainnya: kegiatanLainnya.trim(),
+      marhalah: marhalahVal,
+      nama_murabbi: namaMurabbiVal,
+      wa_murabbi: waMurabbiVal,
+      ketidakhadiran_tarbiyah: ketidakhadiranTarbiyah.trim(),
+      nama_pimpinan: namaPimpinanVal,
+      jabatan_pimpinan: jabatanPimpinanVal,
+      wa_pimpinan: waPimpinanVal,
+    };
+
+    return { payload, errors: [] };
   };
 
   const handleRequestSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    setValidationError(null);
-    const check = buildValidatedPayload();
-    if (check.error) {
-      setValidationError(check.error);
-      onToast(check.error);
+    setSubmitErrorMsg(null);
+    const check = validateAndBuildPayload();
+    if (check.errors.length > 0) {
+      const map: Record<string, FieldErrorItem> = {};
+      check.errors.forEach((err) => {
+        if (!map[err.fieldId]) map[err.fieldId] = err;
+      });
+      setFieldErrors(map);
+      setErrorOrder(check.errors);
+      const first = check.errors[0];
+      onToast(`Periksa ${first.section}: ${first.message} ${first.solution}`);
+      smoothScrollToField(first.fieldId);
       return;
     }
+    setFieldErrors({});
+    setErrorOrder([]);
     setConfirmModalOpen(true);
   };
 
   const handleConfirmSave = async () => {
-    const check = buildValidatedPayload();
+    const check = validateAndBuildPayload();
     if (!check.payload) {
       setConfirmModalOpen(false);
-      setValidationError(check.error || 'Data formulir belum lengkap.');
+      const map: Record<string, FieldErrorItem> = {};
+      check.errors.forEach((err) => {
+        if (!map[err.fieldId]) map[err.fieldId] = err;
+      });
+      setFieldErrors(map);
+      setErrorOrder(check.errors);
+      if (check.errors[0]) smoothScrollToField(check.errors[0].fieldId);
       return;
     }
     setSaving(true);
@@ -652,9 +921,11 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
       const res = await apiService.saveKinerjaLaporan(check.payload);
       if (!res.ok) {
         setConfirmModalOpen(false);
-        const errText = res.error || 'Gagal menyimpan laporan kinerja ke server.';
-        setValidationError(errText);
+        const errText =
+          res.error || 'Laporan belum berhasil disimpan. Silakan periksa koneksi internet lalu coba kembali.';
+        setSubmitErrorMsg(errText);
         onToast(errText);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
         return;
       }
       setConfirmModalOpen(false);
@@ -672,6 +943,11 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
       setSaving(false);
     }
   };
+
+  const invalidClass = (fieldId: string) =>
+    fieldErrors[fieldId]
+      ? ' !border-red-500 !bg-red-50/70 dark:!bg-red-950/30 ring-2 ring-red-500/20'
+      : '';
 
   // --- GATE 1: CLOSED (No Upcoming Window) ---
   if (scheduleGate.state === 'TUTUP') {
@@ -717,7 +993,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
         </div>
         <div>
           <span
-            className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-full mb-2"
+            className="inline-block text-[11px] font-bold px-2.5 py-0.5 rounded-lg mb-2"
             style={{ backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-secondary)' }}
           >
             {scheduleEval.activeScheduleLabel}
@@ -780,7 +1056,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     );
   }
 
-  // --- STEP 3: SUCCESS PAGE WITH 2 DISTINCT CONFIRMATION BUTTONS ---
+  // --- STEP 3: SUCCESS PAGE WITH 2 CLEAN CONFIRMATION BUTTONS (NO SUBTEXT) ---
   if (step === 'success' && lastSubmittedPayload) {
     const lajnahBtnLabel =
       initData?.config?.nama_tombol_sukses?.trim() || 'Konfirmasi ke Lajnah Dai';
@@ -788,10 +1064,11 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
       namaDai: lastSubmittedPayload.nama_dai,
       daiId: lastSubmittedPayload.id_pengguna,
       bulan: lastSubmittedPayload.bulan_laporan,
+      penempatan: penempatanText,
     });
 
     const pimpinanBtnLabel =
-      initData?.config?.nama_tombol_pimpinan || 'Konfirmasi ke Pimpinan Tempat Tugas';
+      initData?.config?.nama_tombol_pimpinan?.trim() || 'Konfirmasi ke Pimpinan';
     const showPimpinanBtn = initData?.config?.pimpinan_tampilkan_tombol !== false;
     const pimpinanMessage = buildPimpinanWaMessage(
       lastSubmittedPayload,
@@ -827,58 +1104,44 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           </h2>
           <p className="text-sm" style={{ color: 'var(--text-secondary)' }}>
             Laporan kinerja bulan <strong>{lastSubmittedPayload.bulan_laporan}</strong> berhasil
-            dikirim dan disimpan dengan aman.
+            dikirim dan tersimpan dengan aman.
           </p>
           {lastSubmittedId && (
             <p className="font-mono-code text-xs" style={{ color: 'var(--text-muted)' }}>
-              ID Laporan: {lastSubmittedId}
+              Nomor Laporan: {lastSubmittedId}
             </p>
           )}
         </div>
 
-        {/* 2 Distinct Confirmation Buttons */}
+        {/* 2 Clean Confirmation Buttons — NO subtext underneath */}
         <div
-          className={`grid grid-cols-1 ${showPimpinanBtn ? 'sm:grid-cols-2' : ''} gap-3 pt-2`}
+          className={`grid grid-cols-1 ${showPimpinanBtn ? 'sm:grid-cols-2' : ''} gap-3 pt-1`}
         >
-          {/* Button 1: Konfirmasi ke Lajnah Dai */}
           <a
             href={lajnahHref}
             target="_blank"
             rel="noopener noreferrer"
-            className="btn-primary flex flex-col items-center justify-center gap-1.5 rounded-xl px-4 py-4 text-center shadow-sm hover:opacity-95 transition-opacity"
+            className="btn-primary flex items-center justify-center gap-2 rounded-xl px-5 py-4 text-sm font-bold text-center shadow-sm hover:opacity-95 transition-opacity"
           >
-            <div className="inline-flex items-center gap-2 text-sm font-bold">
-              <MessageCircle className="h-4 w-4 shrink-0" />
-              <span>{lajnahBtnLabel}</span>
-            </div>
-            <span className="text-[11px] opacity-90">
-              Konfirmasi standar ke Lajnah Dai Pusat
-            </span>
+            <MessageCircle className="h-4 w-4 shrink-0" />
+            <span>{lajnahBtnLabel}</span>
           </a>
 
-          {/* Button 2: Konfirmasi ke Pimpinan Tempat Tugas */}
           {showPimpinanBtn &&
             (pimpinanHref ? (
               <a
                 href={pimpinanHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex flex-col items-center justify-center gap-1.5 rounded-xl px-4 py-4 text-center border-2 transition-colors hover:opacity-95"
+                className="flex items-center justify-center gap-2 rounded-xl px-5 py-4 text-sm font-bold text-center border-2 transition-opacity hover:opacity-95"
                 style={{
                   borderColor: 'var(--accent-primary)',
                   backgroundColor: 'var(--accent-soft)',
                   color: 'var(--accent-primary)',
                 }}
               >
-                <div className="inline-flex items-center gap-2 text-sm font-bold">
-                  <Send className="h-4 w-4 shrink-0" />
-                  <span>{pimpinanBtnLabel}</span>
-                </div>
-                <span className="text-[11px] font-medium opacity-90">
-                  {lastSubmittedPayload.nama_pimpinan
-                    ? `${lastSubmittedPayload.nama_pimpinan} (${normalizeKinerjaWaInput(effectivePimpinanWa)})`
-                    : `WA ${normalizeKinerjaWaInput(effectivePimpinanWa)} · Berisi seluruh daftar isian`}
-                </span>
+                <Send className="h-4 w-4 shrink-0" />
+                <span>{pimpinanBtnLabel}</span>
               </a>
             ) : (
               <div
@@ -900,7 +1163,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                   className="input-field w-full px-3 py-2 text-xs"
                 />
                 <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Isi nomor WA di atas untuk langsung mengirim teks lengkap laporan ke Pimpinan, atau
+                  Isi nomor WA di atas untuk langsung membuka tombol Konfirmasi ke Pimpinan, atau
                   lengkapi di menu <strong>Profil Dai</strong>.
                 </p>
               </div>
@@ -918,10 +1181,10 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                Ringkasan Teks untuk Pimpinan Tempat Tugas
+                Ringkasan Teks Laporan untuk Pimpinan
               </div>
               <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Berisi daftar lengkap seluruh isian laporan kinerja bulan {lastSubmittedPayload.bulan_laporan}.
+                Daftar lengkap seluruh isian laporan kinerja bulan {lastSubmittedPayload.bulan_laporan}.
               </div>
             </div>
             <div className="flex items-center gap-2">
@@ -978,7 +1241,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
           >
             <ArrowLeft className="h-3.5 w-3.5" />
-            <span>Isi / Edit Laporan Bulan Lain</span>
+            <span>Isi / Perbarui Laporan Bulan Lain</span>
           </button>
         </div>
       </div>
@@ -1035,7 +1298,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           {checkingHistory ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Mengecek Riwayat Laporan...</span>
+              <span>Memuat Data Bulan Ini...</span>
             </>
           ) : (
             <>
@@ -1048,203 +1311,381 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     );
   }
 
-  // --- STEP 2: FULL PERFORMANCE REPORT FORM ---
-  const existingUrlList = splitPhotoUrls(existingFileUrls);
-
+  // --- STEP 2: THEME-NATIVE ELEVATED PERFORMANCE REPORT FORM ---
   return (
-    <div className="space-y-5">
-      {/* Contextual Greeting Banner */}
-      <div
-        className="surface-card p-4 sm:p-5 border-l-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
-        style={{ borderLeftColor: 'var(--accent-primary)' }}
-      >
-        <div className="space-y-1">
-          <p className="text-sm" style={{ color: 'var(--text-primary)' }}>
-            Ahlan wa sahlan, <strong>{currentUser.namaLengkap}</strong>{' '}
-            <span className="font-mono-code text-xs" style={{ color: 'var(--text-muted)' }}>
-              ({currentUser.id})
-            </span>
-          </p>
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            <span>
-              Penempatan: <strong>{penempatanText}</strong>
-            </span>
-            <span>
-              Bulan Laporan: <strong className="uppercase">{selectedBulan}</strong>
-            </span>
+    <div className="space-y-5 max-w-5xl mx-auto">
+      {/* Contextual Header Card (Clean theme-native, no clunky left bar) */}
+      <div className="surface-card p-5 sm:p-6 space-y-3">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="text-[11px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-lg"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+              >
+                {selectedBulan}
+              </span>
+              {historyLoadedNotice && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  Mode Pembaruan Data Terakhir
+                </span>
+              )}
+            </div>
+            <h2 className="text-lg sm:text-xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+              Ahlan wa sahlan, {currentUser.namaLengkap}
+            </h2>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+              <span>
+                ID: <strong className="font-mono-code">{currentUser.id}</strong>
+              </span>
+              <span>
+                Penempatan: <strong>{penempatanText}</strong>
+              </span>
+            </div>
           </div>
-          {historyLoadedNotice && (
-            <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400">
-              Riwayat laporan bulan {selectedBulan} ditemukan dan dimuat otomatis — Anda dapat
-              memperbarui isian lalu menyimpan kembali.
-            </p>
-          )}
-        </div>
-        <button
-          type="button"
-          onClick={() => setStep('month')}
-          className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer self-start sm:self-center shrink-0"
-          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-        >
-          <ArrowLeft className="h-3.5 w-3.5" />
-          <span>Ganti Bulan</span>
-        </button>
-      </div>
 
-      {validationError && (
-        <div className="rounded-xl border border-red-300 bg-red-50 dark:bg-red-950/30 dark:border-red-800 p-4 flex items-start gap-2.5 text-xs text-red-700 dark:text-red-300">
-          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-          <div className="flex-1 font-medium">{validationError}</div>
           <button
             type="button"
-            onClick={() => setValidationError(null)}
+            onClick={() => setStep('month')}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer self-start sm:self-center shrink-0 hover:opacity-85"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-muted)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Ganti Bulan</span>
+          </button>
+        </div>
+
+        {historyLoadedNotice && (
+          <div
+            className="rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-muted)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+            <span>
+              Seluruh isian terakhir bulan <strong>{selectedBulan}</strong> beserta lampiran foto persetujuan telah ditampilkan kembali. Silakan ubah bagian yang diperlukan lalu klik <strong>Simpan Laporan Kinerja</strong>.
+            </span>
+          </div>
+        )}
+      </div>
+
+      {/* Submit Error Banner */}
+      {submitErrorMsg && (
+        <div className="rounded-xl border border-red-300 dark:border-red-800 bg-red-50 dark:bg-red-950/35 p-4 flex items-start gap-2.5 text-xs text-red-700 dark:text-red-300">
+          <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+          <div className="flex-1 font-medium leading-relaxed">{submitErrorMsg}</div>
+          <button
+            type="button"
+            onClick={() => setSubmitErrorMsg(null)}
             className="p-0.5 hover:opacity-70 cursor-pointer"
+            aria-label="Tutup peringatan"
           >
             <X className="h-4 w-4" />
           </button>
         </div>
       )}
 
-      <form onSubmit={handleRequestSubmit} className="space-y-6" noValidate>
-        {/* 1. UPLOAD PERSETUJUAN PIMPINAN */}
-        <section className="surface-card p-5 sm:p-6 space-y-4">
-          <h3 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--accent-primary)' }}>
-            <Camera className="h-4 w-4" />
-            <span>Upload Persetujuan Pimpinan *</span>
-          </h3>
-          <div
-            className="rounded-xl border-2 border-dashed p-5 text-center space-y-3"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              backgroundColor: 'var(--bg-surface-muted)',
-            }}
-          >
-            <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-              Maksimal 5 Foto (JPG/PNG). Ukuran foto akan dikompres otomatis sebelum dikirim ke
-              Google Drive.
-            </p>
-            <input
-              ref={fileInputRef}
-              type="file"
-              multiple
-              accept="image/jpeg,image/png"
-              onChange={handleFilesChange}
-              className="hidden"
-            />
+      {/* Validation Summary Banner with Concrete Solutions & Smooth Jump Buttons */}
+      {errorOrder.length > 0 && (
+        <div className="rounded-xl border-2 border-red-400 dark:border-red-700 bg-red-50/95 dark:bg-red-950/40 p-4 sm:p-5 space-y-3 text-red-800 dark:text-red-200">
+          <div className="flex items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertCircle className="h-5 w-5 shrink-0 mt-0.5 text-red-600 dark:text-red-400" />
+              <div>
+                <h4 className="text-sm font-extrabold">
+                  Ada {errorOrder.length} kolom yang perlu diperbaiki sebelum laporan dikirim
+                </h4>
+                <p className="text-xs mt-0.5 opacity-95">
+                  Kolom bermasalah ditandai warna merah. Klik tombol di bawah untuk langsung menuju kolom terkait:
+                </p>
+              </div>
+            </div>
             <button
               type="button"
-              onClick={() => fileInputRef.current?.click()}
-              disabled={compressingPhotos || uploadedFiles.length >= 5}
-              className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              onClick={() => {
+                setFieldErrors({});
+                setErrorOrder([]);
+              }}
+              className="p-1 rounded-lg hover:bg-red-500/10 cursor-pointer"
+              aria-label="Tutup ringkasan peringatan"
             >
-              {compressingPhotos ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Mengkompres Foto...</span>
-                </>
-              ) : (
-                <>
-                  <Camera className="h-3.5 w-3.5" />
-                  <span>Pilih Foto Persetujuan ({uploadedFiles.length}/5)</span>
-                </>
-              )}
+              <X className="h-4 w-4" />
             </button>
+          </div>
 
-            {uploadedFiles.length > 0 && (
-              <div className="flex flex-wrap justify-center gap-3 pt-2">
-                {uploadedFiles.map((f, idx) => (
-                  <div
-                    key={`${f.name}-${idx}`}
-                    className="relative w-24 h-24 rounded-lg overflow-hidden border shadow-xs"
-                    style={{ borderColor: 'var(--border-subtle)' }}
-                  >
-                    <img src={f.base64} alt={f.name} className="w-full h-full object-cover" />
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setUploadedFiles((prev) => prev.filter((_, i) => i !== idx))
-                      }
-                      className="absolute top-0 right-0 bg-red-600 text-white w-6 h-6 rounded-bl-lg flex items-center justify-center cursor-pointer"
-                      aria-label="Hapus foto"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                ))}
+          <div className="space-y-1.5 max-h-48 overflow-y-auto pr-1">
+            {errorOrder.map((err) => (
+              <button
+                key={err.fieldId}
+                type="button"
+                onClick={() => smoothScrollToField(err.fieldId)}
+                className="w-full text-left rounded-lg border border-red-300/80 dark:border-red-800/80 bg-white/80 dark:bg-red-950/50 px-3 py-2 text-xs hover:bg-white dark:hover:bg-red-950/80 transition-colors cursor-pointer"
+              >
+                <div className="font-bold text-red-700 dark:text-red-300">
+                  {err.section} — {err.message}
+                </div>
+                <div className="text-[11px] opacity-90 mt-0.5">
+                  Solusi: {err.solution}
+                </div>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <form onSubmit={handleRequestSubmit} className="space-y-5" noValidate>
+        {/* 01. UPLOAD PERSETUJUAN PIMPINAN */}
+        <section className="surface-card p-5 sm:p-6 space-y-4">
+          <SectionHeading
+            stepNo="01"
+            icon={<Camera className="h-4 w-4" />}
+            title="Foto Persetujuan Pimpinan *"
+            subtitle="Unggah maksimal 5 tangkapan layar persetujuan pimpinan sesuai berkas asli (tanpa kompresi)."
+            rightSlot={
+              <span
+                className="text-xs font-bold tabular-nums px-2.5 py-1 rounded-lg"
+                style={{ backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-secondary)' }}
+              >
+                {totalPhotoCount} / 5 Foto
+              </span>
+            }
+          />
+
+          <div
+            data-field-id="upload_persetujuan"
+            className={`rounded-xl border-2 border-dashed p-5 sm:p-6 transition-colors space-y-4 ${
+              fieldErrors.upload_persetujuan
+                ? 'border-red-500 bg-red-50/70 dark:bg-red-950/25 ring-2 ring-red-500/20'
+                : ''
+            }`}
+            style={
+              fieldErrors.upload_persetujuan
+                ? undefined
+                : {
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                  }
+            }
+          >
+            <div className="text-center space-y-3">
+              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Format JPG, PNG, atau WEBP (maksimal 5 foto, ukuran asli tetap terjaga).
+              </p>
+              <input
+                ref={fileInputRef}
+                type="file"
+                multiple
+                accept="image/*"
+                onChange={handleFilesChange}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                disabled={readingPhotos || totalPhotoCount >= 5}
+                className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {readingPhotos ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    <span>Membaca Foto Asli...</span>
+                  </>
+                ) : (
+                  <>
+                    <Camera className="h-3.5 w-3.5" />
+                    <span>Pilih Foto Persetujuan ({totalPhotoCount}/5)</span>
+                  </>
+                )}
+              </button>
+            </div>
+
+            {/* Existing saved screenshots (visual thumbnail previews + remove/open actions) */}
+            {existingPhotoUrls.length > 0 && (
+              <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="flex items-center justify-between gap-2 flex-wrap">
+                  <p className="text-xs font-bold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5">
+                    <CheckCircle2 className="h-3.5 w-3.5" />
+                    <span>
+                      {existingPhotoUrls.length} foto persetujuan sebelumnya tersimpan
+                    </span>
+                  </p>
+                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Klik foto untuk melihat ukuran penuh, atau tekan × untuk menghapus.
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+                  {existingPhotoUrls.map((url, idx) => {
+                    const previewSrc = toDriveImagePreviewUrl(url, 800);
+                    const isBroken = Boolean(brokenPreviewUrls[url]);
+                    return (
+                      <div
+                        key={url}
+                        className="group relative rounded-xl overflow-hidden border flex flex-col"
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-surface)',
+                        }}
+                      >
+                        <a
+                          href={url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="block relative aspect-square w-full overflow-hidden bg-slate-100 dark:bg-slate-900/60"
+                          title={`Buka Lampiran #${idx + 1} ukuran penuh`}
+                        >
+                          {!isBroken ? (
+                            <img
+                              src={previewSrc}
+                              alt={`Lampiran Persetujuan #${idx + 1}`}
+                              referrerPolicy="no-referrer"
+                              onError={() =>
+                                setBrokenPreviewUrls((prev) => ({ ...prev, [url]: true }))
+                              }
+                              className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
+                            />
+                          ) : (
+                            <div
+                              className="w-full h-full flex flex-col items-center justify-center gap-1.5 p-2 text-center"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              <ImageIcon className="h-6 w-6 opacity-70" />
+                              <span className="text-[10px] font-semibold">Buka Foto #{idx + 1}</span>
+                            </div>
+                          )}
+                        </a>
+                        <div className="px-2 py-1.5 flex items-center justify-between gap-1 text-[10px]">
+                          <a
+                            href={url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-semibold truncate inline-flex items-center gap-1 hover:underline"
+                            style={{ color: 'var(--accent-primary)' }}
+                          >
+                            <span>Lampiran #{idx + 1}</span>
+                            <ExternalLink className="h-2.5 w-2.5 shrink-0" />
+                          </a>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setExistingPhotoUrls((prev) => prev.filter((item) => item !== url))
+                          }
+                          className="absolute top-1.5 right-1.5 bg-red-600/95 hover:bg-red-700 text-white w-6 h-6 rounded-lg flex items-center justify-center shadow cursor-pointer"
+                          title="Hapus foto ini dari laporan"
+                          aria-label={`Hapus foto tersimpan #${idx + 1}`}
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
-            {existingUrlList.length > 0 && (
-              <div className="pt-2 space-y-1.5">
-                <p className="text-xs font-semibold text-emerald-700 dark:text-emerald-400 inline-flex items-center gap-1.5">
-                  <CheckCircle2 className="h-3.5 w-3.5" />
-                  <span>
-                    {existingUrlList.length} file persetujuan bulan ini sudah tersimpan di Drive
-                    (biarkan kosong jika tidak ingin mengganti).
-                  </span>
+            {/* Newly selected photos (original files) */}
+            {uploadedFiles.length > 0 && (
+              <div className="space-y-2.5 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Foto Baru Siap Diunggah ({uploadedFiles.length})
                 </p>
-                <div className="flex flex-wrap justify-center gap-2">
-                  {existingUrlList.map((url, idx) => (
-                    <a
-                      key={url}
-                      href={url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold hover:underline"
+                <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-3">
+                  {uploadedFiles.map((f, idx) => (
+                    <div
+                      key={`${f.name}-${idx}`}
+                      className="relative rounded-xl overflow-hidden border flex flex-col"
                       style={{
                         borderColor: 'var(--border-subtle)',
                         backgroundColor: 'var(--bg-surface)',
-                        color: 'var(--accent-primary)',
                       }}
                     >
-                      <span>Lampiran #{idx + 1}</span>
-                      <ExternalLink className="h-3 w-3" />
-                    </a>
+                      <div className="aspect-square w-full overflow-hidden bg-slate-100 dark:bg-slate-900/60">
+                        <img
+                          src={f.base64}
+                          alt={f.name}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="px-2 py-1.5 text-[10px] leading-tight">
+                        <div className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                          {f.name}
+                        </div>
+                        <div className="tabular-nums mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          {formatBytesReadable(f.size)} · Asli
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setUploadedFiles((prev) => prev.filter((_, i) => i !== idx))
+                        }
+                        className="absolute top-1.5 right-1.5 bg-red-600/95 hover:bg-red-700 text-white w-6 h-6 rounded-lg flex items-center justify-center shadow cursor-pointer"
+                        aria-label="Hapus foto baru"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
                   ))}
                 </div>
               </div>
             )}
           </div>
+          <FieldErrorInline err={fieldErrors.upload_persetujuan} />
         </section>
 
-        {/* 2. IDENTITAS */}
+        {/* 02. IDENTITAS & AMANAH */}
         <section className="surface-card p-5 sm:p-6 space-y-4">
-          <h3 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--accent-primary)' }}>
-            <BadgeCheck className="h-4 w-4" />
-            <span>Identitas</span>
-          </h3>
+          <SectionHeading
+            stepNo="02"
+            icon={<BadgeCheck className="h-4 w-4" />}
+            title="Identitas & Amanah Struktural"
+            subtitle="Data identitas diambil otomatis dari profil Anda. Pilih amanah struktural yang diemban."
+          />
+
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div>
-              <label className="block text-[11px] font-semibold uppercase mb-1" style={{ color: 'var(--text-muted)' }}>
+              <label className="block text-[11px] font-semibold uppercase tracking-wide mb-1.5" style={{ color: 'var(--text-muted)' }}>
                 Nama Dai
               </label>
               <input
                 type="text"
                 value={currentUser.namaLengkap}
                 readOnly
-                className="input-field w-full px-3 py-2 text-xs font-bold opacity-80"
+                className="input-field w-full px-3.5 py-2.5 text-xs font-bold opacity-85"
               />
             </div>
             <div>
-              <label className="block text-[11px] font-semibold uppercase mb-1" style={{ color: 'var(--text-muted)' }}>
+              <label className="block text-[11px] font-semibold uppercase tracking-wide mb-1.5" style={{ color: 'var(--text-muted)' }}>
                 Penempatan
               </label>
               <input
                 type="text"
                 value={penempatanText}
                 readOnly
-                className="input-field w-full px-3 py-2 text-xs font-bold opacity-80"
+                className="input-field w-full px-3.5 py-2.5 text-xs font-bold opacity-85"
               />
             </div>
-            <div>
-              <label className="block text-[11px] font-semibold uppercase mb-1" style={{ color: 'var(--text-primary)' }}>
+            <div data-field-id="amanah">
+              <label className="block text-[11px] font-semibold uppercase tracking-wide mb-1.5" style={{ color: 'var(--text-primary)' }}>
                 Amanah Struktural <span className="text-red-500">*</span>
               </label>
               <select
                 value={amanah}
-                onChange={(e) => setAmanah(e.target.value)}
+                onChange={(e) => {
+                  setAmanah(e.target.value);
+                  clearFieldError('amanah');
+                }}
                 required
-                className="input-field w-full px-3 py-2 text-xs font-semibold"
+                className={`input-field w-full px-3.5 py-2.5 text-xs font-semibold${invalidClass('amanah')}`}
               >
                 <option value="">-- Pilih Amanah --</option>
                 {amanahOptions.map((opt) => (
@@ -1253,93 +1694,143 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                   </option>
                 ))}
               </select>
+              <FieldErrorInline err={fieldErrors.amanah} />
             </div>
           </div>
         </section>
 
-        {/* 3. KARYA UNGGULAN (5 KATEGORI) */}
+        {/* 03. KARYA UNGGULAN (5 KATEGORI) */}
         <section className="surface-card p-5 sm:p-6 space-y-4">
-          <h3 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--accent-primary)' }}>
-            <Star className="h-4 w-4" />
-            <span>Karya Unggulan</span>
-          </h3>
-          <div className="space-y-3.5">
+          <SectionHeading
+            stepNo="03"
+            icon={<Star className="h-4 w-4" />}
+            title="Karya Unggulan"
+            subtitle="Catat kader, pengajar, pengurus, atau calon mahasiswa binaan Anda pada 5 kategori berikut."
+          />
+
+          <div className="space-y-3">
             {(
               [
-                { title: '1. Pengajar Al-Quran', list: karyaQuran, setter: setKaryaQuran },
-                { title: '2. Murabbi / Pra Murabbi', list: karyaMurabbi, setter: setKaryaMurabbi },
-                { title: '3. Pengurus / Pra Pengurus', list: karyaPengurus, setter: setKaryaPengurus },
-                { title: '4. Camaba STIBA', list: karyaStiba, setter: setKaryaStiba },
-                { title: '5. Camaba Sekolah Dai', list: karyaDai, setter: setKaryaDai },
+                { prefix: 'a1', title: '1. Pengajar Al-Quran', list: karyaQuran, setter: setKaryaQuran },
+                { prefix: 'a2', title: '2. Murabbi / Pra Murabbi', list: karyaMurabbi, setter: setKaryaMurabbi },
+                { prefix: 'a3', title: '3. Pengurus / Pra Pengurus', list: karyaPengurus, setter: setKaryaPengurus },
+                { prefix: 'a4', title: '4. Camaba STIBA', list: karyaStiba, setter: setKaryaStiba },
+                { prefix: 'a5', title: '5. Camaba Sekolah Dai', list: karyaDai, setter: setKaryaDai },
               ] as const
             ).map((group) => (
               <div
-                key={group.title}
-                className="rounded-xl border p-3.5 space-y-2.5"
+                key={group.prefix}
+                className="rounded-xl border p-4 space-y-3"
                 style={{
                   borderColor: 'var(--border-subtle)',
                   backgroundColor: 'var(--bg-surface-muted)',
                 }}
               >
                 <div className="flex items-center justify-between gap-2">
-                  <h4 className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                    {group.title}{' '}
-                    <span className="font-mono-code font-normal" style={{ color: 'var(--text-muted)' }}>
-                      ({group.list.length})
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-xs sm:text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                      {group.title}
+                    </h4>
+                    <span
+                      className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-md"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {group.list.length}
                     </span>
-                  </h4>
+                  </div>
                   <button
                     type="button"
                     onClick={() => addKaryaRow(group.list, group.setter)}
-                    className="inline-flex items-center gap-1 text-xs font-bold cursor-pointer hover:underline"
-                    style={{ color: 'var(--accent-primary)' }}
+                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold cursor-pointer transition-opacity hover:opacity-85"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent-primary)',
+                    }}
                   >
                     <Plus className="h-3.5 w-3.5" />
-                    <span>Tambah Data</span>
+                    <span>Tambah</span>
                   </button>
                 </div>
+
                 {group.list.length > 0 && (
-                  <div className="space-y-2">
-                    {group.list.map((row) => (
-                      <div key={row.id} className="flex flex-col sm:flex-row gap-2 items-stretch sm:items-center">
-                        <input
-                          type="text"
-                          placeholder="Nama Lengkap"
-                          value={row.nama}
-                          onChange={(e) => {
-                            const cleaned = e.target.value.replace(/[0-9]/g, '').toUpperCase();
-                            group.setter((prev) =>
-                              prev.map((x) => (x.id === row.id ? { ...x, nama: cleaned } : x))
-                            );
+                  <div className="space-y-2.5">
+                    {group.list.map((row, idx) => {
+                      const namaFieldId = `karya_${group.prefix}_${row.id}_nama`;
+                      const waFieldId = `karya_${group.prefix}_${row.id}_wa`;
+                      return (
+                        <div
+                          key={row.id}
+                          className="rounded-xl border p-3 space-y-2"
+                          style={{
+                            borderColor:
+                              fieldErrors[namaFieldId] || fieldErrors[waFieldId]
+                                ? '#ef4444'
+                                : 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-surface)',
                           }}
-                          className="input-field flex-1 px-3 py-2 text-xs uppercase"
-                        />
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          placeholder="No WA (08... / 628...)"
-                          value={row.wa}
-                          onChange={(e) => {
-                            const cleaned = normalizeKinerjaWaInput(e.target.value);
-                            group.setter((prev) =>
-                              prev.map((x) => (x.id === row.id ? { ...x, wa: cleaned } : x))
-                            );
-                          }}
-                          className="input-field sm:w-52 px-3 py-2 text-xs font-mono-code"
-                        />
-                        <button
-                          type="button"
-                          onClick={() =>
-                            group.setter((prev) => prev.filter((x) => x.id !== row.id))
-                          }
-                          className="inline-flex items-center justify-center rounded-lg border px-2.5 py-2 text-red-600 hover:bg-red-500/10 cursor-pointer"
-                          style={{ borderColor: 'var(--border-subtle)' }}
-                          aria-label="Hapus baris"
                         >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
+                          <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-start">
+                            <div className="flex-1" data-field-id={namaFieldId}>
+                              <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                                Nama Lengkap #{idx + 1}
+                              </label>
+                              <input
+                                type="text"
+                                placeholder="Tulis Nama Lengkap (tanpa angka)"
+                                value={row.nama}
+                                onChange={(e) => {
+                                  const cleaned = e.target.value.replace(/[0-9]/g, '').toUpperCase();
+                                  group.setter((prev) =>
+                                    prev.map((x) => (x.id === row.id ? { ...x, nama: cleaned } : x))
+                                  );
+                                  clearFieldError(namaFieldId);
+                                }}
+                                className={`input-field w-full px-3 py-2 text-xs uppercase${invalidClass(namaFieldId)}`}
+                              />
+                              <FieldErrorInline err={fieldErrors[namaFieldId]} />
+                            </div>
+                            <div className="sm:w-56" data-field-id={waFieldId}>
+                              <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                                Nomor WhatsApp
+                              </label>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                placeholder="08... atau 628..."
+                                value={row.wa}
+                                onChange={(e) => {
+                                  const cleaned = normalizeKinerjaWaInput(e.target.value);
+                                  group.setter((prev) =>
+                                    prev.map((x) => (x.id === row.id ? { ...x, wa: cleaned } : x))
+                                  );
+                                  clearFieldError(waFieldId);
+                                }}
+                                className={`input-field w-full px-3 py-2 text-xs font-mono-code${invalidClass(waFieldId)}`}
+                              />
+                              <FieldErrorInline err={fieldErrors[waFieldId]} />
+                            </div>
+                            <div className="sm:pt-5 flex justify-end">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  group.setter((prev) => prev.filter((x) => x.id !== row.id));
+                                  clearFieldError(namaFieldId, waFieldId);
+                                }}
+                                className="inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-semibold text-red-600 hover:bg-red-500/10 cursor-pointer"
+                                style={{ borderColor: 'var(--border-subtle)' }}
+                                aria-label="Hapus baris"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                                <span className="sm:hidden">Hapus</span>
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1347,26 +1838,32 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           </div>
         </section>
 
-        {/* 4. AKTIVITAS BERKANTOR & SHARING DAI */}
+        {/* 04. AKTIVITAS BERKANTOR & SHARING DAI */}
         <section className="surface-card p-5 sm:p-6 space-y-5">
-          <h3 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--accent-primary)' }}>
-            <Building2 className="h-4 w-4" />
-            <span>Aktivitas Berkantor</span>
-          </h3>
+          <SectionHeading
+            stepNo="04"
+            icon={<Building2 className="h-4 w-4" />}
+            title="Aktivitas Berkantor & Sharing Inspirasi"
+            subtitle="Laporkan total jam berkantor serta kegiatan berbagi inspirasi bersama Dai di wilayah lain."
+          />
 
-          <div className="max-w-xs">
-            <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+          <div className="max-w-xs" data-field-id="waktu_berkantor_jam">
+            <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
               Jumlah Jam Berkantor <span className="text-red-500">*</span>
             </label>
             <input
               type="text"
               inputMode="numeric"
               value={waktuBerkantorJam}
-              onChange={(e) => setWaktuBerkantorJam(e.target.value.replace(/[^0-9]/g, ''))}
-              placeholder="Contoh: 40"
+              onChange={(e) => {
+                setWaktuBerkantorJam(e.target.value.replace(/[^0-9]/g, ''));
+                clearFieldError('waktu_berkantor_jam');
+              }}
+              placeholder="Contoh: 40 (isi 0 jika belum ada)"
               required
-              className="input-field w-full px-3.5 py-2.5 text-sm tabular-nums"
+              className={`input-field w-full px-3.5 py-2.5 text-sm tabular-nums${invalidClass('waktu_berkantor_jam')}`}
             />
+            <FieldErrorInline err={fieldErrors.waktu_berkantor_jam} />
           </div>
 
           <div
@@ -1376,15 +1873,23 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
               backgroundColor: 'var(--bg-surface-muted)',
             }}
           >
-            <div className="flex items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--border-subtle)' }}>
-              <h4 className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                Sharing Inspirasi Bersama Dai di DPW Lainnya ({sharingRows.length})
-              </h4>
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="flex items-center gap-2">
+                <h4 className="text-xs sm:text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Sharing Inspirasi Bersama Dai di DPW Lainnya
+                </h4>
+                <span
+                  className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-md"
+                  style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-secondary)' }}
+                >
+                  {sharingRows.length}
+                </span>
+              </div>
               <button
                 type="button"
                 onClick={addSharingRow}
-                className="inline-flex items-center gap-1 text-xs font-bold cursor-pointer hover:underline"
-                style={{ color: 'var(--accent-primary)' }}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold cursor-pointer hover:opacity-85"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Tambah Sharing</span>
@@ -1392,121 +1897,140 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
             </div>
 
             {sharingRows.length > 0 && (
-              <div className="space-y-2.5">
-                {sharingRows.map((row) => {
+              <div className="space-y-3">
+                {sharingRows.map((row, idx) => {
                   const q = row.daiDisplay.toLowerCase().trim();
                   const matches = daiDirectory
                     .filter((d) => d.nama.toLowerCase().includes(q) || d.id.toLowerCase().includes(q))
                     .slice(0, 30);
                   const isOpen = openSharingDropdownId === row.id;
+                  const daiFieldId = `sharing_${row.id}_dai`;
+                  const hasilFieldId = `sharing_${row.id}_hasil`;
 
                   return (
                     <div
                       key={row.id}
-                      className="flex flex-col md:flex-row gap-2 items-stretch md:items-center pb-2 border-b last:border-b-0 last:pb-0"
-                      style={{ borderColor: 'var(--border-subtle)' }}
+                      className="rounded-xl border p-3.5 space-y-2.5"
+                      style={{
+                        borderColor:
+                          fieldErrors[daiFieldId] || fieldErrors[hasilFieldId]
+                            ? '#ef4444'
+                            : 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-surface)',
+                      }}
                     >
-                      <div className="relative w-full md:w-72">
-                        <input
-                          type="text"
-                          placeholder="-- Ketik & Pilih Nama Dai --"
-                          value={row.daiDisplay}
-                          onFocus={() => setOpenSharingDropdownId(row.id)}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            setSharingRows((prev) =>
-                              prev.map((x) =>
-                                x.id === row.id ? { ...x, daiDisplay: val, daiVal: '' } : x
-                              )
-                            );
-                            setOpenSharingDropdownId(row.id);
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+                          Sharing #{idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setSharingRows((prev) => prev.filter((x) => x.id !== row.id));
+                            clearFieldError(daiFieldId, hasilFieldId);
                           }}
-                          onBlur={() => {
-                            window.setTimeout(() => {
-                              setOpenSharingDropdownId((cur) => (cur === row.id ? null : cur));
-                              setSharingRows((prev) =>
-                                prev.map((x) => {
-                                  if (x.id !== row.id) return x;
-                                  if (!x.daiVal.includes(' - ') && x.daiDisplay.length >= 5) {
-                                    return { ...x, daiDisplay: '', daiVal: '' };
-                                  }
-                                  return x;
-                                })
-                              );
-                            }, 200);
-                          }}
-                          className="input-field w-full px-3 py-2 text-xs"
-                          autoComplete="off"
-                        />
-                        {isOpen && (
-                          <div
-                            className="absolute z-40 left-0 right-0 mt-1 rounded-xl border shadow-xl max-h-48 overflow-y-auto"
-                            style={{
-                              borderColor: 'var(--border-subtle)',
-                              backgroundColor: 'var(--bg-surface)',
-                            }}
-                          >
-                            {matches.length === 0 ? (
-                              <div className="p-2.5 text-xs text-center italic" style={{ color: 'var(--text-muted)' }}>
-                                Dai tidak ditemukan
-                              </div>
-                            ) : (
-                              matches.map((d) => (
-                                <button
-                                  key={d.id}
-                                  type="button"
-                                  onMouseDown={(ev) => {
-                                    ev.preventDefault();
-                                    setSharingRows((prev) =>
-                                      prev.map((x) =>
-                                        x.id === row.id
-                                          ? { ...x, daiDisplay: d.nama, daiVal: `${d.id} - ${d.nama}` }
-                                          : x
-                                      )
-                                    );
-                                    setOpenSharingDropdownId(null);
-                                  }}
-                                  className="w-full text-left px-3 py-2 text-xs hover:opacity-80 border-b last:border-b-0 cursor-pointer"
-                                  style={{
-                                    borderColor: 'var(--border-subtle)',
-                                    color: 'var(--text-primary)',
-                                  }}
-                                >
-                                  <div className="font-semibold">{d.nama}</div>
-                                  <div className="font-mono-code text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                                    {d.id}
-                                  </div>
-                                </button>
-                              ))
-                            )}
-                          </div>
-                        )}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-500/10 cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Hapus</span>
+                        </button>
                       </div>
 
-                      <input
-                        type="text"
-                        placeholder="Hasil Sharing Singkat (min. 10 karakter)"
-                        value={row.hasil}
-                        onChange={(e) => {
-                          const val = e.target.value;
-                          setSharingRows((prev) =>
-                            prev.map((x) => (x.id === row.id ? { ...x, hasil: val } : x))
-                          );
-                        }}
-                        className="input-field flex-1 px-3 py-2 text-xs"
-                      />
+                      <div className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start">
+                        <div className="relative md:col-span-5" data-field-id={daiFieldId}>
+                          <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                            Pilih Nama Dai *
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Ketik lalu klik nama Dai..."
+                            value={row.daiDisplay}
+                            onFocus={() => setOpenSharingDropdownId(row.id)}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSharingRows((prev) =>
+                                prev.map((x) =>
+                                  x.id === row.id ? { ...x, daiDisplay: val, daiVal: '' } : x
+                                )
+                              );
+                              setOpenSharingDropdownId(row.id);
+                              clearFieldError(daiFieldId);
+                            }}
+                            onBlur={() => {
+                              window.setTimeout(() => {
+                                setOpenSharingDropdownId((cur) => (cur === row.id ? null : cur));
+                              }, 200);
+                            }}
+                            className={`input-field w-full px-3 py-2 text-xs${invalidClass(daiFieldId)}`}
+                            autoComplete="off"
+                          />
+                          {isOpen && (
+                            <div
+                              className="absolute z-40 left-0 right-0 mt-1 rounded-xl border shadow-xl max-h-48 overflow-y-auto"
+                              style={{
+                                borderColor: 'var(--border-subtle)',
+                                backgroundColor: 'var(--bg-surface)',
+                              }}
+                            >
+                              {matches.length === 0 ? (
+                                <div className="p-2.5 text-xs text-center italic" style={{ color: 'var(--text-muted)' }}>
+                                  Nama Dai tidak ditemukan
+                                </div>
+                              ) : (
+                                matches.map((d) => (
+                                  <button
+                                    key={d.id}
+                                    type="button"
+                                    onMouseDown={(ev) => {
+                                      ev.preventDefault();
+                                      setSharingRows((prev) =>
+                                        prev.map((x) =>
+                                          x.id === row.id
+                                            ? { ...x, daiDisplay: d.nama, daiVal: `${d.id} - ${d.nama}` }
+                                            : x
+                                        )
+                                      );
+                                      setOpenSharingDropdownId(null);
+                                      clearFieldError(daiFieldId);
+                                    }}
+                                    className="w-full text-left px-3 py-2 text-xs hover:opacity-80 border-b last:border-b-0 cursor-pointer"
+                                    style={{
+                                      borderColor: 'var(--border-subtle)',
+                                      color: 'var(--text-primary)',
+                                    }}
+                                  >
+                                    <div className="font-semibold">{d.nama}</div>
+                                    <div className="font-mono-code text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                      {d.id}
+                                    </div>
+                                  </button>
+                                ))
+                              )}
+                            </div>
+                          )}
+                          <FieldErrorInline err={fieldErrors[daiFieldId]} />
+                        </div>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setSharingRows((prev) => prev.filter((x) => x.id !== row.id))
-                        }
-                        className="inline-flex items-center justify-center gap-1 rounded-lg border px-2.5 py-2 text-xs font-semibold text-red-600 hover:bg-red-500/10 cursor-pointer"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                        <span className="md:hidden">Hapus</span>
-                      </button>
+                        <div className="md:col-span-7" data-field-id={hasilFieldId}>
+                          <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                            Ringkasan Hasil Sharing (min. 10 karakter) *
+                          </label>
+                          <input
+                            type="text"
+                            placeholder="Tuliskan inti materi/inspirasi yang diperoleh..."
+                            value={row.hasil}
+                            onChange={(e) => {
+                              const val = e.target.value;
+                              setSharingRows((prev) =>
+                                prev.map((x) => (x.id === row.id ? { ...x, hasil: val } : x))
+                              );
+                              clearFieldError(hasilFieldId);
+                            }}
+                            className={`input-field w-full px-3 py-2 text-xs${invalidClass(hasilFieldId)}`}
+                          />
+                          <FieldErrorInline err={fieldErrors[hasilFieldId]} />
+                        </div>
+                      </div>
                     </div>
                   );
                 })}
@@ -1515,30 +2039,32 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           </div>
         </section>
 
-        {/* 5. HALAQAH TARBIYAH & QURAN */}
+        {/* 05. HALAQAH TARBIYAH & QURAN (Clean balanced layout fixing row alignment) */}
         <section className="surface-card p-5 sm:p-6 space-y-5">
-          <h3 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--accent-primary)' }}>
-            <Users className="h-4 w-4" />
-            <span>Halaqah Tarbiyah &amp; Quran</span>
-          </h3>
+          <SectionHeading
+            stepNo="05"
+            icon={<Users className="h-4 w-4" />}
+            title="Halaqah Tarbiyah & Al-Quran"
+            subtitle="Tambahkan setiap halaqah binaan beserta jumlah peserta terdaftar dan peserta aktif bulan ini."
+          />
 
           {/* Halaqah Tarbiyah */}
           <div
-            className="rounded-xl border p-4 space-y-3"
+            className="rounded-xl border p-4 space-y-3.5"
             style={{
               borderColor: 'var(--border-subtle)',
               backgroundColor: 'var(--bg-surface-muted)',
             }}
           >
-            <div className="flex items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--border-subtle)' }}>
-              <h4 className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+              <h4 className="text-xs sm:text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
                 Halaqah Tarbiyah
               </h4>
               <button
                 type="button"
                 onClick={addHalaqahTarbRow}
-                className="inline-flex items-center gap-1 text-xs font-bold cursor-pointer hover:underline"
-                style={{ color: 'var(--accent-primary)' }}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold cursor-pointer hover:opacity-85"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Tambah Halaqah</span>
@@ -1547,111 +2073,135 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
 
             {halaqahTarbiyah.length > 0 && (
               <div className="space-y-2.5">
-                {halaqahTarbiyah.map((row, idx) => (
-                  <div
-                    key={row.id}
-                    className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end rounded-lg border p-3"
-                    style={{
-                      borderColor: 'var(--border-subtle)',
-                      backgroundColor: 'var(--bg-surface)',
-                    }}
-                  >
-                    <div className="sm:col-span-2 text-xs font-bold" style={{ color: 'var(--text-secondary)' }}>
-                      Halaqah #{idx + 1}
+                {halaqahTarbiyah.map((row, idx) => {
+                  const pFieldId = `tarb_${row.id}_peserta`;
+                  const aFieldId = `tarb_${row.id}_aktif`;
+                  const hasRowErr = Boolean(fieldErrors[pFieldId] || fieldErrors[aFieldId]);
+
+                  return (
+                    <div
+                      key={row.id}
+                      className="rounded-xl border p-3.5 space-y-2.5"
+                      style={{
+                        borderColor: hasRowErr ? '#ef4444' : 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-surface)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="text-xs font-bold px-2 py-0.5 rounded-md tabular-nums"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-muted)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          Halaqah #{idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHalaqahTarbiyah((prev) => prev.filter((x) => x.id !== row.id));
+                            clearFieldError(pFieldId, aFieldId);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-500/10 cursor-pointer"
+                          aria-label={`Hapus Halaqah Tarbiyah #${idx + 1}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 items-start">
+                        <div data-field-id={pFieldId}>
+                          <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Jumlah Peserta <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="Contoh: 12"
+                            value={row.peserta}
+                            onChange={(e) => {
+                              const v = e.target.value.replace(/[^0-9]/g, '');
+                              setHalaqahTarbiyah((prev) =>
+                                prev.map((x) => {
+                                  if (x.id !== row.id) return x;
+                                  const maxP = parseInt(v || '0', 10);
+                                  const curA = parseInt(x.aktif || '0', 10);
+                                  return {
+                                    ...x,
+                                    peserta: v,
+                                    aktif: x.aktif && curA > maxP ? String(maxP) : x.aktif,
+                                  };
+                                })
+                              );
+                              clearFieldError(pFieldId, aFieldId);
+                            }}
+                            className={`input-field w-full px-3 py-2 text-xs tabular-nums${invalidClass(pFieldId)}`}
+                          />
+                          <FieldErrorInline err={fieldErrors[pFieldId]} />
+                        </div>
+
+                        <div data-field-id={aFieldId}>
+                          <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Peserta Aktif <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="Contoh: 10"
+                            value={row.aktif}
+                            onChange={(e) => {
+                              const v = e.target.value.replace(/[^0-9]/g, '');
+                              const maxP = parseInt(row.peserta || '0', 10);
+                              const nextA = v !== '' && parseInt(v, 10) > maxP ? String(maxP) : v;
+                              if (v !== '' && parseInt(v, 10) > maxP) {
+                                onToast('Peserta aktif tidak boleh melebihi jumlah peserta.');
+                              }
+                              setHalaqahTarbiyah((prev) =>
+                                prev.map((x) => (x.id === row.id ? { ...x, aktif: nextA } : x))
+                              );
+                              clearFieldError(aFieldId);
+                            }}
+                            className={`input-field w-full px-3 py-2 text-xs tabular-nums${invalidClass(aFieldId)}`}
+                          />
+                          <FieldErrorInline err={fieldErrors[aFieldId]} />
+                        </div>
+                      </div>
                     </div>
-                    <div className="sm:col-span-4">
-                      <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>
-                        Jml Peserta *
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={row.peserta}
-                        onChange={(e) => {
-                          const v = e.target.value.replace(/[^0-9]/g, '');
-                          setHalaqahTarbiyah((prev) =>
-                            prev.map((x) => {
-                              if (x.id !== row.id) return x;
-                              const maxP = parseInt(v || '0', 10);
-                              const curA = parseInt(x.aktif || '0', 10);
-                              return {
-                                ...x,
-                                peserta: v,
-                                aktif: x.aktif && curA > maxP ? String(maxP) : x.aktif,
-                              };
-                            })
-                          );
-                        }}
-                        className="input-field w-full px-3 py-1.5 text-xs tabular-nums"
-                      />
-                    </div>
-                    <div className="sm:col-span-4">
-                      <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>
-                        Peserta Aktif *
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={row.aktif}
-                        onChange={(e) => {
-                          const v = e.target.value.replace(/[^0-9]/g, '');
-                          const maxP = parseInt(row.peserta || '0', 10);
-                          const nextA = v !== '' && parseInt(v, 10) > maxP ? String(maxP) : v;
-                          if (v !== '' && parseInt(v, 10) > maxP) {
-                            onToast('Peserta aktif tidak boleh melebihi jumlah peserta.');
-                          }
-                          setHalaqahTarbiyah((prev) =>
-                            prev.map((x) => (x.id === row.id ? { ...x, aktif: nextA } : x))
-                          );
-                        }}
-                        className="input-field w-full px-3 py-1.5 text-xs tabular-nums"
-                      />
-                    </div>
-                    <div className="sm:col-span-2 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setHalaqahTarbiyah((prev) => prev.filter((x) => x.id !== row.id))
-                        }
-                        className="inline-flex items-center justify-center rounded-lg border px-2.5 py-1.5 text-red-600 hover:bg-red-500/10 cursor-pointer"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
             <div
-              className="grid grid-cols-3 gap-3 rounded-xl p-3 border"
+              className="grid grid-cols-3 gap-3 rounded-xl px-4 py-3 border"
               style={{
                 backgroundColor: 'var(--accent-soft)',
                 borderColor: 'var(--border-subtle)',
               }}
             >
               <div>
-                <div className="text-[10px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
                   Total Halaqah
                 </div>
-                <div className="text-lg font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                <div className="text-lg font-extrabold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
                   {c1Totals.halaqah}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
                   Total Peserta
                 </div>
-                <div className="text-lg font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                <div className="text-lg font-extrabold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
                   {c1Totals.peserta}
                 </div>
               </div>
               <div>
-                <div className="text-[10px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
                   Total Aktif
                 </div>
-                <div className="text-lg font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                <div className="text-lg font-extrabold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
                   {c1Totals.aktif}
                 </div>
               </div>
@@ -1660,21 +2210,21 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
 
           {/* Halaqah Quran */}
           <div
-            className="rounded-xl border p-4 space-y-3"
+            className="rounded-xl border p-4 space-y-3.5"
             style={{
               borderColor: 'var(--border-subtle)',
               backgroundColor: 'var(--bg-surface-muted)',
             }}
           >
-            <div className="flex items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--border-subtle)' }}>
-              <h4 className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+            <div className="flex items-center justify-between gap-2 pb-2.5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+              <h4 className="text-xs sm:text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
                 Halaqah Quran (Dirosa &amp; Tahsin)
               </h4>
               <button
                 type="button"
                 onClick={addHalaqahQuranRow}
-                className="inline-flex items-center gap-1 text-xs font-bold cursor-pointer hover:underline"
-                style={{ color: 'var(--accent-primary)' }}
+                className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold cursor-pointer hover:opacity-85"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Tambah Halaqah</span>
@@ -1683,111 +2233,144 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
 
             {halaqahQuran.length > 0 && (
               <div className="space-y-2.5">
-                {halaqahQuran.map((row) => (
-                  <div
-                    key={row.id}
-                    className="grid grid-cols-1 sm:grid-cols-12 gap-2.5 items-end rounded-lg border p-3"
-                    style={{
-                      borderColor: 'var(--border-subtle)',
-                      backgroundColor: 'var(--bg-surface)',
-                    }}
-                  >
-                    <div className="sm:col-span-4">
-                      <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>
-                        Jenis *
-                      </label>
-                      <select
-                        value={row.jenis}
-                        onChange={(e) => {
-                          const v = e.target.value as '' | 'Dirosa' | 'Tahsin';
-                          setHalaqahQuran((prev) =>
-                            prev.map((x) => (x.id === row.id ? { ...x, jenis: v } : x))
-                          );
-                        }}
-                        className="input-field w-full px-3 py-1.5 text-xs"
-                      >
-                        <option value="">- Pilih -</option>
-                        <option value="Dirosa">Dirosa</option>
-                        <option value="Tahsin">Tahsin</option>
-                      </select>
+                {halaqahQuran.map((row, idx) => {
+                  const jFieldId = `quran_${row.id}_jenis`;
+                  const pFieldId = `quran_${row.id}_peserta`;
+                  const aFieldId = `quran_${row.id}_aktif`;
+                  const hasRowErr = Boolean(
+                    fieldErrors[jFieldId] || fieldErrors[pFieldId] || fieldErrors[aFieldId]
+                  );
+
+                  return (
+                    <div
+                      key={row.id}
+                      className="rounded-xl border p-3.5 space-y-2.5"
+                      style={{
+                        borderColor: hasRowErr ? '#ef4444' : 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-surface)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span
+                          className="text-xs font-bold px-2 py-0.5 rounded-md tabular-nums"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-muted)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          Halaqah Quran #{idx + 1}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setHalaqahQuran((prev) => prev.filter((x) => x.id !== row.id));
+                            clearFieldError(jFieldId, pFieldId, aFieldId);
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-500/10 cursor-pointer"
+                          aria-label={`Hapus Halaqah Quran #${idx + 1}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          <span>Hapus</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-start">
+                        <div data-field-id={jFieldId}>
+                          <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Jenis Halaqah <span className="text-red-500">*</span>
+                          </label>
+                          <select
+                            value={row.jenis}
+                            onChange={(e) => {
+                              const v = e.target.value as '' | 'Dirosa' | 'Tahsin';
+                              setHalaqahQuran((prev) =>
+                                prev.map((x) => (x.id === row.id ? { ...x, jenis: v } : x))
+                              );
+                              clearFieldError(jFieldId);
+                            }}
+                            className={`input-field w-full px-3 py-2 text-xs${invalidClass(jFieldId)}`}
+                          >
+                            <option value="">-- Pilih Jenis --</option>
+                            <option value="Dirosa">Dirosa</option>
+                            <option value="Tahsin">Tahsin</option>
+                          </select>
+                          <FieldErrorInline err={fieldErrors[jFieldId]} />
+                        </div>
+
+                        <div data-field-id={pFieldId}>
+                          <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Jumlah Peserta <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="Contoh: 15"
+                            value={row.peserta}
+                            onChange={(e) => {
+                              const v = e.target.value.replace(/[^0-9]/g, '');
+                              setHalaqahQuran((prev) =>
+                                prev.map((x) => {
+                                  if (x.id !== row.id) return x;
+                                  const maxP = parseInt(v || '0', 10);
+                                  const curA = parseInt(x.aktif || '0', 10);
+                                  return {
+                                    ...x,
+                                    peserta: v,
+                                    aktif: x.aktif && curA > maxP ? String(maxP) : x.aktif,
+                                  };
+                                })
+                              );
+                              clearFieldError(pFieldId, aFieldId);
+                            }}
+                            className={`input-field w-full px-3 py-2 text-xs tabular-nums${invalidClass(pFieldId)}`}
+                          />
+                          <FieldErrorInline err={fieldErrors[pFieldId]} />
+                        </div>
+
+                        <div data-field-id={aFieldId}>
+                          <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Peserta Aktif <span className="text-red-500">*</span>
+                          </label>
+                          <input
+                            type="text"
+                            inputMode="numeric"
+                            placeholder="Contoh: 12"
+                            value={row.aktif}
+                            onChange={(e) => {
+                              const v = e.target.value.replace(/[^0-9]/g, '');
+                              const maxP = parseInt(row.peserta || '0', 10);
+                              const nextA = v !== '' && parseInt(v, 10) > maxP ? String(maxP) : v;
+                              if (v !== '' && parseInt(v, 10) > maxP) {
+                                onToast('Peserta aktif tidak boleh melebihi jumlah peserta.');
+                              }
+                              setHalaqahQuran((prev) =>
+                                prev.map((x) => (x.id === row.id ? { ...x, aktif: nextA } : x))
+                              );
+                              clearFieldError(aFieldId);
+                            }}
+                            className={`input-field w-full px-3 py-2 text-xs tabular-nums${invalidClass(aFieldId)}`}
+                          />
+                          <FieldErrorInline err={fieldErrors[aFieldId]} />
+                        </div>
+                      </div>
                     </div>
-                    <div className="sm:col-span-3">
-                      <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>
-                        Peserta *
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={row.peserta}
-                        onChange={(e) => {
-                          const v = e.target.value.replace(/[^0-9]/g, '');
-                          setHalaqahQuran((prev) =>
-                            prev.map((x) => {
-                              if (x.id !== row.id) return x;
-                              const maxP = parseInt(v || '0', 10);
-                              const curA = parseInt(x.aktif || '0', 10);
-                              return {
-                                ...x,
-                                peserta: v,
-                                aktif: x.aktif && curA > maxP ? String(maxP) : x.aktif,
-                              };
-                            })
-                          );
-                        }}
-                        className="input-field w-full px-3 py-1.5 text-xs tabular-nums"
-                      />
-                    </div>
-                    <div className="sm:col-span-3">
-                      <label className="block text-[11px] mb-1" style={{ color: 'var(--text-muted)' }}>
-                        Aktif *
-                      </label>
-                      <input
-                        type="text"
-                        inputMode="numeric"
-                        value={row.aktif}
-                        onChange={(e) => {
-                          const v = e.target.value.replace(/[^0-9]/g, '');
-                          const maxP = parseInt(row.peserta || '0', 10);
-                          const nextA = v !== '' && parseInt(v, 10) > maxP ? String(maxP) : v;
-                          if (v !== '' && parseInt(v, 10) > maxP) {
-                            onToast('Peserta aktif tidak boleh melebihi jumlah peserta.');
-                          }
-                          setHalaqahQuran((prev) =>
-                            prev.map((x) => (x.id === row.id ? { ...x, aktif: nextA } : x))
-                          );
-                        }}
-                        className="input-field w-full px-3 py-1.5 text-xs tabular-nums"
-                      />
-                    </div>
-                    <div className="sm:col-span-2 flex justify-end">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setHalaqahQuran((prev) => prev.filter((x) => x.id !== row.id))
-                        }
-                        className="inline-flex items-center justify-center rounded-lg border px-2.5 py-1.5 text-red-600 hover:bg-red-500/10 cursor-pointer"
-                        style={{ borderColor: 'var(--border-subtle)' }}
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    </div>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             )}
 
             <div
-              className="grid grid-cols-3 gap-3 rounded-xl p-3 border"
+              className="grid grid-cols-3 gap-3 rounded-xl px-4 py-3 border"
               style={{
                 backgroundColor: 'var(--accent-soft)',
                 borderColor: 'var(--border-subtle)',
               }}
             >
               <div>
-                <div className="text-[10px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
                   Total HQ
                 </div>
-                <div className="text-lg font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                <div className="text-lg font-extrabold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
                   {c2Totals.totalH}
                 </div>
                 <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
@@ -1795,10 +2378,10 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-[10px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
                   Total Peserta
                 </div>
-                <div className="text-lg font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                <div className="text-lg font-extrabold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
                   {c2Totals.totalP}
                 </div>
                 <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
@@ -1806,10 +2389,10 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 </div>
               </div>
               <div>
-                <div className="text-[10px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                <div className="text-[11px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
                   Total Aktif
                 </div>
-                <div className="text-lg font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                <div className="text-lg font-extrabold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
                   {c2Totals.totalA}
                 </div>
                 <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
@@ -1820,15 +2403,18 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           </div>
         </section>
 
-        {/* 6. DAKWAH UMUM */}
+        {/* 06. DAKWAH UMUM */}
         <section className="surface-card p-5 sm:p-6 space-y-4">
-          <h3 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--accent-primary)' }}>
-            <Megaphone className="h-4 w-4" />
-            <span>Dakwah Umum</span>
-          </h3>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div>
-              <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+          <SectionHeading
+            stepNo="06"
+            icon={<Megaphone className="h-4 w-4" />}
+            title="Dakwah Umum"
+            subtitle="Isi jumlah pelaksanaan Khotbah Jumat dan Taklim / Tablig Akbar selama bulan ini."
+          />
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+            <div data-field-id="khotbah_jumat">
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
                 Khotbah Jumat (Kali) <span className="text-red-500">*</span>
               </label>
               <input
@@ -1838,59 +2424,77 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 onChange={(e) => {
                   const v = e.target.value.replace(/[^0-9]/g, '');
                   setKhotbahJumat(v !== '' && parseInt(v, 10) > 5 ? '5' : v);
+                  clearFieldError('khotbah_jumat');
                 }}
-                placeholder="Maksimal 5"
+                placeholder="Isi 0–5 (tulis 0 jika tidak ada)"
                 required
-                className="input-field w-full px-3.5 py-2.5 text-sm tabular-nums"
+                className={`input-field w-full px-3.5 py-2.5 text-sm tabular-nums${invalidClass('khotbah_jumat')}`}
               />
+              <FieldErrorInline err={fieldErrors.khotbah_jumat} />
             </div>
-            <div>
-              <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+
+            <div data-field-id="taklim_tablig">
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
                 Taklim / Tablig Akbar (Kali) <span className="text-red-500">*</span>
               </label>
               <input
                 type="text"
                 inputMode="numeric"
                 value={taklimTablig}
-                onChange={(e) => setTaklimTablig(e.target.value.replace(/[^0-9]/g, ''))}
-                placeholder="Contoh: 4"
+                onChange={(e) => {
+                  setTaklimTablig(e.target.value.replace(/[^0-9]/g, ''));
+                  clearFieldError('taklim_tablig');
+                }}
+                placeholder="Contoh: 4 (tulis 0 jika tidak ada)"
                 required
-                className="input-field w-full px-3.5 py-2.5 text-sm tabular-nums"
+                className={`input-field w-full px-3.5 py-2.5 text-sm tabular-nums${invalidClass('taklim_tablig')}`}
               />
+              <FieldErrorInline err={fieldErrors.taklim_tablig} />
             </div>
           </div>
         </section>
 
-        {/* 7. SILATURAHMI */}
+        {/* 07. SILATURAHMI */}
         <section className="surface-card p-5 sm:p-6 space-y-4">
-          <h3 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--accent-primary)' }}>
-            <Handshake className="h-4 w-4" />
-            <span>Silaturahmi</span>
-          </h3>
+          <SectionHeading
+            stepNo="07"
+            icon={<Handshake className="h-4 w-4" />}
+            title="Silaturahmi Tokoh & Instansi"
+            subtitle="Catat kunjungan silaturahmi internal maupun eksternal beserta ringkasan hasilnya."
+          />
+
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             {(
               [
-                { title: 'Internal', list: silaInternal, setter: setSilaInternal },
-                { title: 'Eksternal', list: silaEksternal, setter: setSilaEksternal },
+                { prefix: 'in', title: 'Internal', list: silaInternal, setter: setSilaInternal },
+                { prefix: 'ex', title: 'Eksternal', list: silaEksternal, setter: setSilaEksternal },
               ] as const
             ).map((grp) => (
               <div
-                key={grp.title}
+                key={grp.prefix}
                 className="rounded-xl border p-4 space-y-3"
                 style={{
                   borderColor: 'var(--border-subtle)',
                   backgroundColor: 'var(--bg-surface-muted)',
                 }}
               >
-                <div className="flex items-center justify-between gap-2 border-b pb-2" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <h4 className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                    {grp.title} ({grp.list.length})
-                  </h4>
+                <div className="flex items-center justify-between gap-2 pb-2.5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <div className="flex items-center gap-2">
+                    <h4 className="text-xs sm:text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                      {grp.title}
+                    </h4>
+                    <span
+                      className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-md"
+                      style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-secondary)' }}
+                    >
+                      {grp.list.length}
+                    </span>
+                  </div>
                   <button
                     type="button"
                     onClick={() => addSilaRow(grp.list, grp.setter)}
-                    className="inline-flex items-center gap-1 text-xs font-bold cursor-pointer hover:underline"
-                    style={{ color: 'var(--accent-primary)' }}
+                    className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold cursor-pointer hover:opacity-85"
+                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>Tambah {grp.title}</span>
@@ -1898,47 +2502,81 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 </div>
 
                 {grp.list.length > 0 && (
-                  <div className="space-y-2.5">
-                    {grp.list.map((row) => (
-                      <div key={row.id} className="space-y-2 pb-2.5 border-b last:border-b-0 last:pb-0" style={{ borderColor: 'var(--border-subtle)' }}>
-                        <div className="flex gap-2">
-                          <input
-                            type="text"
-                            placeholder="Nama Tokoh / Instansi"
-                            value={row.nama}
-                            onChange={(e) => {
-                              const cleaned = e.target.value.replace(/[0-9]/g, '').toUpperCase();
-                              grp.setter((prev) =>
-                                prev.map((x) => (x.id === row.id ? { ...x, nama: cleaned } : x))
-                              );
-                            }}
-                            className="input-field flex-1 px-3 py-2 text-xs uppercase"
-                          />
-                          <button
-                            type="button"
-                            onClick={() =>
-                              grp.setter((prev) => prev.filter((x) => x.id !== row.id))
-                            }
-                            className="inline-flex items-center justify-center rounded-lg border px-2.5 py-2 text-red-600 hover:bg-red-500/10 cursor-pointer"
-                            style={{ borderColor: 'var(--border-subtle)' }}
-                          >
-                            <Trash2 className="h-3.5 w-3.5" />
-                          </button>
-                        </div>
-                        <input
-                          type="text"
-                          placeholder="Hasil Singkat (min. 10 karakter)"
-                          value={row.hasil}
-                          onChange={(e) => {
-                            const val = e.target.value;
-                            grp.setter((prev) =>
-                              prev.map((x) => (x.id === row.id ? { ...x, hasil: val } : x))
-                            );
+                  <div className="space-y-3">
+                    {grp.list.map((row, idx) => {
+                      const namaFieldId = `sila_${grp.prefix}_${row.id}_nama`;
+                      const hasilFieldId = `sila_${grp.prefix}_${row.id}_hasil`;
+                      return (
+                        <div
+                          key={row.id}
+                          className="rounded-xl border p-3 space-y-2.5"
+                          style={{
+                            borderColor:
+                              fieldErrors[namaFieldId] || fieldErrors[hasilFieldId]
+                                ? '#ef4444'
+                                : 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-surface)',
                           }}
-                          className="input-field w-full px-3 py-2 text-xs"
-                        />
-                      </div>
-                    ))}
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
+                              {grp.title} #{idx + 1}
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                grp.setter((prev) => prev.filter((x) => x.id !== row.id));
+                                clearFieldError(namaFieldId, hasilFieldId);
+                              }}
+                              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-500/10 cursor-pointer"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                              <span>Hapus</span>
+                            </button>
+                          </div>
+
+                          <div data-field-id={namaFieldId}>
+                            <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                              Nama Tokoh / Instansi *
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="Contoh: Kepala KUA / Ketua DKM"
+                              value={row.nama}
+                              onChange={(e) => {
+                                const cleaned = e.target.value.replace(/[0-9]/g, '').toUpperCase();
+                                grp.setter((prev) =>
+                                  prev.map((x) => (x.id === row.id ? { ...x, nama: cleaned } : x))
+                                );
+                                clearFieldError(namaFieldId);
+                              }}
+                              className={`input-field w-full px-3 py-2 text-xs uppercase${invalidClass(namaFieldId)}`}
+                            />
+                            <FieldErrorInline err={fieldErrors[namaFieldId]} />
+                          </div>
+
+                          <div data-field-id={hasilFieldId}>
+                            <label className="block text-[11px] font-medium mb-1" style={{ color: 'var(--text-muted)' }}>
+                              Ringkasan Hasil (min. 10 karakter) *
+                            </label>
+                            <input
+                              type="text"
+                              placeholder="Tuliskan hasil atau tindak lanjut pertemuan..."
+                              value={row.hasil}
+                              onChange={(e) => {
+                                const val = e.target.value;
+                                grp.setter((prev) =>
+                                  prev.map((x) => (x.id === row.id ? { ...x, hasil: val } : x))
+                                );
+                                clearFieldError(hasilFieldId);
+                              }}
+                              className={`input-field w-full px-3 py-2 text-xs${invalidClass(hasilFieldId)}`}
+                            />
+                            <FieldErrorInline err={fieldErrors[hasilFieldId]} />
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1946,35 +2584,31 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           </div>
         </section>
 
-        {/* 8. LAINNYA, TARBIYAH & PIMPINAN */}
+        {/* 08. LAINNYA, PEMBINAAN & PIMPINAN */}
         <section className="surface-card p-5 sm:p-6 space-y-5">
-          <h3 className="text-base font-bold flex items-center gap-2" style={{ color: 'var(--accent-primary)' }}>
-            <ListChecks className="h-4 w-4" />
-            <span>Lainnya, Pembinaan &amp; Pimpinan</span>
-          </h3>
+          <SectionHeading
+            stepNo="08"
+            icon={<ListChecks className="h-4 w-4" />}
+            title="Kegiatan Lainnya, Pembinaan & Pimpinan"
+            subtitle="Isi ketidakhadiran tarbiyah serta periksa data Murabbi dan Pimpinan yang terhubung dari profil."
+          />
 
-          <div>
-            <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
-              Kegiatan Lainnya
-            </label>
-            <input
-              type="text"
-              value={kegiatanLainnya}
-              onChange={(e) => setKegiatanLainnya(e.target.value)}
-              placeholder="Tuliskan kegiatan lainnya jika ada..."
-              className="input-field w-full px-3.5 py-2.5 text-xs sm:text-sm"
-            />
-          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
+            <div className="md:col-span-2">
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                Kegiatan Lainnya (Opsional)
+              </label>
+              <input
+                type="text"
+                value={kegiatanLainnya}
+                onChange={(e) => setKegiatanLainnya(e.target.value)}
+                placeholder="Tuliskan kegiatan dakwah/sosial lainnya jika ada..."
+                className="input-field w-full px-3.5 py-2.5 text-xs sm:text-sm"
+              />
+            </div>
 
-          <div
-            className="rounded-xl border p-4 space-y-4"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              backgroundColor: 'var(--bg-surface-muted)',
-            }}
-          >
-            <div className="max-w-xs">
-              <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+            <div data-field-id="ketidakhadiran_tarbiyah">
+              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
                 Ketidakhadiran Tarbiyah (Kali) <span className="text-red-500">*</span>
               </label>
               <input
@@ -1984,69 +2618,103 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 onChange={(e) => {
                   const v = e.target.value.replace(/[^0-9]/g, '');
                   setKetidakhadiranTarbiyah(v !== '' && parseInt(v, 10) > 5 ? '5' : v);
+                  clearFieldError('ketidakhadiran_tarbiyah');
                 }}
-                placeholder="Maksimal 5"
+                placeholder="Isi 0–5 (tulis 0 jika hadir penuh)"
                 required
-                className="input-field w-full px-3.5 py-2 text-sm tabular-nums"
+                className={`input-field w-full px-3.5 py-2.5 text-sm tabular-nums${invalidClass('ketidakhadiran_tarbiyah')}`}
               />
-            </div>
-
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-3 opacity-80">
-              <div>
-                <label className="block text-[10px] font-semibold uppercase mb-1" style={{ color: 'var(--text-muted)' }}>
-                  Marhalah (Profil)
-                </label>
-                <input type="text" value={marhalahVal || '-'} readOnly className="input-field w-full px-3 py-2 text-xs" />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold uppercase mb-1" style={{ color: 'var(--text-muted)' }}>
-                  Nama Murabbi (Profil)
-                </label>
-                <input type="text" value={namaMurabbiVal || '-'} readOnly className="input-field w-full px-3 py-2 text-xs" />
-              </div>
-              <div>
-                <label className="block text-[10px] font-semibold uppercase mb-1" style={{ color: 'var(--text-muted)' }}>
-                  WA Murabbi (Profil)
-                </label>
-                <input type="text" value={waMurabbiVal || '-'} readOnly className="input-field w-full px-3 py-2 text-xs font-mono-code" />
-              </div>
+              <FieldErrorInline err={fieldErrors.ketidakhadiran_tarbiyah} />
             </div>
           </div>
 
-          <div
-            className="rounded-xl border p-4 grid grid-cols-1 md:grid-cols-3 gap-3 opacity-85"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              backgroundColor: 'var(--bg-surface-muted)',
-            }}
-          >
-            <div>
-              <label className="block text-[10px] font-semibold uppercase mb-1" style={{ color: 'var(--text-muted)' }}>
-                Nama Pimpinan Tempat Tugas
-              </label>
-              <input type="text" value={namaPimpinanVal || '-'} readOnly className="input-field w-full px-3 py-2 text-xs" />
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Ringkasan Pembinaan (Profil) */}
+            <div
+              className="rounded-xl border p-4 space-y-3"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface-muted)',
+              }}
+            >
+              <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                Data Pembinaan (dari Profil Dai)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase" style={{ color: 'var(--text-muted)' }}>
+                    Marhalah
+                  </div>
+                  <div className="text-xs font-bold mt-0.5 truncate" style={{ color: 'var(--text-primary)' }}>
+                    {marhalahVal || '-'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-semibold uppercase" style={{ color: 'var(--text-muted)' }}>
+                    Nama Murabbi
+                  </div>
+                  <div className="text-xs font-bold mt-0.5 truncate" style={{ color: 'var(--text-primary)' }}>
+                    {namaMurabbiVal || '-'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-semibold uppercase" style={{ color: 'var(--text-muted)' }}>
+                    WA Murabbi
+                  </div>
+                  <div className="text-xs font-mono-code font-semibold mt-0.5 truncate" style={{ color: 'var(--text-primary)' }}>
+                    {waMurabbiVal || '-'}
+                  </div>
+                </div>
+              </div>
             </div>
-            <div>
-              <label className="block text-[10px] font-semibold uppercase mb-1" style={{ color: 'var(--text-muted)' }}>
-                Jabatan Pimpinan
-              </label>
-              <input type="text" value={jabatanPimpinanVal || '-'} readOnly className="input-field w-full px-3 py-2 text-xs" />
-            </div>
-            <div>
-              <label className="block text-[10px] font-semibold uppercase mb-1" style={{ color: 'var(--text-muted)' }}>
-                WA Pimpinan (Tujuan Konfirmasi)
-              </label>
-              <input type="text" value={waPimpinanVal || '-'} readOnly className="input-field w-full px-3 py-2 text-xs font-mono-code" />
+
+            {/* Ringkasan Pimpinan (Profil) */}
+            <div
+              className="rounded-xl border p-4 space-y-3"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface-muted)',
+              }}
+            >
+              <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                Data Pimpinan Tempat Tugas (Tujuan Konfirmasi)
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                <div>
+                  <div className="text-[10px] font-semibold uppercase" style={{ color: 'var(--text-muted)' }}>
+                    Nama Pimpinan
+                  </div>
+                  <div className="text-xs font-bold mt-0.5 truncate" style={{ color: 'var(--text-primary)' }}>
+                    {namaPimpinanVal || '-'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-semibold uppercase" style={{ color: 'var(--text-muted)' }}>
+                    Jabatan
+                  </div>
+                  <div className="text-xs font-bold mt-0.5 truncate" style={{ color: 'var(--text-primary)' }}>
+                    {jabatanPimpinanVal || '-'}
+                  </div>
+                </div>
+                <div>
+                  <div className="text-[10px] font-semibold uppercase" style={{ color: 'var(--text-muted)' }}>
+                    WA Pimpinan
+                  </div>
+                  <div className="text-xs font-mono-code font-semibold mt-0.5 truncate" style={{ color: 'var(--text-primary)' }}>
+                    {waPimpinanVal || '-'}
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
         {/* SUBMIT CTA */}
-        <div className="pt-2">
+        <div className="pt-1">
           <button
             type="submit"
             disabled={saving}
-            className="btn-primary w-full inline-flex items-center justify-center gap-2.5 rounded-xl px-6 py-4 text-sm sm:text-base font-extrabold uppercase tracking-wide shadow-lg cursor-pointer disabled:opacity-60"
+            className="btn-primary w-full inline-flex items-center justify-center gap-2.5 rounded-xl px-6 py-4 text-sm sm:text-base font-extrabold uppercase tracking-wide shadow-md cursor-pointer disabled:opacity-60"
           >
             <Send className="h-4 w-4" />
             <span>Simpan Laporan Kinerja</span>
@@ -2064,9 +2732,9 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
       >
         <div className="space-y-4">
           <p className="text-xs sm:text-sm leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            Laporan kinerja akan dikirim ke pangkalan data Google Sheets &amp; foto persetujuan
-            diarsipkan ke Google Drive. Setelah tersimpan, Anda dapat langsung mengonfirmasi ke{' '}
-            <strong>Lajnah Dai</strong> dan <strong>Pimpinan Tempat Tugas</strong>.
+            Pastikan seluruh isian laporan dan foto persetujuan pimpinan sudah sesuai. Setelah
+            tersimpan, Anda dapat langsung menekan tombol{' '}
+            <strong>Konfirmasi ke Lajnah Dai</strong> dan <strong>Konfirmasi ke Pimpinan</strong>.
           </p>
           <div className="flex items-center justify-end gap-2.5 pt-2">
             <button
@@ -2087,7 +2755,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
               {saving ? (
                 <>
                   <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Mengirim Laporan...</span>
+                  <span>Menyimpan Laporan...</span>
                 </>
               ) : (
                 <>

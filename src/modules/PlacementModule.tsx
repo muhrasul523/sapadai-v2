@@ -777,7 +777,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
       const wb = XLSX.read(buf, { type: 'array', raw: false });
       const firstSheetName = wb.SheetNames[0];
       if (!firstSheetName) {
-        setImportError('File Excel tidak memiliki sheet yang dapat dibaca.');
+        setImportError('File Excel tidak memiliki lembar data yang dapat dibaca.');
         return;
       }
       const ws = wb.Sheets[firstSheetName];
@@ -787,11 +787,11 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
       });
 
       if (rawRows.length === 0) {
-        setImportError('Sheet pertama kosong. Pastikan data dimulai pada baris ke-2 di bawah header.');
+        setImportError('Lembar pertama kosong. Pastikan data dimulai pada baris ke-2 di bawah judul kolom.');
         return;
       }
 
-      setImportParseStatus('Memuat database kode wilayah Kemendagri...');
+      setImportParseStatus('Memuat daftar wilayah resmi...');
       const master = wilayahMaster || (await wilayahService.loadMaster());
       if (!wilayahMaster) setWilayahMaster(master);
 
@@ -1344,7 +1344,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
             Penempatan Saya
           </h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Informasi SK, unit penempatan aktif, kode wilayah resmi, dan riwayat mutasi penugasan Anda.
+            Informasi SK, unit penempatan aktif, wilayah tugas resmi, dan riwayat mutasi penugasan Anda.
           </p>
         </div>
 
@@ -1368,7 +1368,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
             {[
               ['Unit Penempatan', currentUser.unitPenempatan || '-'],
               ['ID Penempatan', currentUser.idPenempatan || '-'],
-              ['Kode Wilayah Resmi', currentUser.idWilayah || '-'],
+              ['Nomor Wilayah Resmi', currentUser.idWilayah || '-'],
               ['Wilayah Penugasan', wilayahText || '-'],
               ['SK Penempatan', currentUser.skPenempatan || currentUser.nomorSK || '-'],
               ['Tanggal Mutasi / SK', formatDateId(currentUser.tanggalMutasi || currentUser.tanggalSK)],
@@ -2163,7 +2163,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
               onChange={(e) => setFormRecordHistory(e.target.checked)}
               className="rounded accent-teal-700"
             />
-            <span>Catat perubahan ini ke Sheet Riwayat (arsip mutasi SK)</span>
+            <span>Catat perubahan ini ke daftar riwayat mutasi SK</span>
           </label>
 
           {formError && (

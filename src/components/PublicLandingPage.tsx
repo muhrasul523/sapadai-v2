@@ -183,7 +183,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                     Tata Kelola Dakwah Nusantara
                   </p>
                   <p className="mt-1 text-sm sm:text-base font-bold leading-snug">
-                    Terhubung dengan Google Sheets & Google Drive untuk pencatatan administratif berkelanjutan.
+                    Pencatatan data, profil, penempatan, dan laporan kinerja terpadu untuk pelayanan Dai Utusan.
                   </p>
                 </div>
               </div>
@@ -239,7 +239,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 {
                   num: '01',
                   title: 'Pelaporan Kinerja Bulanan Terstruktur',
-                  desc: 'Dai dan Daiyah mengirimkan rekap halaqah, kajian, program sosial, serta lampiran Google Drive setiap bulan dan memantau status verifikasinya secara langsung.',
+                  desc: 'Dai dan Daiyah mengirimkan rekap halaqah, kajian, program sosial, serta lampiran bukti kegiatan setiap bulan secara praktis dan terpantau.',
                 },
                 {
                   num: '02',
@@ -408,7 +408,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 {branding.appName || 'SAPADAI'} — {branding.appSubtitle || 'Lajnah Dai DPP Wahdah Islamiyah'}
               </p>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Sistem Administrasi, Pelayanan, dan Informasi Dai Utusan · Siap PWA & GitHub Pages
+                Portal Administrasi, Pelayanan, dan Informasi Dai Utusan
               </p>
             </div>
           </div>

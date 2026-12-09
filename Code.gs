@@ -133,7 +133,7 @@ var SAPADAI_SHEETS = {
   ]
 };
 
-var DEFAULT_PERSETUJUAN_FOLDER_ID = '1EYWfyWlm-dDA3iuPOX1rIi5tfTfQKYW9';
+var DEFAULT_PERSETUJUAN_FOLDER_ID = '1ocg5Wg2vlQ_p0C5hVw3eBh6zJTkkf3AJ';
 
 var OFFICIAL_UNITS_SEED = [
   ['193', 'DPP'],
@@ -186,11 +186,205 @@ function formatDateIso_(val) {
   return String(val).trim();
 }
 
+var DEFAULT_DRAF_FOLDER_ID = '1Bdte_WQ0J8b1Apm67gAB3COaxgE17CSc';
 var DEFAULT_PHOTO_FOLDER_ID = '19N_E9c50XxvwDqnAGXZ8l2-69pKaeu2x';
-var DEFAULT_ARCHIVE_FOLDER_ID = '1ky6F1wdVpRGhIoQD9pQIIfCb_Zd_2IQ8';
+var DEFAULT_ARCHIVE_FOLDER_ID = DEFAULT_DRAF_FOLDER_ID;
+
+function extractDriveFolderIdFromAny_(raw) {
+  var s = String(raw || '').trim();
+  if (!s) return '';
+  var m1 = s.match(/\/folders\/([a-zA-Z0-9_-]{10,})/);
+  if (m1 && m1[1]) return m1[1];
+  var m2 = s.match(/[?&]id=([a-zA-Z0-9_-]{10,})/);
+  if (m2 && m2[1]) return m2[1];
+  if (/^[a-zA-Z0-9_-]{15,}$/.test(s)) return s;
+  return '';
+}
+
+function getDefaultDriveFolders_() {
+  return [
+    {
+      key: 'draf',
+      label: 'Draf (Semua File Asli)',
+      folderId: DEFAULT_DRAF_FOLDER_ID,
+      folderUrl: 'https://drive.google.com/drive/folders/' + DEFAULT_DRAF_FOLDER_ID + '?usp=drive_link',
+      role: 'draf',
+      namingFormat: 'YYYYMMDD_HHmmss_<nama_file_asli>',
+      description: 'Menyimpan seluruh file asli (mentah tanpa kompresi) dari setiap unggahan di aplikasi.',
+      isSystem: true,
+      active: true
+    },
+    {
+      key: 'ktp_wajah',
+      label: 'Foto KTP dan Wajah',
+      folderId: DEFAULT_PHOTO_FOLDER_ID,
+      folderUrl: 'https://drive.google.com/drive/folders/' + DEFAULT_PHOTO_FOLDER_ID + '?usp=drive_link',
+      role: 'formatted',
+      namingFormat: 'KTP / PASFOTO - <ID_DAI> - <NAMA_DAI>.<ext>',
+      description: 'Salinan foto KTP dan Pas Foto Wajah Dai/Daiyah dengan nama file terformat rapi.',
+      isSystem: true,
+      active: true
+    },
+    {
+      key: 'persetujuan_pimpinan',
+      label: 'Foto Screenshot Laporan (Persetujuan Pimpinan)',
+      folderId: DEFAULT_PERSETUJUAN_FOLDER_ID,
+      folderUrl: 'https://drive.google.com/drive/folders/' + DEFAULT_PERSETUJUAN_FOLDER_ID + '?usp=drive_link',
+      role: 'formatted',
+      namingFormat: 'PERSETUJUAN - <BULAN> - <ID_DAI> - <NAMA_DAI> - <NO>.<ext>',
+      description: 'Salinan screenshot persetujuan pimpinan pada Laporan Kinerja dengan nama file terformat rapi.',
+      isSystem: true,
+      active: true
+    }
+  ];
+}
+
+function getDriveFoldersConfig_() {
+  var defaults = getDefaultDriveFolders_();
+  var props = PropertiesService.getScriptProperties();
+  var raw = props.getProperty('DRIVE_FOLDERS_JSON');
+  if (!raw) return defaults;
+  try {
+    var parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed) || parsed.length === 0) return defaults;
+    var byKey = {};
+    parsed.forEach(function(item) {
+      if (!item || !item.key) return;
+      var fid = extractDriveFolderIdFromAny_(item.folderUrl || item.folderId || '');
+      byKey[String(item.key).trim()] = {
+        key: String(item.key).trim(),
+        label: String(item.label || item.key).trim(),
+        folderId: fid,
+        folderUrl: fid ? ('https://drive.google.com/drive/folders/' + fid + '?usp=drive_link') : String(item.folderUrl || '').trim(),
+        role: item.role === 'draf' ? 'draf' : 'formatted',
+        namingFormat: String(item.namingFormat || '').trim(),
+        description: String(item.description || '').trim(),
+        isSystem: Boolean(item.isSystem),
+        active: item.active !== false
+      };
+    });
+    // Pastikan 3 folder sistem inti selalu ada
+    var result = [];
+    defaults.forEach(function(defItem) {
+      if (byKey[defItem.key]) {
+        var existing = byKey[defItem.key];
+        result.push({
+          key: defItem.key,
+          label: existing.label || defItem.label,
+          folderId: existing.folderId || defItem.folderId,
+          folderUrl: existing.folderId
+            ? ('https://drive.google.com/drive/folders/' + existing.folderId + '?usp=drive_link')
+            : defItem.folderUrl,
+          role: defItem.role,
+          namingFormat: existing.namingFormat || defItem.namingFormat,
+          description: existing.description || defItem.description,
+          isSystem: true,
+          active: existing.active !== false
+        });
+        delete byKey[defItem.key];
+      } else {
+        result.push(defItem);
+      }
+    });
+    Object.keys(byKey).forEach(function(k) {
+      result.push(byKey[k]);
+    });
+    return result;
+  } catch (e) {
+    return defaults;
+  }
+}
+
+function saveDriveFoldersConfig_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var list = Array.isArray(payload && payload.folders) ? payload.folders : [];
+    if (list.length === 0) {
+      return { ok: false, error: 'Daftar folder tidak boleh kosong.' };
+    }
+    var cleaned = [];
+    var seen = {};
+    list.forEach(function(item) {
+      if (!item) return;
+      var rawKey = String(item.key || item.label || '').trim().toLowerCase().replace(/[^a-z0-9_]+/g, '_').replace(/^_|_$/g, '');
+      if (!rawKey || seen[rawKey]) return;
+      seen[rawKey] = true;
+      var fid = extractDriveFolderIdFromAny_(item.folderUrl || item.folderId || '');
+      cleaned.push({
+        key: rawKey,
+        label: String(item.label || rawKey).trim(),
+        folderId: fid,
+        folderUrl: fid ? ('https://drive.google.com/drive/folders/' + fid + '?usp=drive_link') : String(item.folderUrl || '').trim(),
+        role: rawKey === 'draf' || item.role === 'draf' ? 'draf' : 'formatted',
+        namingFormat: String(item.namingFormat || '').trim(),
+        description: String(item.description || '').trim(),
+        isSystem: rawKey === 'draf' || rawKey === 'ktp_wajah' || rawKey === 'persetujuan_pimpinan',
+        active: item.active !== false
+      });
+    });
+
+    var props = PropertiesService.getScriptProperties();
+    props.setProperty('DRIVE_FOLDERS_JSON', JSON.stringify(cleaned));
+
+    // Sinkronkan juga ScriptProperties lama agar semua fungsi lama tetap konsisten
+    cleaned.forEach(function(f) {
+      if (f.key === 'draf' && f.folderId) props.setProperty('DRIVE_ARCHIVE_ID', f.folderId);
+      if (f.key === 'ktp_wajah' && f.folderId) props.setProperty('DRIVE_FOLDER_ID', f.folderId);
+      if (f.key === 'persetujuan_pimpinan' && f.folderId) props.setProperty('PERSETUJUAN_FOLDER_ID', f.folderId);
+    });
+
+    logActivity_({
+      actorId: String((payload && payload.actorId) || 'SUPER_ADMIN'),
+      actorName: String((payload && payload.actorName) || 'Super Admin'),
+      actorRole: 'super_admin',
+      module: 'Pengaturan Drive',
+      action: 'EDIT',
+      targetId: 'DRIVE_FOLDERS',
+      summary: 'Memperbarui konfigurasi ' + cleaned.length + ' folder penyimpanan Google Drive',
+      status: 'BERHASIL'
+    });
+
+    return { ok: true, folders: getDriveFoldersConfig_(), timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan konfigurasi folder Drive: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getDriveFolderIdByKey_(key, fallbackId) {
+  var list = getDriveFoldersConfig_();
+  for (var i = 0; i < list.length; i++) {
+    if (list[i].key === key && list[i].active !== false && list[i].folderId) {
+      return list[i].folderId;
+    }
+  }
+  return fallbackId || '';
+}
+
+function getDrafFolderId_() {
+  return getDriveFolderIdByKey_('draf', getProp_('DRIVE_ARCHIVE_ID', DEFAULT_DRAF_FOLDER_ID) || DEFAULT_DRAF_FOLDER_ID);
+}
 
 function getPhotoTargetFolderId_() {
-  return getProp_('DRIVE_FOLDER_ID', DEFAULT_PHOTO_FOLDER_ID);
+  return getDriveFolderIdByKey_('ktp_wajah', getProp_('DRIVE_FOLDER_ID', DEFAULT_PHOTO_FOLDER_ID) || DEFAULT_PHOTO_FOLDER_ID);
+}
+
+function inferImageExt_(contentType, originalName) {
+  var nameLower = String(originalName || '').toLowerCase();
+  if (nameLower.endsWith('.png')) return '.png';
+  if (nameLower.endsWith('.webp')) return '.webp';
+  if (nameLower.endsWith('.gif')) return '.gif';
+  if (nameLower.endsWith('.jpeg')) return '.jpeg';
+  if (nameLower.endsWith('.jpg')) return '.jpg';
+  if (nameLower.endsWith('.pdf')) return '.pdf';
+  var ct = String(contentType || '').toLowerCase();
+  if (ct.indexOf('png') !== -1) return '.png';
+  if (ct.indexOf('webp') !== -1) return '.webp';
+  if (ct.indexOf('gif') !== -1) return '.gif';
+  if (ct.indexOf('pdf') !== -1) return '.pdf';
+  return '.jpg';
 }
 
 var SUPER_ADMIN_PRIMARY_ID = 'SDI140420260100';
@@ -1722,18 +1916,32 @@ function duplicatePhotoToTargetFolderIfNeeded_(sourceUrl, kind, daiId, nama, tar
   }
 }
 
-function uploadProfileImageToDrive_(base64Data, fileName, oldUrl) {
+function uploadProfileImageToDrive_(base64Data, fileName, oldUrl, originalFileName) {
   if (!base64Data || String(base64Data).indexOf('base64,') === -1) return oldUrl || '';
   var mainFolderId = getPhotoTargetFolderId_();
-  var archiveFolderId = getProp_('DRIVE_ARCHIVE_ID', DEFAULT_ARCHIVE_FOLDER_ID);
+  var drafFolderId = getDrafFolderId_();
 
   var parts = String(base64Data).split(',');
   var mimeMatch = parts[0].match(/data:([^;]+);/);
   var contentType = mimeMatch ? mimeMatch[1] : 'image/jpeg';
   var decoded = Utilities.base64Decode(parts[1]);
-  var blob = Utilities.newBlob(decoded, contentType, fileName);
+  var ext = inferImageExt_(contentType, originalFileName || fileName);
+  var formattedName = String(fileName || 'FOTO.jpg').replace(/\.[a-z0-9]+$/i, '') + ext;
+  var rawOriginalName = String(originalFileName || formattedName).replace(/[\\/:*?"<>|]/g, '_');
 
-  // Hapus file lama bila berada di folder target agar tidak menumpuk
+  // 1. Simpan file ASLI ke folder Draf terlebih dahulu
+  if (drafFolderId) {
+    try {
+      var drafFolder = DriveApp.getFolderById(drafFolderId);
+      var tsStamp = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMdd_HHmmss');
+      var drafBlob = Utilities.newBlob(decoded, contentType, tsStamp + '_' + rawOriginalName);
+      drafFolder.createFile(drafBlob);
+    } catch (eDraf) {
+      Logger.log('uploadProfileImageToDrive_ Draf error: ' + eDraf);
+    }
+  }
+
+  // 2. Hapus file lama di folder KTP/Wajah agar tidak menumpuk (arsip asli tetap aman di Draf)
   if (oldUrl) {
     var oldId = extractDriveFileId_(oldUrl);
     if (oldId) {
@@ -1743,17 +1951,13 @@ function uploadProfileImageToDrive_(base64Data, fileName, oldUrl) {
     }
   }
 
+  // 3. Simpan salinan terformat ke folder Foto KTP dan Wajah
   var mainFolder = DriveApp.getFolderById(mainFolderId);
-  var newFile = mainFolder.createFile(blob);
-  newFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
-
-  if (archiveFolderId) {
-    try {
-      var archFolder = DriveApp.getFolderById(archiveFolderId);
-      var tsStamp = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMdd_HHmmss');
-      newFile.makeCopy('ARSIP_' + tsStamp + '_' + fileName, archFolder);
-    } catch (e) {}
-  }
+  var formattedBlob = Utilities.newBlob(decoded, contentType, formattedName);
+  var newFile = mainFolder.createFile(formattedBlob);
+  try {
+    newFile.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+  } catch (eShare) {}
 
   return 'https://drive.google.com/uc?export=view&id=' + newFile.getId();
 }
@@ -1794,14 +1998,16 @@ function saveProfile_(payload) {
       ktpUrl = uploadProfileImageToDrive_(
         payload.base64_ktp,
         buildCleanPhotoFileName_('KTP', daiId, safeName),
-        oldObj.foto_ktp_url || ''
+        oldObj.foto_ktp_url || '',
+        payload.file_name_ktp || ''
       );
     }
     if (payload.base64_wajah) {
       wajahUrl = uploadProfileImageToDrive_(
         payload.base64_wajah,
         buildCleanPhotoFileName_('PASFOTO', daiId, safeName),
-        oldObj.foto_wajah_url || ''
+        oldObj.foto_wajah_url || '',
+        payload.file_name_wajah || ''
       );
     }
 
@@ -3340,6 +3546,9 @@ function doGet(e) {
     var bulanFilter = (e && e.parameter && e.parameter.bulan) ? String(e.parameter.bulan) : '';
     return jsonOut_(listKinerjaReports_(bulanFilter));
   }
+  if (action === 'getDriveFolders') {
+    return jsonOut_({ ok: true, folders: getDriveFoldersConfig_(), timestamp: nowWita_() });
+  }
   return jsonOut_({ ok: false, error: 'Action GET tidak dikenal: ' + action });
 }
 
@@ -3348,7 +3557,10 @@ function doGet(e) {
    ============================================================================ */
 
 function getPersetujuanFolderId_() {
-  return getProp_('PERSETUJUAN_FOLDER_ID', DEFAULT_PERSETUJUAN_FOLDER_ID) || DEFAULT_PERSETUJUAN_FOLDER_ID;
+  return getDriveFolderIdByKey_(
+    'persetujuan_pimpinan',
+    getProp_('PERSETUJUAN_FOLDER_ID', DEFAULT_PERSETUJUAN_FOLDER_ID) || DEFAULT_PERSETUJUAN_FOLDER_ID
+  );
 }
 
 function getBulanFormatYYYYMM_(bulanLaporan) {
@@ -3439,8 +3651,9 @@ function getKinerjaInitData_() {
   var config = {
     nama_tombol_sukses: 'Konfirmasi ke Lajnah Dai',
     link_tombol_sukses: 'https://wa.me/6281243086241',
+    pesan_tombol_lajnah: "Assalamu'alaikum warahmatullahi wabarakatuh.\n\nSaya *{nama}* ({id}), penempatan *{penempatan}*, mengonfirmasi telah mengirimkan Laporan Kinerja bulan *{bulan}* melalui portal SAPADAI.\n\nJazakumullahu khairan katsiran.",
     durasi_redirect: 0,
-    nama_tombol_pimpinan: 'Konfirmasi ke Pimpinan Tempat Tugas',
+    nama_tombol_pimpinan: 'Konfirmasi ke Pimpinan',
     pimpinan_tampilkan_tombol: true,
     pimpinan_catatan_tambahan: '',
     rutinAktif: true,
@@ -3657,29 +3870,65 @@ function listKinerjaReports_(bulanFilter) {
   }
 }
 
-function uploadPersetujuanImages_(filesBase64, daiId, bulan) {
-  if (!filesBase64 || !filesBase64.length) return '';
+function uploadPersetujuanImages_(filesBase64, daiId, namaDai, bulan, startIndex) {
+  if (!filesBase64 || !filesBase64.length) return { ok: true, urls: [] };
   var urls = [];
+  var offset = Number(startIndex || 0);
   try {
-    var folder = DriveApp.getFolderById(getPersetujuanFolderId_());
+    var targetFolderId = getPersetujuanFolderId_();
+    var drafFolderId = getDrafFolderId_();
+    var targetFolder = DriveApp.getFolderById(targetFolderId);
+    var drafFolder = null;
+    if (drafFolderId) {
+      try {
+        drafFolder = DriveApp.getFolderById(drafFolderId);
+      } catch (eDrafOpen) {
+        Logger.log('uploadPersetujuanImages_ gagal buka folder Draf: ' + eDrafOpen);
+      }
+    }
+
+    var safeBulan = String(bulan || 'Laporan').trim().replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ');
+    var safeId = String(daiId || 'DAI').trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
+    var safeNama = String(namaDai || '').trim().toUpperCase().replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, ' ');
+    var tsStamp = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMdd_HHmmss');
+
     for (var i = 0; i < filesBase64.length; i++) {
       var fileObj = filesBase64[i];
       if (!fileObj || !fileObj.base64 || String(fileObj.base64).indexOf('base64,') === -1) continue;
       var rawB64 = String(fileObj.base64);
       var semiIdx = rawB64.indexOf(';');
-      var contentType = semiIdx > 5 ? rawB64.substring(5, semiIdx) : 'image/jpeg';
+      var contentType = (fileObj.mimeType && String(fileObj.mimeType).trim())
+        ? String(fileObj.mimeType).trim()
+        : (semiIdx > 5 ? rawB64.substring(5, semiIdx) : 'image/jpeg');
       var bytes = Utilities.base64Decode(rawB64.split(',')[1]);
-      var safeBulan = String(bulan || 'Laporan').replace(/\s+/g, '_').replace(/[^a-zA-Z0-9_-]/g, '');
-      var fileName = 'Persetujuan_' + String(daiId || 'DAI') + '_' + safeBulan + '_' + (i + 1) + '.jpg';
-      var blob = Utilities.newBlob(bytes, contentType, fileName);
-      var file = folder.createFile(blob);
-      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      var ext = inferImageExt_(contentType, fileObj.name || '');
+      var origCleanName = String(fileObj.name || ('lampiran_' + (i + 1) + ext)).replace(/[\\/:*?"<>|]/g, '_');
+
+      // 1. Simpan berkas ASLI tanpa kompresi ke Folder Draf
+      if (drafFolder) {
+        try {
+          var drafBlob = Utilities.newBlob(bytes, contentType, tsStamp + '_' + safeId + '_' + origCleanName);
+          drafFolder.createFile(drafBlob);
+        } catch (eDrafSave) {
+          Logger.log('uploadPersetujuanImages_ Draf save error: ' + eDrafSave);
+        }
+      }
+
+      // 2. Simpan salinan terformat rapi ke Folder Persetujuan Pimpinan
+      var seqNo = offset + i + 1;
+      var formattedName = 'PERSETUJUAN - ' + safeBulan + ' - ' + safeId + (safeNama ? (' - ' + safeNama) : '') + ' - ' + seqNo + ext;
+      var formattedBlob = Utilities.newBlob(bytes, contentType, formattedName);
+      var file = targetFolder.createFile(formattedBlob);
+      try {
+        file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (eShare) {}
       urls.push('https://drive.google.com/uc?export=view&id=' + file.getId());
     }
+    return { ok: true, urls: urls };
   } catch (err) {
     Logger.log('uploadPersetujuanImages_ error: ' + err.toString());
+    return { ok: false, urls: urls, error: err.message || String(err) };
   }
-  return urls.join(' \n');
 }
 
 function buildRowByHeadersPreserveFormulas_(headers, rowMap, existingValues, existingFormulas) {
@@ -3736,8 +3985,32 @@ function saveKinerjaLaporan_(payload) {
       }
     }
 
-    var fileUrls = uploadPersetujuanImages_(payload.files, daiId, bulanLaporan);
-    if (!fileUrls) fileUrls = String(payload.existing_file_urls || '');
+    var existingUrlList = String(payload.existing_file_urls || '')
+      .split(/\r?\n/)
+      .map(function(u) { return u.trim(); })
+      .filter(function(u) { return u.indexOf('http') === 0; });
+
+    var incomingFiles = Array.isArray(payload.files) ? payload.files : [];
+    var uploadRes = uploadPersetujuanImages_(
+      incomingFiles,
+      daiId,
+      String(payload.nama_dai || ''),
+      bulanLaporan,
+      existingUrlList.length
+    );
+
+    if (incomingFiles.length > 0 && !uploadRes.ok) {
+      return {
+        ok: false,
+        error: 'Gagal menyimpan foto persetujuan. Pastikan izin penyimpanan sudah aktif (' + (uploadRes.error || 'upload error') + ').'
+      };
+    }
+
+    var mergedUrls = existingUrlList.slice();
+    (uploadRes.urls || []).forEach(function(u) {
+      if (u && mergedUrls.indexOf(u) === -1) mergedUrls.push(u);
+    });
+    var fileUrls = mergedUrls.join('\n');
 
     var kodeLaporan = bulanLaporan + ' - ' + daiId;
     var kodeLaporanLower = kodeLaporan.trim().toLowerCase();
@@ -4079,6 +4352,14 @@ function doPost(e) {
     return jsonOut_(listKinerjaReports_(pList.bulan || ''));
   }
   if (action === 'saveKinerjaConfig') return jsonOut_(saveKinerjaConfig_(body.payload || {}));
+
+  // Super Admin: Kelola Daftar Folder Penyimpanan Google Drive (Draf, KTP/Wajah, Persetujuan, dll.)
+  if (action === 'getDriveFolders') {
+    return jsonOut_({ ok: true, folders: getDriveFoldersConfig_(), timestamp: nowWita_() });
+  }
+  if (action === 'saveDriveFolders') {
+    return jsonOut_(saveDriveFoldersConfig_(body.payload || {}));
+  }
 
   return jsonOut_({ ok: false, error: 'Action POST tidak dikenal: ' + action });
 }

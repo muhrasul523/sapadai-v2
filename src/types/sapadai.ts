@@ -314,6 +314,7 @@ export interface KinerjaMonthItem {
 export interface KinerjaConfig {
   nama_tombol_sukses: string;
   link_tombol_sukses: string;
+  pesan_tombol_lajnah?: string;
   durasi_redirect: number;
   /** Pengaturan Tombol Konfirmasi ke Pimpinan Tempat Tugas */
   nama_tombol_pimpinan?: string;
@@ -403,7 +404,7 @@ export interface KinerjaSavePayload {
   nama_dai: string;
   bulan_laporan: string;
   amanah: string;
-  files: { name: string; base64: string }[];
+  files: { name: string; base64: string; mimeType?: string; size?: number }[];
   existing_file_urls: string;
   a1_jml: number;
   a1_rincian: string;
@@ -762,6 +763,18 @@ export interface NotificationLogEntry {
   subject: string;
   category: 'Token Sandi (5 Menit)' | 'Laporan Kinerja' | 'Kafalah' | 'Perizinan' | 'Uji Notifikasi';
   status: 'Terkirim' | 'Gagal';
+}
+
+export interface DriveFolderEntry {
+  key: string;
+  label: string;
+  folderId: string;
+  folderUrl: string;
+  role: 'draf' | 'formatted';
+  namingFormat: string;
+  description: string;
+  isSystem?: boolean;
+  active: boolean;
 }
 
 export interface SuperAdminSuiteState {

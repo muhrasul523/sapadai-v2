@@ -946,7 +946,7 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
             Penempatan, Status & Riwayat SK Saya
           </h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Data penempatan resmi Anda sesuai database Lajnah Dai Pusat (hanya baca — perubahan diatur oleh Super Admin).
+            Data penempatan resmi Anda sesuai catatan Lajnah Dai Pusat (perubahan diatur oleh pengelola).
           </p>
         </div>
 
@@ -1227,7 +1227,7 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
           className="surface-card p-3.5 text-xs flex items-center justify-between gap-3"
           style={{ color: 'var(--status-danger)' }}
         >
-          <span>Peringatan Kode Wilayah JSON: {wilayahError}</span>
+          <span>Peringatan Daftar Wilayah: {wilayahError}</span>
         </div>
       )}
 
@@ -1274,7 +1274,7 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
             {metrics.provCount.toLocaleString('id-ID')}
           </div>
           <div className="mt-1 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-            Basis {wilayahMaster ? `${wilayahMaster.counts.provinsi} prov · ${wilayahMaster.counts.kabupaten} kab` : 'Kode Wilayah JSON'}
+            Basis {wilayahMaster ? `${wilayahMaster.counts.provinsi} prov · ${wilayahMaster.counts.kabupaten} kab` : 'Daftar Wilayah Resmi'}
           </div>
         </div>
       </div>
@@ -2365,7 +2365,7 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
               {riwayatModalList.length === 0 ? (
                 <tr>
                   <td colSpan={3} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
-                    Belum ada riwayat mutasi tercatat di Sheet Riwayat.
+                    Belum ada riwayat mutasi yang tercatat.
                   </td>
                 </tr>
               ) : (

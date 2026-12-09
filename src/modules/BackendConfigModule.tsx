@@ -7,8 +7,11 @@ import {
   Copy,
   Database,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
+  FolderOpen,
+  FolderPlus,
   Image as ImageIcon,
   Mail,
   MessageCircle,
@@ -31,7 +34,7 @@ import {
   GAS_CODE_GS_TEMPLATE,
   GOOGLE_SHEETS_SCHEMA_REFERENCE,
 } from '../data/gasTemplate';
-import { apiService } from '../services/apiService';
+import { apiService, DEFAULT_DRIVE_FOLDERS } from '../services/apiService';
 import {
   DEFAULT_BRANDING,
   downloadDataUrlAsFile,
@@ -49,11 +52,13 @@ import {
 import type {
   AppBrandingSettings,
   BackendConfig,
+  DriveFolderEntry,
   NotificationLogEntry,
   SuperAdminSuiteState,
   WaGatewaySettings,
 } from '../types/sapadai';
 import { downloadTextFile } from '../utils/formatters';
+import { extractDriveFolderIdFromUrl } from '../utils/kinerjaHelpers';
 
 interface BackendConfigModuleProps {
   suite: SuperAdminSuiteState;
@@ -104,8 +109,35 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   }));
 
   const [activeTab, setActiveTab] = useState<
-    'codegs' | 'branding' | 'backend' | 'notifications'
+    'codegs' | 'drive' | 'branding' | 'backend' | 'notifications'
   >('codegs');
+
+  // Super Admin: Kelola Folder Penyimpanan Google Drive
+  const [driveFolders, setDriveFolders] = useState<DriveFolderEntry[]>(() =>
+    apiService.getCachedDriveFolders()
+  );
+  const [loadingDriveFolders, setLoadingDriveFolders] = useState(false);
+  const [driveSaveState, setDriveSaveState] = useState<SaveVisualState>('idle');
+  const [newFolderLabel, setNewFolderLabel] = useState('');
+  const [newFolderKey, setNewFolderKey] = useState('');
+  const [newFolderUrl, setNewFolderUrl] = useState('');
+  const [newFolderFormat, setNewFolderFormat] = useState('');
+  const [newFolderDesc, setNewFolderDesc] = useState('');
+
+  useEffect(() => {
+    if (activeTab !== 'drive') return;
+    let cancelled = false;
+    setLoadingDriveFolders(true);
+    void apiService.getDriveFolders().then((res) => {
+      if (!cancelled && res.folders.length > 0) {
+        setDriveFolders(res.folders);
+      }
+      if (!cancelled) setLoadingDriveFolders(false);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeTab]);
 
   useEffect(() => {
     if (activeTab !== 'branding') return;
@@ -386,6 +418,107 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     }
   };
 
+  const handleUpdateDriveFolderField = (
+    key: string,
+    field: keyof DriveFolderEntry,
+    value: string | boolean
+  ) => {
+    setDriveFolders((prev) =>
+      prev.map((item) => {
+        if (item.key !== key) return item;
+        if (field === 'folderUrl') {
+          const rawUrl = String(value);
+          const extracted = extractDriveFolderIdFromUrl(rawUrl);
+          return {
+            ...item,
+            folderUrl: rawUrl,
+            folderId: extracted || item.folderId,
+          };
+        }
+        return { ...item, [field]: value };
+      })
+    );
+  };
+
+  const handleAddCustomDriveFolder = () => {
+    const label = newFolderLabel.trim();
+    if (!label) {
+      onToast('Isi nama folder terlebih dahulu.');
+      return;
+    }
+    const rawKey = (newFolderKey.trim() || label)
+      .toLowerCase()
+      .replace(/[^a-z0-9_]+/g, '_')
+      .replace(/^_|_$/g, '');
+    if (!rawKey) {
+      onToast('Kunci folder tidak valid.');
+      return;
+    }
+    if (driveFolders.some((f) => f.key === rawKey)) {
+      onToast(`Kunci folder "${rawKey}" sudah terdaftar. Gunakan nama/kunci lain.`);
+      return;
+    }
+    const fid = extractDriveFolderIdFromUrl(newFolderUrl);
+    if (!fid) {
+      onToast('Tempelkan tautan folder Google Drive atau ID folder yang valid.');
+      return;
+    }
+    const entry: DriveFolderEntry = {
+      key: rawKey,
+      label,
+      folderId: fid,
+      folderUrl: `https://drive.google.com/drive/folders/${fid}?usp=drive_link`,
+      role: 'formatted',
+      namingFormat: newFolderFormat.trim() || '<KATEGORI> - <ID_DAI> - <NAMA_DAI>.<ext>',
+      description: newFolderDesc.trim() || `Folder salinan terformat untuk ${label}.`,
+      isSystem: false,
+      active: true,
+    };
+    setDriveFolders((prev) => [...prev, entry]);
+    setNewFolderLabel('');
+    setNewFolderKey('');
+    setNewFolderUrl('');
+    setNewFolderFormat('');
+    setNewFolderDesc('');
+    onToast(`Folder "${label}" ditambahkan. Klik Simpan Semua Folder untuk menerapkannya.`);
+  };
+
+  const handleRemoveCustomDriveFolder = (key: string) => {
+    setDriveFolders((prev) => prev.filter((f) => f.isSystem || f.key !== key));
+  };
+
+  const handleResetDefaultDriveFolders = () => {
+    setDriveFolders(DEFAULT_DRIVE_FOLDERS);
+    onToast('Daftar folder dikembalikan ke bawaan (Draf, Foto KTP/Wajah, Persetujuan Pimpinan). Klik Simpan untuk menerapkan.');
+  };
+
+  const handleSaveDriveFolders = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const invalid = driveFolders.find((f) => !extractDriveFolderIdFromUrl(f.folderUrl || f.folderId));
+    if (invalid) {
+      onToast(`Tautan/ID Google Drive untuk "${invalid.label}" belum valid.`);
+      return;
+    }
+    setDriveSaveState('saving');
+    const normalized = driveFolders.map((f) => {
+      const fid = extractDriveFolderIdFromUrl(f.folderUrl || f.folderId);
+      return {
+        ...f,
+        folderId: fid,
+        folderUrl: `https://drive.google.com/drive/folders/${fid}?usp=drive_link`,
+      };
+    });
+    const res = await apiService.saveDriveFolders(normalized);
+    if (res.ok) {
+      setDriveFolders(res.folders);
+      flashSaved(setDriveSaveState);
+      onToast('Seluruh konfigurasi folder Google Drive berhasil disimpan & disinkronkan.');
+    } else {
+      setDriveSaveState('idle');
+      onToast(res.error || 'Gagal menyimpan konfigurasi folder Drive.');
+    }
+  };
+
   const inputStyle = {
     backgroundColor: 'var(--bg-surface-muted)',
     borderColor: 'var(--border-subtle)',
@@ -435,6 +568,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       >
         {[
           { id: 'codegs' as const, label: 'Skrip Code.gs', icon: Code2 },
+          { id: 'drive' as const, label: 'Folder Drive', icon: FolderOpen },
           { id: 'branding' as const, label: 'Identitas, Logo & PWA', icon: Palette },
           { id: 'backend' as const, label: 'Backend & Data Live (GAS)', icon: Database },
           { id: 'notifications' as const, label: 'Notifikasi WA & Email', icon: Mail },
@@ -460,6 +594,314 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       </div>
 
       <SmoothTabPanel tabKey={activeTab}>
+        {/* ================================================================
+            TAB DRIVE: KELOLA FOLDER PENYIMPANAN GOOGLE DRIVE (SUPER ADMIN)
+            ================================================================ */}
+        {activeTab === 'drive' && (
+          <form onSubmit={handleSaveDriveFolders} className="space-y-5 text-xs">
+            <div className="surface-card p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div>
+                  <h2 className="text-sm font-bold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                    <FolderOpen className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                    <span>Manajemen Folder Penyimpanan Google Drive</span>
+                  </h2>
+                  <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Setiap berkas yang diunggah akan disimpan <strong>2 kali secara otomatis</strong>: berkas asli tanpa kompresi di folder <strong>Draf</strong>, dan salinan dengan nama file terformat rapi ke folder kategori tujuannya.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 self-start sm:self-center">
+                  <button
+                    type="button"
+                    onClick={handleResetDefaultDriveFolders}
+                    className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    <span>Bawaan</span>
+                  </button>
+                  <SaveButton
+                    type="submit"
+                    state={driveSaveState}
+                    label="Simpan Semua Folder"
+                    savingLabel="Menyimpan..."
+                    savedLabel="Tersimpan!"
+                    className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold cursor-pointer"
+                  />
+                </div>
+              </div>
+
+              {loadingDriveFolders ? (
+                <SmartLoader
+                  variant="wifi"
+                  size="sm"
+                  label="Memuat konfigurasi folder Google Drive..."
+                />
+              ) : (
+                <div className="space-y-3">
+                  {driveFolders.map((folder) => {
+                    const extractedId = extractDriveFolderIdFromUrl(folder.folderUrl || folder.folderId);
+                    const isDraf = folder.key === 'draf' || folder.role === 'draf';
+                    return (
+                      <div
+                        key={folder.key}
+                        className="rounded-xl border p-4 space-y-3"
+                        style={{
+                          borderColor: isDraf ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                          backgroundColor: isDraf ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                        }}
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2 flex-wrap">
+                            <span
+                              className="inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-bold"
+                              style={{
+                                backgroundColor: isDraf ? 'var(--accent-primary)' : 'var(--bg-surface)',
+                                color: isDraf ? '#ffffff' : 'var(--accent-primary)',
+                              }}
+                            >
+                              <FolderOpen className="h-3 w-3" />
+                              <span>{isDraf ? 'FOLDER DRAF (ASLI)' : 'FOLDER SALINAN TERFORMAT'}</span>
+                            </span>
+                            <span className="font-mono-code text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                              key: {folder.key}
+                            </span>
+                            {folder.isSystem && (
+                              <span
+                                className="rounded-md px-2 py-0.5 text-[10px] font-semibold"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface)',
+                                  color: 'var(--text-secondary)',
+                                }}
+                              >
+                                Folder Inti
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-center gap-2">
+                            {extractedId && (
+                              <a
+                                href={`https://drive.google.com/drive/folders/${extractedId}`}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-semibold hover:opacity-90"
+                                style={{
+                                  borderColor: 'var(--border-subtle)',
+                                  backgroundColor: 'var(--bg-surface)',
+                                  color: 'var(--accent-primary)',
+                                }}
+                              >
+                                <ExternalLink className="h-3 w-3" />
+                                <span>Buka Folder</span>
+                              </a>
+                            )}
+                            {!folder.isSystem && (
+                              <button
+                                type="button"
+                                onClick={() => handleRemoveCustomDriveFolder(folder.key)}
+                                className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold text-red-600 hover:bg-red-500/10 cursor-pointer"
+                                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                                title="Hapus folder kustom"
+                              >
+                                <Trash2 className="h-3 w-3" />
+                                <span>Hapus</span>
+                              </button>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                          <div>
+                            <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                              Nama Folder / Kegunaan
+                            </label>
+                            <input
+                              type="text"
+                              value={folder.label}
+                              onChange={(e) => handleUpdateDriveFolderField(folder.key, 'label', e.target.value)}
+                              className="w-full rounded-xl border px-3 py-2 text-xs font-medium"
+                              style={{
+                                backgroundColor: 'var(--bg-surface)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--text-primary)',
+                              }}
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                              Link Folder Google Drive atau ID Folder
+                            </label>
+                            <input
+                              type="text"
+                              value={folder.folderUrl}
+                              onChange={(e) => handleUpdateDriveFolderField(folder.key, 'folderUrl', e.target.value)}
+                              placeholder="https://drive.google.com/drive/folders/..."
+                              className="w-full rounded-xl border px-3 py-2 text-xs font-mono-code"
+                              style={{
+                                backgroundColor: 'var(--bg-surface)',
+                                borderColor: extractedId ? 'var(--border-subtle)' : '#ef4444',
+                                color: 'var(--text-primary)',
+                              }}
+                            />
+                            <div className="mt-1 flex items-center gap-1.5 text-[10px]">
+                              {extractedId ? (
+                                <span style={{ color: 'var(--status-success)' }}>
+                                  ID Folder terdeteksi: <strong className="font-mono-code">{extractedId}</strong>
+                                </span>
+                              ) : (
+                                <span className="text-red-500 font-semibold">
+                                  Link/ID Google Drive belum valid.
+                                </span>
+                              )}
+                            </div>
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                              Format Penamaan File
+                            </label>
+                            <input
+                              type="text"
+                              value={folder.namingFormat}
+                              onChange={(e) => handleUpdateDriveFolderField(folder.key, 'namingFormat', e.target.value)}
+                              className="w-full rounded-xl border px-3 py-2 text-xs font-mono-code"
+                              style={{
+                                backgroundColor: 'var(--bg-surface)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--text-primary)',
+                              }}
+                            />
+                          </div>
+
+                          <div>
+                            <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                              Keterangan
+                            </label>
+                            <input
+                              type="text"
+                              value={folder.description}
+                              onChange={(e) => handleUpdateDriveFolderField(folder.key, 'description', e.target.value)}
+                              className="w-full rounded-xl border px-3 py-2 text-xs"
+                              style={{
+                                backgroundColor: 'var(--bg-surface)',
+                                borderColor: 'var(--border-subtle)',
+                                color: 'var(--text-primary)',
+                              }}
+                            />
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </div>
+
+            {/* Tambah Folder Baru untuk Pengembangan Fitur Mendatang */}
+            <div className="surface-card p-5 space-y-4">
+              <div>
+                <h3 className="text-sm font-bold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                  <FolderPlus className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                  <span>Tambah Folder Kategori Baru</span>
+                </h3>
+                <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  Siapkan folder tujuan baru seiring bertambahnya fitur aplikasi (mis. SK Penempatan, Bukti Kafalah, Surat Izin/Cuti, atau Dokumen Kurikulum).
+                </p>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Nama Folder *
+                  </label>
+                  <input
+                    type="text"
+                    value={newFolderLabel}
+                    onChange={(e) => setNewFolderLabel(e.target.value)}
+                    placeholder="Contoh: Arsip SK Penempatan"
+                    className="w-full rounded-xl border px-3 py-2 text-xs"
+                    style={inputStyle}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Kunci Folder (opsional, otomatis dari nama)
+                  </label>
+                  <input
+                    type="text"
+                    value={newFolderKey}
+                    onChange={(e) => setNewFolderKey(e.target.value)}
+                    placeholder="Contoh: sk_penempatan"
+                    className="w-full rounded-xl border px-3 py-2 text-xs font-mono-code"
+                    style={inputStyle}
+                  />
+                </div>
+                <div className="md:col-span-2">
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Link Folder Google Drive atau ID Folder *
+                  </label>
+                  <input
+                    type="text"
+                    value={newFolderUrl}
+                    onChange={(e) => setNewFolderUrl(e.target.value)}
+                    placeholder="https://drive.google.com/drive/folders/..."
+                    className="w-full rounded-xl border px-3 py-2 text-xs font-mono-code"
+                    style={inputStyle}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Pola Penamaan File
+                  </label>
+                  <input
+                    type="text"
+                    value={newFolderFormat}
+                    onChange={(e) => setNewFolderFormat(e.target.value)}
+                    placeholder="SK - <TAHUN> - <ID_DAI> - <NAMA_DAI>.pdf"
+                    className="w-full rounded-xl border px-3 py-2 text-xs font-mono-code"
+                    style={inputStyle}
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Keterangan Singkat
+                  </label>
+                  <input
+                    type="text"
+                    value={newFolderDesc}
+                    onChange={(e) => setNewFolderDesc(e.target.value)}
+                    placeholder="Digunakan untuk menyimpan salinan SK resmi"
+                    className="w-full rounded-xl border px-3 py-2 text-xs"
+                    style={inputStyle}
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={handleAddCustomDriveFolder}
+                  className="inline-flex items-center gap-1.5 rounded-xl border px-4 py-2 text-xs font-bold cursor-pointer"
+                  style={{
+                    borderColor: 'var(--accent-primary)',
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--accent-primary)',
+                  }}
+                >
+                  <FolderPlus className="h-3.5 w-3.5" />
+                  <span>Tambahkan ke Daftar</span>
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+
         {/* ================================================================
             TAB 0: IDENTITAS APLIKASI, LOGO, FAVICON, PREVIEW LINK & PWA
             ================================================================ */}

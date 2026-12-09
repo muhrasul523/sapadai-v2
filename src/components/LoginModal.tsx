@@ -320,7 +320,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                       Metode Login (Hanya Dai/Daiyah Aktif)
                     </span>
                     <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      Terhubung ke Sheet Akun (Live)
+                      Portal Resmi Aktif
                     </span>
                   </div>
                   <div

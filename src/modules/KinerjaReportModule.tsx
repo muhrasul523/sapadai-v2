@@ -39,6 +39,7 @@ import {
   buildLajnahConfirmUrl,
   buildPimpinanWaMessage,
   buildPimpinanWaUrl,
+  DEFAULT_LAJNAH_WA_TEMPLATE,
   formatPenempatanLabel,
   isActiveDaiStatus,
   splitPhotoUrls,
@@ -89,8 +90,9 @@ function defaultConfigFrom(src?: Partial<KinerjaConfig> | null): KinerjaConfig {
   return {
     nama_tombol_sukses: src?.nama_tombol_sukses || 'Konfirmasi ke Lajnah Dai',
     link_tombol_sukses: src?.link_tombol_sukses || 'https://wa.me/6281243086241',
+    pesan_tombol_lajnah: src?.pesan_tombol_lajnah || DEFAULT_LAJNAH_WA_TEMPLATE,
     durasi_redirect: Number(src?.durasi_redirect || 0),
-    nama_tombol_pimpinan: src?.nama_tombol_pimpinan || 'Konfirmasi ke Pimpinan Tempat Tugas',
+    nama_tombol_pimpinan: src?.nama_tombol_pimpinan || 'Konfirmasi ke Pimpinan',
     pimpinan_tampilkan_tombol:
       src?.pimpinan_tampilkan_tombol !== undefined ? Boolean(src.pimpinan_tampilkan_tombol) : true,
     pimpinan_catatan_tambahan: src?.pimpinan_catatan_tambahan || '',
@@ -851,6 +853,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             role={role}
             currentUser={currentUser}
             allUsers={allUsers}
+            existingReports={scopedKinerjaReports}
             initData={initData}
             initLoading={initLoading}
             onReloadInit={loadInit}
@@ -931,6 +934,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   namaDai: rec.nama_dai,
                   daiId: rec.id_pengguna,
                   bulan: rec.bulan_laporan,
+                  penempatan,
                 });
                 const photos = splitPhotoUrls(rec.upload_persetujuan);
                 const showPimpinanBtn = initData?.config?.pimpinan_tampilkan_tombol !== false;
@@ -1013,7 +1017,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                           className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl text-xs font-bold bg-emerald-600 text-white hover:bg-emerald-700 transition-colors"
                         >
                           <Send className="w-3.5 h-3.5" />
-                          {initData?.config?.nama_tombol_pimpinan || 'Konfirmasi ke Pimpinan Tempat Tugas'}
+                          {initData?.config?.nama_tombol_pimpinan || 'Konfirmasi ke Pimpinan'}
                         </a>
                       ) : null}
                       <button
@@ -1117,6 +1121,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           role={role}
           currentUser={currentUser}
           allUsers={allUsers}
+          existingReports={scopedKinerjaReports}
           initData={initData}
           initLoading={initLoading}
           onReloadInit={loadInit}
@@ -1548,8 +1553,25 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                         setEditConfig((prev) => ({ ...prev, link_tombol_sukses: e.target.value }))
                       }
                       className="input-field text-xs"
-                      placeholder="https://wa.me/6281243086241?text=..."
+                      placeholder="https://wa.me/6281243086241"
                     />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                      Teks Pesan Otomatis ke Lajnah Dai
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={editConfig.pesan_tombol_lajnah || ''}
+                      onChange={(e) =>
+                        setEditConfig((prev) => ({ ...prev, pesan_tombol_lajnah: e.target.value }))
+                      }
+                      className="input-field text-xs leading-relaxed"
+                      placeholder={DEFAULT_LAJNAH_WA_TEMPLATE}
+                    />
+                    <p className="text-[11px] mt-1" style={{ color: 'var(--text-muted)' }}>
+                      Variabel otomatis: <code>{'{nama}'}</code>, <code>{'{id}'}</code>, <code>{'{bulan}'}</code>, <code>{'{penempatan}'}</code>.
+                    </p>
                   </div>
                 </div>
               </div>
@@ -1600,7 +1622,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                         }))
                       }
                       className="input-field text-xs"
-                      placeholder="Konfirmasi ke Pimpinan Tempat Tugas"
+                      placeholder="Konfirmasi ke Pimpinan"
                     />
                   </div>
                   <div>
