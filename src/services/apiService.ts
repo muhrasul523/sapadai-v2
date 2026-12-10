@@ -8,6 +8,7 @@ import { OFFICIAL_UNITS } from './wilayahService';
 import type {
   AccountCredentialRow,
   ActivityLogItem,
+  AdminAccount,
   AppBrandingSettings,
   AuthRole,
   BackendConfig,
@@ -150,6 +151,7 @@ function normalizeSnapshot(raw: Partial<SapadaiStateSnapshot> | null | undefined
   if (!raw) return createEmptyLiveSnapshot();
   return {
     users: Array.isArray(raw.users) ? normalizeUserRolesList(raw.users) : [],
+    admins: Array.isArray(raw.admins) ? raw.admins : loadCachedAdminsSafe(),
     units:
       Array.isArray(raw.units) && raw.units.length > 0
         ? raw.units
@@ -165,6 +167,17 @@ function normalizeSnapshot(raw: Partial<SapadaiStateSnapshot> | null | undefined
   };
 }
 
+function loadCachedAdminsSafe(): AdminAccount[] {
+  try {
+    const raw = localStorage.getItem('sapadai_admins_cache_v1');
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as AdminAccount[]) : [];
+  } catch {
+    return [];
+  }
+}
+
 const DEFAULT_CONFIG: BackendConfig = {
   mode: 'gas',
   gasEndpointUrl: DEFAULT_GAS_ENDPOINT_URL,
@@ -176,6 +189,7 @@ const DEFAULT_CONFIG: BackendConfig = {
 export function createEmptyLiveSnapshot(): SapadaiStateSnapshot {
   return {
     users: [],
+    admins: [],
     units: OFFICIAL_UNITS.map((u) => ({ ...u })),
     placementHistory: [],
     reports: [],
@@ -2607,6 +2621,104 @@ export const apiService = {
       ok: false,
       assignments,
       error: res.error || 'Pembagian verifikator belum tersinkron. Coba simpan ulang.',
+    };
+  },
+
+  loadCachedAdmins(): AdminAccount[] {
+    return loadCachedAdminsSafe();
+  },
+
+  async listAdmins(): Promise<{ ok: boolean; admins: AdminAccount[]; error?: string }> {
+    const cfg = this.getConfig();
+    const cached = loadCachedAdminsSafe();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, admins: cached };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=listAdmins&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && Array.isArray(json.admins)) {
+          const list = json.admins as AdminAccount[];
+          try {
+            localStorage.setItem('sapadai_admins_cache_v1', JSON.stringify(list));
+          } catch {
+            // ignore
+          }
+          return { ok: true, admins: list };
+        }
+      }
+    } catch {
+      // fallback to cache
+    }
+    return { ok: false, admins: cached };
+  },
+
+  async saveAdmin(
+    payload: Omit<AdminAccount, 'id' | 'role'> & { id?: string },
+    actor?: { actorId?: string; actorName?: string }
+  ): Promise<{ ok: boolean; admin?: AdminAccount; admins: AdminAccount[]; error?: string }> {
+    const res = await this.postToGasIfEnabled('saveAdmin', {
+      ...payload,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+    });
+    if (res.ok && res.data) {
+      const list = Array.isArray(res.data.admins)
+        ? (res.data.admins as AdminAccount[])
+        : loadCachedAdminsSafe();
+      try {
+        localStorage.setItem('sapadai_admins_cache_v1', JSON.stringify(list));
+      } catch {
+        // ignore
+      }
+      const snap = this.loadLocalSnapshot();
+      const nextSnap: SapadaiStateSnapshot = { ...snap, admins: list };
+      this.saveLocalSnapshot(nextSnap);
+      return {
+        ok: true,
+        admin: res.data.admin as AdminAccount | undefined,
+        admins: list,
+      };
+    }
+    return {
+      ok: false,
+      admins: loadCachedAdminsSafe(),
+      error: res.error || 'Gagal menyimpan data Admin.',
+    };
+  },
+
+  async deleteAdmin(
+    id: string,
+    actor?: { actorId?: string; actorName?: string }
+  ): Promise<{ ok: boolean; admins: AdminAccount[]; error?: string }> {
+    const res = await this.postToGasIfEnabled('deleteAdmin', {
+      id,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+    });
+    if (res.ok && res.data) {
+      const list = Array.isArray(res.data.admins)
+        ? (res.data.admins as AdminAccount[])
+        : loadCachedAdminsSafe().filter((a) => a.id !== id);
+      try {
+        localStorage.setItem('sapadai_admins_cache_v1', JSON.stringify(list));
+      } catch {
+        // ignore
+      }
+      const snap = this.loadLocalSnapshot();
+      const nextSnap: SapadaiStateSnapshot = { ...snap, admins: list };
+      this.saveLocalSnapshot(nextSnap);
+      return { ok: true, admins: list };
+    }
+    return {
+      ok: false,
+      admins: loadCachedAdminsSafe(),
+      error: res.error || 'Gagal menghapus data Admin.',
     };
   },
 };

@@ -31,6 +31,7 @@ import {
 import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
 import { apiService } from '../services/apiService';
 import type {
+  AdminAccount,
   AuthRole,
   KinerjaConfig,
   KinerjaInitData,
@@ -45,6 +46,7 @@ import {
   buildPimpinanWaMessage,
   buildPimpinanWaUrl,
   DEFAULT_LAJNAH_WA_TEMPLATE,
+  formatIndoDateTimeShort,
   formatPenempatanLabel,
   getCanonicalDaiName,
   isActiveDaiStatus,
@@ -63,10 +65,12 @@ import {
 } from './KinerjaVerifikasiModule';
 
 interface KinerjaReportModuleProps {
+  mode?: 'laporan' | 'verifikasi';
   role: AuthRole;
   currentUser: UserAccount;
   allUsers: UserAccount[];
   scopedUsers: UserAccount[];
+  admins?: AdminAccount[];
   externalInitData?: KinerjaInitData | null;
   onInitDataUpdated?: (data: KinerjaInitData) => void;
   externalVerifikasiList?: KinerjaVerifikasiRecord[];
@@ -77,15 +81,9 @@ interface KinerjaReportModuleProps {
 }
 
 type DaiTab = 'input' | 'riwayat';
-type AdminTab = 'verifikasi' | 'keseluruhan' | 'per_orang' | 'rekap_verifikator' | 'akses_insidentil';
-type SuperAdminTab =
-  | 'verifikasi'
-  | 'keseluruhan'
-  | 'per_orang'
-  | 'rekap_verifikator'
-  | 'pembagian_verifikator'
-  | 'input'
-  | 'pengaturan';
+type AdminLaporanTab = 'keseluruhan' | 'per_orang' | 'akses_insidentil';
+type SuperAdminLaporanTab = 'keseluruhan' | 'per_orang' | 'input' | 'pengaturan';
+type VerifikasiMenuTab = 'verifikasi' | 'rekap_verifikator' | 'pembagian_verifikator';
 
 function toNum(v: number | string | undefined): number {
   const n = Number(v);
@@ -141,10 +139,12 @@ function defaultConfigFrom(src?: Partial<KinerjaConfig> | null): KinerjaConfig {
 }
 
 export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
+  mode = 'laporan',
   role,
   currentUser,
   allUsers,
   scopedUsers,
+  admins = [],
   externalInitData = null,
   onInitDataUpdated,
   externalVerifikasiList,
@@ -158,8 +158,9 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
   const isSuperAdmin = role === 'super_admin';
 
   const [daiTab, setDaiTab] = useState<DaiTab>('input');
-  const [adminTab, setAdminTab] = useState<AdminTab>('verifikasi');
-  const [superTab, setSuperTab] = useState<SuperAdminTab>('verifikasi');
+  const [adminTab, setAdminTab] = useState<AdminLaporanTab>('keseluruhan');
+  const [superTab, setSuperTab] = useState<SuperAdminLaporanTab>('keseluruhan');
+  const [verifMenuTab, setVerifMenuTab] = useState<VerifikasiMenuTab>('verifikasi');
 
   const [initData, setInitData] = useState<KinerjaInitData | null>(
     () => externalInitData || apiService.loadCachedKinerjaInit()
@@ -726,7 +727,107 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
   );
 
   // ============================================================================
-  // VIEW A: ADMIN & ADMIN MUSLIMAH
+  // VIEW 0: MENU KHUSUS VERIFIKASI LAPORAN (ADMIN, ADMIN MUSLIMAH, SUPER ADMIN)
+  // ============================================================================
+  if (mode === 'verifikasi' && !isDaiRole) {
+    const verifTabs: { key: VerifikasiMenuTab; label: string; icon: React.FC<{ className?: string }> }[] =
+      isSuperAdmin
+        ? [
+            { key: 'verifikasi', label: 'Verifikasi Laporan', icon: ShieldCheck },
+            { key: 'rekap_verifikator', label: 'Rekap Verifikator', icon: BarChart3 },
+            { key: 'pembagian_verifikator', label: 'Pembagian Verifikator', icon: UserCog },
+          ]
+        : [
+            { key: 'verifikasi', label: 'Verifikasi Laporan', icon: ShieldCheck },
+            { key: 'rekap_verifikator', label: 'Rekap Verifikator', icon: BarChart3 },
+          ];
+
+    return (
+      <div className="space-y-4">
+        <div className="surface-card p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div
+            className="inline-flex flex-wrap p-1 rounded-xl border gap-1"
+            style={{
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            {verifTabs.map((item) => {
+              const Icon = item.icon;
+              const active = verifMenuTab === item.key;
+              return (
+                <button
+                  key={item.key}
+                  type="button"
+                  onClick={() => setVerifMenuTab(item.key)}
+                  className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
+                  style={
+                    active
+                      ? {
+                          backgroundColor: 'var(--accent-primary)',
+                          color: 'var(--accent-on-primary)',
+                        }
+                      : { color: 'var(--text-secondary)' }
+                  }
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  {item.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {verifMenuTab === 'verifikasi' && (
+          <KinerjaVerifikasiWorkspace
+            role={role}
+            currentUser={currentUser}
+            allUsers={allUsers}
+            scopedUsers={scopedUsers}
+            reports={scopedKinerjaReports}
+            verifikasiList={verifikasiList}
+            assignments={assignments}
+            availableMonths={availableMonths}
+            activeMonthPrimary={activeMonthPrimary}
+            loading={reportsLoading || verifLoading}
+            onRefresh={() => {
+              void loadInit();
+              void loadReports();
+              void loadVerifikasi();
+            }}
+            onVerifikasiSaved={handleVerifikasiSaved}
+            onToast={onToast}
+          />
+        )}
+
+        {verifMenuTab === 'rekap_verifikator' && (
+          <RekapVerifikatorPanel
+            allUsers={allUsers}
+            admins={admins}
+            reports={reports}
+            verifikasiList={verifikasiList}
+            assignments={assignments}
+            availableMonths={availableMonths}
+            activeMonthPrimary={activeMonthPrimary}
+          />
+        )}
+
+        {isSuperAdmin && verifMenuTab === 'pembagian_verifikator' && (
+          <PembagianVerifikatorPanel
+            allUsers={allUsers}
+            admins={admins}
+            currentUser={currentUser}
+            assignments={assignments}
+            onAssignmentsSaved={(next) => setAssignments(next)}
+            onToast={onToast}
+          />
+        )}
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // VIEW A: ADMIN & ADMIN MUSLIMAH — MENU LAPORAN KINERJA
   // (Banner Countdown + Keseluruhan + Per Orang + Jadwal Insidentil & Akses)
   // ============================================================================
   if (isAdminRole) {
@@ -749,10 +850,8 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             }}
           >
             {[
-              { key: 'verifikasi' as const, label: 'Verifikasi Laporan', icon: ShieldCheck },
               { key: 'keseluruhan' as const, label: 'Keseluruhan (Tabel)', icon: Table2 },
               { key: 'per_orang' as const, label: 'Per Orang', icon: User },
-              { key: 'rekap_verifikator' as const, label: 'Rekap Verifikator', icon: BarChart3 },
               {
                 key: 'akses_insidentil' as const,
                 label: `Jadwal Insidentil (${scopedSelectedCount})`,
@@ -766,7 +865,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   key={item.key}
                   type="button"
                   onClick={() => setAdminTab(item.key)}
-                  className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                  className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                   style={
                     active
                       ? {
@@ -776,46 +875,13 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                       : { color: 'var(--text-secondary)' }
                   }
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
                   {item.label}
                 </button>
               );
             })}
           </div>
         </div>
-
-        {adminTab === 'verifikasi' && (
-          <KinerjaVerifikasiWorkspace
-            role={role}
-            currentUser={currentUser}
-            allUsers={allUsers}
-            scopedUsers={scopedUsers}
-            reports={scopedKinerjaReports}
-            verifikasiList={verifikasiList}
-            assignments={assignments}
-            availableMonths={availableMonths}
-            activeMonthPrimary={activeMonthPrimary}
-            loading={reportsLoading || verifLoading}
-            onRefresh={() => {
-              void loadInit();
-              void loadReports();
-              void loadVerifikasi();
-            }}
-            onVerifikasiSaved={handleVerifikasiSaved}
-            onToast={onToast}
-          />
-        )}
-
-        {adminTab === 'rekap_verifikator' && (
-          <RekapVerifikatorPanel
-            allUsers={allUsers}
-            reports={reports}
-            verifikasiList={verifikasiList}
-            assignments={assignments}
-            availableMonths={availableMonths}
-            activeMonthPrimary={activeMonthPrimary}
-          />
-        )}
 
         {(adminTab === 'keseluruhan' || adminTab === 'per_orang') && (
           <KinerjaAdminMonitor
@@ -1106,7 +1172,17 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                         </div>
                         <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
                           Nama: <strong>{getCanonicalDaiName(currentUser, rec.nama_dai)}</strong> · Amanah:{' '}
-                          <strong>{rec.amanah || '-'}</strong> · Dikirim: {rec.timestamp || '-'}
+                          <strong>{rec.amanah || '-'}</strong> · Masuk:{' '}
+                          <strong className="tabular-nums">{formatIndoDateTimeShort(rec.timestamp)}</strong>
+                          {resolvedVerif.latestVerif?.timestamp && (
+                            <>
+                              {' '}
+                              · Diverifikasi:{' '}
+                              <strong className="tabular-nums">
+                                {formatIndoDateTimeShort(resolvedVerif.latestVerif.timestamp)}
+                              </strong>
+                            </>
+                          )}
                         </p>
                       </div>
                       {photos.length > 0 && (
@@ -1143,7 +1219,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                             : 'Catatan Verifikator:'}{' '}
                           <span className="font-normal" style={{ color: 'var(--text-muted)' }}>
                             ({resolvedVerif.latestVerif.nama_verifikator || resolvedVerif.latestVerif.id_verifikator} ·{' '}
-                            {resolvedVerif.latestVerif.timestamp})
+                            {formatIndoDateTimeShort(resolvedVerif.latestVerif.timestamp)})
                           </span>
                         </div>
                         <div style={{ color: 'var(--text-primary)' }}>
@@ -1252,11 +1328,8 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           }}
         >
           {[
-            { key: 'verifikasi' as const, label: 'Verifikasi Laporan', icon: ShieldCheck },
             { key: 'keseluruhan' as const, label: 'Keseluruhan (Tabel)', icon: Table2 },
             { key: 'per_orang' as const, label: 'Per Orang', icon: User },
-            { key: 'rekap_verifikator' as const, label: 'Rekap Verifikator', icon: BarChart3 },
-            { key: 'pembagian_verifikator' as const, label: 'Pembagian Verifikator', icon: UserCog },
             { key: 'input' as const, label: 'Form Input', icon: ClipboardEdit },
             { key: 'pengaturan' as const, label: 'Jadwal, Akses & Amanah', icon: Settings2 },
           ].map((item) => {
@@ -1267,7 +1340,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                 key={item.key}
                 type="button"
                 onClick={() => setSuperTab(item.key)}
-                className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-1.5 cursor-pointer"
+                className="px-3.5 py-2 rounded-lg text-xs font-bold transition-all inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap"
                 style={
                   active
                     ? {
@@ -1277,56 +1350,13 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                     : { color: 'var(--text-secondary)' }
                 }
               >
-                <Icon className="w-3.5 h-3.5" />
+                <Icon className="w-3.5 h-3.5 shrink-0" />
                 {item.label}
               </button>
             );
           })}
         </div>
       </div>
-
-      {superTab === 'verifikasi' && (
-        <KinerjaVerifikasiWorkspace
-          role={role}
-          currentUser={currentUser}
-          allUsers={allUsers}
-          scopedUsers={scopedUsers}
-          reports={scopedKinerjaReports}
-          verifikasiList={verifikasiList}
-          assignments={assignments}
-          availableMonths={availableMonths}
-          activeMonthPrimary={activeMonthPrimary}
-          loading={reportsLoading || verifLoading}
-          onRefresh={() => {
-            void loadInit();
-            void loadReports();
-            void loadVerifikasi();
-          }}
-          onVerifikasiSaved={handleVerifikasiSaved}
-          onToast={onToast}
-        />
-      )}
-
-      {superTab === 'rekap_verifikator' && (
-        <RekapVerifikatorPanel
-          allUsers={allUsers}
-          reports={reports}
-          verifikasiList={verifikasiList}
-          assignments={assignments}
-          availableMonths={availableMonths}
-          activeMonthPrimary={activeMonthPrimary}
-        />
-      )}
-
-      {superTab === 'pembagian_verifikator' && (
-        <PembagianVerifikatorPanel
-          allUsers={allUsers}
-          currentUser={currentUser}
-          assignments={assignments}
-          onAssignmentsSaved={(next) => setAssignments(next)}
-          onToast={onToast}
-        />
-      )}
 
       {(superTab === 'keseluruhan' || superTab === 'per_orang') && (
         <KinerjaAdminMonitor

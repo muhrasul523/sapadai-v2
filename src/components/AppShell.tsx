@@ -107,6 +107,12 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     sectionTitle: 'Kinerja, Kafalah & Layanan',
   },
   {
+    key: 'verifikasi_laporan',
+    label: 'Verifikasi Laporan',
+    icon: ShieldCheck,
+    roles: ['super_admin', 'admin', 'admin_muslimah'],
+  },
+  {
     key: 'kinerja_kafalah',
     label: 'Kinerja dan Kafalah Dai',
     icon: Wallet,
@@ -146,7 +152,7 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
   },
   {
     key: 'manajemen_admin',
-    label: 'Admin & Muslimah',
+    label: 'Admin',
     icon: ShieldCheck,
     roles: ['super_admin'],
   },
@@ -276,10 +282,10 @@ export const AppShell: React.FC<AppShellProps> = ({
   // Mobile quick bottom nav (4 daily items + Menu drawer trigger)
   const mobileQuickKeys: MenuKey[] =
     role === 'super_admin'
-      ? ['dashboard', 'sdm', 'penempatan', 'konfigurasi_gas']
+      ? ['dashboard', 'sdm', 'verifikasi_laporan', 'konfigurasi_gas']
       : role === 'dai' || role === 'daiyah'
         ? ['dashboard', 'laporan', 'kinerja_kafalah', 'tanggungan_kafalah']
-        : ['dashboard', 'sdm', 'penempatan', 'laporan'];
+        : ['dashboard', 'sdm', 'laporan', 'verifikasi_laporan'];
 
   const renderSidebarBody = (isMobile = false) => {
     const isMini = collapsed && !isMobile;

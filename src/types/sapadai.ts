@@ -36,6 +36,7 @@ export type MenuKey =
   | 'akun'
   | 'profil'
   | 'laporan'
+  | 'verifikasi_laporan'
   | 'status_laporan'
   | 'kinerja_kafalah'
   | 'tanggungan_kafalah'
@@ -474,6 +475,20 @@ export interface VerifikatorAssignment {
   assignedDaiIds: string[];
 }
 
+export interface AdminAccount {
+  id: string; // e.g., ADM-001
+  nama: string;
+  whatsapp: string; // normalized 628...
+  kodeAkses: string; // kata sandi login khusus admin
+  gender: GenderCode; // 'L' -> Admin (Dai), 'P' -> Admin Muslimah (Daiyah)
+  role: 'admin' | 'admin_muslimah';
+  email?: string;
+  status: 'Aktif' | 'Nonaktif';
+  kodeVerifikator?: string; // e.g., V-01, V-02
+  createdAt?: string;
+  updatedAt?: string;
+}
+
 export interface KafalahRecord {
   id: string;
   userId: string;
@@ -550,6 +565,7 @@ export interface BackendConfig {
 
 export interface SapadaiStateSnapshot {
   users: UserAccount[];
+  admins?: AdminAccount[];
   units?: PlacementUnitItem[];
   placementHistory?: PlacementHistoryItem[];
   reports: MonthlyReport[];

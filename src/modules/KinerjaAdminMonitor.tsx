@@ -30,6 +30,7 @@ import {
   buildPimpinanWaMessage,
   buildPimpinanWaUrl,
   exportKinerjaToCsv,
+  formatIndoDateTimeShort,
   formatPenempatanLabel,
   getCanonicalDaiName,
   resolveDaiMonthVerificationStatus,
@@ -860,7 +861,16 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                         borderColor: 'var(--border-subtle)',
                       }}
                     >
-                      Waktu Input
+                      Waktu Masuk
+                    </th>
+                    <th
+                      className="text-left font-semibold px-3 py-3 border-b whitespace-nowrap"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-muted)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      Waktu Diverifikasi
                     </th>
                     <th
                       className="text-center font-semibold px-3 py-3 border-b whitespace-nowrap"
@@ -1093,7 +1103,30 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                             color: 'var(--text-secondary)',
                           }}
                         >
-                          {rec.timestamp || '-'}
+                          {formatIndoDateTimeShort(rec.timestamp)}
+                        </td>
+                        <td
+                          className="px-3 py-2.5 border-b whitespace-nowrap tabular-nums text-[11px]"
+                          style={{
+                            backgroundColor: rowBg,
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {resolvedVerif.latestVerif?.timestamp ? (
+                            <div>
+                              <div className="font-medium">
+                                {formatIndoDateTimeShort(resolvedVerif.latestVerif.timestamp)}
+                              </div>
+                              {resolvedVerif.latestVerif.nama_verifikator && (
+                                <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                  {resolvedVerif.latestVerif.nama_verifikator}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <span style={{ color: 'var(--text-muted)' }}>-</span>
+                          )}
                         </td>
                         <td
                           className="px-3 py-2.5 border-b text-center whitespace-nowrap"
@@ -1390,30 +1423,82 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-3">
-                    {/* Meta + Approval Photos */}
-                    <div className="surface-card p-4 space-y-3">
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                        <div>
-                          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                            Bulan Laporan
+                    {/* Meta + Verification Status + Approval Photos */}
+                    {(() => {
+                      const personVerif = resolveDaiMonthVerificationStatus(
+                        activeRecord.id_pengguna,
+                        activeRecord.bulan_laporan,
+                        activeRecord,
+                        verifikasiList
+                      );
+                      return (
+                        <div className="surface-card p-4 space-y-3">
+                          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3 text-xs">
+                            <div>
+                              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                Bulan Laporan
+                              </div>
+                              <div className="font-bold mt-0.5">{activeRecord.bulan_laporan}</div>
+                            </div>
+                            <div>
+                              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                Status Verifikasi
+                              </div>
+                              <div className="mt-1">
+                                {renderVerifikasiStatusBadge(personVerif.status, true)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                Amanah Struktural
+                              </div>
+                              <div className="font-bold mt-0.5">{activeRecord.amanah || '-'}</div>
+                            </div>
+                            <div>
+                              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                Waktu Masuk
+                              </div>
+                              <div className="font-semibold mt-0.5 tabular-nums">
+                                {formatIndoDateTimeShort(activeRecord.timestamp)}
+                              </div>
+                            </div>
+                            <div>
+                              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                Waktu Diverifikasi
+                              </div>
+                              <div className="font-semibold mt-0.5 tabular-nums">
+                                {personVerif.latestVerif?.timestamp
+                                  ? formatIndoDateTimeShort(personVerif.latestVerif.timestamp)
+                                  : '-'}
+                              </div>
+                              {personVerif.latestVerif?.nama_verifikator && (
+                                <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                  Oleh: {personVerif.latestVerif.nama_verifikator}
+                                </div>
+                              )}
+                            </div>
                           </div>
-                          <div className="font-bold mt-0.5">{activeRecord.bulan_laporan}</div>
-                        </div>
-                        <div>
-                          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                            Amanah Struktural
-                          </div>
-                          <div className="font-bold mt-0.5">{activeRecord.amanah || '-'}</div>
-                        </div>
-                        <div>
-                          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                            Terakhir Dikirim
-                          </div>
-                          <div className="font-semibold mt-0.5 tabular-nums">
-                            {activeRecord.timestamp || '-'}
-                          </div>
-                        </div>
-                      </div>
+
+                          {personVerif.latestVerif?.catatan && (
+                            <div
+                              className="rounded-xl border px-3 py-2 text-xs"
+                              style={{
+                                borderColor:
+                                  personVerif.status === 'Ditolak'
+                                    ? 'rgba(239,68,68,0.35)'
+                                    : 'rgba(16,185,129,0.3)',
+                                backgroundColor:
+                                  personVerif.status === 'Ditolak'
+                                    ? 'rgba(239,68,68,0.06)'
+                                    : 'rgba(16,185,129,0.05)',
+                              }}
+                            >
+                              <span className="font-bold text-[11px]">Catatan Verifikator: </span>
+                              <span style={{ color: 'var(--text-secondary)' }}>
+                                {personVerif.latestVerif.catatan}
+                              </span>
+                            </div>
+                          )}
 
                       {splitPhotoUrls(activeRecord.upload_persetujuan).length > 0 && (
                         <div className="pt-2.5 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -1441,7 +1526,9 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                           </div>
                         </div>
                       )}
-                    </div>
+                        </div>
+                      );
+                    })()}
 
                     {/* A. Karya Unggulan */}
                     <div className="surface-card p-4 space-y-3">

@@ -46,6 +46,7 @@ import {
   createRowUid,
   evaluateKinerjaSchedule,
   formatCountdownParts,
+  formatIndoDateTimeShort,
   formatPenempatanLabel,
   getCanonicalDaiName,
   isValidName,
@@ -1359,6 +1360,21 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 </span>
                 {renderVerifikasiStatusBadge(selectedMonthVerif.status, true)}
               </div>
+              {(selectedMonthExistingReport?.timestamp || selectedMonthVerif.latestVerif?.timestamp) && (
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  {selectedMonthExistingReport?.timestamp && (
+                    <span>Masuk: {formatIndoDateTimeShort(selectedMonthExistingReport.timestamp)}</span>
+                  )}
+                  {selectedMonthVerif.latestVerif?.timestamp && (
+                    <span>
+                      Diverifikasi: {formatIndoDateTimeShort(selectedMonthVerif.latestVerif.timestamp)}
+                      {selectedMonthVerif.latestVerif.nama_verifikator
+                        ? ` (${selectedMonthVerif.latestVerif.nama_verifikator})`
+                        : ''}
+                    </span>
+                  )}
+                </div>
+              )}
               {selectedMonthVerif.latestVerif?.catatan && (
                 <p className="text-[11px] leading-snug pt-0.5" style={{ color: 'var(--text-primary)' }}>
                   <strong>Catatan Verifikator:</strong> {selectedMonthVerif.latestVerif.catatan}

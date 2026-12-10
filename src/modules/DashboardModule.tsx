@@ -227,7 +227,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           ) : (
             <button
               type="button"
-              onClick={() => onNavigate('laporan')}
+              onClick={() => onNavigate('verifikasi_laporan')}
               className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
             >
               <ClipboardCheck className="h-4 w-4" />

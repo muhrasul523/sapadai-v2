@@ -58,15 +58,91 @@ export function formatPeriodLabel(period: string): string {
   return `${months[idx] ?? month} ${year}`;
 }
 
+const SHORT_ID_MONTHS_FMT = [
+  'Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun',
+  'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des',
+];
+
+function parseAnyIndoDate(raw?: string): {
+  year: number;
+  month: number; // 1-12
+  day: number;
+  hour?: number;
+  minute?: number;
+} | null {
+  const s = String(raw || '').trim();
+  if (!s || s === '-') return null;
+
+  // Format: DD/MM/YYYY [HH:mm[:ss]] (from Google Sheets WITA timestamps)
+  const dmy = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[\s,]+(\d{1,2})[:.](\d{2})(?:[:.]\d{2})?)?/);
+  if (dmy) {
+    const day = parseInt(dmy[1], 10);
+    const month = parseInt(dmy[2], 10);
+    const year = parseInt(dmy[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return {
+        year,
+        month,
+        day,
+        hour: dmy[4] !== undefined ? parseInt(dmy[4], 10) : undefined,
+        minute: dmy[5] !== undefined ? parseInt(dmy[5], 10) : undefined,
+      };
+    }
+  }
+
+  // Format: YYYY-MM-DD [HH:mm[:ss]] or YYYY-MM-DDTHH:mm[:ss]
+  const ymd = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[T\s]+(\d{1,2}):(\d{2})(?::\d{2})?)?/);
+  if (ymd) {
+    const year = parseInt(ymd[1], 10);
+    const month = parseInt(ymd[2], 10);
+    const day = parseInt(ymd[3], 10);
+    if (month >= 1 && month <= 12 && day >= 1 && day <= 31) {
+      return {
+        year,
+        month,
+        day,
+        hour: ymd[4] !== undefined ? parseInt(ymd[4], 10) : undefined,
+        minute: ymd[5] !== undefined ? parseInt(ymd[5], 10) : undefined,
+      };
+    }
+  }
+
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime())) {
+    const hasTime = /\d{1,2}:\d{2}/.test(s);
+    return {
+      year: parsed.getFullYear(),
+      month: parsed.getMonth() + 1,
+      day: parsed.getDate(),
+      hour: hasTime ? parsed.getHours() : undefined,
+      minute: hasTime ? parsed.getMinutes() : undefined,
+    };
+  }
+  return null;
+}
+
+/** Format tanggal standar aplikasi: "5 Nov 2026" (tanpa 0 di depan, bukan 5/11/2026) */
 export function formatDateId(dateStr?: string): string {
   if (!dateStr) return '-';
-  const parsed = new Date(dateStr);
-  if (Number.isNaN(parsed.getTime())) return dateStr;
-  return new Intl.DateTimeFormat('id-ID', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(parsed);
+  const p = parseAnyIndoDate(dateStr);
+  if (!p) return String(dateStr).trim() || '-';
+  const mon = SHORT_ID_MONTHS_FMT[p.month - 1] || String(p.month);
+  return `${p.day} ${mon} ${p.year}`;
+}
+
+/** Format tanggal & jam standar aplikasi: "5 Nov 2026, 08:15" (atau "5 Nov 2026" jika tanpa jam) */
+export function formatDateTimeId(dateStr?: string): string {
+  if (!dateStr) return '-';
+  const p = parseAnyIndoDate(dateStr);
+  if (!p) return String(dateStr).trim() || '-';
+  const mon = SHORT_ID_MONTHS_FMT[p.month - 1] || String(p.month);
+  const datePart = `${p.day} ${mon} ${p.year}`;
+  if (p.hour !== undefined && p.minute !== undefined) {
+    const hh = String(p.hour).padStart(2, '0');
+    const mm = String(p.minute).padStart(2, '0');
+    return `${datePart}, ${hh}:${mm}`;
+  }
+  return datePart;
 }
 
 /**

@@ -44,6 +44,7 @@ import {
 import { sendDualNotification } from './services/notificationService';
 import { superAdminService } from './services/superAdminService';
 import type {
+  AdminAccount,
   AppBrandingSettings,
   AuthRole,
   ContactPerson,
@@ -308,6 +309,31 @@ export default function App() {
 
   const currentUser: UserAccount = useMemo(() => {
     const sessionUidUpper = (session.userId || '').trim().toUpperCase();
+    // 1. Cek di daftar Admin terpisah (Sheet 13_Admin)
+    const matchedAdmin = (snapshot.admins || []).find(
+      (a) => a.id.trim().toUpperCase() === sessionUidUpper
+    );
+    if (matchedAdmin) {
+      const aRole: AuthRole = matchedAdmin.gender === 'P' ? 'admin_muslimah' : 'admin';
+      return {
+        ...FALLBACK_LIVE_SESSION_USER,
+        id: matchedAdmin.id,
+        namaLengkap: matchedAdmin.nama,
+        role: aRole,
+        roles: [aRole],
+        gender: matchedAdmin.gender,
+        whatsapp: matchedAdmin.whatsapp,
+        email: matchedAdmin.email || '',
+        statusKeaktifan: matchedAdmin.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
+        nomorSK: matchedAdmin.kodeVerifikator || '',
+        profil: {
+          ...FALLBACK_LIVE_SESSION_USER.profil,
+          namaLengkapTanpaGelar: matchedAdmin.nama,
+        },
+      };
+    }
+
+    // 2. Cek di daftar SDM Dai/Daiyah & Super Admin
     const byId = snapshot.users.find((u) => u.id.toUpperCase() === sessionUidUpper);
     if (byId) {
       if (byId.id.toUpperCase() === SUPER_ADMIN_PRIMARY_ID) {
@@ -328,7 +354,7 @@ export default function App() {
     if (byRole) return byRole;
     if (snapshot.users[0]) return snapshot.users[0];
     return FALLBACK_LIVE_SESSION_USER;
-  }, [snapshot.users, session.userId, session.role]);
+  }, [snapshot.users, snapshot.admins, session.userId, session.role]);
 
   // Automatically record active authenticated account to local 1-click Login History
   useEffect(() => {
@@ -381,17 +407,76 @@ export default function App() {
     }, durationMs);
   }, []);
 
+  const handleRefreshAdmins = useCallback(async () => {
+    const res = await apiService.listAdmins();
+    if (res.ok) {
+      setSnapshot((prev) => ({ ...prev, admins: res.admins }));
+    }
+  }, []);
+
+  const handleSaveAdmin = useCallback(
+    async (payload: Omit<AdminAccount, 'id' | 'role'> & { id?: string }) => {
+      const res = await apiService.saveAdmin(payload, {
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+      });
+      if (res.ok) {
+        setSnapshot((prev) => ({ ...prev, admins: res.admins }));
+      }
+      return { ok: res.ok, error: res.error };
+    },
+    [currentUser.id, currentUser.namaLengkap]
+  );
+
+  const handleDeleteAdmin = useCallback(
+    async (id: string) => {
+      const res = await apiService.deleteAdmin(id, {
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+      });
+      if (res.ok) {
+        setSnapshot((prev) => ({ ...prev, admins: res.admins }));
+      }
+      return { ok: res.ok, error: res.error };
+    },
+    [currentUser.id, currentUser.namaLengkap]
+  );
+
   const handleSelectSession = (role: UserRole, userId?: string, syncedUser?: UserAccount) => {
     if (syncedUser) {
-      setSnapshot((prev) => {
-        const idx = prev.users.findIndex(
-          (u) => u.id.toUpperCase() === syncedUser.id.toUpperCase()
-        );
-        const nextUsers = [...prev.users];
-        if (idx >= 0) nextUsers[idx] = { ...nextUsers[idx], ...syncedUser };
-        else nextUsers.push(syncedUser);
-        return { ...prev, users: nextUsers };
-      });
+      const isSeparatedAdmin =
+        /^ADM-/i.test(syncedUser.id) &&
+        (syncedUser.role === 'admin' || syncedUser.role === 'admin_muslimah');
+      if (isSeparatedAdmin) {
+        setSnapshot((prev) => {
+          const list = Array.isArray(prev.admins) ? [...prev.admins] : [];
+          const idx = list.findIndex((a) => a.id.toUpperCase() === syncedUser.id.toUpperCase());
+          const entry: AdminAccount = {
+            id: syncedUser.id,
+            nama: syncedUser.namaLengkap,
+            whatsapp: syncedUser.whatsapp,
+            kodeAkses: list[idx]?.kodeAkses || '',
+            gender: syncedUser.gender,
+            role: syncedUser.gender === 'P' ? 'admin_muslimah' : 'admin',
+            email: syncedUser.email,
+            status: 'Aktif',
+            kodeVerifikator: syncedUser.nomorSK || list[idx]?.kodeVerifikator || '',
+          };
+          if (idx >= 0) list[idx] = { ...list[idx], ...entry };
+          else list.push(entry);
+          return { ...prev, admins: list };
+        });
+      } else {
+        setSnapshot((prev) => {
+          const idx = prev.users.findIndex(
+            (u) => u.id.toUpperCase() === syncedUser.id.toUpperCase()
+          );
+          const nextUsers = [...prev.users];
+          if (idx >= 0) nextUsers[idx] = { ...nextUsers[idx], ...syncedUser };
+          else nextUsers.push(syncedUser);
+          return { ...prev, users: nextUsers };
+        });
+      }
     }
     const resolvedId = syncedUser?.id || userId || getDefaultUserIdForRole(role, snapshot.users);
     triggerBriefLoader(
@@ -722,10 +807,12 @@ export default function App() {
       case 'status_laporan':
         return (
           <KinerjaReportModule
+            mode="laporan"
             role={session.role}
             currentUser={currentUser}
             allUsers={snapshot.users}
             scopedUsers={scopedUsers}
+            admins={snapshot.admins || []}
             externalInitData={kinerjaInit}
             onInitDataUpdated={setKinerjaInit}
             externalReports={kinerjaReports}
@@ -735,6 +822,26 @@ export default function App() {
             onToast={showToast}
           />
         );
+      case 'verifikasi_laporan':
+        return session.role === 'super_admin' ||
+          session.role === 'admin' ||
+          session.role === 'admin_muslimah' ? (
+          <KinerjaReportModule
+            mode="verifikasi"
+            role={session.role}
+            currentUser={currentUser}
+            allUsers={snapshot.users}
+            scopedUsers={scopedUsers}
+            admins={snapshot.admins || []}
+            externalInitData={kinerjaInit}
+            onInitDataUpdated={setKinerjaInit}
+            externalReports={kinerjaReports}
+            onReportsUpdated={setKinerjaReports}
+            externalVerifikasiList={kinerjaVerifikasi}
+            onVerifikasiUpdated={setKinerjaVerifikasi}
+            onToast={showToast}
+          />
+        ) : null;
       case 'kinerja_kafalah':
         return (
           <KafalahModule
@@ -832,9 +939,11 @@ export default function App() {
       case 'manajemen_admin':
         return session.role === 'super_admin' ? (
           <AdminAccessModule
-            allUsers={snapshot.users}
+            admins={snapshot.admins || []}
             isLoading={isDataLoading}
-            onSaveUser={handleSaveUser}
+            onRefreshAdmins={handleRefreshAdmins}
+            onSaveAdmin={handleSaveAdmin}
+            onDeleteAdmin={handleDeleteAdmin}
             onToast={showToast}
           />
         ) : null;

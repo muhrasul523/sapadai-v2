@@ -40,6 +40,7 @@ import {
 import { AppModal } from '../components/AppModal';
 import { apiService } from '../services/apiService';
 import type {
+  AdminAccount,
   AuthRole,
   KinerjaReportRecord,
   KinerjaVerifikasiRecord,
@@ -48,6 +49,8 @@ import type {
   VerifikatorAssignment,
 } from '../types/sapadai';
 import {
+  formatIndoDateShort,
+  formatIndoDateTimeShort,
   formatPenempatanLabel,
   getCanonicalDaiName,
   getVerifikasiStatusLabel,
@@ -618,14 +621,28 @@ const VerifikasiDetailPanel: React.FC<VerifikasiDetailPanelProps> = ({
             </h3>
             {renderVerifikasiStatusBadge(row.status)}
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
             <span className="font-mono-code font-semibold">{row.daiId}</span>
             <span>·</span>
             <span>{row.penempatanLabel}</span>
             {report && (
               <>
                 <span>·</span>
-                <span>Dikirim: {report.timestamp || '-'}</span>
+                <span className="tabular-nums">
+                  Masuk: <strong style={{ color: 'var(--text-secondary)' }}>{formatIndoDateTimeShort(report.timestamp)}</strong>
+                </span>
+              </>
+            )}
+            {row.latestVerif?.timestamp && (
+              <>
+                <span>·</span>
+                <span className="tabular-nums">
+                  Diverifikasi:{' '}
+                  <strong style={{ color: 'var(--text-secondary)' }}>
+                    {formatIndoDateTimeShort(row.latestVerif.timestamp)}
+                  </strong>
+                  {row.latestVerif.nama_verifikator ? ` (${row.latestVerif.nama_verifikator})` : ''}
+                </span>
               </>
             )}
           </div>
@@ -712,7 +729,7 @@ const VerifikasiDetailPanel: React.FC<VerifikasiDetailPanelProps> = ({
                 </span>
                 <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                   Verifikasi sebelumnya ({row.previousVerif.status} oleh {row.previousVerif.nama_verifikator} pada{' '}
-                  {row.previousVerif.timestamp}):{' '}
+                  {formatIndoDateTimeShort(row.previousVerif.timestamp)}):{' '}
                   <span className="font-semibold">
                     {row.previousVerif.catatan || 'Tanpa catatan'}
                   </span>
@@ -1398,8 +1415,8 @@ const VerifikasiDetailPanel: React.FC<VerifikasiDetailPanelProps> = ({
                               true
                             )}
                           </div>
-                          <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                            {h.timestamp} · {h.id_laporan}
+                          <div className="text-[10px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                            Diverifikasi: {formatIndoDateTimeShort(h.timestamp)} · {h.id_laporan}
                           </div>
                           {h.catatan && (
                             <p className="mt-1 leading-snug" style={{ color: 'var(--text-secondary)' }}>
@@ -2198,9 +2215,14 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
                       {renderVerifikasiStatusBadge(row.status, true)}
                       <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                        {row.report?.timestamp ? row.report.timestamp.split(' ')[0] : 'Belum kirim'}
+                        {row.report?.timestamp ? formatIndoDateShort(row.report.timestamp) : 'Belum kirim'}
                       </span>
                     </div>
+                    {row.latestVerif?.timestamp && (
+                      <div className="mt-1 text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        Diverifikasi: {formatIndoDateTimeShort(row.latestVerif.timestamp)}
+                      </div>
+                    )}
                   </button>
                 );
               })}
@@ -2245,10 +2267,11 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
                 >
                   <th className="py-3 px-3 w-10 text-center">No</th>
                   <th className="py-3 px-3 min-w-[200px]">Nama Dai / Daiyah</th>
-                  <th className="py-3 px-3 min-w-[180px]">Wilayah Penempatan</th>
-                  <th className="py-3 px-3 whitespace-nowrap">Waktu Kirim</th>
+                  <th className="py-3 px-3 min-w-[170px]">Wilayah Penempatan</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Waktu Masuk</th>
+                  <th className="py-3 px-3 whitespace-nowrap">Waktu Diverifikasi</th>
                   <th className="py-3 px-3 whitespace-nowrap">Status</th>
-                  <th className="py-3 px-3 min-w-[180px]">Catatan Terakhir</th>
+                  <th className="py-3 px-3 min-w-[170px]">Catatan Terakhir</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">Aksi</th>
                 </tr>
               </thead>
@@ -2273,7 +2296,23 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
                       {row.penempatanLabel}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                      {row.report?.timestamp || '-'}
+                      {row.report?.timestamp ? formatIndoDateTimeShort(row.report.timestamp) : '-'}
+                    </td>
+                    <td className="py-3 px-3 whitespace-nowrap tabular-nums">
+                      {row.latestVerif?.timestamp ? (
+                        <div>
+                          <div style={{ color: 'var(--text-secondary)' }}>
+                            {formatIndoDateTimeShort(row.latestVerif.timestamp)}
+                          </div>
+                          {row.latestVerif.nama_verifikator && (
+                            <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                              {row.latestVerif.nama_verifikator}
+                            </div>
+                          )}
+                        </div>
+                      ) : (
+                        <span style={{ color: 'var(--text-muted)' }}>-</span>
+                      )}
                     </td>
                     <td className="py-3 px-3 whitespace-nowrap">
                       {renderVerifikasiStatusBadge(row.status, true)}
@@ -2338,6 +2377,7 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
 
 interface RekapVerifikatorPanelProps {
   allUsers: UserAccount[];
+  admins?: AdminAccount[];
   reports: KinerjaReportRecord[];
   verifikasiList: KinerjaVerifikasiRecord[];
   assignments: VerifikatorAssignment[];
@@ -2719,6 +2759,7 @@ export const RekapVerifikatorPanel: React.FC<RekapVerifikatorPanelProps> = ({
 
 interface PembagianVerifikatorPanelProps {
   allUsers: UserAccount[];
+  admins?: AdminAccount[];
   currentUser: UserAccount;
   assignments: VerifikatorAssignment[];
   onAssignmentsSaved: (next: VerifikatorAssignment[]) => void;
@@ -2727,23 +2768,55 @@ interface PembagianVerifikatorPanelProps {
 
 export const PembagianVerifikatorPanel: React.FC<PembagianVerifikatorPanelProps> = ({
   allUsers,
+  admins = [],
   currentUser,
   assignments,
   onAssignmentsSaved,
   onToast,
 }) => {
   const verifierAccounts = useMemo(() => {
-    return allUsers
-      .filter((u) => {
-        const roles = Array.isArray(u.roles) && u.roles.length > 0 ? u.roles : [u.role];
-        return (
-          roles.includes('admin') ||
-          roles.includes('admin_muslimah') ||
-          roles.includes('super_admin')
-        );
-      })
-      .sort((a, b) => getCanonicalDaiName(a).localeCompare(getCanonicalDaiName(b), 'id'));
-  }, [allUsers]);
+    const byId = new Map<
+      string,
+      { id: string; nama: string; genderScope: 'L' | 'P' | 'ALL'; defaultCode: string }
+    >();
+
+    // 1. Utamakan daftar Admin terpisah (menu Admin -> Sheet 13_Admin)
+    admins.forEach((a) => {
+      if (!a.id) return;
+      const key = a.id.trim().toUpperCase();
+      byId.set(key, {
+        id: a.id,
+        nama: a.nama,
+        genderScope: a.gender === 'P' ? 'P' : 'L',
+        defaultCode: a.kodeVerifikator || '',
+      });
+    });
+
+    // 2. Sertakan Super Admin / admin lama jika belum ada di daftar di atas
+    allUsers.forEach((u) => {
+      const roles = Array.isArray(u.roles) && u.roles.length > 0 ? u.roles : [u.role];
+      const isElevated =
+        roles.includes('admin') ||
+        roles.includes('admin_muslimah') ||
+        roles.includes('super_admin');
+      if (!isElevated) return;
+      const key = u.id.trim().toUpperCase();
+      if (byId.has(key)) return;
+      const defaultScope: 'L' | 'P' | 'ALL' = roles.includes('admin_muslimah')
+        ? 'P'
+        : roles.includes('admin') && !roles.includes('super_admin')
+          ? 'L'
+          : 'ALL';
+      byId.set(key, {
+        id: u.id,
+        nama: getCanonicalDaiName(u),
+        genderScope: defaultScope,
+        defaultCode: '',
+      });
+    });
+
+    return Array.from(byId.values()).sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+  }, [admins, allUsers]);
 
   const activeDais = useMemo(() => {
     return allUsers
@@ -2767,19 +2840,13 @@ export const PembagianVerifikatorPanel: React.FC<PembagianVerifikatorPanelProps>
     const existingMap = new Map<string, VerifikatorAssignment>();
     assignments.forEach((a) => existingMap.set(a.adminUserId.toUpperCase(), a));
 
-    const merged: VerifikatorAssignment[] = verifierAccounts.map((u) => {
-      const ex = existingMap.get(u.id.toUpperCase());
-      const roles = Array.isArray(u.roles) && u.roles.length > 0 ? u.roles : [u.role];
-      const defaultScope: 'L' | 'P' | 'ALL' = roles.includes('admin_muslimah')
-        ? 'P'
-        : roles.includes('admin') && !roles.includes('super_admin')
-          ? 'L'
-          : 'ALL';
+    const merged: VerifikatorAssignment[] = verifierAccounts.map((v) => {
+      const ex = existingMap.get(v.id.toUpperCase());
       return {
-        adminUserId: u.id,
-        namaVerifikator: getCanonicalDaiName(u),
-        genderScope: ex?.genderScope || defaultScope,
-        verifikatorCode: ex?.verifikatorCode || '',
+        adminUserId: v.id,
+        namaVerifikator: v.nama,
+        genderScope: ex?.genderScope || v.genderScope,
+        verifikatorCode: ex?.verifikatorCode || v.defaultCode || '',
         assignedDaiIds: Array.isArray(ex?.assignedDaiIds) ? [...ex.assignedDaiIds] : [],
       };
     });
@@ -3187,12 +3254,19 @@ export const DaiVerificationStatusCard: React.FC<DaiVerificationStatusCardProps>
               <h4 className="text-sm sm:text-base font-extrabold mt-0.5" style={{ color: 'var(--text-primary)' }}>
                 Laporan Kinerja Bulan {bulan} Ditolak / Perlu Revisi
               </h4>
-              {latestVerif && (
-                <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                  Diverifikasi oleh <strong>{latestVerif.nama_verifikator || latestVerif.id_verifikator}</strong> pada{' '}
-                  {latestVerif.timestamp}
-                </p>
-              )}
+              <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                {report?.timestamp && (
+                  <>
+                    Masuk: <strong>{formatIndoDateTimeShort(report.timestamp)}</strong> ·{' '}
+                  </>
+                )}
+                {latestVerif && (
+                  <>
+                    Diverifikasi oleh <strong>{latestVerif.nama_verifikator || latestVerif.id_verifikator}</strong> pada{' '}
+                    <strong>{formatIndoDateTimeShort(latestVerif.timestamp)}</strong>
+                  </>
+                )}
+              </p>
             </div>
           </div>
 
@@ -3245,12 +3319,19 @@ export const DaiVerificationStatusCard: React.FC<DaiVerificationStatusCardProps>
               </h4>
               {renderVerifikasiStatusBadge('Diterima', true)}
             </div>
-            {latestVerif && (
-              <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                Diverifikasi oleh <strong>{latestVerif.nama_verifikator || latestVerif.id_verifikator}</strong> pada{' '}
-                {latestVerif.timestamp}
-              </p>
-            )}
+            <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              {report?.timestamp && (
+                <>
+                  Masuk: <strong>{formatIndoDateTimeShort(report.timestamp)}</strong> ·{' '}
+                </>
+              )}
+              {latestVerif && (
+                <>
+                  Diverifikasi oleh <strong>{latestVerif.nama_verifikator || latestVerif.id_verifikator}</strong> pada{' '}
+                  <strong>{formatIndoDateTimeShort(latestVerif.timestamp)}</strong>
+                </>
+              )}
+            </p>
             {latestVerif?.catatan && (
               <p
                 className="mt-2 rounded-lg px-3 py-2 text-xs leading-relaxed border"
@@ -3295,12 +3376,12 @@ export const DaiVerificationStatusCard: React.FC<DaiVerificationStatusCardProps>
               </h4>
               {renderVerifikasiStatusBadge('Menunggu Verifikasi', true)}
             </div>
-            <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-              Laporan Anda telah masuk pada {report?.timestamp || '-'} dan sedang dalam antrean pemeriksaan verifikator.
+            <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              Laporan Anda masuk pada <strong>{formatIndoDateTimeShort(report?.timestamp)}</strong> dan sedang dalam antrean pemeriksaan verifikator.
             </p>
             {previousVerif?.catatan && (
               <p className="text-[11px] mt-1" style={{ color: 'var(--text-secondary)' }}>
-                Catatan verifikasi sebelumnya: &ldquo;{previousVerif.catatan}&rdquo;
+                Catatan verifikasi sebelumnya ({formatIndoDateTimeShort(previousVerif.timestamp)}): &ldquo;{previousVerif.catatan}&rdquo;
               </p>
             )}
           </div>

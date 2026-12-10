@@ -292,6 +292,13 @@ body {
   }
 
   .btn-primary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.55rem 1rem;
+    line-height: 1.25;
+    white-space: nowrap;
     background-color: var(--accent-primary);
     color: var(--accent-on-primary);
     border-radius: 0.75rem;
@@ -314,6 +321,13 @@ body {
   }
 
   .btn-secondary {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.5rem;
+    padding: 0.5rem 0.9rem;
+    line-height: 1.25;
+    white-space: nowrap;
     background-color: var(--bg-surface);
     border: 1px solid var(--border-strong);
     color: var(--text-primary);
