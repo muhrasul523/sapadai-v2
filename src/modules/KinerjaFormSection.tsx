@@ -34,6 +34,7 @@ import type {
   KinerjaInitData,
   KinerjaReportRecord,
   KinerjaSavePayload,
+  KinerjaVerifikasiRecord,
   UserAccount,
 } from '../types/sapadai';
 import {
@@ -46,15 +47,18 @@ import {
   evaluateKinerjaSchedule,
   formatCountdownParts,
   formatPenempatanLabel,
+  getCanonicalDaiName,
   isValidName,
   isValidWA,
   normalizeKinerjaWaInput,
   parseHalaqahQuranRincian,
   parseHalaqahTarbiyahRincian,
+  parseIndoTimestampMs,
   parseKaryaRincian,
   parseSharingRincian,
   parseSilaRincian,
   readOriginalApprovalPhoto,
+  resolveDaiMonthVerificationStatus,
   splitPhotoUrls,
   toDriveImagePreviewUrl,
   type HalaqahQuranRow,
@@ -63,12 +67,14 @@ import {
   type SharingRowItem,
   type SilaRowItem,
 } from '../utils/kinerjaHelpers';
+import { renderVerifikasiStatusBadge } from './KinerjaVerifikasiModule';
 
 interface KinerjaFormSectionProps {
   role: AuthRole;
   currentUser: UserAccount;
   allUsers: UserAccount[];
   existingReports?: KinerjaReportRecord[];
+  verifikasiList?: KinerjaVerifikasiRecord[];
   initData: KinerjaInitData | null;
   initLoading: boolean;
   onReloadInit: () => void;
@@ -186,17 +192,20 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
   currentUser,
   allUsers,
   existingReports = [],
+  verifikasiList = [],
   initData,
   initLoading,
   onReloadInit,
   onReportSaved,
   onToast,
 }) => {
+  const canonicalNamaDai = getCanonicalDaiName(currentUser);
   const [step, setStep] = useState<FormStep>('month');
   const [selectedBulan, setSelectedBulan] = useState('');
   const [checkingHistory, setCheckingHistory] = useState(false);
   const [saving, setSaving] = useState(false);
   const [confirmModalOpen, setConfirmModalOpen] = useState(false);
+  const [acceptedResubmitModalOpen, setAcceptedResubmitModalOpen] = useState(false);
   const [submitErrorMsg, setSubmitErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, FieldErrorItem>>({});
   const [errorOrder, setErrorOrder] = useState<FieldErrorItem[]>([]);
@@ -416,7 +425,31 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     setHistoryLoadedNotice(false);
   };
 
-  const handleProceedMonth = async () => {
+  // Status verifikasi untuk bulan yang dipilih saat ini
+  const selectedMonthExistingReport = useMemo(() => {
+    if (!selectedBulan) return null;
+    const matches = existingReports
+      .filter(
+        (r) =>
+          String(r.id_pengguna || '').trim().toUpperCase() === currentUser.id.toUpperCase() &&
+          String(r.bulan_laporan || '').trim().toLowerCase() === selectedBulan.trim().toLowerCase()
+      )
+      .sort((a, b) => parseIndoTimestampMs(b.timestamp) - parseIndoTimestampMs(a.timestamp));
+    return matches[0] || null;
+  }, [existingReports, currentUser.id, selectedBulan]);
+
+  const selectedMonthVerif = useMemo(
+    () =>
+      resolveDaiMonthVerificationStatus(
+        currentUser.id,
+        selectedBulan,
+        selectedMonthExistingReport,
+        verifikasiList
+      ),
+    [currentUser.id, selectedBulan, selectedMonthExistingReport, verifikasiList]
+  );
+
+  const executeProceedMonth = async () => {
     if (!selectedBulan) {
       onToast('Pilih bulan laporan terlebih dahulu.');
       return;
@@ -487,6 +520,18 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     } finally {
       setCheckingHistory(false);
     }
+  };
+
+  const handleProceedMonth = async () => {
+    if (!selectedBulan) {
+      onToast('Pilih bulan laporan terlebih dahulu.');
+      return;
+    }
+    if (selectedMonthVerif.status === 'Diterima') {
+      setAcceptedResubmitModalOpen(true);
+      return;
+    }
+    await executeProceedMonth();
   };
 
   // Original photo upload — ZERO compression, preserves original resolution & file size (max 5 total)
@@ -824,7 +869,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
 
     const payload: KinerjaSavePayload = {
       id_pengguna: currentUser.id,
-      nama_dai: currentUser.namaLengkap,
+      nama_dai: canonicalNamaDai,
       bulan_laporan: selectedBulan,
       amanah: amanah.trim(),
       files: uploadedFiles,
@@ -1251,70 +1296,164 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
   // --- STEP 1: PILIH BULAN LAPORAN ---
   if (step === 'month') {
     return (
-      <div className="surface-card p-6 sm:p-8 max-w-lg mx-auto text-center space-y-5">
-        <div
-          className="mx-auto h-14 w-14 rounded-2xl flex items-center justify-center"
-          style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
-        >
-          <Calendar className="h-7 w-7" />
-        </div>
-        <div>
-          <h2 className="text-xl font-extrabold" style={{ color: 'var(--text-primary)' }}>
-            Pilih Bulan Laporan
-          </h2>
-          <p className="mt-1 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Tentukan bulan laporan kinerja yang ingin diisi atau diperbarui untuk{' '}
-            <strong>{currentUser.namaLengkap}</strong>.
-          </p>
-        </div>
-
-        <div className="text-left space-y-1.5">
-          <label className="block text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-            Bulan Laporan Aktif
-          </label>
-          <select
-            value={selectedBulan}
-            onChange={(e) => setSelectedBulan(e.target.value)}
-            disabled={initLoading || checkingHistory}
-            className="input-field w-full px-4 py-3 text-sm font-semibold text-center"
+      <>
+        <div className="surface-card p-6 sm:p-8 max-w-lg mx-auto text-center space-y-5">
+          <div
+            className="mx-auto h-14 w-14 rounded-2xl flex items-center justify-center"
+            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
           >
-            <option value="">
-              {initLoading ? '-- Memuat Daftar Bulan --' : '-- Pilih Bulan Laporan --'}
-            </option>
-            {activeMonths.map((b) => (
-              <option key={b} value={b}>
-                {b}
+            <Calendar className="h-7 w-7" />
+          </div>
+          <div>
+            <h2 className="text-xl font-extrabold" style={{ color: 'var(--text-primary)' }}>
+              Pilih Bulan Laporan
+            </h2>
+            <p className="mt-1 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
+              Tentukan bulan laporan kinerja yang ingin diisi atau diperbarui untuk{' '}
+              <strong>{canonicalNamaDai}</strong>.
+            </p>
+          </div>
+
+          <div className="text-left space-y-1.5">
+            <label className="block text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+              Bulan Laporan Aktif
+            </label>
+            <select
+              value={selectedBulan}
+              onChange={(e) => setSelectedBulan(e.target.value)}
+              disabled={initLoading || checkingHistory}
+              className="input-field w-full px-4 py-3 text-sm font-semibold text-center"
+            >
+              <option value="">
+                {initLoading ? '-- Memuat Daftar Bulan --' : '-- Pilih Bulan Laporan --'}
               </option>
-            ))}
-          </select>
+              {activeMonths.map((b) => (
+                <option key={b} value={b}>
+                  {b}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          {selectedBulan && (
+            <div
+              className="rounded-xl border px-3.5 py-2.5 text-left text-xs space-y-1"
+              style={{
+                borderColor:
+                  selectedMonthVerif.status === 'Ditolak'
+                    ? 'rgba(239,68,68,0.45)'
+                    : selectedMonthVerif.status === 'Diterima'
+                      ? 'rgba(16,185,129,0.45)'
+                      : 'var(--border-subtle)',
+                backgroundColor:
+                  selectedMonthVerif.status === 'Ditolak'
+                    ? 'rgba(239,68,68,0.08)'
+                    : selectedMonthVerif.status === 'Diterima'
+                      ? 'rgba(16,185,129,0.08)'
+                      : 'var(--bg-surface-muted)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Status Bulan {selectedBulan}:
+                </span>
+                {renderVerifikasiStatusBadge(selectedMonthVerif.status, true)}
+              </div>
+              {selectedMonthVerif.latestVerif?.catatan && (
+                <p className="text-[11px] leading-snug pt-0.5" style={{ color: 'var(--text-primary)' }}>
+                  <strong>Catatan Verifikator:</strong> {selectedMonthVerif.latestVerif.catatan}
+                </p>
+              )}
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={handleProceedMonth}
+            disabled={!selectedBulan || checkingHistory || initLoading}
+            className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold cursor-pointer disabled:opacity-50"
+          >
+            {checkingHistory ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Memuat Data Bulan Ini...</span>
+              </>
+            ) : (
+              <>
+                <span>
+                  {selectedMonthVerif.status === 'Ditolak'
+                    ? 'Perbaiki Laporan Bulan Ini'
+                    : selectedMonthVerif.status === 'Diterima'
+                      ? 'Isi Ulang / Perbarui Laporan'
+                      : 'Lanjut ke Formulir'}
+                </span>
+                <ArrowRight className="h-4 w-4" />
+              </>
+            )}
+          </button>
         </div>
 
-        <button
-          type="button"
-          onClick={handleProceedMonth}
-          disabled={!selectedBulan || checkingHistory || initLoading}
-          className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold cursor-pointer disabled:opacity-50"
+        {/* Konfirmasi Khusus Jika Laporan Bulan Ini Sudah Berstatus DITERIMA */}
+        <AppModal
+          open={acceptedResubmitModalOpen}
+          onClose={() => setAcceptedResubmitModalOpen(false)}
+          title="Konfirmasi Pengisian Ulang Laporan"
+          subtitle={`Bulan ${selectedBulan} · Status Saat Ini: Diterima`}
+          maxWidthClass="max-w-md"
+          footer={
+            <>
+              <button
+                type="button"
+                onClick={() => setAcceptedResubmitModalOpen(false)}
+                className="btn-secondary text-xs"
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setAcceptedResubmitModalOpen(false);
+                  void executeProceedMonth();
+                }}
+                className="btn-primary text-xs"
+              >
+                Ya, Tetap Isi Ulang
+              </button>
+            </>
+          }
         >
-          {checkingHistory ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Memuat Data Bulan Ini...</span>
-            </>
-          ) : (
-            <>
-              <span>Lanjut ke Formulir</span>
-              <ArrowRight className="h-4 w-4" />
-            </>
-          )}
-        </button>
-      </div>
+          <div className="space-y-3 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            <div
+              className="rounded-xl border p-3 flex items-start gap-2.5"
+              style={{
+                borderColor: 'rgba(245,158,11,0.45)',
+                backgroundColor: 'rgba(245,158,11,0.1)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <AlertCircle className="h-4 w-4 text-amber-600 shrink-0 mt-0.5" />
+              <p>
+                Laporan kinerja Anda untuk bulan <strong>{selectedBulan}</strong> sudah{' '}
+                <strong className="text-emerald-700 dark:text-emerald-400">Diterima</strong> oleh verifikator.
+              </p>
+            </div>
+            <p>
+              Apabila Anda tetap melanjutkan dan mengirim ulang laporan untuk bulan ini, maka status laporan Anda akan{' '}
+              <strong>berubah kembali menjadi Menunggu Verifikasi</strong> untuk diperiksa ulang.
+            </p>
+            <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+              Apakah Anda yakin tetap ingin mengisi ulang laporan bulan {selectedBulan}?
+            </p>
+          </div>
+        </AppModal>
+      </>
     );
   }
 
-  // --- STEP 2: THEME-NATIVE ELEVATED PERFORMANCE REPORT FORM ---
+  // --- STEP 2: THEME-NATIVE ELEVATED PERFORMANCE REPORT FORM (FULL WIDTH 98%) ---
   return (
-    <div className="space-y-5 max-w-5xl mx-auto">
-      {/* Contextual Header Card (Clean theme-native, no clunky left bar) */}
+    <div className="space-y-5 w-full">
+      {/* Contextual Header Card */}
       <div className="surface-card p-5 sm:p-6 space-y-3">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
@@ -1331,9 +1470,11 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                   Mode Pembaruan Data Terakhir
                 </span>
               )}
+              {selectedMonthVerif.status !== 'Belum Masuk' &&
+                renderVerifikasiStatusBadge(selectedMonthVerif.status, true)}
             </div>
             <h2 className="text-lg sm:text-xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-              Ahlan wa sahlan, {currentUser.namaLengkap}
+              Ahlan wa sahlan, {canonicalNamaDai}
             </h2>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
               <span>

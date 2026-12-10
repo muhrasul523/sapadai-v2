@@ -509,7 +509,7 @@ export function mergeFlatProfileIntoUser(
   return {
     ...baseUser,
     email: str('email') || baseUser.email,
-    namaLengkap: baseUser.namaLengkap || namaTanpaGelar,
+    namaLengkap: namaTanpaGelar || baseUser.namaLengkap,
     profil: {
       ...baseUser.profil,
       profileUpdatedAt: str('timestamp') || baseUser.profil?.profileUpdatedAt || '',

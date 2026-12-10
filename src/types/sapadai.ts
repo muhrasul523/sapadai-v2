@@ -449,6 +449,31 @@ export interface KinerjaSavePayload {
   wa_pimpinan: string;
 }
 
+export type KinerjaVerifikasiStatus =
+  | 'Belum Masuk'
+  | 'Menunggu Verifikasi'
+  | 'Diterima'
+  | 'Ditolak';
+
+export interface KinerjaVerifikasiRecord {
+  timestamp: string;
+  id_verifikator: string;
+  nama_verifikator: string;
+  bulan_laporan: string;
+  id_dai: string;
+  id_laporan: string;
+  status: 'Diterima' | 'Ditolak' | string;
+  catatan: string;
+}
+
+export interface VerifikatorAssignment {
+  adminUserId: string;
+  verifikatorCode: string;
+  namaVerifikator: string;
+  genderScope: 'L' | 'P' | 'ALL';
+  assignedDaiIds: string[];
+}
+
 export interface KafalahRecord {
   id: string;
   userId: string;

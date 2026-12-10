@@ -2,6 +2,8 @@ import type {
   KinerjaConfig,
   KinerjaReportRecord,
   KinerjaSavePayload,
+  KinerjaVerifikasiRecord,
+  KinerjaVerifikasiStatus,
   UserAccount,
 } from '../types/sapadai';
 import { normalizeWhatsApp } from './formatters';
@@ -943,4 +945,176 @@ export function exportKinerjaToCsv(records: KinerjaReportRecord[], filename: str
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/* ============================================================================
+   VERIFIKASI LAPORAN KINERJA & STANDARISASI NAMA KANONIK
+   ============================================================================ */
+
+/**
+ * Standarisasi nama tampilan Dai/Daiyah di seluruh aplikasi:
+ * Selalu gunakan `nama_lengkap_tanpa_gelar` dari Profil Dai jika terisi.
+ */
+export function getCanonicalDaiName(user?: UserAccount | null, fallbackName?: string): string {
+  const fromProfile = String(user?.profil?.namaLengkapTanpaGelar || '').trim();
+  if (fromProfile) return fromProfile;
+  const fromUser = String(user?.namaLengkap || '').trim();
+  if (fromUser) return fromUser;
+  const fromFallback = String(fallbackName || '').trim();
+  if (fromFallback) return fromFallback;
+  return user?.id || '-';
+}
+
+/** 8 Template Cepat — TERIMA LAPORAN (sesuai standar Lajnah Dai) */
+export const VERIFIKASI_TEMPLATES_DITERIMA: string[] = [
+  'Semoga Allah kuatkan selalu',
+  'Semoga Allah mudahkan',
+  'Semoga kedepannya bisa lebih baik dan maksimal lagi, catatan yang diberikan oleh pimpinan tempat tugas agar menjadi perhatian dan ditindaklanjuti.',
+  'Alhamdulillah syukran barakallahu fiikum',
+  'Syukran',
+  'Barakallahu fiikum',
+  'Allahu yubaarik fiikum',
+  'Harap tetap fokus untuk mencetak karya unggulannya',
+];
+
+/** 8 Template Cepat — TOLAK / REVISI (sesuai standar Lajnah Dai) */
+export const VERIFIKASI_TEMPLATES_DITOLAK: string[] = [
+  'Format yang digunakan belum sesuai dengan yang disediakan, gunakan format yang baru yang telah dikirim ke grup',
+  'Belum ada screenshot laporan yang dikirim ke pimpinan tempat tugas',
+  'Belum ada persetujuan dari pimpinan tempat tugas',
+  'Screenshot laporan kurang jelas dan tidak bisa dibaca',
+  'Cara screenshot salah, harus mencantumkan semuanya tanpa ada yang terpotong',
+  'Mohon screeshootnya diperjelas lagi',
+  'Semoga bisa diperbaiki hari ini',
+  'Tolong segera diperbaiki yah',
+];
+
+/**
+ * Parse timestamp Indonesia ("d/M/yyyy HH:mm:ss", "dd/MM/yyyy HH:mm:ss", atau ISO) ke epoch ms (WITA).
+ * Dipakai untuk urutan default antrean verifikasi (yang paling lama/paling cepat mengisi di paling atas).
+ */
+export function parseIndoTimestampMs(raw?: string | null): number {
+  const s = String(raw || '').trim();
+  if (!s) return 0;
+  // Format d/M/yyyy H:mm:ss atau d/M/yyyy, H.mm.ss
+  const m = s.match(
+    /^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:[,\s]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?)?/
+  );
+  if (m) {
+    const day = Number(m[1]);
+    const month = Number(m[2]);
+    const year = Number(m[3]);
+    const hh = Number(m[4] || 0);
+    const mm = Number(m[5] || 0);
+    const ss = Number(m[6] || 0);
+    // WITA = UTC+8
+    return Date.UTC(year, month - 1, day, hh - 8, mm, ss);
+  }
+  const iso = Date.parse(s.replace(' WITA', '+08:00').replace(' ', 'T'));
+  return Number.isNaN(iso) ? 0 : iso;
+}
+
+/** URL gambar HD untuk pratinjau screenshot persetujuan (2000px) */
+export function toDriveImageHdUrl(rawUrl?: string): string {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  if (s.startsWith('data:image/')) return s;
+  const fid = extractDriveFileIdFromUrl(s);
+  if (fid) {
+    return `https://drive.google.com/thumbnail?id=${fid}&sz=w2000`;
+  }
+  return s;
+}
+
+/** URL cadangan HD apabila thumbnail primer gagal dimuat */
+export function toDriveImageFallbackUrl(rawUrl?: string): string {
+  const s = String(rawUrl || '').trim();
+  if (!s) return '';
+  if (s.startsWith('data:image/')) return s;
+  const fid = extractDriveFileIdFromUrl(s);
+  if (fid) {
+    return `https://lh3.googleusercontent.com/d/${fid}=w2000`;
+  }
+  return s;
+}
+
+export interface ResolvedVerificationInfo {
+  status: KinerjaVerifikasiStatus;
+  latestVerif: KinerjaVerifikasiRecord | null;
+  previousVerif: KinerjaVerifikasiRecord | null;
+  historyForMonth: KinerjaVerifikasiRecord[];
+}
+
+/**
+ * Menentukan status verifikasi terkini untuk satu Dai pada satu bulan laporan:
+ * - Belum ada laporan => "Belum Masuk"
+ * - Ada laporan, dan ada catatan verifikasi cocok dengan `id_laporan` terbaru => "Diterima" atau "Ditolak"
+ * - Ada laporan, tetapi belum ada verifikasi untuk `id_laporan` terbaru (termasuk jika kirim ulang -02/-03) => "Menunggu Verifikasi"
+ */
+export function resolveDaiMonthVerificationStatus(
+  daiId: string,
+  bulan: string,
+  report: KinerjaReportRecord | null | undefined,
+  verifikasiList: KinerjaVerifikasiRecord[]
+): ResolvedVerificationInfo {
+  const targetDai = String(daiId || '').trim().toUpperCase();
+  const targetBulan = String(bulan || '').trim().toLowerCase();
+
+  const historyForMonth = (verifikasiList || []).filter(
+    (v) =>
+      String(v.id_dai || '').trim().toUpperCase() === targetDai &&
+      String(v.bulan_laporan || '').trim().toLowerCase() === targetBulan
+  );
+
+  // Urutkan kronologis naik (terlama -> terbaru), jaga urutan asli bila timestamp sama
+  const sortedHistory = historyForMonth
+    .map((item, idx) => ({ item, idx, ms: parseIndoTimestampMs(item.timestamp) }))
+    .sort((a, b) => (a.ms !== b.ms ? a.ms - b.ms : a.idx - b.idx))
+    .map((x) => x.item);
+
+  const lastAny = sortedHistory.length > 0 ? sortedHistory[sortedHistory.length - 1] : null;
+
+  if (!report) {
+    return {
+      status: 'Belum Masuk',
+      latestVerif: null,
+      previousVerif: lastAny,
+      historyForMonth: sortedHistory,
+    };
+  }
+
+  const currentLapId = String(report.id_laporan || '').trim().toUpperCase();
+  const matchingCurrent = currentLapId
+    ? sortedHistory.filter(
+        (v) => String(v.id_laporan || '').trim().toUpperCase() === currentLapId
+      )
+    : [];
+
+  if (matchingCurrent.length > 0) {
+    const latestMatch = matchingCurrent[matchingCurrent.length - 1];
+    const isRejected = String(latestMatch.status || '')
+      .trim()
+      .toLowerCase()
+      .includes('tolak');
+    return {
+      status: isRejected ? 'Ditolak' : 'Diterima',
+      latestVerif: latestMatch,
+      previousVerif: sortedHistory.length > 1 ? sortedHistory[sortedHistory.length - 2] : null,
+      historyForMonth: sortedHistory,
+    };
+  }
+
+  return {
+    status: 'Menunggu Verifikasi',
+    latestVerif: null,
+    previousVerif: lastAny,
+    historyForMonth: sortedHistory,
+  };
+}
+
+export function getVerifikasiStatusLabel(status: KinerjaVerifikasiStatus): string {
+  if (status === 'Belum Masuk') return 'Laporan Belum Masuk';
+  if (status === 'Menunggu Verifikasi') return 'Menunggu Verifikasi';
+  if (status === 'Ditolak') return 'Ditolak / Revisi';
+  return 'Diterima';
 }

@@ -20,20 +20,29 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import type { AuthRole, KinerjaReportRecord, UserAccount } from '../types/sapadai';
+import type {
+  AuthRole,
+  KinerjaReportRecord,
+  KinerjaVerifikasiRecord,
+  UserAccount,
+} from '../types/sapadai';
 import {
   buildPimpinanWaMessage,
   buildPimpinanWaUrl,
   exportKinerjaToCsv,
   formatPenempatanLabel,
+  getCanonicalDaiName,
+  resolveDaiMonthVerificationStatus,
   splitPhotoUrls,
 } from '../utils/kinerjaHelpers';
+import { renderVerifikasiStatusBadge } from './KinerjaVerifikasiModule';
 
 export type AdminMonitorTab = 'keseluruhan' | 'per_orang';
 
 interface KinerjaAdminMonitorProps {
   role: AuthRole;
   reports: KinerjaReportRecord[];
+  verifikasiList?: KinerjaVerifikasiRecord[];
   scopedUsers: UserAccount[];
   months: string[];
   isLoading: boolean;
@@ -61,6 +70,7 @@ function splitLines(text?: string): string[] {
 export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
   role,
   reports,
+  verifikasiList = [],
   scopedUsers,
   months,
   isLoading,
@@ -656,6 +666,15 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                         borderColor: 'var(--border-subtle)',
                       }}
                     >
+                      Status Verifikasi
+                    </th>
+                    <th
+                      className="text-left font-semibold px-3 py-3 border-b whitespace-nowrap"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-muted)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
                       Amanah
                     </th>
                     <th
@@ -857,9 +876,16 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                 <tbody>
                   {paginatedReports.map((rec, idx) => {
                     const u = userMap.get(String(rec.id_pengguna || '').toUpperCase());
+                    const canonicalNama = getCanonicalDaiName(u, rec.nama_dai);
                     const penempatan = formatPenempatanLabel(u);
                     const photoUrls = splitPhotoUrls(rec.upload_persetujuan);
                     const rowBg = idx % 2 === 1 ? 'var(--bg-surface-muted)' : 'var(--bg-surface)';
+                    const resolvedVerif = resolveDaiMonthVerificationStatus(
+                      rec.id_pengguna,
+                      rec.bulan_laporan,
+                      rec,
+                      verifikasiList
+                    );
 
                     return (
                       <tr key={rec.kode_laporan || `${rec.id_pengguna}-${rec.bulan_laporan}-${idx}`}>
@@ -880,9 +906,9 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                             <div
                               className="font-bold truncate group-hover:underline"
                               style={{ color: 'var(--text-primary)' }}
-                              title={rec.nama_dai}
+                              title={canonicalNama}
                             >
-                              {rec.nama_dai || '-'}
+                              {canonicalNama || '-'}
                             </div>
                             <div
                               className="text-[10px] font-mono mt-0.5 truncate"
@@ -907,6 +933,13 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                           style={{ backgroundColor: rowBg, borderColor: 'var(--border-subtle)' }}
                         >
                           {rec.bulan_laporan || '-'}
+                        </td>
+                        <td
+                          className="px-3 py-2.5 border-b whitespace-nowrap"
+                          style={{ backgroundColor: rowBg, borderColor: 'var(--border-subtle)' }}
+                          title={resolvedVerif.latestVerif?.catatan || ''}
+                        >
+                          {renderVerifikasiStatusBadge(resolvedVerif.status, true)}
                         </td>
                         <td
                           className="px-3 py-2.5 border-b max-w-[180px] truncate"

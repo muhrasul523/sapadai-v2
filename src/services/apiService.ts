@@ -20,6 +20,7 @@ import type {
   KinerjaMonthItem,
   KinerjaReportRecord,
   KinerjaSavePayload,
+  KinerjaVerifikasiRecord,
   LeaveRequest,
   LoginAuthResponse,
   MonthlyReport,
@@ -29,6 +30,7 @@ import type {
   SapadaiStateSnapshot,
   UserAccount,
   UserRole,
+  VerifikatorAssignment,
   WaGatewaySettings,
 } from '../types/sapadai';
 import { normalizeWhatsApp } from '../utils/formatters';
@@ -208,10 +210,15 @@ function normalizeUserRolesList(users: UserAccount[]): UserAccount[] {
       ...(u.profil && typeof u.profil === 'object' ? u.profil : {}),
     };
     const safeTanggungan = Array.isArray(u.tanggungan) ? u.tanggungan : [];
+    const canonicalName =
+      String(safeProfil.namaLengkapTanpaGelar || '').trim() ||
+      String(u.namaLengkap || '').trim() ||
+      uid;
     if (uid === SUPER_ADMIN_PRIMARY_ID) {
       return {
         ...u,
         id: SUPER_ADMIN_PRIMARY_ID,
+        namaLengkap: canonicalName,
         role: 'super_admin',
         roles: [...SUPER_ADMIN_ALL_ROLES],
         statusKeaktifan: 'Aktif',
@@ -221,6 +228,7 @@ function normalizeUserRolesList(users: UserAccount[]): UserAccount[] {
     }
     return {
       ...u,
+      namaLengkap: canonicalName,
       profil: safeProfil,
       tanggungan: safeTanggungan,
       roles:
@@ -557,13 +565,19 @@ export const apiService = {
       const mergedUsers = current.users.map((u) => {
         const det = detailsLookup.get(u.id.trim().toUpperCase());
         if (!det) return u;
+        const mergedProfil = {
+          ...u.profil,
+          ...(det.profil || {}),
+        };
+        const canonicalName =
+          String(mergedProfil.namaLengkapTanpaGelar || '').trim() ||
+          String(det.namaLengkap || '').trim() ||
+          u.namaLengkap;
         return {
           ...u,
+          namaLengkap: canonicalName,
           email: det.email || u.email,
-          profil: {
-            ...u.profil,
-            ...(det.profil || {}),
-          },
+          profil: mergedProfil,
           tanggungan:
             Array.isArray(det.tanggungan) && det.tanggungan.length > 0
               ? det.tanggungan
@@ -1167,11 +1181,15 @@ export const apiService = {
       second: '2-digit',
     });
 
+    const canonicalNama =
+      String(user.profil?.namaLengkapTanpaGelar || '').trim() || user.namaLengkap;
     let finalUser: UserAccount = {
       ...user,
+      namaLengkap: canonicalNama,
       whatsapp: normalizeWhatsApp(user.whatsapp),
       profil: {
         ...user.profil,
+        namaLengkapTanpaGelar: canonicalNama,
         profileUpdatedAt: nowTimestamp,
         fotoKtpUrl: extras?.base64Ktp ? extras.base64Ktp : user.profil.fotoKtpUrl,
         fotoWajahUrl: extras?.base64Wajah ? extras.base64Wajah : user.profil.fotoWajahUrl,
@@ -2424,6 +2442,171 @@ export const apiService = {
       ok: false,
       folders,
       error: res.error || 'Tersimpan lokal, namun belum tersinkron ke Google Apps Script.',
+    };
+  },
+
+  /* ==========================================================================
+     VERIFIKASI LAPORAN KINERJA & PEMBAGIAN VERIFIKATOR
+     ========================================================================== */
+
+  loadCachedKinerjaVerifikasi(): KinerjaVerifikasiRecord[] {
+    try {
+      const raw = localStorage.getItem('sapadai_kinerja_verifikasi_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as KinerjaVerifikasiRecord[]) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async listKinerjaVerifikasi(
+    bulan?: string
+  ): Promise<{ ok: boolean; records: KinerjaVerifikasiRecord[]; error?: string }> {
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, records: this.loadCachedKinerjaVerifikasi() };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const bParam = bulan ? `&bulan=${encodeURIComponent(bulan)}` : '';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=listKinerjaVerifikasi${bParam}&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && Array.isArray(json.records)) {
+          const list = json.records as KinerjaVerifikasiRecord[];
+          if (!bulan) {
+            try {
+              localStorage.setItem('sapadai_kinerja_verifikasi_v1', JSON.stringify(list));
+            } catch {
+              // ignore quota
+            }
+          }
+          return { ok: true, records: list };
+        }
+        return {
+          ok: false,
+          records: this.loadCachedKinerjaVerifikasi(),
+          error: json?.error || 'Riwayat verifikasi belum dapat dimuat.',
+        };
+      }
+      return {
+        ok: false,
+        records: this.loadCachedKinerjaVerifikasi(),
+        error: `Koneksi bermasalah (${res.status})`,
+      };
+    } catch {
+      return {
+        ok: false,
+        records: this.loadCachedKinerjaVerifikasi(),
+        error: 'Gagal memuat riwayat verifikasi laporan.',
+      };
+    }
+  },
+
+  async saveKinerjaVerifikasi(payload: {
+    id_verifikator: string;
+    nama_verifikator: string;
+    actor_role?: string;
+    bulan_laporan: string;
+    id_dai: string;
+    nama_dai?: string;
+    id_laporan: string;
+    status: 'Diterima' | 'Ditolak';
+    catatan: string;
+  }): Promise<{ ok: boolean; record?: KinerjaVerifikasiRecord; error?: string }> {
+    const res = await this.postToGasIfEnabled('saveKinerjaVerifikasi', payload);
+    if (res.ok && res.data && res.data.record) {
+      const rec = res.data.record as KinerjaVerifikasiRecord;
+      try {
+        const prev = this.loadCachedKinerjaVerifikasi();
+        localStorage.setItem('sapadai_kinerja_verifikasi_v1', JSON.stringify([...prev, rec]));
+      } catch {
+        // ignore
+      }
+      return { ok: true, record: rec };
+    }
+    return {
+      ok: false,
+      error: res.error || 'Gagal menyimpan hasil verifikasi laporan.',
+    };
+  },
+
+  loadCachedVerifikatorAssignments(): VerifikatorAssignment[] {
+    try {
+      const raw = localStorage.getItem('sapadai_verifikator_assignments_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as VerifikatorAssignment[]) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  async getVerifikatorAssignments(): Promise<{
+    ok: boolean;
+    assignments: VerifikatorAssignment[];
+    error?: string;
+  }> {
+    const cfg = this.getConfig();
+    const cached = this.loadCachedVerifikatorAssignments();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, assignments: cached };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=getVerifikatorAssignments&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && Array.isArray(json.assignments)) {
+          const list = json.assignments as VerifikatorAssignment[];
+          try {
+            localStorage.setItem('sapadai_verifikator_assignments_v1', JSON.stringify(list));
+          } catch {
+            // ignore
+          }
+          return { ok: true, assignments: list };
+        }
+      }
+    } catch {
+      // fallback to cache
+    }
+    return { ok: false, assignments: cached };
+  },
+
+  async saveVerifikatorAssignments(
+    assignments: VerifikatorAssignment[],
+    actor?: { actorId?: string; actorName?: string }
+  ): Promise<{ ok: boolean; assignments: VerifikatorAssignment[]; error?: string }> {
+    try {
+      localStorage.setItem('sapadai_verifikator_assignments_v1', JSON.stringify(assignments));
+    } catch {
+      // ignore
+    }
+    const res = await this.postToGasIfEnabled('saveVerifikatorAssignments', {
+      assignments,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+    });
+    if (res.ok && res.data && Array.isArray(res.data.assignments)) {
+      const list = res.data.assignments as VerifikatorAssignment[];
+      try {
+        localStorage.setItem('sapadai_verifikator_assignments_v1', JSON.stringify(list));
+      } catch {
+        // ignore
+      }
+      return { ok: true, assignments: list };
+    }
+    return {
+      ok: false,
+      assignments,
+      error: res.error || 'Pembagian verifikator belum tersinkron. Coba simpan ulang.',
     };
   },
 };

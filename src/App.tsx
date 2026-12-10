@@ -50,6 +50,8 @@ import type {
   DocumentItem,
   KafalahRecord,
   KinerjaInitData,
+  KinerjaReportRecord,
+  KinerjaVerifikasiRecord,
   LeaveRequest,
   MenuKey,
   NotificationLogEntry,
@@ -120,6 +122,10 @@ export default function App() {
   const [branding, setBranding] = useState<AppBrandingSettings>(() => loadBranding());
   const [kinerjaInit, setKinerjaInit] = useState<KinerjaInitData | null>(() =>
     apiService.loadCachedKinerjaInit()
+  );
+  const [kinerjaReports, setKinerjaReports] = useState<KinerjaReportRecord[]>([]);
+  const [kinerjaVerifikasi, setKinerjaVerifikasi] = useState<KinerjaVerifikasiRecord[]>(() =>
+    apiService.loadCachedKinerjaVerifikasi()
   );
 
   // Super Admin Control Center State (Wapisender, Email Alias, Notification Logs)
@@ -223,10 +229,20 @@ export default function App() {
       }));
     });
 
-    // Load live Laporan Kinerja schedule, Amanah, and active months for Dashboard countdown & form
+    // Load live Laporan Kinerja schedule, reports & verification status for Dashboard & Kinerja module
     void apiService.getKinerjaInit().then((kRes) => {
       if (!cancelled && kRes.ok && kRes.data) {
         setKinerjaInit(kRes.data);
+      }
+    });
+    void apiService.listKinerjaReports().then((rRes) => {
+      if (!cancelled && rRes.ok && Array.isArray(rRes.reports)) {
+        setKinerjaReports(rRes.reports);
+      }
+    });
+    void apiService.listKinerjaVerifikasi().then((vRes) => {
+      if (!cancelled && vRes.ok && Array.isArray(vRes.records)) {
+        setKinerjaVerifikasi(vRes.records);
       }
     });
 
@@ -633,6 +649,8 @@ export default function App() {
             scopedKafalah={scopedKafalah}
             scopedLeaves={scopedLeaves}
             kinerjaInit={kinerjaInit}
+            kinerjaReports={kinerjaReports}
+            kinerjaVerifikasi={kinerjaVerifikasi}
             isLoading={isDataLoading}
             onNavigate={handleSelectMenu}
           />
@@ -710,6 +728,10 @@ export default function App() {
             scopedUsers={scopedUsers}
             externalInitData={kinerjaInit}
             onInitDataUpdated={setKinerjaInit}
+            externalReports={kinerjaReports}
+            onReportsUpdated={setKinerjaReports}
+            externalVerifikasiList={kinerjaVerifikasi}
+            onVerifikasiUpdated={setKinerjaVerifikasi}
             onToast={showToast}
           />
         );

@@ -23,6 +23,8 @@ import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
 import type {
   KafalahRecord,
   KinerjaInitData,
+  KinerjaReportRecord,
+  KinerjaVerifikasiRecord,
   LeaveRequest,
   MenuKey,
   MonthlyReport,
@@ -30,6 +32,13 @@ import type {
   UserRole,
 } from '../types/sapadai';
 import { formatDateId, formatPeriodLabel, formatRupiah } from '../utils/formatters';
+import {
+  getCanonicalDaiName,
+  getVerifikasiStatusLabel,
+  parseIndoTimestampMs,
+  resolveDaiMonthVerificationStatus,
+} from '../utils/kinerjaHelpers';
+import { DaiVerificationStatusCard } from './KinerjaVerifikasiModule';
 
 interface DashboardModuleProps {
   role: Exclude<UserRole, 'public'>;
@@ -39,6 +48,8 @@ interface DashboardModuleProps {
   scopedKafalah: KafalahRecord[];
   scopedLeaves: LeaveRequest[];
   kinerjaInit?: KinerjaInitData | null;
+  kinerjaReports?: KinerjaReportRecord[];
+  kinerjaVerifikasi?: KinerjaVerifikasiRecord[];
   isLoading?: boolean;
   onNavigate: (menu: MenuKey) => void;
 }
@@ -51,11 +62,64 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   scopedKafalah,
   scopedLeaves,
   kinerjaInit = null,
+  kinerjaReports = [],
+  kinerjaVerifikasi = [],
   isLoading = false,
   onNavigate,
 }) => {
   const isPersonal = role === 'dai' || role === 'daiyah';
+  const canonicalName = getCanonicalDaiName(currentUser);
   const daiList = scopedUsers.filter((u) => u.role === 'dai' || u.role === 'daiyah');
+
+  // Hitung status verifikasi Kinerja terkini untuk Beranda Dai & Admin
+  const activeKinerjaMonth =
+    kinerjaInit?.bulan?.[0] ||
+    kinerjaInit?.allBulan?.[0]?.nama_bulan ||
+    kinerjaReports[0]?.bulan_laporan ||
+    '';
+
+  const personalLatestKinerjaReport = (() => {
+    if (!isPersonal || !activeKinerjaMonth) return null;
+    const myIdUpper = currentUser.id.trim().toUpperCase();
+    const targetBulan = activeKinerjaMonth.trim().toLowerCase();
+    const matches = kinerjaReports
+      .filter(
+        (r) =>
+          String(r.id_pengguna || '').trim().toUpperCase() === myIdUpper &&
+          String(r.bulan_laporan || '').trim().toLowerCase() === targetBulan
+      )
+      .sort((a, b) => parseIndoTimestampMs(b.timestamp) - parseIndoTimestampMs(a.timestamp));
+    return matches[0] || null;
+  })();
+
+  const personalKinerjaVerif = resolveDaiMonthVerificationStatus(
+    currentUser.id,
+    activeKinerjaMonth,
+    personalLatestKinerjaReport,
+    kinerjaVerifikasi
+  );
+
+  const livePendingKinerjaCount = (() => {
+    if (isPersonal || !activeKinerjaMonth || kinerjaReports.length === 0) return null;
+    const scopedIds = new Set(daiList.map((d) => d.id.trim().toUpperCase()));
+    const targetBulan = activeKinerjaMonth.trim().toLowerCase();
+    const latestByDai = new Map<string, KinerjaReportRecord>();
+    kinerjaReports.forEach((r) => {
+      const uid = String(r.id_pengguna || '').trim().toUpperCase();
+      if (role !== 'super_admin' && !scopedIds.has(uid)) return;
+      if (String(r.bulan_laporan || '').trim().toLowerCase() !== targetBulan) return;
+      const prev = latestByDai.get(uid);
+      if (!prev || parseIndoTimestampMs(r.timestamp) >= parseIndoTimestampMs(prev.timestamp)) {
+        latestByDai.set(uid, r);
+      }
+    });
+    let pending = 0;
+    latestByDai.forEach((rep, uid) => {
+      const res = resolveDaiMonthVerificationStatus(uid, activeKinerjaMonth, rep, kinerjaVerifikasi);
+      if (res.status === 'Menunggu Verifikasi') pending++;
+    });
+    return pending;
+  })();
 
   const verifiedReports = scopedReports.filter((r) => r.status === 'Diverifikasi');
   const pendingReports = scopedReports.filter((r) => r.status === 'Menunggu Verifikasi');
@@ -137,7 +201,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
             className="mt-1 text-2xl sm:text-3xl font-extrabold tracking-tight"
             style={{ color: 'var(--text-primary)' }}
           >
-            Assalamu&apos;alaikum, {currentUser.namaLengkap}
+            Assalamu&apos;alaikum, {canonicalName}
           </h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
             {isPersonal
@@ -154,7 +218,11 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
             >
               <FilePlus2 className="h-4 w-4" />
-              <span>Kirim Laporan Bulanan</span>
+              <span>
+                {personalKinerjaVerif.status === 'Ditolak'
+                  ? 'Perbaiki Laporan Bulanan'
+                  : 'Kirim Laporan Bulanan'}
+              </span>
             </button>
           ) : (
             <button
@@ -163,7 +231,9 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
               className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
             >
               <ClipboardCheck className="h-4 w-4" />
-              <span>Laporan Kinerja ({pendingReports.length})</span>
+              <span>
+                Verifikasi Laporan ({livePendingKinerjaCount ?? pendingReports.length})
+              </span>
             </button>
           )}
         </div>
@@ -178,6 +248,25 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         variant="dashboard"
         onActionClick={() => onNavigate('laporan')}
       />
+
+      {/* Status & Progres Laporan Kinerja + Catatan Penting Revisi di Beranda Dai/Daiyah */}
+      {isPersonal && activeKinerjaMonth && (
+        <DaiVerificationStatusCard
+          bulan={activeKinerjaMonth}
+          report={personalLatestKinerjaReport}
+          status={personalKinerjaVerif.status}
+          latestVerif={personalKinerjaVerif.latestVerif}
+          previousVerif={personalKinerjaVerif.previousVerif}
+          onActionClick={() => onNavigate('laporan')}
+          actionLabel={
+            personalKinerjaVerif.status === 'Ditolak'
+              ? 'Perbaiki Laporan Sekarang'
+              : personalKinerjaVerif.status === 'Belum Masuk'
+                ? 'Isi Laporan Kinerja'
+                : 'Buka Laporan Kinerja'
+          }
+        />
+      )}
 
       {/* 4-Column KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
@@ -217,13 +306,27 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 <span>Status Laporan Terkini</span>
                 <ClipboardCheck className="h-4 w-4" style={{ color: 'var(--accent-secondary)' }} />
               </div>
-              <p className="mt-2.5 text-xl font-extrabold" style={{ color: 'var(--accent-primary)' }}>
-                {scopedReports[0]?.status || 'Belum Ada'}
+              <p
+                className="mt-2.5 text-xl font-extrabold"
+                style={{
+                  color:
+                    personalKinerjaVerif.status === 'Ditolak'
+                      ? '#dc2626'
+                      : personalKinerjaVerif.status === 'Diterima'
+                        ? '#059669'
+                        : 'var(--accent-primary)',
+                }}
+              >
+                {activeKinerjaMonth
+                  ? getVerifikasiStatusLabel(personalKinerjaVerif.status)
+                  : scopedReports[0]?.status || 'Belum Ada'}
               </p>
               <p className="mt-1.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                {scopedReports[0]
-                  ? `Periode ${formatPeriodLabel(scopedReports[0].periodeBulan)}`
-                  : 'Silakan kirim laporan bulan ini'}
+                {activeKinerjaMonth
+                  ? `Periode ${activeKinerjaMonth}`
+                  : scopedReports[0]
+                    ? `Periode ${formatPeriodLabel(scopedReports[0].periodeBulan)}`
+                    : 'Silakan kirim laporan bulan ini'}
               </p>
             </div>
 

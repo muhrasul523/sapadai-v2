@@ -41,6 +41,7 @@ import type {
 import { BrandMark, SyariAvatar } from './BrandMark';
 import { PWAInstallControl } from './PWAInstallControl';
 import { ThemeControls } from './ThemeControls';
+import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
 
 interface NavItem {
   key: MenuKey;
@@ -284,16 +285,16 @@ export const AppShell: React.FC<AppShellProps> = ({
     const isMini = collapsed && !isMobile;
     return (
       <div className="flex h-full flex-col">
-        {/* Brand Header */}
+        {/* Brand Header — Tombol ciutkan/perluas selalu di atas, tidak pernah pindah ke bawah */}
         <div
-          className={`flex items-center justify-between gap-2 px-4 h-16 border-b shrink-0 ${
-            isMini ? 'px-3 justify-center' : ''
+          className={`flex items-center justify-between gap-2 h-16 border-b shrink-0 ${
+            isMini ? 'px-2 flex-col justify-center gap-1 py-1.5 h-auto' : 'px-4'
           }`}
           style={{ borderColor: 'var(--border-sidebar)' }}
         >
           <div className="flex items-center gap-2.5 min-w-0">
             <BrandMark
-              size={34}
+              size={isMini ? 30 : 34}
               logoUrl={branding.logoDataUrl}
               shortLabel={branding.appShortName}
               alt={branding.appName}
@@ -319,23 +320,32 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               type="button"
               onClick={() => setMobileOpen(false)}
-              className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
+              className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer transition-colors"
               aria-label="Tutup menu navigasi"
             >
               <X className="h-5 w-5" />
             </button>
           ) : (
-            !isMini && (
-              <button
-                type="button"
-                onClick={() => setCollapsed(true)}
-                className="p-1.5 rounded-lg hover:bg-white/10 cursor-pointer"
-                title="Ciutkan Sidebar"
-                aria-label="Ciutkan Sidebar"
-              >
+            <button
+              type="button"
+              onClick={() => setCollapsed((c) => !c)}
+              className={`inline-flex items-center justify-center rounded-lg border transition-all cursor-pointer hover:scale-105 ${
+                isMini ? 'w-9 h-7 mt-0.5' : 'h-8 w-8'
+              }`}
+              style={{
+                borderColor: 'var(--border-sidebar)',
+                backgroundColor: 'rgba(255,255,255,0.08)',
+                color: 'var(--text-sidebar)',
+              }}
+              title={isMini ? 'Perluas Menu Kiri' : 'Ciutkan Menu Kiri'}
+              aria-label={isMini ? 'Perluas Menu Kiri' : 'Ciutkan Menu Kiri'}
+            >
+              {isMini ? (
+                <ChevronRight className="h-4 w-4" />
+              ) : (
                 <ChevronLeft className="h-4 w-4" />
-              </button>
-            )
+              )}
+            </button>
           )}
         </div>
 
@@ -433,17 +443,6 @@ export const AppShell: React.FC<AppShellProps> = ({
           className="p-3 border-t space-y-2 shrink-0"
           style={{ borderColor: 'var(--border-sidebar)' }}
         >
-          {isMini && !isMobile && (
-            <button
-              type="button"
-              onClick={() => setCollapsed(false)}
-              className="w-full flex items-center justify-center rounded-xl py-2 hover:bg-white/10 cursor-pointer"
-              title="Perluas Sidebar"
-              aria-label="Perluas Sidebar"
-            >
-              <ChevronRight className="h-4 w-4" />
-            </button>
-          )}
           <PWAInstallControl variant="sidebar" collapsed={isMini} />
           <button
             type="button"
@@ -507,7 +506,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top Bar */}
         <header
-          className="sticky top-0 z-30 h-14 sm:h-16 border-b px-4 sm:px-6 flex items-center justify-between gap-3"
+          className="sticky top-0 z-30 h-14 sm:h-16 border-b px-3 sm:px-5 flex items-center justify-between gap-3"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
@@ -517,10 +516,11 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer shrink-0"
+              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl border cursor-pointer shrink-0 transition-all active:scale-95"
               style={{
                 borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent-primary)',
               }}
               aria-label="Buka menu navigasi"
               title="Tampilkan Menu"
@@ -530,19 +530,25 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               type="button"
               onClick={toggleSidebarHidden}
-              className="hidden lg:inline-flex h-9 w-9 items-center justify-center rounded-lg border cursor-pointer shrink-0 hover:opacity-80 transition-opacity"
+              className="hidden lg:inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-semibold cursor-pointer shrink-0 transition-all hover:shadow-xs active:scale-[0.98]"
               style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-surface-muted)',
-                color: 'var(--text-primary)',
+                borderColor: sidebarHidden ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                backgroundColor: sidebarHidden ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                color: sidebarHidden ? 'var(--accent-primary)' : 'var(--text-primary)',
               }}
               aria-label={sidebarHidden ? 'Tampilkan menu kiri' : 'Sembunyikan menu kiri'}
               title={sidebarHidden ? 'Tampilkan Menu Kiri' : 'Sembunyikan Menu Kiri'}
             >
               {sidebarHidden ? (
-                <PanelLeftOpen className="h-4 w-4" />
+                <>
+                  <PanelLeftOpen className="h-4 w-4 shrink-0" />
+                  <span className="hidden xl:inline">Tampilkan Menu</span>
+                </>
               ) : (
-                <PanelLeftClose className="h-4 w-4" />
+                <>
+                  <PanelLeftClose className="h-4 w-4 shrink-0" />
+                  <span className="hidden xl:inline">Sembunyikan Menu</span>
+                </>
               )}
             </button>
             <div className="min-w-0">
@@ -576,7 +582,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                 }}
                 title="Menu Akun, Pindah Role & Keluar"
               >
-                <SyariAvatar name={currentUser.namaLengkap} gender={currentUser.gender} size="sm" />
+                <SyariAvatar
+                  name={getCanonicalDaiName(currentUser)}
+                  gender={currentUser.gender}
+                  size="sm"
+                />
                 <span className="hidden xl:inline max-w-[140px] truncate">
                   {ROLE_LABELS[role]}
                 </span>
@@ -594,7 +604,7 @@ export const AppShell: React.FC<AppShellProps> = ({
                   >
                     <div className="px-2 py-1 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
                       <div className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-                        {currentUser.namaLengkap}
+                        {getCanonicalDaiName(currentUser)}
                       </div>
                       <div className="font-mono-code text-[11px]" style={{ color: 'var(--text-muted)' }}>
                         ID: {currentUser.id}
@@ -702,8 +712,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           )}
         </AnimatePresence>
 
-        {/* Active Module Viewport */}
-        <main className="flex-1 p-4 sm:p-6 pb-20 lg:pb-8 w-full max-w-[1440px] mx-auto">
+        {/* Active Module Viewport — Dimaksimalkan ~98% lebar layar dengan margin tipis proporsional */}
+        <main className="flex-1 px-2 sm:px-3 lg:px-4 py-3 pb-20 lg:pb-6 w-full max-w-[99%] mx-auto">
           {children}
         </main>
 

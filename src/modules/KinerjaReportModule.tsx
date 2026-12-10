@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BarChart3,
   Calendar,
   CalendarClock,
   Check,
@@ -18,11 +19,13 @@ import {
   Search,
   Send,
   Settings2,
+  ShieldCheck,
   Sparkles,
   Table2,
   Trash2,
   User,
   UserCheck,
+  UserCog,
   Users,
 } from 'lucide-react';
 import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
@@ -33,7 +36,9 @@ import type {
   KinerjaInitData,
   KinerjaMonthItem,
   KinerjaReportRecord,
+  KinerjaVerifikasiRecord,
   UserAccount,
+  VerifikatorAssignment,
 } from '../types/sapadai';
 import {
   buildLajnahConfirmUrl,
@@ -41,11 +46,21 @@ import {
   buildPimpinanWaUrl,
   DEFAULT_LAJNAH_WA_TEMPLATE,
   formatPenempatanLabel,
+  getCanonicalDaiName,
   isActiveDaiStatus,
+  parseIndoTimestampMs,
+  resolveDaiMonthVerificationStatus,
   splitPhotoUrls,
 } from '../utils/kinerjaHelpers';
 import { KinerjaAdminMonitor, type AdminMonitorTab } from './KinerjaAdminMonitor';
 import { KinerjaFormSection } from './KinerjaFormSection';
+import {
+  DaiVerificationStatusCard,
+  KinerjaVerifikasiWorkspace,
+  PembagianVerifikatorPanel,
+  RekapVerifikatorPanel,
+  renderVerifikasiStatusBadge,
+} from './KinerjaVerifikasiModule';
 
 interface KinerjaReportModuleProps {
   role: AuthRole;
@@ -54,12 +69,23 @@ interface KinerjaReportModuleProps {
   scopedUsers: UserAccount[];
   externalInitData?: KinerjaInitData | null;
   onInitDataUpdated?: (data: KinerjaInitData) => void;
+  externalVerifikasiList?: KinerjaVerifikasiRecord[];
+  onVerifikasiUpdated?: (list: KinerjaVerifikasiRecord[]) => void;
+  externalReports?: KinerjaReportRecord[];
+  onReportsUpdated?: (list: KinerjaReportRecord[]) => void;
   onToast: (msg: string) => void;
 }
 
 type DaiTab = 'input' | 'riwayat';
-type AdminTab = 'keseluruhan' | 'per_orang' | 'akses_insidentil';
-type SuperAdminTab = 'keseluruhan' | 'per_orang' | 'input' | 'pengaturan';
+type AdminTab = 'verifikasi' | 'keseluruhan' | 'per_orang' | 'rekap_verifikator' | 'akses_insidentil';
+type SuperAdminTab =
+  | 'verifikasi'
+  | 'keseluruhan'
+  | 'per_orang'
+  | 'rekap_verifikator'
+  | 'pembagian_verifikator'
+  | 'input'
+  | 'pengaturan';
 
 function toNum(v: number | string | undefined): number {
   const n = Number(v);
@@ -121,6 +147,10 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
   scopedUsers,
   externalInitData = null,
   onInitDataUpdated,
+  externalVerifikasiList,
+  onVerifikasiUpdated,
+  externalReports,
+  onReportsUpdated,
   onToast,
 }) => {
   const isDaiRole = role === 'dai' || role === 'daiyah';
@@ -128,15 +158,26 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
   const isSuperAdmin = role === 'super_admin';
 
   const [daiTab, setDaiTab] = useState<DaiTab>('input');
-  const [adminTab, setAdminTab] = useState<AdminTab>('keseluruhan');
-  const [superTab, setSuperTab] = useState<SuperAdminTab>('keseluruhan');
+  const [adminTab, setAdminTab] = useState<AdminTab>('verifikasi');
+  const [superTab, setSuperTab] = useState<SuperAdminTab>('verifikasi');
 
   const [initData, setInitData] = useState<KinerjaInitData | null>(
     () => externalInitData || apiService.loadCachedKinerjaInit()
   );
   const [initLoading, setInitLoading] = useState<boolean>(!externalInitData);
-  const [reports, setReports] = useState<KinerjaReportRecord[]>([]);
-  const [reportsLoading, setReportsLoading] = useState<boolean>(true);
+  const [reports, setReports] = useState<KinerjaReportRecord[]>(
+    () => externalReports || []
+  );
+  const [reportsLoading, setReportsLoading] = useState<boolean>(
+    !(externalReports && externalReports.length > 0)
+  );
+  const [verifikasiList, setVerifikasiList] = useState<KinerjaVerifikasiRecord[]>(
+    () => externalVerifikasiList || apiService.loadCachedKinerjaVerifikasi()
+  );
+  const [verifLoading, setVerifLoading] = useState<boolean>(false);
+  const [assignments, setAssignments] = useState<VerifikatorAssignment[]>(() =>
+    apiService.loadCachedVerifikatorAssignments()
+  );
 
   // Settings & Incidental Access Picker State
   const [editMonths, setEditMonths] = useState<KinerjaMonthItem[]>(
@@ -187,7 +228,9 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
     try {
       const res = await apiService.listKinerjaReports();
       if (res.ok) {
-        setReports(res.reports || []);
+        const list = res.reports || [];
+        setReports(list);
+        onReportsUpdated?.(list);
       } else if (res.error) {
         onToast(`Gagal memuat daftar Laporan Kinerja: ${res.error}`);
       }
@@ -200,12 +243,45 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
     } finally {
       setReportsLoading(false);
     }
-  }, [onToast]);
+  }, [onToast, onReportsUpdated]);
+
+  const loadVerifikasi = useCallback(async () => {
+    setVerifLoading(true);
+    try {
+      const [verRes, assRes] = await Promise.all([
+        apiService.listKinerjaVerifikasi(),
+        apiService.getVerifikatorAssignments(),
+      ]);
+      if (verRes.ok) {
+        setVerifikasiList(verRes.records || []);
+        onVerifikasiUpdated?.(verRes.records || []);
+      }
+      if (assRes.ok || assRes.assignments.length > 0) {
+        setAssignments(assRes.assignments || []);
+      }
+    } catch {
+      // keep cached state silently
+    } finally {
+      setVerifLoading(false);
+    }
+  }, [onVerifikasiUpdated]);
+
+  const handleVerifikasiSaved = useCallback(
+    (record: KinerjaVerifikasiRecord) => {
+      setVerifikasiList((prev) => {
+        const next = [...prev, record];
+        onVerifikasiUpdated?.(next);
+        return next;
+      });
+    },
+    [onVerifikasiUpdated]
+  );
 
   useEffect(() => {
     void loadInit();
     void loadReports();
-  }, [loadInit, loadReports]);
+    void loadVerifikasi();
+  }, [loadInit, loadReports, loadVerifikasi]);
 
   // Strict RBAC gender/user scoping
   const userById = useMemo(() => {
@@ -673,8 +749,10 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             }}
           >
             {[
+              { key: 'verifikasi' as const, label: 'Verifikasi Laporan', icon: ShieldCheck },
               { key: 'keseluruhan' as const, label: 'Keseluruhan (Tabel)', icon: Table2 },
               { key: 'per_orang' as const, label: 'Per Orang', icon: User },
+              { key: 'rekap_verifikator' as const, label: 'Rekap Verifikator', icon: BarChart3 },
               {
                 key: 'akses_insidentil' as const,
                 label: `Jadwal Insidentil (${scopedSelectedCount})`,
@@ -706,10 +784,44 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           </div>
         </div>
 
+        {adminTab === 'verifikasi' && (
+          <KinerjaVerifikasiWorkspace
+            role={role}
+            currentUser={currentUser}
+            allUsers={allUsers}
+            scopedUsers={scopedUsers}
+            reports={scopedKinerjaReports}
+            verifikasiList={verifikasiList}
+            assignments={assignments}
+            availableMonths={availableMonths}
+            activeMonthPrimary={activeMonthPrimary}
+            loading={reportsLoading || verifLoading}
+            onRefresh={() => {
+              void loadInit();
+              void loadReports();
+              void loadVerifikasi();
+            }}
+            onVerifikasiSaved={handleVerifikasiSaved}
+            onToast={onToast}
+          />
+        )}
+
+        {adminTab === 'rekap_verifikator' && (
+          <RekapVerifikatorPanel
+            allUsers={allUsers}
+            reports={reports}
+            verifikasiList={verifikasiList}
+            assignments={assignments}
+            availableMonths={availableMonths}
+            activeMonthPrimary={activeMonthPrimary}
+          />
+        )}
+
         {(adminTab === 'keseluruhan' || adminTab === 'per_orang') && (
           <KinerjaAdminMonitor
             role={role}
             reports={scopedKinerjaReports}
+            verifikasiList={verifikasiList}
             scopedUsers={scopedUsers}
             months={availableMonths}
             isLoading={reportsLoading}
@@ -719,6 +831,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             onRefresh={() => {
               void loadInit();
               void loadReports();
+              void loadVerifikasi();
             }}
             onToast={onToast}
           />
@@ -782,6 +895,19 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
   // VIEW B: DAI & DAIYAH (BANNER COUNTDOWN + INPUT LAPORAN + RIWAYAT SAYA)
   // ============================================================================
   if (isDaiRole) {
+    // Tentukan bulan fokus & status verifikasi terbaru untuk kartu progres / peringatan revisi
+    const myActiveMonth = activeMonthPrimary || scopedKinerjaReports[0]?.bulan_laporan || '';
+    const myReportsForActiveMonth = scopedKinerjaReports
+      .filter((r) => String(r.bulan_laporan || '').trim().toLowerCase() === myActiveMonth.trim().toLowerCase())
+      .sort((a, b) => parseIndoTimestampMs(b.timestamp) - parseIndoTimestampMs(a.timestamp));
+    const myLatestReportForActive = myReportsForActiveMonth[0] || null;
+    const myActiveVerif = resolveDaiMonthVerificationStatus(
+      currentUser.id,
+      myActiveMonth,
+      myLatestReportForActive,
+      verifikasiList
+    );
+
     return (
       <div className="space-y-4">
         <KinerjaScheduleBanner
@@ -791,6 +917,29 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           statusKeaktifan={currentUser.statusKeaktifan}
           variant="module"
         />
+
+        {/* Kartu Progres & Status Verifikasi Laporan Bulan Aktif (dengan Peringatan Revisi jika Ditolak) */}
+        {myActiveMonth && (
+          <DaiVerificationStatusCard
+            bulan={myActiveMonth}
+            report={myLatestReportForActive}
+            status={myActiveVerif.status}
+            latestVerif={myActiveVerif.latestVerif}
+            previousVerif={myActiveVerif.previousVerif}
+            onActionClick={
+              myActiveVerif.status === 'Ditolak' || myActiveVerif.status === 'Belum Masuk'
+                ? () => setDaiTab('input')
+                : () => setDaiTab('riwayat')
+            }
+            actionLabel={
+              myActiveVerif.status === 'Ditolak'
+                ? 'Perbaiki Laporan Sekarang'
+                : myActiveVerif.status === 'Belum Masuk'
+                  ? 'Isi Laporan Sekarang'
+                  : 'Lihat Riwayat Saya'
+            }
+          />
+        )}
 
         {/* Compact Mode Switcher */}
         <div className="surface-card p-3 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -840,10 +989,11 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             onClick={() => {
               void loadInit();
               void loadReports();
+              void loadVerifikasi();
             }}
             className="btn-secondary text-xs py-2 px-3 flex items-center gap-1.5 self-start sm:self-auto"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${initLoading || reportsLoading ? 'animate-spin' : ''}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${initLoading || reportsLoading || verifLoading ? 'animate-spin' : ''}`} />
             Segarkan Data
           </button>
         </div>
@@ -854,6 +1004,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             currentUser={currentUser}
             allUsers={allUsers}
             existingReports={scopedKinerjaReports}
+            verifikasiList={verifikasiList}
             initData={initData}
             initLoading={initLoading}
             onReloadInit={loadInit}
@@ -938,20 +1089,24 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                 });
                 const photos = splitPhotoUrls(rec.upload_persetujuan);
                 const showPimpinanBtn = initData?.config?.pimpinan_tampilkan_tombol !== false;
+                const resolvedVerif = resolveDaiMonthVerificationStatus(
+                  rec.id_pengguna,
+                  rec.bulan_laporan,
+                  rec,
+                  verifikasiList
+                );
 
                 return (
                   <div key={rec.kode_laporan || rec.bulan_laporan} className="surface-card p-4 sm:p-5 space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                       <div>
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/15 text-emerald-700 dark:text-emerald-300">
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                            Tersimpan
-                          </span>
+                          {renderVerifikasiStatusBadge(resolvedVerif.status)}
                           <h3 className="text-base font-bold">{rec.bulan_laporan}</h3>
                         </div>
                         <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
-                          Amanah: <strong>{rec.amanah || '-'}</strong> · Dikirim: {rec.timestamp || '-'}
+                          Nama: <strong>{getCanonicalDaiName(currentUser, rec.nama_dai)}</strong> · Amanah:{' '}
+                          <strong>{rec.amanah || '-'}</strong> · Dikirim: {rec.timestamp || '-'}
                         </p>
                       </div>
                       {photos.length > 0 && (
@@ -967,6 +1122,35 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                         </a>
                       )}
                     </div>
+
+                    {resolvedVerif.latestVerif && (
+                      <div
+                        className="rounded-xl border px-3.5 py-2.5 text-xs leading-relaxed"
+                        style={{
+                          borderColor:
+                            resolvedVerif.status === 'Ditolak'
+                              ? 'rgba(239,68,68,0.45)'
+                              : 'rgba(16,185,129,0.35)',
+                          backgroundColor:
+                            resolvedVerif.status === 'Ditolak'
+                              ? 'rgba(239,68,68,0.08)'
+                              : 'rgba(16,185,129,0.06)',
+                        }}
+                      >
+                        <div className="font-bold text-[11px] mb-0.5">
+                          {resolvedVerif.status === 'Ditolak'
+                            ? 'Catatan Penting Verifikator (Perlu Perbaikan):'
+                            : 'Catatan Verifikator:'}{' '}
+                          <span className="font-normal" style={{ color: 'var(--text-muted)' }}>
+                            ({resolvedVerif.latestVerif.nama_verifikator || resolvedVerif.latestVerif.id_verifikator} ·{' '}
+                            {resolvedVerif.latestVerif.timestamp})
+                          </span>
+                        </div>
+                        <div style={{ color: 'var(--text-primary)' }}>
+                          {resolvedVerif.latestVerif.catatan || 'Tidak ada catatan tambahan.'}
+                        </div>
+                      </div>
+                    )}
 
                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-xs">
                       <div className="p-2.5 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
@@ -1068,8 +1252,11 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           }}
         >
           {[
+            { key: 'verifikasi' as const, label: 'Verifikasi Laporan', icon: ShieldCheck },
             { key: 'keseluruhan' as const, label: 'Keseluruhan (Tabel)', icon: Table2 },
             { key: 'per_orang' as const, label: 'Per Orang', icon: User },
+            { key: 'rekap_verifikator' as const, label: 'Rekap Verifikator', icon: BarChart3 },
+            { key: 'pembagian_verifikator' as const, label: 'Pembagian Verifikator', icon: UserCog },
             { key: 'input' as const, label: 'Form Input', icon: ClipboardEdit },
             { key: 'pengaturan' as const, label: 'Jadwal, Akses & Amanah', icon: Settings2 },
           ].map((item) => {
@@ -1098,10 +1285,54 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
         </div>
       </div>
 
+      {superTab === 'verifikasi' && (
+        <KinerjaVerifikasiWorkspace
+          role={role}
+          currentUser={currentUser}
+          allUsers={allUsers}
+          scopedUsers={scopedUsers}
+          reports={scopedKinerjaReports}
+          verifikasiList={verifikasiList}
+          assignments={assignments}
+          availableMonths={availableMonths}
+          activeMonthPrimary={activeMonthPrimary}
+          loading={reportsLoading || verifLoading}
+          onRefresh={() => {
+            void loadInit();
+            void loadReports();
+            void loadVerifikasi();
+          }}
+          onVerifikasiSaved={handleVerifikasiSaved}
+          onToast={onToast}
+        />
+      )}
+
+      {superTab === 'rekap_verifikator' && (
+        <RekapVerifikatorPanel
+          allUsers={allUsers}
+          reports={reports}
+          verifikasiList={verifikasiList}
+          assignments={assignments}
+          availableMonths={availableMonths}
+          activeMonthPrimary={activeMonthPrimary}
+        />
+      )}
+
+      {superTab === 'pembagian_verifikator' && (
+        <PembagianVerifikatorPanel
+          allUsers={allUsers}
+          currentUser={currentUser}
+          assignments={assignments}
+          onAssignmentsSaved={(next) => setAssignments(next)}
+          onToast={onToast}
+        />
+      )}
+
       {(superTab === 'keseluruhan' || superTab === 'per_orang') && (
         <KinerjaAdminMonitor
           role={role}
           reports={scopedKinerjaReports}
+          verifikasiList={verifikasiList}
           scopedUsers={scopedUsers}
           months={availableMonths}
           isLoading={reportsLoading}
@@ -1111,6 +1342,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           onRefresh={() => {
             void loadInit();
             void loadReports();
+            void loadVerifikasi();
           }}
           onToast={onToast}
         />
@@ -1122,6 +1354,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           currentUser={currentUser}
           allUsers={allUsers}
           existingReports={scopedKinerjaReports}
+          verifikasiList={verifikasiList}
           initData={initData}
           initLoading={initLoading}
           onReloadInit={loadInit}

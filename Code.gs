@@ -130,6 +130,10 @@ var SAPADAI_SHEETS = {
     'kegiatan_lainnya', 'marhalah', 'nama_murabbi', 'wa_murabbi',
     'ketidakhadiran_tarbiyah', 'nama_pimpinan', 'jabatan_pimpinan',
     'wa_pimpinan', 'c1_rincian', 'c2_rincian'
+  ],
+  Riwayat_Verifikasi: [
+    'timestamp', 'id_verifikator', 'nama_verifikator', 'bulan_laporan',
+    'id_dai', 'id_laporan', 'status', 'catatan'
   ]
 };
 
@@ -819,7 +823,7 @@ function mergeSdmAndPenempatan_(opts) {
   });
 
   // Pada mode penuh, gabungkan data lengkap 69 kolom dari Sheet Update_Profil.
-  // Pada mode lite, Update_Profil dimuat di tahap 2 (bootstrapDetails) di latar belakang.
+  // Pada mode lite, tetap ambil nama_lengkap_tanpa_gelar secara ringan agar nama kanonik konsisten sejak awal.
   if (!isLite) {
     var profilRows = readSheetObjects_('Update_Profil', false);
     profilRows.forEach(function(pr) {
@@ -860,6 +864,42 @@ function mergeSdmAndPenempatan_(opts) {
       var target = byId[did];
       applyUpdateProfilRowToUser_(target, pr);
     });
+  } else {
+    try {
+      var ssLite = getSpreadsheet_();
+      var profLiteSheet = ssLite.getSheetByName('Update_Profil');
+      if (profLiteSheet && profLiteSheet.getLastRow() >= 2) {
+        var profHm = getHeaderMap_(profLiteSheet);
+        var cId = profHm.map.dai_id;
+        var cNama = profHm.map.nama_lengkap_tanpa_gelar;
+        var cTahun = profHm.map.tahun_diutus;
+        if (cId !== undefined && cNama !== undefined) {
+          var lastR = profLiteSheet.getLastRow() - 1;
+          var idsCol = profLiteSheet.getRange(2, cId + 1, lastR, 1).getDisplayValues();
+          var namesCol = profLiteSheet.getRange(2, cNama + 1, lastR, 1).getDisplayValues();
+          var yearsCol = cTahun !== undefined ? profLiteSheet.getRange(2, cTahun + 1, lastR, 1).getDisplayValues() : null;
+          for (var pi = 0; pi < idsCol.length; pi++) {
+            var pDid = String(idsCol[pi][0] || '').trim();
+            var pNama = cleanSheetText_(namesCol[pi][0]);
+            if (pDid && byId[pDid]) {
+              if (pNama) {
+                byId[pDid].namaLengkap = pNama;
+                if (!byId[pDid].profil || typeof byId[pDid].profil !== 'object') byId[pDid].profil = {};
+                byId[pDid].profil.namaLengkapTanpaGelar = pNama;
+              }
+              if (yearsCol && yearsCol[pi]) {
+                var pYr = cleanSheetText_(yearsCol[pi][0]);
+                if (pYr) {
+                  if (!byId[pDid].profil || typeof byId[pDid].profil !== 'object') byId[pDid].profil = {};
+                  byId[pDid].profil.tahunDiutus = pYr;
+                  byId[pDid].tahunAngkatan = pYr;
+                }
+              }
+            }
+          }
+        }
+      }
+    } catch (eLiteProf) {}
   }
 
   // Sinkronkan nomor WA / email dari Sheet Akun bila di SDM masih kosong
@@ -968,7 +1008,13 @@ function applyUpdateProfilRowToUser_(user, pr) {
   if (s('email')) user.email = s('email');
   p.profileUpdatedAt = s('timestamp') || p.profileUpdatedAt || '';
   p.namaLengkapBesertaGelar = s('nama_lengkap_beserta_gelar') || p.namaLengkapBesertaGelar || '';
-  p.namaLengkapTanpaGelar = s('nama_lengkap_tanpa_gelar') || p.namaLengkapTanpaGelar || user.namaLengkap;
+  var canonicalTanpaGelar = s('nama_lengkap_tanpa_gelar');
+  if (canonicalTanpaGelar) {
+    p.namaLengkapTanpaGelar = canonicalTanpaGelar;
+    user.namaLengkap = canonicalTanpaGelar;
+  } else {
+    p.namaLengkapTanpaGelar = p.namaLengkapTanpaGelar || user.namaLengkap;
+  }
   p.namaSesuaiKtp = s('nama_sesuai_ktp') || p.namaSesuaiKtp || '';
   p.gelarDepan = s('gelar_depan') || p.gelarDepan || '';
   p.gelarBelakang = s('gelar_belakang') || p.gelarBelakang || '';
@@ -2075,9 +2121,13 @@ function saveProfile_(payload) {
       });
     }
 
-    // Sinkronkan email ke Sheet SDM & Sheet Akun (email tetap dikelola di Profil Dai)
-    if (payload.email) {
-      var cleanEmailProf = String(payload.email).trim();
+    // Sinkronkan email & nama_lengkap_tanpa_gelar ke Sheet SDM, Penempatan, dan Akun secara otomatis
+    var cleanEmailProf = payload.email ? String(payload.email).trim() : '';
+    var cleanNamaTanpaGelar = payload.nama_lengkap_tanpa_gelar
+      ? String(payload.nama_lengkap_tanpa_gelar).trim()
+      : '';
+
+    if (cleanEmailProf || cleanNamaTanpaGelar) {
       var sdmSheet = ss.getSheetByName('SDM');
       if (sdmSheet && sdmSheet.getLastRow() >= 2) {
         var sdmHm = getHeaderMap_(sdmSheet);
@@ -2085,15 +2135,38 @@ function saveProfile_(payload) {
           var sIds = sdmSheet.getRange(2, sdmHm.map.id + 1, sdmSheet.getLastRow() - 1, 1).getValues();
           for (var sIdx = 0; sIdx < sIds.length; sIdx++) {
             if (String(sIds[sIdx][0] || '').trim().toUpperCase() === daiId) {
-              if (sdmHm.map.email !== undefined) {
+              if (cleanEmailProf && sdmHm.map.email !== undefined) {
                 sdmSheet.getRange(sIdx + 2, sdmHm.map.email + 1).setValue(cleanEmailProf);
+              }
+              if (cleanNamaTanpaGelar && sdmHm.map.namaLengkap !== undefined) {
+                sdmSheet.getRange(sIdx + 2, sdmHm.map.namaLengkap + 1).setValue(cleanNamaTanpaGelar);
               }
               break;
             }
           }
         }
       }
-      syncAkunRow_(ss, daiId, { email: cleanEmailProf });
+
+      if (cleanNamaTanpaGelar) {
+        var penSheetSync = ss.getSheetByName('Penempatan');
+        if (penSheetSync && penSheetSync.getLastRow() >= 2) {
+          var penHmSync = getHeaderMap_(penSheetSync);
+          if (penHmSync.map.ID_Dai !== undefined && penHmSync.map.Nama !== undefined) {
+            var pIdsSync = penSheetSync.getRange(2, penHmSync.map.ID_Dai + 1, penSheetSync.getLastRow() - 1, 1).getValues();
+            for (var pIdx = 0; pIdx < pIdsSync.length; pIdx++) {
+              if (String(pIdsSync[pIdx][0] || '').trim().toUpperCase() === daiId) {
+                penSheetSync.getRange(pIdx + 2, penHmSync.map.Nama + 1).setValue(cleanNamaTanpaGelar);
+                break;
+              }
+            }
+          }
+        }
+      }
+
+      var akunSyncObj = {};
+      if (cleanEmailProf) akunSyncObj.email = cleanEmailProf;
+      if (cleanNamaTanpaGelar) akunSyncObj.nama = cleanNamaTanpaGelar;
+      syncAkunRow_(ss, daiId, akunSyncObj);
     }
 
     if (changedCols.length > 0 || foundRow === -1) {
@@ -3546,6 +3619,13 @@ function doGet(e) {
     var bulanFilter = (e && e.parameter && e.parameter.bulan) ? String(e.parameter.bulan) : '';
     return jsonOut_(listKinerjaReports_(bulanFilter));
   }
+  if (action === 'listKinerjaVerifikasi') {
+    var bulanVerif = (e && e.parameter && e.parameter.bulan) ? String(e.parameter.bulan) : '';
+    return jsonOut_(listKinerjaVerifikasi_(bulanVerif));
+  }
+  if (action === 'getVerifikatorAssignments') {
+    return jsonOut_(getVerifikatorAssignments_());
+  }
   if (action === 'getDriveFolders') {
     return jsonOut_({ ok: true, folders: getDriveFoldersConfig_(), timestamp: nowWita_() });
   }
@@ -4250,6 +4330,210 @@ function saveKinerjaConfig_(payload) {
   }
 }
 
+/* ============================================================================
+   VERIFIKASI LAPORAN KINERJA (Sheet Riwayat_Verifikasi) & PEMBAGIAN VERIFIKATOR
+   ============================================================================ */
+
+function readChunkedJsonProp_(props, prefix, fallbackVal) {
+  var count = parseInt(props.getProperty(prefix + '_COUNT') || '0', 10);
+  var raw = '';
+  if (count && count >= 1) {
+    for (var i = 0; i < count; i++) {
+      raw += (props.getProperty(prefix + '_' + i) || '');
+    }
+  } else {
+    raw = props.getProperty(prefix) || '';
+  }
+  if (!raw) return fallbackVal;
+  try {
+    return JSON.parse(raw);
+  } catch (e) {
+    return fallbackVal;
+  }
+}
+
+function writeChunkedJsonProp_(props, prefix, dataObj) {
+  var serialized = JSON.stringify(dataObj);
+  var prevCount = parseInt(props.getProperty(prefix + '_COUNT') || '0', 10);
+  var chunkSize = 7000;
+  var chunks = [];
+  for (var i = 0; i < serialized.length; i += chunkSize) {
+    chunks.push(serialized.substring(i, i + chunkSize));
+  }
+  if (chunks.length === 0) chunks.push('[]');
+  var updates = {};
+  updates[prefix + '_COUNT'] = String(chunks.length);
+  for (var c = 0; c < chunks.length; c++) {
+    updates[prefix + '_' + c] = chunks[c];
+  }
+  props.setProperties(updates, false);
+  props.deleteProperty(prefix);
+  for (var d = chunks.length; d < prevCount; d++) {
+    props.deleteProperty(prefix + '_' + d);
+  }
+}
+
+function listKinerjaVerifikasi_(bulanFilter) {
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ss.getSheetByName('Riwayat_Verifikasi');
+    if (!sheet || sheet.getLastRow() < 2) {
+      return { ok: true, records: [], timestamp: nowWita_() };
+    }
+    var hm = getHeaderMap_(sheet);
+    var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
+    var targetBulan = String(bulanFilter || '').trim().toLowerCase();
+    var records = [];
+
+    for (var i = 0; i < values.length; i++) {
+      var row = values[i];
+      var obj = {};
+      for (var c = 0; c < hm.headers.length; c++) {
+        var key = String(hm.headers[c] || '').trim();
+        if (key) obj[key] = cleanSheetText_(row[c]);
+      }
+      var idDai = String(obj.id_dai || '').trim();
+      var idLap = String(obj.id_laporan || '').trim();
+      if (!idDai && !idLap) continue;
+      if (targetBulan && String(obj.bulan_laporan || '').trim().toLowerCase() !== targetBulan) {
+        continue;
+      }
+      records.push({
+        timestamp: String(obj.timestamp || '').trim(),
+        id_verifikator: String(obj.id_verifikator || '').trim(),
+        nama_verifikator: String(obj.nama_verifikator || '').trim(),
+        bulan_laporan: String(obj.bulan_laporan || '').trim(),
+        id_dai: idDai,
+        id_laporan: idLap,
+        status: String(obj.status || '').trim(),
+        catatan: String(obj.catatan || '').trim()
+      });
+    }
+
+    return { ok: true, records: records, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, records: [], error: 'Gagal membaca Riwayat_Verifikasi: ' + err.message };
+  }
+}
+
+function saveKinerjaVerifikasi_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var idDai = String(payload.id_dai || '').trim();
+    var idLaporan = String(payload.id_laporan || '').trim();
+    var bulanLaporan = String(payload.bulan_laporan || '').trim();
+    var rawStatus = String(payload.status || '').trim();
+    if (!idDai || !idLaporan || !bulanLaporan) {
+      return { ok: false, error: 'ID Dai, ID Laporan, dan Bulan Laporan wajib diisi.' };
+    }
+    var status = rawStatus.toLowerCase().indexOf('tolak') !== -1 ? 'Ditolak' : 'Diterima';
+    var idVerifikator = String(payload.id_verifikator || '').trim() || 'ADMIN';
+    var namaVerifikator = String(payload.nama_verifikator || '').trim() || 'Verifikator';
+    var catatan = String(payload.catatan || '').trim();
+    var ts = Utilities.formatDate(new Date(), 'Asia/Makassar', 'd/M/yyyy HH:mm:ss');
+
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'Riwayat_Verifikasi', SAPADAI_SHEETS.Riwayat_Verifikasi);
+    var hm = getHeaderMap_(sheet);
+
+    var rowObj = {
+      timestamp: ts,
+      id_verifikator: idVerifikator,
+      nama_verifikator: namaVerifikator,
+      bulan_laporan: bulanLaporan,
+      id_dai: idDai,
+      id_laporan: idLaporan,
+      status: status,
+      catatan: catatan
+    };
+    writeRowByHeaderMap_(sheet, hm, -1, rowObj);
+
+    logActivity_({
+      actorId: idVerifikator,
+      actorName: namaVerifikator,
+      actorRole: String(payload.actor_role || 'admin'),
+      module: 'Verifikasi Kinerja',
+      action: 'EDIT',
+      targetId: idLaporan,
+      summary: status + ' laporan ' + bulanLaporan + ' milik ' + String(payload.nama_dai || idDai) + (catatan ? ' — ' + catatan.slice(0, 80) : ''),
+      status: 'BERHASIL'
+    });
+
+    return { ok: true, record: rowObj, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan verifikasi laporan: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function getVerifikatorAssignments_() {
+  try {
+    var props = PropertiesService.getScriptProperties();
+    var data = readChunkedJsonProp_(props, 'VERIFIKATOR_ASSIGNMENTS_JSON', []);
+    return {
+      ok: true,
+      assignments: Array.isArray(data) ? data : [],
+      timestamp: nowWita_()
+    };
+  } catch (err) {
+    return { ok: false, assignments: [], error: 'Gagal membaca pembagian verifikator: ' + err.message };
+  }
+}
+
+function saveVerifikatorAssignments_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var incoming = Array.isArray(payload && payload.assignments) ? payload.assignments : [];
+    var cleaned = [];
+    var seen = {};
+    incoming.forEach(function(item) {
+      if (!item) return;
+      var adminId = String(item.adminUserId || item.verifikatorCode || '').trim().toUpperCase();
+      if (!adminId || seen[adminId]) return;
+      seen[adminId] = true;
+      var ids = [];
+      var seenDai = {};
+      (Array.isArray(item.assignedDaiIds) ? item.assignedDaiIds : []).forEach(function(did) {
+        var k = String(did || '').trim().toUpperCase();
+        if (k && !seenDai[k]) {
+          seenDai[k] = true;
+          ids.push(k);
+        }
+      });
+      cleaned.push({
+        adminUserId: adminId,
+        verifikatorCode: String(item.verifikatorCode || '').trim().toUpperCase(),
+        namaVerifikator: String(item.namaVerifikator || adminId).trim(),
+        genderScope: item.genderScope === 'P' ? 'P' : (item.genderScope === 'ALL' ? 'ALL' : 'L'),
+        assignedDaiIds: ids
+      });
+    });
+
+    var props = PropertiesService.getScriptProperties();
+    writeChunkedJsonProp_(props, 'VERIFIKATOR_ASSIGNMENTS_JSON', cleaned);
+
+    logActivity_({
+      actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
+      actorName: String((payload && payload.actorName) || 'Super Admin'),
+      actorRole: 'super_admin',
+      module: 'Pembagian Verifikator',
+      action: 'EDIT',
+      targetId: 'VERIFIKATOR_ASSIGNMENTS',
+      summary: 'Memperbarui pembagian verifikator (' + cleaned.length + ' verifikator)',
+      status: 'BERHASIL'
+    });
+
+    return { ok: true, assignments: cleaned, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan pembagian verifikator: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function doPost(e) {
   var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
   var body = {};
@@ -4352,6 +4636,21 @@ function doPost(e) {
     return jsonOut_(listKinerjaReports_(pList.bulan || ''));
   }
   if (action === 'saveKinerjaConfig') return jsonOut_(saveKinerjaConfig_(body.payload || {}));
+
+  // Verifikasi Laporan Kinerja & Pembagian Verifikator
+  if (action === 'listKinerjaVerifikasi') {
+    var pVerList = body.payload || body;
+    return jsonOut_(listKinerjaVerifikasi_(pVerList.bulan || ''));
+  }
+  if (action === 'saveKinerjaVerifikasi') {
+    return jsonOut_(saveKinerjaVerifikasi_(body.payload || {}));
+  }
+  if (action === 'getVerifikatorAssignments') {
+    return jsonOut_(getVerifikatorAssignments_());
+  }
+  if (action === 'saveVerifikatorAssignments') {
+    return jsonOut_(saveVerifikatorAssignments_(body.payload || {}));
+  }
 
   // Super Admin: Kelola Daftar Folder Penyimpanan Google Drive (Draf, KTP/Wajah, Persetujuan, dll.)
   if (action === 'getDriveFolders') {
