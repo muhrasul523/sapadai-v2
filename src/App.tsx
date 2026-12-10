@@ -16,6 +16,7 @@ import { AccountManagementView } from './modules/AccountProfileModule';
 import { ActivityLogModule } from './modules/ActivityLogModule';
 import { AdminAccessModule } from './modules/AdminAccessModule';
 import { BackendConfigModule } from './modules/BackendConfigModule';
+import { BobotKinerjaModule } from './modules/BobotKinerjaModule';
 import { DashboardModule } from './modules/DashboardModule';
 import { KafalahModule } from './modules/KafalahModule';
 import {
@@ -29,6 +30,7 @@ import { RekeningBerkahModule } from './modules/RekeningBerkahModule';
 import { KinerjaReportModule } from './modules/KinerjaReportModule';
 import { SdmModule } from './modules/SdmModule';
 import { TanggunganKafalahModule } from './modules/TanggunganKafalahModule';
+import { TrenKinerjaModule } from './modules/TrenKinerjaModule';
 import {
   apiService,
   filterRecordsByRole,
@@ -52,6 +54,7 @@ import type {
   KafalahRecord,
   KinerjaInitData,
   KinerjaReportRecord,
+  KinerjaScoringConfig,
   KinerjaVerifikasiRecord,
   LeaveRequest,
   MenuKey,
@@ -128,6 +131,10 @@ export default function App() {
   const [kinerjaVerifikasi, setKinerjaVerifikasi] = useState<KinerjaVerifikasiRecord[]>(() =>
     apiService.loadCachedKinerjaVerifikasi()
   );
+  const [kinerjaScoringConfig, setKinerjaScoringConfig] = useState<KinerjaScoringConfig>(() =>
+    apiService.getCachedKinerjaScoringConfig()
+  );
+  const [savingScoringConfig, setSavingScoringConfig] = useState(false);
 
   // Super Admin Control Center State (Wapisender, Email Alias, Notification Logs)
   const [suite, setSuite] = useState<SuperAdminSuiteState>(() =>
@@ -244,6 +251,11 @@ export default function App() {
     void apiService.listKinerjaVerifikasi().then((vRes) => {
       if (!cancelled && vRes.ok && Array.isArray(vRes.records)) {
         setKinerjaVerifikasi(vRes.records);
+      }
+    });
+    void apiService.getKinerjaScoringConfig().then((sRes) => {
+      if (!cancelled && sRes.config) {
+        setKinerjaScoringConfig(sRes.config);
       }
     });
 
@@ -840,6 +852,61 @@ export default function App() {
             externalVerifikasiList={kinerjaVerifikasi}
             onVerifikasiUpdated={setKinerjaVerifikasi}
             onToast={showToast}
+          />
+        ) : null;
+      case 'tren_kinerja':
+        return (
+          <TrenKinerjaModule
+            role={session.role}
+            currentUser={currentUser}
+            scopedUsers={scopedUsers}
+            kinerjaInit={kinerjaInit}
+            reports={kinerjaReports}
+            verifikasiList={kinerjaVerifikasi}
+            scoringConfig={kinerjaScoringConfig}
+            isLoading={isDataLoading}
+            onRefresh={async () => {
+              const [initRes, repRes, verRes, cfgRes] = await Promise.all([
+                apiService.getKinerjaInit(),
+                apiService.listKinerjaReports(),
+                apiService.listKinerjaVerifikasi(),
+                apiService.getKinerjaScoringConfig(),
+              ]);
+              if (initRes.ok && initRes.data) setKinerjaInit(initRes.data);
+              if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
+              if (verRes.ok && Array.isArray(verRes.records)) setKinerjaVerifikasi(verRes.records);
+              if (cfgRes.config) setKinerjaScoringConfig(cfgRes.config);
+              showToast('Data tren & nilai kinerja berhasil diperbarui.');
+            }}
+            onNavigateToBobot={
+              session.role === 'super_admin' ? () => handleSelectMenu('bobot_kinerja') : undefined
+            }
+          />
+        );
+      case 'bobot_kinerja':
+        return session.role === 'super_admin' ? (
+          <BobotKinerjaModule
+            currentUser={currentUser}
+            config={kinerjaScoringConfig}
+            isSaving={savingScoringConfig}
+            onSaveConfig={async (nextCfg) => {
+              setSavingScoringConfig(true);
+              try {
+                const res = await apiService.saveKinerjaScoringConfig(nextCfg, {
+                  actorId: currentUser.id,
+                  actorName: currentUser.namaLengkap,
+                });
+                setKinerjaScoringConfig(res.config);
+                if (!res.ok && res.error) {
+                  showToast(res.error);
+                  return false;
+                }
+                return true;
+              } finally {
+                setSavingScoringConfig(false);
+              }
+            }}
+            onToast={(msg) => showToast(msg)}
           />
         ) : null;
       case 'kinerja_kafalah':

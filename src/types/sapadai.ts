@@ -37,6 +37,8 @@ export type MenuKey =
   | 'profil'
   | 'laporan'
   | 'verifikasi_laporan'
+  | 'tren_kinerja'
+  | 'bobot_kinerja'
   | 'status_laporan'
   | 'kinerja_kafalah'
   | 'tanggungan_kafalah'
@@ -487,6 +489,46 @@ export interface AdminAccount {
   kodeVerifikator?: string; // e.g., V-01, V-02
   createdAt?: string;
   updatedAt?: string;
+}
+
+export type KinerjaLevelColor = 'emerald' | 'sky' | 'amber' | 'rose' | 'violet';
+
+export interface KinerjaIndicatorWeightItem {
+  key: keyof KinerjaReportRecord;
+  label: string;
+  satuan: string;
+  target: number;
+  prioritas: number;
+  aktif: boolean;
+  berlakuUntuk: 'semua' | 'dai' | 'daiyah';
+}
+
+export interface KinerjaLevelTier {
+  id: string;
+  urutan: number; // 1 = tertinggi, 4 = terendah
+  nama: string;
+  minScore: number;
+  maxScore: number;
+  color: KinerjaLevelColor;
+  keterangan?: string;
+}
+
+export interface KaryaUnggulanTariffItem {
+  key: 'a1_jml' | 'a2_jml' | 'a3_jml' | 'a4_jml' | 'a5_jml';
+  kode: string;
+  label: string;
+  satuan: string;
+  nominalRp: number;
+  aktif: boolean;
+}
+
+export interface KinerjaScoringConfig {
+  indicators: KinerjaIndicatorWeightItem[];
+  levels: KinerjaLevelTier[];
+  karyaUnggulan: KaryaUnggulanTariffItem[];
+  capIndicatorAt100: boolean;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 export interface KafalahRecord {

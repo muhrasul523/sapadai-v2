@@ -76,7 +76,7 @@ export default defineConfig(() => {
             '**/data/wilayah/kelurahan-index.json',
             '**/version.json',
           ],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           runtimeCaching: [
             {
               urlPattern: ({request}) => request.mode === 'navigate',

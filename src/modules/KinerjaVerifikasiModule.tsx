@@ -170,19 +170,135 @@ export function renderVerifikasiStatusBadge(status: KinerjaVerifikasiStatus, com
    HD SCREENSHOT VIEWER (SLIDE + THUMBNAILS + FULLSCREEN LIGHTBOX)
    ============================================================================ */
 
+const PhotoProgressRing: React.FC<{ progress: number; label?: string }> = ({
+  progress,
+  label = 'Memuat foto persetujuan...',
+}) => {
+  const size = 64;
+  const strokeWidth = 5;
+  const radius = (size - strokeWidth) / 2;
+  const circumference = 2 * Math.PI * radius;
+  const clamped = Math.max(6, Math.min(100, Math.round(progress)));
+  const dashOffset = circumference - (clamped / 100) * circumference;
+
+  return (
+    <div className="flex flex-col items-center justify-center gap-2.5 py-8 px-4 select-none">
+      <div className="relative h-16 w-16 flex items-center justify-center">
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          className="-rotate-90"
+          aria-hidden="true"
+        >
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke="var(--border-subtle)"
+            strokeWidth={strokeWidth}
+          />
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke="var(--accent-primary)"
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={circumference}
+            strokeDashoffset={dashOffset}
+            style={{ transition: 'stroke-dashoffset 180ms ease-out' }}
+          />
+        </svg>
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          className="absolute inset-0 animate-spin"
+          style={{ animationDuration: '1.35s' }}
+          aria-hidden="true"
+        >
+          <circle
+            cx={size / 2}
+            cy={size / 2}
+            r={radius}
+            fill="none"
+            stroke="var(--accent-primary)"
+            strokeOpacity={0.28}
+            strokeWidth={strokeWidth}
+            strokeLinecap="round"
+            strokeDasharray={`${circumference * 0.22} ${circumference * 0.78}`}
+          />
+        </svg>
+        <span
+          className="absolute text-xs font-extrabold tabular-nums"
+          style={{ color: 'var(--accent-primary)' }}
+        >
+          {clamped}%
+        </span>
+      </div>
+      <div className="text-center">
+        <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+          {label}
+        </p>
+        <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+          Mengambil gambar resolusi tinggi...
+        </p>
+      </div>
+    </div>
+  );
+};
+
 const ScreenshotGalleryViewer: React.FC<{
   urls: string[];
   daiName: string;
 }> = ({ urls, daiName }) => {
   const [activeIdx, setActiveIdx] = useState(0);
-  const [fallbackMap, setFallbackMap] = useState<Record<number, boolean>>({});
+  const [fallbackMap, setFallbackMap] = useState<Record<string, boolean>>({});
+  const [failedMap, setFailedMap] = useState<Record<string, boolean>>({});
+  const [loadedSrc, setLoadedSrc] = useState<string>('');
+  const [ringProgress, setRingProgress] = useState<number>(14);
   const [lightboxOpen, setLightboxOpen] = useState(false);
+  const [lightboxLoadedSrc, setLightboxLoadedSrc] = useState<string>('');
+  const [retrySeed, setRetrySeed] = useState(0);
 
   const urlsKey = urls.join('|');
   useEffect(() => {
     setActiveIdx(0);
     setFallbackMap({});
+    setFailedMap({});
+    setLoadedSrc('');
+    setLightboxLoadedSrc('');
+    setRingProgress(14);
   }, [urlsKey]);
+
+  const safeIdx = urls.length > 0 ? Math.min(activeIdx, urls.length - 1) : 0;
+  const activeRaw = urls[safeIdx] || '';
+  const getImgSrc = (raw: string) =>
+    fallbackMap[raw] ? toDriveImageFallbackUrl(raw) : toDriveImageHdUrl(raw);
+  const activeSrc = activeRaw ? getImgSrc(activeRaw) : '';
+  const isMainLoading = Boolean(activeSrc) && loadedSrc !== activeSrc && !failedMap[activeRaw];
+  const isLightboxLoading =
+    lightboxOpen && Boolean(activeSrc) && lightboxLoadedSrc !== activeSrc && !failedMap[activeRaw];
+
+  // Smooth simulated progress ring animation while the new image downloads
+  useEffect(() => {
+    if (!isMainLoading && !isLightboxLoading) {
+      setRingProgress(100);
+      return;
+    }
+    setRingProgress(16);
+    const interval = window.setInterval(() => {
+      setRingProgress((prev) => {
+        if (prev >= 92) return 92;
+        const step = prev < 50 ? 11 : prev < 75 ? 6 : 2;
+        return Math.min(92, prev + step);
+      });
+    }, 180);
+    return () => window.clearInterval(interval);
+  }, [activeSrc, retrySeed, isMainLoading, isLightboxLoading]);
 
   if (urls.length === 0) {
     return (
@@ -198,11 +314,6 @@ const ScreenshotGalleryViewer: React.FC<{
     );
   }
 
-  const safeIdx = Math.min(activeIdx, urls.length - 1);
-  const activeRaw = urls[safeIdx];
-  const getImgSrc = (idx: number, raw: string) =>
-    fallbackMap[idx] ? toDriveImageFallbackUrl(raw) : toDriveImageHdUrl(raw);
-
   return (
     <div className="space-y-2.5">
       {/* Main HD Preview Box */}
@@ -213,19 +324,66 @@ const ScreenshotGalleryViewer: React.FC<{
           backgroundColor: 'var(--bg-surface-muted)',
         }}
       >
-        <div className="relative flex items-center justify-center min-h-[260px] max-h-[540px] bg-black/5 dark:bg-black/30">
-          <img
-            key={`${safeIdx}-${fallbackMap[safeIdx] ? 'fb' : 'hd'}`}
-            src={getImgSrc(safeIdx, activeRaw)}
-            alt={`Screenshot Persetujuan ${safeIdx + 1} - ${daiName}`}
-            className="max-h-[520px] w-auto max-w-full object-contain cursor-zoom-in select-none"
-            onClick={() => setLightboxOpen(true)}
-            onError={() => {
-              if (!fallbackMap[safeIdx]) {
-                setFallbackMap((prev) => ({ ...prev, [safeIdx]: true }));
-              }
-            }}
-          />
+        <div className="relative flex items-center justify-center min-h-[280px] max-h-[540px] bg-black/5 dark:bg-black/30">
+          {isMainLoading && (
+            <div className="absolute inset-0 z-10 flex items-center justify-center">
+              <PhotoProgressRing progress={ringProgress} label={`Memuat foto ${daiName}...`} />
+            </div>
+          )}
+
+          {failedMap[activeRaw] ? (
+            <div className="flex flex-col items-center justify-center gap-2 py-8 px-4 text-center">
+              <ImageIcon className="h-7 w-7 opacity-50" style={{ color: 'var(--text-muted)' }} />
+              <p className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                Pratinjau foto tidak dapat dimuat langsung.
+              </p>
+              <div className="flex items-center gap-2 mt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFailedMap((prev) => ({ ...prev, [activeRaw]: false }));
+                    setFallbackMap((prev) => ({ ...prev, [activeRaw]: false }));
+                    setLoadedSrc('');
+                    setRetrySeed((s) => s + 1);
+                  }}
+                  className="btn-secondary text-xs py-1.5 px-3"
+                >
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  Muat Ulang
+                </button>
+                <a
+                  href={activeRaw}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="btn-primary text-xs py-1.5 px-3"
+                >
+                  <ExternalLink className="h-3.5 w-3.5" />
+                  Buka Asli
+                </a>
+              </div>
+            </div>
+          ) : (
+            <img
+              key={`${activeRaw}-${fallbackMap[activeRaw] ? 'fb' : 'hd'}-${retrySeed}`}
+              src={activeSrc}
+              alt={`Screenshot Persetujuan ${safeIdx + 1} - ${daiName}`}
+              className={`max-h-[520px] w-auto max-w-full object-contain cursor-zoom-in select-none transition-opacity duration-200 ${
+                isMainLoading ? 'opacity-0' : 'opacity-100'
+              }`}
+              onClick={() => setLightboxOpen(true)}
+              onLoad={() => {
+                setLoadedSrc(activeSrc);
+                setRingProgress(100);
+              }}
+              onError={() => {
+                if (!fallbackMap[activeRaw]) {
+                  setFallbackMap((prev) => ({ ...prev, [activeRaw]: true }));
+                } else {
+                  setFailedMap((prev) => ({ ...prev, [activeRaw]: true }));
+                }
+              }}
+            />
+          )}
 
           {/* Slide Arrows when > 1 photo */}
           {urls.length > 1 && (
@@ -233,7 +391,7 @@ const ScreenshotGalleryViewer: React.FC<{
               <button
                 type="button"
                 onClick={() => setActiveIdx((i) => (i > 0 ? i - 1 : urls.length - 1))}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-black/65 text-white flex items-center justify-center hover:bg-black/80 transition-colors cursor-pointer shadow-lg"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 z-20 h-9 w-9 rounded-full bg-black/65 text-white flex items-center justify-center hover:bg-black/80 transition-colors cursor-pointer shadow-lg"
                 title="Foto sebelumnya"
                 aria-label="Foto sebelumnya"
               >
@@ -242,7 +400,7 @@ const ScreenshotGalleryViewer: React.FC<{
               <button
                 type="button"
                 onClick={() => setActiveIdx((i) => (i < urls.length - 1 ? i + 1 : 0))}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 h-9 w-9 rounded-full bg-black/65 text-white flex items-center justify-center hover:bg-black/80 transition-colors cursor-pointer shadow-lg"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 z-20 h-9 w-9 rounded-full bg-black/65 text-white flex items-center justify-center hover:bg-black/80 transition-colors cursor-pointer shadow-lg"
                 title="Foto berikutnya"
                 aria-label="Foto berikutnya"
               >
@@ -252,7 +410,7 @@ const ScreenshotGalleryViewer: React.FC<{
           )}
 
           {/* Top overlay controls */}
-          <div className="absolute top-2.5 left-2.5 right-2.5 flex items-center justify-between gap-2 pointer-events-none">
+          <div className="absolute top-2.5 left-2.5 right-2.5 z-20 flex items-center justify-between gap-2 pointer-events-none">
             <span className="pointer-events-auto rounded-full bg-black/70 text-white px-2.5 py-1 text-[11px] font-bold tabular-nums">
               Foto {safeIdx + 1} / {urls.length}
             </span>
@@ -286,7 +444,7 @@ const ScreenshotGalleryViewer: React.FC<{
             const isSel = idx === safeIdx;
             return (
               <button
-                key={idx}
+                key={`${u}-${idx}`}
                 type="button"
                 onClick={() => setActiveIdx(idx)}
                 className={`relative shrink-0 h-16 w-20 rounded-lg overflow-hidden border-2 transition-all cursor-pointer ${
@@ -298,12 +456,13 @@ const ScreenshotGalleryViewer: React.FC<{
                 }}
               >
                 <img
-                  src={getImgSrc(idx, u)}
+                  key={`${u}-${fallbackMap[u] ? 'fb' : 'hd'}`}
+                  src={getImgSrc(u)}
                   alt={`Thumbnail ${idx + 1}`}
                   className="h-full w-full object-cover"
                   onError={() => {
-                    if (!fallbackMap[idx]) {
-                      setFallbackMap((prev) => ({ ...prev, [idx]: true }));
+                    if (!fallbackMap[u]) {
+                      setFallbackMap((prev) => ({ ...prev, [u]: true }));
                     }
                   }}
                 />
@@ -336,18 +495,27 @@ const ScreenshotGalleryViewer: React.FC<{
         }
       >
         <div className="relative flex flex-col items-center gap-3">
-          <div className="relative w-full flex items-center justify-center bg-black/5 dark:bg-black/40 rounded-xl p-2 min-h-[300px]">
+          <div className="relative w-full flex items-center justify-center bg-black/5 dark:bg-black/40 rounded-xl p-2 min-h-[320px]">
+            {isLightboxLoading && (
+              <div className="absolute inset-0 z-10 flex items-center justify-center">
+                <PhotoProgressRing progress={ringProgress} label="Memuat tampilan HD..." />
+              </div>
+            )}
             <img
-              src={getImgSrc(safeIdx, activeRaw)}
+              key={`lb-${activeRaw}-${fallbackMap[activeRaw] ? 'fb' : 'hd'}-${retrySeed}`}
+              src={activeSrc}
               alt={`Foto penuh ${safeIdx + 1}`}
-              className="max-h-[70vh] w-auto max-w-full object-contain rounded-lg"
+              onLoad={() => setLightboxLoadedSrc(activeSrc)}
+              className={`max-h-[70vh] w-auto max-w-full object-contain rounded-lg transition-opacity duration-200 ${
+                isLightboxLoading ? 'opacity-0' : 'opacity-100'
+              }`}
             />
             {urls.length > 1 && (
               <>
                 <button
                   type="button"
                   onClick={() => setActiveIdx((i) => (i > 0 ? i - 1 : urls.length - 1))}
-                  className="absolute left-3 top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-black/90 cursor-pointer"
+                  className="absolute left-3 top-1/2 -translate-y-1/2 z-20 h-10 w-10 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-black/90 cursor-pointer"
                   aria-label="Foto sebelumnya"
                 >
                   <ChevronLeft className="h-5 w-5" />
@@ -355,7 +523,7 @@ const ScreenshotGalleryViewer: React.FC<{
                 <button
                   type="button"
                   onClick={() => setActiveIdx((i) => (i < urls.length - 1 ? i + 1 : 0))}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 h-10 w-10 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-black/90 cursor-pointer"
+                  className="absolute right-3 top-1/2 -translate-y-1/2 z-20 h-10 w-10 rounded-full bg-black/70 text-white flex items-center justify-center hover:bg-black/90 cursor-pointer"
                   aria-label="Foto berikutnya"
                 >
                   <ChevronRight className="h-5 w-5" />
@@ -367,7 +535,7 @@ const ScreenshotGalleryViewer: React.FC<{
             <div className="flex items-center gap-2 overflow-x-auto max-w-full py-1">
               {urls.map((u, idx) => (
                 <button
-                  key={idx}
+                  key={`lb-thumb-${u}-${idx}`}
                   type="button"
                   onClick={() => setActiveIdx(idx)}
                   className="h-14 w-18 shrink-0 rounded-lg overflow-hidden border-2 cursor-pointer"
@@ -376,7 +544,7 @@ const ScreenshotGalleryViewer: React.FC<{
                   }}
                 >
                   <img
-                    src={getImgSrc(idx, u)}
+                    src={getImgSrc(u)}
                     alt={`Lampiran ${idx + 1}`}
                     className="h-full w-full object-cover"
                   />
@@ -1242,7 +1410,11 @@ const VerifikasiDetailPanel: React.FC<VerifikasiDetailPanelProps> = ({
                     {photos.length} foto
                   </span>
                 </div>
-                <ScreenshotGalleryViewer urls={photos} daiName={row.nama} />
+                <ScreenshotGalleryViewer
+                  key={`${row.daiId}-${photos.join('|')}`}
+                  urls={photos}
+                  daiName={row.nama}
+                />
               </section>
 
               {/* PANEL KEPUTUSAN VERIFIKASI (TERIMA LAPORAN / TOLAK REVISI + 8 TEMPLATE CHIPS + CATATAN) */}

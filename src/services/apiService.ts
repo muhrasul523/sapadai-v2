@@ -21,6 +21,7 @@ import type {
   KinerjaMonthItem,
   KinerjaReportRecord,
   KinerjaSavePayload,
+  KinerjaScoringConfig,
   KinerjaVerifikasiRecord,
   LeaveRequest,
   LoginAuthResponse,
@@ -35,6 +36,7 @@ import type {
   WaGatewaySettings,
 } from '../types/sapadai';
 import { normalizeWhatsApp } from '../utils/formatters';
+import { normalizeKinerjaScoringConfig } from '../utils/kinerjaScoring';
 import {
   buildProfileFlatRecord,
   mergeFlatProfileIntoUser,
@@ -2385,6 +2387,83 @@ export const apiService = {
       return { ok: true, data };
     }
     return { ok: false, error: res.error || 'Gagal menyimpan pengaturan Laporan Kinerja.' };
+  },
+
+  getCachedKinerjaScoringConfig(): KinerjaScoringConfig {
+    try {
+      const raw = localStorage.getItem('sapadai_kinerja_scoring_config_v1');
+      if (raw) {
+        return normalizeKinerjaScoringConfig(JSON.parse(raw));
+      }
+    } catch {
+      // ignore
+    }
+    return normalizeKinerjaScoringConfig(null);
+  },
+
+  async getKinerjaScoringConfig(): Promise<{
+    ok: boolean;
+    config: KinerjaScoringConfig;
+    error?: string;
+  }> {
+    const cfg = this.getConfig();
+    const cached = this.getCachedKinerjaScoringConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, config: cached };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=getKinerjaScoringConfig&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && json.config) {
+          const normalized = normalizeKinerjaScoringConfig(json.config);
+          try {
+            localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(normalized));
+          } catch {
+            // ignore
+          }
+          return { ok: true, config: normalized };
+        }
+      }
+    } catch {
+      // fallback to cache
+    }
+    return { ok: false, config: cached, error: 'Menggunakan pengaturan bobot tersimpan lokal.' };
+  },
+
+  async saveKinerjaScoringConfig(
+    config: KinerjaScoringConfig,
+    actor?: { actorId?: string; actorName?: string }
+  ): Promise<{ ok: boolean; config: KinerjaScoringConfig; error?: string }> {
+    const normalizedLocal = normalizeKinerjaScoringConfig(config);
+    try {
+      localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(normalizedLocal));
+    } catch {
+      // ignore
+    }
+    const res = await this.postToGasIfEnabled('saveKinerjaScoringConfig', {
+      config: normalizedLocal,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+    });
+    if (res.ok && res.data && res.data.config) {
+      const normalized = normalizeKinerjaScoringConfig(res.data.config as KinerjaScoringConfig);
+      try {
+        localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(normalized));
+      } catch {
+        // ignore
+      }
+      return { ok: true, config: normalized };
+    }
+    return {
+      ok: false,
+      config: normalizedLocal,
+      error: res.error || 'Tersimpan lokal, namun gagal menyinkronkan ke layanan pusat.',
+    };
   },
 
   getCachedDriveFolders(): DriveFolderEntry[] {

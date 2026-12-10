@@ -3808,6 +3808,9 @@ function doGet(e) {
   if (action === 'getVerifikatorAssignments') {
     return jsonOut_(getVerifikatorAssignments_());
   }
+  if (action === 'getKinerjaScoringConfig') {
+    return jsonOut_(getKinerjaScoringConfig_());
+  }
   if (action === 'getDriveFolders') {
     return jsonOut_({ ok: true, folders: getDriveFoldersConfig_(), timestamp: nowWita_() });
   }
@@ -4513,6 +4516,149 @@ function saveKinerjaConfig_(payload) {
 }
 
 /* ============================================================================
+   PENGATURAN BOBOT INDIKATOR KINERJA (0-100), 4 LEVEL & NOMINAL KARYA UNGGULAN
+   ============================================================================ */
+
+function getDefaultKinerjaScoringConfig_() {
+  return {
+    indicators: [
+      { key: 'waktu_berkantor_jam', label: 'Berkantor', satuan: 'Jam', target: 108, prioritas: 5, aktif: true, berlakuUntuk: 'semua' },
+      { key: 'c1_halaqah', label: 'Halakah Tarbiah', satuan: 'Halaqah', target: 4, prioritas: 8, aktif: true, berlakuUntuk: 'semua' },
+      { key: 'c1_aktif', label: 'Peserta Halakah Tarbiah Aktif', satuan: 'Orang', target: 40, prioritas: 8, aktif: true, berlakuUntuk: 'semua' },
+      { key: 'c2_total_halaqah', label: "Halakah Qur'an", satuan: 'Halaqah', target: 3, prioritas: 3, aktif: true, berlakuUntuk: 'semua' },
+      { key: 'c2_total_aktif', label: "Peserta Halakah Qur'an Aktif", satuan: 'Orang', target: 30, prioritas: 3, aktif: true, berlakuUntuk: 'semua' },
+      { key: 'khotbah_jumat', label: 'Khotbah Jumat', satuan: 'Kali', target: 3, prioritas: 2, aktif: true, berlakuUntuk: 'semua' },
+      { key: 'taklim_tablig', label: 'Dakwah Umum', satuan: 'Kali', target: 4, prioritas: 4, aktif: true, berlakuUntuk: 'semua' },
+      { key: 'silaturahmi_eksternal_jml', label: 'Silaturahmi Eksternal', satuan: 'Kali', target: 4, prioritas: 2, aktif: true, berlakuUntuk: 'semua' },
+      { key: 'sharing_dai_jml', label: 'Sharing Sesama Dai', satuan: 'Kali', target: 2, prioritas: 0, aktif: false, berlakuUntuk: 'semua' },
+      { key: 'c1_peserta', label: 'Total Peserta Halakah Tarbiah', satuan: 'Orang', target: 45, prioritas: 0, aktif: false, berlakuUntuk: 'semua' },
+      { key: 'c2_total_peserta', label: "Total Peserta Halakah Qur'an", satuan: 'Orang', target: 35, prioritas: 0, aktif: false, berlakuUntuk: 'semua' },
+      { key: 'silaturahmi_internal_jml', label: 'Silaturahmi Internal', satuan: 'Kali', target: 4, prioritas: 0, aktif: false, berlakuUntuk: 'semua' }
+    ],
+    levels: [
+      { id: 'level_1', urutan: 1, nama: 'Level 1 — Sangat Baik (Mumtaz)', minScore: 85, maxScore: 100, color: 'emerald', keterangan: 'Capaian kinerja sangat optimal melampaui standar utama.' },
+      { id: 'level_2', urutan: 2, nama: 'Level 2 — Baik (Jayyid Jiddan)', minScore: 70, maxScore: 84.99, color: 'sky', keterangan: 'Capaian kinerja baik dan stabil memenuhi sebagian besar target.' },
+      { id: 'level_3', urutan: 3, nama: 'Level 3 — Cukup (Jayyid)', minScore: 50, maxScore: 69.99, color: 'amber', keterangan: 'Capaian kinerja cukup, perlu penguatan pada beberapa indikator.' },
+      { id: 'level_4', urutan: 4, nama: 'Level 4 — Perlu Pembinaan', minScore: 0, maxScore: 49.99, color: 'rose', keterangan: 'Capaian kinerja masih rendah dan memerlukan pendampingan khusus.' }
+    ],
+    karyaUnggulan: [
+      { key: 'a1_jml', kode: 'A1', label: "Mencetak Pengajar Al-Qur'an", satuan: 'Orang', nominalRp: 100000, aktif: true },
+      { key: 'a2_jml', kode: 'A2', label: 'Mencetak Murabbi', satuan: 'Orang', nominalRp: 150000, aktif: true },
+      { key: 'a3_jml', kode: 'A3', label: "Mencetak Dai / Da'iyah", satuan: 'Orang', nominalRp: 200000, aktif: true },
+      { key: 'a4_jml', kode: 'A4', label: 'Membuka Halaqah Tarbiyah Baru', satuan: 'Halaqah', nominalRp: 150000, aktif: true },
+      { key: 'a5_jml', kode: 'A5', label: 'Merekrut Camaba STIBA / Sekolah Dai', satuan: 'Orang', nominalRp: 100000, aktif: true }
+    ],
+    capIndicatorAt100: true,
+    updatedAt: '',
+    updatedBy: ''
+  };
+}
+
+function getKinerjaScoringConfig_() {
+  var defaults = getDefaultKinerjaScoringConfig_();
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty('KINERJA_SCORING_CONFIG_JSON');
+    if (!raw) {
+      return { ok: true, config: defaults, timestamp: nowWita_() };
+    }
+    var parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') {
+      return { ok: true, config: defaults, timestamp: nowWita_() };
+    }
+    var merged = Object.assign({}, defaults, parsed);
+    if (!Array.isArray(merged.indicators) || merged.indicators.length === 0) merged.indicators = defaults.indicators;
+    if (!Array.isArray(merged.levels) || merged.levels.length !== 4) merged.levels = defaults.levels;
+    if (!Array.isArray(merged.karyaUnggulan) || merged.karyaUnggulan.length === 0) merged.karyaUnggulan = defaults.karyaUnggulan;
+    return { ok: true, config: merged, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: true, config: defaults, timestamp: nowWita_() };
+  }
+}
+
+function saveKinerjaScoringConfig_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var incoming = (payload && payload.config) ? payload.config : payload;
+    if (!incoming || typeof incoming !== 'object') {
+      return { ok: false, error: 'Data konfigurasi bobot & level kinerja tidak valid.' };
+    }
+    var defaults = getDefaultKinerjaScoringConfig_();
+    var cleanIndicators = Array.isArray(incoming.indicators) && incoming.indicators.length > 0
+      ? incoming.indicators.map(function(item) {
+          var prio = Math.max(0, Number(item.prioritas) || 0);
+          return {
+            key: String(item.key || '').trim(),
+            label: String(item.label || item.key || '').trim(),
+            satuan: String(item.satuan || '').trim(),
+            target: Math.max(0, Number(item.target) || 0),
+            prioritas: prio,
+            aktif: item.aktif !== false && prio > 0,
+            berlakuUntuk: (item.berlakuUntuk === 'dai' || item.berlakuUntuk === 'daiyah') ? item.berlakuUntuk : 'semua'
+          };
+        }).filter(function(item) { return Boolean(item.key); })
+      : defaults.indicators;
+
+    var cleanLevels = Array.isArray(incoming.levels) && incoming.levels.length === 4
+      ? incoming.levels.map(function(lvl, idx) {
+          var fb = defaults.levels[idx] || defaults.levels[0];
+          return {
+            id: String(lvl.id || fb.id),
+            urutan: Number(lvl.urutan || (idx + 1)),
+            nama: String(lvl.nama || fb.nama).trim(),
+            minScore: Math.max(0, Math.min(100, Number(lvl.minScore !== undefined ? lvl.minScore : fb.minScore))),
+            maxScore: Math.max(0, Math.min(100, Number(lvl.maxScore !== undefined ? lvl.maxScore : fb.maxScore))),
+            color: String(lvl.color || fb.color),
+            keterangan: String(lvl.keterangan !== undefined ? lvl.keterangan : (fb.keterangan || '')).trim()
+          };
+        })
+      : defaults.levels;
+
+    var cleanKarya = Array.isArray(incoming.karyaUnggulan) && incoming.karyaUnggulan.length > 0
+      ? incoming.karyaUnggulan.map(function(ku, idx) {
+          var fb = defaults.karyaUnggulan[idx] || defaults.karyaUnggulan[0];
+          return {
+            key: String(ku.key || fb.key),
+            kode: String(ku.kode || fb.kode),
+            label: String(ku.label || fb.label).trim(),
+            satuan: String(ku.satuan || fb.satuan).trim(),
+            nominalRp: Math.max(0, Number(ku.nominalRp) || 0),
+            aktif: ku.aktif !== false
+          };
+        })
+      : defaults.karyaUnggulan;
+
+    var toSave = {
+      indicators: cleanIndicators,
+      levels: cleanLevels,
+      karyaUnggulan: cleanKarya,
+      capIndicatorAt100: incoming.capIndicatorAt100 !== false,
+      updatedAt: nowWita_(),
+      updatedBy: String((payload && payload.actorName) || 'Super Admin')
+    };
+
+    PropertiesService.getScriptProperties().setProperty('KINERJA_SCORING_CONFIG_JSON', JSON.stringify(toSave));
+
+    logActivity_({
+      actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
+      actorName: String((payload && payload.actorName) || 'Super Admin'),
+      actorRole: 'super_admin',
+      module: 'Bobot & Level Kinerja',
+      action: 'EDIT',
+      targetId: 'KINERJA_SCORING_CONFIG',
+      summary: 'Memperbarui bobot indikator kinerja, 4 level penilaian, dan nominal Karya Unggulan',
+      status: 'BERHASIL'
+    });
+
+    return { ok: true, config: toSave, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan konfigurasi bobot & level kinerja: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ============================================================================
    VERIFIKASI LAPORAN KINERJA (Sheet Riwayat_Verifikasi) & PEMBAGIAN VERIFIKATOR
    ============================================================================ */
 
@@ -5036,6 +5182,14 @@ function doPost(e) {
   if (action === 'listAdmins') return jsonOut_(listAdmins_());
   if (action === 'saveAdmin') return jsonOut_(saveAdmin_(body.payload || {}));
   if (action === 'deleteAdmin') return jsonOut_(deleteAdmin_(body.payload || {}));
+
+  // Pengaturan Bobot Indikator Kinerja, 4 Level & Nominal Karya Unggulan (Super Admin)
+  if (action === 'getKinerjaScoringConfig') {
+    return jsonOut_(getKinerjaScoringConfig_());
+  }
+  if (action === 'saveKinerjaScoringConfig') {
+    return jsonOut_(saveKinerjaScoringConfig_(body.payload || {}));
+  }
 
   // Super Admin: Kelola Daftar Folder Penyimpanan Google Drive (Draf, KTP/Wajah, Persetujuan, dll.)
   if (action === 'getDriveFolders') {

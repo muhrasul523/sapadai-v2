@@ -20,6 +20,8 @@ import {
   PanelLeftOpen,
   Settings,
   ShieldCheck,
+  SlidersHorizontal,
+  TrendingUp,
   UserCog,
   UserPen,
   Users,
@@ -113,6 +115,12 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     roles: ['super_admin', 'admin', 'admin_muslimah'],
   },
   {
+    key: 'tren_kinerja',
+    label: 'Tren & Nilai Kinerja',
+    icon: TrendingUp,
+    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+  },
+  {
     key: 'kinerja_kafalah',
     label: 'Kinerja dan Kafalah Dai',
     icon: Wallet,
@@ -137,12 +145,18 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
+    key: 'bobot_kinerja',
+    label: 'Bobot & Level Kinerja',
+    icon: SlidersHorizontal,
+    roles: ['super_admin'],
+    dividerBefore: true,
+    sectionTitle: 'Administrasi Sistem',
+  },
+  {
     key: 'rekening_berkah',
     label: 'Rekening Berkah',
     icon: CreditCard,
     roles: ['super_admin'],
-    dividerBefore: true,
-    sectionTitle: 'Administrasi Sistem',
   },
   {
     key: 'riwayat_aktivitas',
@@ -257,6 +271,10 @@ export const AppShell: React.FC<AppShellProps> = ({
     }
     if (item.key === 'laporan') {
       return isFemaleRole ? 'Laporan Kinerja Daiyah' : 'Laporan Kinerja Dai';
+    }
+    if (item.key === 'tren_kinerja') {
+      if (isPersonal) return 'Tren & Nilai Kinerja Saya';
+      return isFemaleRole ? 'Tren & Nilai Kinerja Daiyah' : 'Tren & Nilai Kinerja';
     }
     if (item.key === 'kinerja_kafalah') {
       return isFemaleRole ? 'Kinerja & Kafalah Daiyah' : 'Kinerja dan Kafalah Dai';
