@@ -20,6 +20,7 @@ import {
   User,
   Users,
 } from 'lucide-react';
+import { TablePagination, useTablePagination } from '../components/DataTableControls';
 import type {
   AuthRole,
   KinerjaReportRecord,
@@ -92,8 +93,6 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [personFilter, setPersonFilter] = useState<'all' | 'reported' | 'unreported'>('all');
-  const [page, setPage] = useState<number>(1);
-  const [pageSize, setPageSize] = useState<number>(25);
 
   // Per-orang selection
   const [selectedDaiId, setSelectedDaiId] = useState<string>('');
@@ -138,13 +137,12 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
     });
   }, [reports, selectedMonth, searchQuery, userMap]);
 
-  // Reset pagination when filters change
-  const totalPages = Math.max(1, Math.ceil(filteredReports.length / pageSize));
-  const safePage = Math.min(page, totalPages);
-  const paginatedReports = useMemo(() => {
-    const start = (safePage - 1) * pageSize;
-    return filteredReports.slice(start, start + pageSize);
-  }, [filteredReports, safePage, pageSize]);
+  // Flexible pagination (default 20 baris per halaman)
+  const reportPagination = useTablePagination(filteredReports, {
+    defaultPageSize: 20,
+    resetDeps: [selectedMonth, searchQuery],
+  });
+  const paginatedReports = reportPagination.paginatedItems;
 
   // Aggregate KPI stats for filtered reports
   const kpi = useMemo(() => {
@@ -479,22 +477,16 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
             <input
               type="text"
               value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value);
-                setPage(1);
-              }}
+              onChange={(e) => setSearchQuery(e.target.value)}
               placeholder="Cari nama dai, ID, amanah, wilayah, pimpinan..."
               className="input-field pl-9 text-xs py-2.5"
             />
           </div>
 
-          <div className="sm:col-span-4">
+          <div className={activeTab === 'per_orang' ? 'sm:col-span-4' : 'sm:col-span-7'}>
             <select
               value={selectedMonth}
-              onChange={(e) => {
-                setSelectedMonth(e.target.value);
-                setPage(1);
-              }}
+              onChange={(e) => setSelectedMonth(e.target.value)}
               className="input-field text-xs py-2.5"
               aria-label="Filter Bulan Laporan"
             >
@@ -507,7 +499,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
             </select>
           </div>
 
-          {activeTab === 'per_orang' ? (
+          {activeTab === 'per_orang' && (
             <div className="sm:col-span-3">
               <select
                 value={personFilter}
@@ -518,22 +510,6 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                 <option value="all">Semua Dai/Daiyah</option>
                 <option value="reported">Sudah Melapor</option>
                 <option value="unreported">Belum Melapor</option>
-              </select>
-            </div>
-          ) : (
-            <div className="sm:col-span-3">
-              <select
-                value={pageSize}
-                onChange={(e) => {
-                  setPageSize(Number(e.target.value));
-                  setPage(1);
-                }}
-                className="input-field text-xs py-2.5"
-                aria-label="Jumlah baris per halaman"
-              >
-                <option value={25}>25 baris / halaman</option>
-                <option value={50}>50 baris / halaman</option>
-                <option value={100}>100 baris / halaman</option>
               </select>
             </div>
           )}
@@ -639,9 +615,20 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
               <table className="w-max min-w-full border-separate border-spacing-0 text-xs">
                 <thead>
                   <tr>
+                    {/* STICKY NO COLUMN */}
+                    <th
+                      className="sticky left-0 z-30 text-center font-bold px-2.5 py-3 w-11 min-w-[44px] border-b whitespace-nowrap"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-muted)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-muted)',
+                      }}
+                    >
+                      No.
+                    </th>
                     {/* STICKY FROZEN NAME COLUMN */}
                     <th
-                      className="sticky left-0 z-30 text-left font-bold px-3.5 py-3 min-w-[215px] max-w-[245px] border-b border-r whitespace-nowrap"
+                      className="sticky left-11 z-30 text-left font-bold px-3.5 py-3 min-w-[215px] max-w-[245px] border-b border-r whitespace-nowrap"
                       style={{
                         backgroundColor: 'var(--bg-surface-muted)',
                         borderColor: 'var(--border-subtle)',
@@ -899,9 +886,20 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
 
                     return (
                       <tr key={rec.kode_laporan || `${rec.id_pengguna}-${rec.bulan_laporan}-${idx}`}>
+                        {/* STICKY NO CELL */}
+                        <td
+                          className="sticky left-0 z-20 px-2.5 py-2.5 border-b text-center align-top tabular-nums font-semibold w-11 min-w-[44px]"
+                          style={{
+                            backgroundColor: rowBg,
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-muted)',
+                          }}
+                        >
+                          {reportPagination.startIndex + idx + 1}
+                        </td>
                         {/* STICKY FROZEN NAME CELL */}
                         <td
-                          className="sticky left-0 z-20 px-3.5 py-2.5 border-b border-r align-top min-w-[215px] max-w-[245px]"
+                          className="sticky left-11 z-20 px-3.5 py-2.5 border-b border-r align-top min-w-[215px] max-w-[245px]"
                           style={{
                             backgroundColor: rowBg,
                             borderColor: 'var(--border-subtle)',
@@ -1154,32 +1152,18 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
             </div>
           )}
 
-          {/* Pagination */}
-          {totalPages > 1 && (
-            <div className="flex items-center justify-between gap-2 pt-1 flex-wrap text-xs">
-              <span style={{ color: 'var(--text-secondary)' }} className="tabular-nums">
-                Halaman {safePage} dari {totalPages} ({filteredReports.length} total laporan)
-              </span>
-              <div className="flex items-center gap-1.5">
-                <button
-                  type="button"
-                  disabled={safePage <= 1}
-                  onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
-                >
-                  Sebelumnya
-                </button>
-                <button
-                  type="button"
-                  disabled={safePage >= totalPages}
-                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
-                  className="btn-secondary text-xs py-1.5 px-3 disabled:opacity-40"
-                >
-                  Berikutnya
-                </button>
-              </div>
-            </div>
-          )}
+          {/* Flexible Pagination (default 20) */}
+          <TablePagination
+            page={reportPagination.page}
+            pageSize={reportPagination.pageSize}
+            totalItems={reportPagination.totalItems}
+            totalPages={reportPagination.totalPages}
+            startIndex={reportPagination.startIndex}
+            endIndex={reportPagination.endIndex}
+            onPageChange={reportPagination.setPage}
+            onPageSizeChange={reportPagination.setPageSize}
+            itemLabel="laporan"
+          />
         </div>
       )}
 

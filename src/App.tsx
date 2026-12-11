@@ -22,8 +22,8 @@ import { KafalahModule } from './modules/KafalahModule';
 import {
   ContactsModuleView,
   DocumentsModuleView,
-  LeaveModuleView,
 } from './modules/LeaveDocumentsContactsModule';
+import { PerizinanModule } from './modules/PerizinanModule';
 import { PlacementModule } from './modules/PlacementModule';
 import { ProfileModule } from './modules/ProfileModule';
 import { RekeningBerkahModule } from './modules/RekeningBerkahModule';
@@ -56,7 +56,9 @@ import type {
   KinerjaReportRecord,
   KinerjaScoringConfig,
   KinerjaVerifikasiRecord,
+  LeaveConfig,
   LeaveRequest,
+  LeaveUploadFile,
   MenuKey,
   NotificationLogEntry,
   PlacementUnitItem,
@@ -133,6 +135,9 @@ export default function App() {
   );
   const [kinerjaScoringConfig, setKinerjaScoringConfig] = useState<KinerjaScoringConfig>(() =>
     apiService.getCachedKinerjaScoringConfig()
+  );
+  const [leaveConfig, setLeaveConfig] = useState<LeaveConfig>(() =>
+    apiService.getCachedLeaveConfig()
   );
   const [savingScoringConfig, setSavingScoringConfig] = useState(false);
 
@@ -256,6 +261,11 @@ export default function App() {
     void apiService.getKinerjaScoringConfig().then((sRes) => {
       if (!cancelled && sRes.config) {
         setKinerjaScoringConfig(sRes.config);
+      }
+    });
+    void apiService.getLeaveConfig().then((lRes) => {
+      if (!cancelled && lRes.config) {
+        setLeaveConfig(lRes.config);
       }
     });
 
@@ -658,18 +668,25 @@ export default function App() {
     }
   };
 
-  const handleSaveLeave = async (leave: LeaveRequest) => {
-    const next = await apiService.upsertLeave(leave);
-    setSnapshot(next);
+  const handleSaveLeave = async (
+    leave: LeaveRequest,
+    files?: LeaveUploadFile[]
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await apiService.upsertLeave(leave, files, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role === 'public' ? undefined : session.role,
+    });
+    setSnapshot(res.snapshot);
 
     if (
       suite.gateway.emailNotificationEnabled !== false &&
       suite.gateway.notifyEmailOnLeave !== false &&
       (leave.status === 'Disetujui' || leave.status === 'Ditolak')
     ) {
-      const targetUser = next.users.find((u) => u.id === leave.userId);
+      const targetUser = res.snapshot.users.find((u) => u.id === leave.userId);
       if (targetUser) {
-        const res = await sendDualNotification({
+        const notifRes = await sendDualNotification({
           recipientName: targetUser.namaLengkap,
           recipientEmail: targetUser.email,
           recipientWa: targetUser.whatsapp,
@@ -678,9 +695,21 @@ export default function App() {
           category: 'Perizinan',
           gateway: suite.gateway,
         });
-        handleAppendNotificationLog(res.logEntry);
+        handleAppendNotificationLog(notifRes.logEntry);
       }
     }
+    return { ok: res.ok, error: res.error };
+  };
+
+  const handleSaveLeaveConfig = async (
+    cfg: LeaveConfig
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await apiService.saveLeaveConfig(cfg, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+    });
+    setLeaveConfig(res.config);
+    return { ok: res.ok, error: res.error };
   };
 
   const handleSaveDocument = async (doc: DocumentItem) => {
@@ -825,6 +854,8 @@ export default function App() {
             allUsers={snapshot.users}
             scopedUsers={scopedUsers}
             admins={snapshot.admins || []}
+            leaves={scopedLeaves}
+            quotaCutiSemester={leaveConfig.jatahCutiSemester}
             externalInitData={kinerjaInit}
             onInitDataUpdated={setKinerjaInit}
             externalReports={kinerjaReports}
@@ -845,6 +876,8 @@ export default function App() {
             allUsers={snapshot.users}
             scopedUsers={scopedUsers}
             admins={snapshot.admins || []}
+            leaves={scopedLeaves}
+            quotaCutiSemester={leaveConfig.jatahCutiSemester}
             externalInitData={kinerjaInit}
             onInitDataUpdated={setKinerjaInit}
             externalReports={kinerjaReports}
@@ -864,18 +897,22 @@ export default function App() {
             reports={kinerjaReports}
             verifikasiList={kinerjaVerifikasi}
             scoringConfig={kinerjaScoringConfig}
+            leaves={scopedLeaves}
+            quotaCutiSemester={leaveConfig.jatahCutiSemester}
             isLoading={isDataLoading}
             onRefresh={async () => {
-              const [initRes, repRes, verRes, cfgRes] = await Promise.all([
+              const [initRes, repRes, verRes, cfgRes, leaveCfgRes] = await Promise.all([
                 apiService.getKinerjaInit(),
                 apiService.listKinerjaReports(),
                 apiService.listKinerjaVerifikasi(),
                 apiService.getKinerjaScoringConfig(),
+                apiService.getLeaveConfig(),
               ]);
               if (initRes.ok && initRes.data) setKinerjaInit(initRes.data);
               if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
               if (verRes.ok && Array.isArray(verRes.records)) setKinerjaVerifikasi(verRes.records);
               if (cfgRes.config) setKinerjaScoringConfig(cfgRes.config);
+              if (leaveCfgRes.config) setLeaveConfig(leaveCfgRes.config);
               showToast('Data tren & nilai kinerja berhasil diperbarui.');
             }}
             onNavigateToBobot={
@@ -934,12 +971,24 @@ export default function App() {
         );
       case 'perizinan':
         return (
-          <LeaveModuleView
+          <PerizinanModule
             role={session.role}
             currentUser={currentUser}
+            scopedUsers={scopedUsers}
             leaves={scopedLeaves}
+            leaveConfig={leaveConfig}
             isLoading={isDataLoading}
             onSaveLeave={handleSaveLeave}
+            onSaveLeaveConfig={session.role === 'super_admin' ? handleSaveLeaveConfig : undefined}
+            onRefresh={async () => {
+              const [bootRes, lCfg] = await Promise.all([
+                apiService.bootstrap({ lite: true }),
+                apiService.getLeaveConfig(),
+              ]);
+              setSnapshot(bootRes.data);
+              if (lCfg.config) setLeaveConfig(lCfg.config);
+              showToast('Data perizinan & cuti berhasil disegarkan.');
+            }}
             onToast={showToast}
           />
         );

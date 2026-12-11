@@ -417,6 +417,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                   color: 'var(--text-muted)',
                 }}
               >
+                <th className="py-3 px-3 w-11 text-center font-semibold">No.</th>
                 {!isDaiSelf && (
                   <SortableHeader
                     label="Dai / Daiyah"
@@ -470,14 +471,17 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
               {isLoading && tanggunganTable.paginatedItems.length === 0 ? (
                 <TableSkeletonRows
                   rows={6}
-                  columns={isDaiSelf ? 6 : canEditAny ? 7 : 6}
+                  columns={isDaiSelf ? 7 : canEditAny ? 8 : 7}
                 />
               ) : (
                 <>
-                  {tanggunganTable.paginatedItems.map(({ user, item }) => {
+                  {tanggunganTable.paginatedItems.map(({ user, item }, idx) => {
                     const canModifyRow = canEditAny || (canEditOwn && user.id === currentUser.id);
                     return (
                       <tr key={`${user.id}-${item.id}`}>
+                        <td className="py-3.5 px-3 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
+                          {tanggunganTable.startIndex + idx + 1}
+                        </td>
                         {!isDaiSelf && (
                           <td className="py-3.5 px-4">
                             <div className="flex items-center gap-2.5">

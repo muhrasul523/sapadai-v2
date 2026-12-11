@@ -550,26 +550,37 @@ export interface KafalahRecord {
   catatan?: string;
 }
 
+export interface LeaveUploadFile {
+  name: string;
+  base64: string;
+  mimeType?: string;
+  size?: number;
+}
+
+export interface LeaveConfig {
+  jenisPerizinan: string[];
+  jatahCutiSemester: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface LeaveRequest {
   id: string;
   userId: string;
   namaPemohon: string;
   gender: GenderCode;
   wilayahPenempatan: string;
-  jenisPengajuan:
-    | 'Cuti Tahunan'
-    | 'Cuti Sakit'
-    | 'Cuti Keluarga / Melahirkan'
-    | 'Izin Tugas Luar'
-    | 'Izin Kembali Sementara';
+  jenisPengajuan: string;
   tanggalMulai: string;
   tanggalSelesai: string;
+  durasiHari?: number;
   alasan: string;
   lampiranUrl?: string;
   tanggalPengajuan: string;
   status: LeaveStatus;
   catatanKeputusan?: string;
   diputuskanOleh?: string;
+  tanggalKeputusan?: string;
 }
 
 export interface DocumentItem {

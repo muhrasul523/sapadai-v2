@@ -38,6 +38,7 @@ import type {
   KinerjaMonthItem,
   KinerjaReportRecord,
   KinerjaVerifikasiRecord,
+  LeaveRequest,
   UserAccount,
   VerifikatorAssignment,
 } from '../types/sapadai';
@@ -71,6 +72,8 @@ interface KinerjaReportModuleProps {
   allUsers: UserAccount[];
   scopedUsers: UserAccount[];
   admins?: AdminAccount[];
+  leaves?: LeaveRequest[];
+  quotaCutiSemester?: number;
   externalInitData?: KinerjaInitData | null;
   onInitDataUpdated?: (data: KinerjaInitData) => void;
   externalVerifikasiList?: KinerjaVerifikasiRecord[];
@@ -145,6 +148,8 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
   allUsers,
   scopedUsers,
   admins = [],
+  leaves = [],
+  quotaCutiSemester,
   externalInitData = null,
   onInitDataUpdated,
   externalVerifikasiList,
@@ -787,6 +792,8 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             reports={scopedKinerjaReports}
             verifikasiList={verifikasiList}
             assignments={assignments}
+            leaves={leaves}
+            quotaCutiSemester={quotaCutiSemester}
             availableMonths={availableMonths}
             activeMonthPrimary={activeMonthPrimary}
             loading={reportsLoading || verifLoading}

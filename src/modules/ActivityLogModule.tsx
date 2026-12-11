@@ -332,6 +332,7 @@ export const ActivityLogModule: React.FC<ActivityLogModuleProps> = ({
                   color: 'var(--text-secondary)',
                 }}
               >
+                <th className="py-3 px-3 w-11 text-center font-semibold">No.</th>
                 <SortableHeader
                   label="Waktu (WITA)"
                   sortKey="timestamp"
@@ -373,16 +374,16 @@ export const ActivityLogModule: React.FC<ActivityLogModuleProps> = ({
             </thead>
             <tbody>
               {showSkeleton ? (
-                <TableSkeletonRows rows={8} columns={7} />
+                <TableSkeletonRows rows={8} columns={8} />
               ) : table.paginatedItems.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-12 text-center" style={{ color: 'var(--text-muted)' }}>
+                  <td colSpan={8} className="py-12 text-center" style={{ color: 'var(--text-muted)' }}>
                     <Activity className="h-6 w-6 mx-auto mb-2 opacity-40" />
                     Belum ada riwayat aktivitas yang cocok dengan filter.
                   </td>
                 </tr>
               ) : (
-                table.paginatedItems.map((log) => {
+                table.paginatedItems.map((log, idx) => {
                   const isSuccess = log.status.toUpperCase() === 'BERHASIL';
                   const hasDiff = Boolean(
                     (log.beforeJson && log.beforeJson !== '{}') ||
@@ -391,9 +392,12 @@ export const ActivityLogModule: React.FC<ActivityLogModuleProps> = ({
                   return (
                     <tr
                       key={log.id}
-                      className="border-b last:border-b-0 transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                      className="border-b last:border-b-0 transition-colors"
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
+                      <td className="py-3 px-3 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        {table.startIndex + idx + 1}
+                      </td>
                       <td className="py-3 px-4 font-mono-code text-[11px] whitespace-nowrap tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                         {log.timestamp}
                       </td>

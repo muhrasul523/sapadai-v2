@@ -9,14 +9,17 @@ import {
   ChevronsRight,
 } from 'lucide-react';
 
-export type PageSizeOption = 10 | 20 | 50 | 100 | 500 | 'ALL';
+export type PageSizeOption = number | 'ALL';
 export type SortDirection = 'asc' | 'desc';
+
+export const PAGE_SIZE_PRESETS: number[] = [10, 20, 50, 100, 200, 500];
 
 export const PAGE_SIZE_OPTIONS: { value: PageSizeOption; label: string }[] = [
   { value: 10, label: '10' },
   { value: 20, label: '20' },
   { value: 50, label: '50' },
   { value: 100, label: '100' },
+  { value: 200, label: '200' },
   { value: 500, label: '500' },
   { value: 'ALL', label: 'Semua' },
 ];
@@ -133,6 +136,71 @@ export function useDataTable<T, K extends string>({
   };
 }
 
+export interface UseTablePaginationOptions {
+  defaultPageSize?: PageSizeOption;
+  resetDeps?: readonly unknown[];
+}
+
+export function useTablePagination<T>(
+  items: T[],
+  options: UseTablePaginationOptions = {}
+) {
+  const { defaultPageSize = 20, resetDeps = [] } = options;
+  const [page, setPage] = useState<number>(1);
+  const [pageSize, setPageSizeState] = useState<PageSizeOption>(defaultPageSize);
+
+  // Reset to page 1 when filter/sort dependencies change
+  const resetKey = resetDeps
+    .map((d) => (d === null || d === undefined ? '' : String(d)))
+    .join('|');
+  useEffect(() => {
+    setPage(1);
+  }, [resetKey]);
+
+  const totalItems = items.length;
+  const effectiveSize = pageSize === 'ALL' ? Math.max(1, totalItems) : Math.max(1, pageSize);
+  const totalPages = Math.max(1, Math.ceil(totalItems / effectiveSize));
+  const safePage = Math.min(Math.max(1, page), totalPages);
+
+  useEffect(() => {
+    if (page !== safePage) {
+      setPage(safePage);
+    }
+  }, [page, safePage]);
+
+  const handleSetPage = (nextPage: number) => {
+    const clamped = Math.min(Math.max(1, nextPage), totalPages);
+    if (clamped !== safePage) {
+      setPage(clamped);
+    }
+  };
+
+  const handleSetPageSize = (nextSize: PageSizeOption) => {
+    setPageSizeState(nextSize);
+    setPage(1);
+  };
+
+  const startIndex = totalItems === 0 ? 0 : (safePage - 1) * effectiveSize;
+  const endIndex = pageSize === 'ALL' ? totalItems : Math.min(totalItems, startIndex + effectiveSize);
+
+  const paginatedItems = useMemo(() => {
+    if (pageSize === 'ALL') return items;
+    return items.slice(startIndex, endIndex);
+  }, [items, pageSize, startIndex, endIndex]);
+
+  return {
+    page: safePage,
+    setPage: handleSetPage,
+    pageSize,
+    setPageSize: handleSetPageSize,
+    totalItems,
+    totalPages,
+    startIndex,
+    endIndex,
+    paginatedItems,
+  };
+}
+
 interface SortableHeaderProps<K extends string> {
   label: string;
   sortKey: K;
@@ -206,6 +274,28 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
   onPageSizeChange,
   itemLabel = 'data',
 }) => {
+  const [manualInput, setManualInput] = useState<string>(() =>
+    pageSize === 'ALL' ? '' : String(pageSize)
+  );
+
+  useEffect(() => {
+    setManualInput(pageSize === 'ALL' ? '' : String(pageSize));
+  }, [pageSize]);
+
+  const applyManualSize = () => {
+    const num = parseInt(manualInput.replace(/\D/g, ''), 10);
+    if (Number.isFinite(num) && num >= 1) {
+      const clamped = Math.min(num, 5000);
+      onPageSizeChange(clamped);
+      setManualInput(String(clamped));
+    } else {
+      setManualInput(pageSize === 'ALL' ? '' : String(pageSize));
+    }
+  };
+
+  const isPreset =
+    pageSize === 'ALL' || (typeof pageSize === 'number' && PAGE_SIZE_PRESETS.includes(pageSize));
+
   const pageNumbers = useMemo(() => {
     const pages: (number | 'ellipsis')[] = [];
     if (totalPages <= 7) {
@@ -230,8 +320,8 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
         backgroundColor: 'var(--bg-surface-muted)',
       }}
     >
-      {/* Left: Range summary + Rows per page */}
-      <div className="flex flex-wrap items-center gap-3">
+      {/* Left: Range summary + Rows per page (preset + manual) */}
+      <div className="flex flex-wrap items-center gap-2.5 sm:gap-3">
         <span className="tabular-nums" style={{ color: 'var(--text-secondary)' }}>
           {totalItems === 0 ? (
             `0 ${itemLabel}`
@@ -250,13 +340,17 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
           )}
         </span>
 
-        <label className="inline-flex items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+        <div className="inline-flex flex-wrap items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
           <span>Tampilkan</span>
           <select
-            value={String(pageSize)}
+            value={isPreset ? String(pageSize) : 'CUSTOM'}
             onChange={(e) => {
               const raw = e.target.value;
-              onPageSizeChange(raw === 'ALL' ? 'ALL' : (Number(raw) as PageSizeOption));
+              if (raw === 'ALL') {
+                onPageSizeChange('ALL');
+              } else if (raw !== 'CUSTOM') {
+                onPageSizeChange(Number(raw));
+              }
             }}
             className="rounded-lg border px-2 py-1 text-xs font-semibold tabular-nums cursor-pointer"
             style={{
@@ -271,8 +365,36 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
                 {opt.label}
               </option>
             ))}
+            {!isPreset && (
+              <option value="CUSTOM">Manual ({pageSize})</option>
+            )}
           </select>
-        </label>
+
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              applyManualSize();
+            }}
+            className="inline-flex items-center gap-1"
+          >
+            <input
+              type="text"
+              inputMode="numeric"
+              value={manualInput}
+              onChange={(e) => setManualInput(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
+              onBlur={applyManualSize}
+              placeholder="Isi..."
+              title="Ketik jumlah baris manual lalu tekan Enter"
+              aria-label="Jumlah baris manual"
+              className="w-14 rounded-lg border px-2 py-1 text-xs font-semibold text-center tabular-nums"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+            />
+          </form>
+        </div>
       </div>
 
       {/* Right: Page buttons */}

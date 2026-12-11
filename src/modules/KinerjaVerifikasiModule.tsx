@@ -7,6 +7,7 @@ import {
   BookOpen,
   Briefcase,
   Building2,
+  CalendarOff,
   Check,
   CheckCircle2,
   ChevronLeft,
@@ -38,6 +39,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
+import { TablePagination, useTablePagination } from '../components/DataTableControls';
 import { apiService } from '../services/apiService';
 import type {
   AdminAccount,
@@ -45,9 +47,11 @@ import type {
   KinerjaReportRecord,
   KinerjaVerifikasiRecord,
   KinerjaVerifikasiStatus,
+  LeaveRequest,
   UserAccount,
   VerifikatorAssignment,
 } from '../types/sapadai';
+import { formatDateId } from '../utils/formatters';
 import {
   formatIndoDateShort,
   formatIndoDateTimeShort,
@@ -70,6 +74,12 @@ import {
   type SharingRowItem,
   type SilaRowItem,
 } from '../utils/kinerjaHelpers';
+import { parseBulanLaporan } from '../utils/kinerjaScoring';
+import {
+  DEFAULT_SEMESTER_CUTI_QUOTA,
+  getDaiMonthLeaveSummary,
+  type DaiMonthLeaveSummary,
+} from '../utils/leaveHelpers';
 
 /* ============================================================================
    SHARED HELPERS & STATUS BADGES
@@ -92,6 +102,7 @@ interface DaiVerifikasiRow {
   submitMs: number;
   assignedVerifikatorId: string;
   assignedVerifikatorName: string;
+  leaveSummary: DaiMonthLeaveSummary | null;
 }
 
 function toNum(v: number | string | undefined): number {
@@ -845,6 +856,81 @@ const VerifikasiDetailPanel: React.FC<VerifikasiDetailPanelProps> = ({
           </button>
         </div>
       </div>
+
+      {/* Ringkasan Perizinan & Cuti Dai pada Bulan Terpilih */}
+      {row.leaveSummary && (
+        <div
+          className="rounded-xl border px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs"
+          style={{
+            borderColor:
+              row.leaveSummary.totalHariDisetujui > 0
+                ? 'rgba(245,158,11,0.45)'
+                : row.leaveSummary.totalHariMenunggu > 0
+                  ? 'rgba(14,165,233,0.4)'
+                  : 'var(--border-subtle)',
+            backgroundColor:
+              row.leaveSummary.totalHariDisetujui > 0
+                ? 'rgba(245,158,11,0.08)'
+                : 'var(--bg-surface-muted)',
+          }}
+        >
+          <div className="space-y-0.5 min-w-0">
+            <div className="flex items-center gap-1.5 font-extrabold" style={{ color: 'var(--text-primary)' }}>
+              <CalendarOff className="h-3.5 w-3.5 text-amber-600 dark:text-amber-400 shrink-0" />
+              <span>
+                Perizinan &amp; Cuti ({selectedBulan}):{' '}
+                {row.leaveSummary.totalHariDisetujui > 0 ? (
+                  <span className="text-amber-700 dark:text-amber-300 tabular-nums">
+                    {row.leaveSummary.totalHariDisetujui} hari disetujui
+                  </span>
+                ) : (
+                  <span className="font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    Tidak ada izin disetujui
+                  </span>
+                )}
+                {row.leaveSummary.totalHariMenunggu > 0 && (
+                  <span className="ml-1.5 text-sky-700 dark:text-sky-300 tabular-nums">
+                    (+{row.leaveSummary.totalHariMenunggu} hr menunggu)
+                  </span>
+                )}
+              </span>
+            </div>
+            {row.leaveSummary.approvedLeaves.length > 0 && (
+              <div className="space-y-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                {row.leaveSummary.approvedLeaves.map(({ leave, daysInMonth }) => (
+                  <div key={leave.id}>
+                    • <strong>{leave.jenisPengajuan}</strong> ({formatDateId(leave.tanggalMulai)} – {formatDateId(leave.tanggalSelesai)} · {daysInMonth} hr di bulan ini)
+                    {leave.alasan ? ` — ${leave.alasan}` : ''}
+                  </div>
+                ))}
+              </div>
+            )}
+            {row.leaveSummary.pendingLeaves.length > 0 && (
+              <div className="space-y-0.5 text-[11px] text-sky-700 dark:text-sky-300">
+                {row.leaveSummary.pendingLeaves.map(({ leave, daysInMonth }) => (
+                  <div key={leave.id}>
+                    • [Menunggu] <strong>{leave.jenisPengajuan}</strong> ({formatDateId(leave.tanggalMulai)} – {formatDateId(leave.tanggalSelesai)} · {daysInMonth} hr)
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="text-[11px] sm:text-right tabular-nums shrink-0">
+            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+              {row.leaveSummary.semesterBalance.semester.shortLabel}
+            </div>
+            <div style={{ color: 'var(--text-secondary)' }}>
+              Cuti <strong>{row.leaveSummary.semesterBalance.cutiTerpakai}/{row.leaveSummary.semesterBalance.quotaCuti} hr</strong> · Sisa{' '}
+              <strong>{row.leaveSummary.semesterBalance.sisaCuti} hr</strong>
+              {row.leaveSummary.semesterBalance.hariIzin > 0 && (
+                <>
+                  {' '}· Izin <strong className="text-rose-600 dark:text-rose-400">{row.leaveSummary.semesterBalance.hariIzin} hr</strong>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Empty Report State (Belum Masuk) */}
       {!report ? (
@@ -1764,6 +1850,8 @@ interface KinerjaVerifikasiWorkspaceProps {
   reports: KinerjaReportRecord[];
   verifikasiList: KinerjaVerifikasiRecord[];
   assignments: VerifikatorAssignment[];
+  leaves?: LeaveRequest[];
+  quotaCutiSemester?: number;
   availableMonths: string[];
   activeMonthPrimary: string;
   loading?: boolean;
@@ -1780,6 +1868,8 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
   reports,
   verifikasiList,
   assignments,
+  leaves = [],
+  quotaCutiSemester = DEFAULT_SEMESTER_CUTI_QUOTA,
   availableMonths,
   activeMonthPrimary,
   loading = false,
@@ -1894,7 +1984,12 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
     return map;
   }, [reports, selectedBulan]);
 
-  // Build full rows for selectedBulan
+  // Build full rows for selectedBulan (termasuk ringkasan Perizinan & Cuti bulan tersebut)
+  const parsedSelectedBulan = useMemo(
+    () => parseBulanLaporan(selectedBulan),
+    [selectedBulan]
+  );
+
   const allRows: DaiVerifikasiRow[] = useMemo(() => {
     return eligibleDaiUsers.map((u) => {
       const daiId = u.id.trim().toUpperCase();
@@ -1902,6 +1997,15 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
       const resolved = resolveDaiMonthVerificationStatus(daiId, selectedBulan, report, verifikasiList);
       const assigned = daiAssignmentMap.get(daiId);
       const wilayahKey = getUserWilayahKey(u);
+      const leaveSummary = parsedSelectedBulan
+        ? getDaiMonthLeaveSummary(
+            u.id,
+            parsedSelectedBulan.year,
+            parsedSelectedBulan.monthIndex,
+            leaves,
+            quotaCutiSemester
+          )
+        : null;
 
       return {
         user: u,
@@ -1917,9 +2021,19 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
         submitMs: report ? parseIndoTimestampMs(report.timestamp) : 0,
         assignedVerifikatorId: assigned?.adminUserId || '',
         assignedVerifikatorName: assigned?.namaVerifikator || '',
+        leaveSummary,
       };
     });
-  }, [eligibleDaiUsers, latestReportByDai, selectedBulan, verifikasiList, daiAssignmentMap]);
+  }, [
+    eligibleDaiUsers,
+    latestReportByDai,
+    selectedBulan,
+    verifikasiList,
+    daiAssignmentMap,
+    parsedSelectedBulan,
+    leaves,
+    quotaCutiSemester,
+  ]);
 
   // KPI Counters (calculated on allRows filtered by verifikatorFilter if Super Admin selects one)
   const kpiBaseRows = useMemo(() => {
@@ -1987,6 +2101,11 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
       return a.nama.localeCompare(b.nama, 'id');
     });
   }, [kpiBaseRows, statusFilter, wilayahFilter, searchQuery, sortOrder]);
+
+  const modalTablePagination = useTablePagination(filteredRows, {
+    defaultPageSize: 20,
+    resetDeps: [selectedBulan, statusFilter, wilayahFilter, verifikatorFilter, searchQuery, sortOrder],
+  });
 
   const activeRowIndex = useMemo(() => {
     if (filteredRows.length === 0) return -1;
@@ -2385,7 +2504,15 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
                       </div>
                     </div>
                     <div className="mt-2 flex flex-wrap items-center justify-between gap-1.5">
-                      {renderVerifikasiStatusBadge(row.status, true)}
+                      <div className="flex flex-wrap items-center gap-1">
+                        {renderVerifikasiStatusBadge(row.status, true)}
+                        {row.leaveSummary && row.leaveSummary.totalHariDisetujui > 0 && (
+                          <span className="inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300 tabular-nums">
+                            <CalendarOff className="h-2.5 w-2.5" />
+                            {row.leaveSummary.totalHariDisetujui} hr
+                          </span>
+                        )}
+                      </div>
                       <span className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
                         {row.report?.timestamp ? formatIndoDateShort(row.report.timestamp) : 'Belum kirim'}
                       </span>
@@ -2437,24 +2564,25 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
                     color: 'var(--text-muted)',
                   }}
                 >
-                  <th className="py-3 px-3 w-10 text-center">No</th>
+                  <th className="py-3 px-3 w-11 text-center">No.</th>
                   <th className="py-3 px-3 min-w-[200px]">Nama Dai / Daiyah</th>
-                  <th className="py-3 px-3 min-w-[170px]">Wilayah Penempatan</th>
+                  <th className="py-3 px-3 min-w-[165px]">Wilayah Penempatan</th>
                   <th className="py-3 px-3 whitespace-nowrap">Waktu Masuk</th>
                   <th className="py-3 px-3 whitespace-nowrap">Waktu Diverifikasi</th>
                   <th className="py-3 px-3 whitespace-nowrap">Status</th>
-                  <th className="py-3 px-3 min-w-[170px]">Catatan Terakhir</th>
+                  <th className="py-3 px-3 text-center whitespace-nowrap">Izin/Cuti</th>
+                  <th className="py-3 px-3 min-w-[165px]">Catatan Terakhir</th>
                   <th className="py-3 px-3 text-right whitespace-nowrap">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {filteredRows.map((row, idx) => (
+                {modalTablePagination.paginatedItems.map((row, idx) => (
                   <tr
                     key={row.daiId}
-                    className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
+                    className="transition-colors"
                   >
-                    <td className="py-3 px-3 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                      {idx + 1}
+                    <td className="py-3 px-3 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
+                      {modalTablePagination.startIndex + idx + 1}
                     </td>
                     <td className="py-3 px-3">
                       <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
@@ -2489,7 +2617,21 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
                     <td className="py-3 px-3 whitespace-nowrap">
                       {renderVerifikasiStatusBadge(row.status, true)}
                     </td>
-                    <td className="py-3 px-3 max-w-[240px]">
+                    <td className="py-3 px-3 text-center whitespace-nowrap tabular-nums">
+                      {row.leaveSummary && row.leaveSummary.totalHariDisetujui > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                          <CalendarOff className="h-3 w-3" />
+                          {row.leaveSummary.totalHariDisetujui} hr
+                        </span>
+                      ) : row.leaveSummary && row.leaveSummary.totalHariMenunggu > 0 ? (
+                        <span className="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-semibold bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                          {row.leaveSummary.totalHariMenunggu} hr?
+                        </span>
+                      ) : (
+                        <span style={{ color: 'var(--text-muted)' }}>—</span>
+                      )}
+                    </td>
+                    <td className="py-3 px-3 max-w-[230px]">
                       <div className="truncate text-[11px]" style={{ color: 'var(--text-muted)' }}>
                         {row.latestVerif?.catatan || row.previousVerif?.catatan || '-'}
                       </div>
@@ -2508,6 +2650,19 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
                 ))}
               </tbody>
             </table>
+          </div>
+          <div className="px-4 py-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+            <TablePagination
+              page={modalTablePagination.page}
+              pageSize={modalTablePagination.pageSize}
+              totalItems={modalTablePagination.totalItems}
+              totalPages={modalTablePagination.totalPages}
+              startIndex={modalTablePagination.startIndex}
+              endIndex={modalTablePagination.endIndex}
+              onPageChange={modalTablePagination.setPage}
+              onPageSizeChange={modalTablePagination.setPageSize}
+              itemLabel="laporan"
+            />
           </div>
         </div>
       )}

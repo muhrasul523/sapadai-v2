@@ -775,6 +775,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                   color: 'var(--text-secondary)',
                 }}
               >
+                <th className="py-3 px-3 w-11 text-center font-semibold">No.</th>
                 <SortableHeader
                   label="ID Dai"
                   sortKey="id"
@@ -830,15 +831,15 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
             </thead>
             <tbody>
               {showSkeleton ? (
-                <TableSkeletonRows rows={8} columns={8} />
+                <TableSkeletonRows rows={8} columns={9} />
               ) : table.paginatedItems.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                  <td colSpan={9} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
                     Tidak ada data akun yang cocok dengan filter pencarian.
                   </td>
                 </tr>
               ) : (
-                table.paginatedItems.map((row) => {
+                table.paginatedItems.map((row, idx) => {
                   const revealed =
                     revealedIds[row.id] !== undefined ? revealedIds[row.id] : showAllPasswords;
                   const passStr = cleanAccText(row.password);
@@ -846,9 +847,12 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                   return (
                     <tr
                       key={row.id}
-                      className="border-b last:border-b-0 hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                      className="border-b last:border-b-0"
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
+                      <td className="py-3 px-3 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        {table.startIndex + idx + 1}
+                      </td>
                       <td className="py-3 px-4 font-mono-code font-bold whitespace-nowrap" style={{ color: 'var(--accent-primary)' }}>
                         {row.id}
                       </td>

@@ -1941,6 +1941,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                       color: 'var(--text-muted)',
                     }}
                   >
+                    <th className="py-3 px-3 w-11 text-center font-semibold">No.</th>
                     <SortableHeader
                       label="Kode"
                       sortKey="kode"
@@ -1959,8 +1960,11 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {unitTable.paginatedItems.map((u) => (
+                  {unitTable.paginatedItems.map((u, idx) => (
                     <tr key={`${u.kode}-${u.unit}`}>
+                      <td className="py-2.5 px-3 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        {unitTable.startIndex + idx + 1}
+                      </td>
                       <td className="py-2.5 px-4 font-mono-code font-bold">{u.kode}</td>
                       <td className="py-2.5 px-4 font-semibold" style={{ color: 'var(--text-primary)' }}>
                         {u.unit}

@@ -23,7 +23,9 @@ import type {
   KinerjaSavePayload,
   KinerjaScoringConfig,
   KinerjaVerifikasiRecord,
+  LeaveConfig,
   LeaveRequest,
+  LeaveUploadFile,
   LoginAuthResponse,
   MonthlyReport,
   PlacementHistoryItem,
@@ -74,6 +76,17 @@ export const DEFAULT_DRIVE_FOLDERS: DriveFolderEntry[] = [
     role: 'formatted',
     namingFormat: 'PERSETUJUAN - <BULAN> - <ID_DAI> - <NAMA_DAI> - <NO>.<ext>',
     description: 'Salinan screenshot persetujuan pimpinan pada Laporan Kinerja dengan nama file terformat rapi.',
+    isSystem: true,
+    active: true,
+  },
+  {
+    key: 'perizinan_pimpinan',
+    label: 'Bukti Persetujuan Perizinan & Cuti',
+    folderId: '10rQzRXG7d0-F6BUs24OkcX22BYTTVhsN',
+    folderUrl: 'https://drive.google.com/drive/folders/10rQzRXG7d0-F6BUs24OkcX22BYTTVhsN?usp=drive_link',
+    role: 'formatted',
+    namingFormat: 'IZIN - <TANGGAL> - <ID_DAI> - <NAMA_DAI> - <NO>.<ext>',
+    description: 'Bukti persetujuan pimpinan untuk pengajuan Perizinan & Cuti Dai/Daiyah (maksimal 2 foto).',
     isSystem: true,
     active: true,
   },
@@ -1069,14 +1082,126 @@ export const apiService = {
     return snap;
   },
 
-  async upsertLeave(leave: LeaveRequest): Promise<SapadaiStateSnapshot> {
+  async upsertLeave(
+    leave: LeaveRequest,
+    files?: LeaveUploadFile[],
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ snapshot: SapadaiStateSnapshot; savedLeave: LeaveRequest; ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('saveLeaveWithFiles', {
+      leave,
+      files: Array.isArray(files) ? files.slice(0, 2) : [],
+      actorId: actor?.actorId || leave.userId,
+      actorName: actor?.actorName || leave.namaPemohon,
+      actorRole: actor?.actorRole || 'user',
+    });
+    const finalLeave: LeaveRequest =
+      res.ok && res.data && res.data.leave
+        ? (res.data.leave as LeaveRequest)
+        : leave;
     const snap = this.loadLocalSnapshot();
-    const idx = snap.leaves.findIndex((l) => l.id === leave.id);
-    if (idx >= 0) snap.leaves[idx] = leave;
-    else snap.leaves.unshift(leave);
+    const idx = snap.leaves.findIndex((l) => l.id === finalLeave.id);
+    if (idx >= 0) snap.leaves[idx] = finalLeave;
+    else snap.leaves.unshift(finalLeave);
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('upsertLeave', leave);
-    return snap;
+    return {
+      snapshot: snap,
+      savedLeave: finalLeave,
+      ok: res.ok,
+      error: res.error,
+    };
+  },
+
+  getCachedLeaveConfig(): LeaveConfig {
+    const fallback: LeaveConfig = {
+      jenisPerizinan: [
+        'Izin berobat/sakit',
+        'Cuti semesteran',
+        'Izin keperluan pribadi',
+        'Izin keperluan keluarga',
+      ],
+      jatahCutiSemester: 14,
+    };
+    try {
+      const raw = localStorage.getItem('sapadai_leave_config_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<LeaveConfig>;
+        if (Array.isArray(parsed.jenisPerizinan) && parsed.jenisPerizinan.length > 0) {
+          return {
+            jenisPerizinan: parsed.jenisPerizinan,
+            jatahCutiSemester: Math.max(1, Number(parsed.jatahCutiSemester) || 14),
+            updatedAt: parsed.updatedAt,
+            updatedBy: parsed.updatedBy,
+          };
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return fallback;
+  },
+
+  async getLeaveConfig(): Promise<{ ok: boolean; config: LeaveConfig; error?: string }> {
+    const cfg = this.getConfig();
+    const cached = this.getCachedLeaveConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, config: cached };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(`${cfg.gasEndpointUrl}${sep}action=getLeaveConfig&_t=${Date.now()}`, {
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && json.config && Array.isArray(json.config.jenisPerizinan)) {
+          const next: LeaveConfig = {
+            jenisPerizinan: json.config.jenisPerizinan,
+            jatahCutiSemester: Math.max(1, Number(json.config.jatahCutiSemester) || 14),
+            updatedAt: json.config.updatedAt,
+            updatedBy: json.config.updatedBy,
+          };
+          try {
+            localStorage.setItem('sapadai_leave_config_v1', JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+          return { ok: true, config: next };
+        }
+      }
+    } catch {
+      // fallback
+    }
+    return { ok: false, config: cached };
+  },
+
+  async saveLeaveConfig(
+    config: LeaveConfig,
+    actor?: { actorId?: string; actorName?: string }
+  ): Promise<{ ok: boolean; config: LeaveConfig; error?: string }> {
+    try {
+      localStorage.setItem('sapadai_leave_config_v1', JSON.stringify(config));
+    } catch {
+      // ignore
+    }
+    const res = await this.postToGasIfEnabled('saveLeaveConfig', {
+      config,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+    });
+    if (res.ok && res.data && res.data.config) {
+      const next = res.data.config as LeaveConfig;
+      try {
+        localStorage.setItem('sapadai_leave_config_v1', JSON.stringify(next));
+      } catch {
+        // ignore
+      }
+      return { ok: true, config: next };
+    }
+    return {
+      ok: false,
+      config,
+      error: res.error || 'Tersimpan lokal, gagal menyinkronkan ke layanan pusat.',
+    };
   },
 
   async upsertDocument(doc: DocumentItem): Promise<SapadaiStateSnapshot> {

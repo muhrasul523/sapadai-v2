@@ -380,6 +380,23 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* Global Zebra Striping untuk seluruh tabel di aplikasi agar baris ganjil & genap jelas dibedakan */
+table tbody tr:nth-child(odd) {
+  --table-row-bg: var(--bg-surface);
+  background-color: var(--table-row-bg);
+}
+table tbody tr:nth-child(even) {
+  --table-row-bg: color-mix(in srgb, var(--bg-surface-muted) 68%, var(--bg-surface));
+  background-color: var(--table-row-bg);
+}
+table tbody tr:hover {
+  --table-row-bg: var(--bg-surface-hover);
+  background-color: var(--table-row-bg);
+}
+table tbody tr td.sticky-cell-zebra {
+  background-color: var(--table-row-bg) !important;
+}
+
 .font-mono-code {
   font-family: var(--font-mono);
   font-variant-numeric: tabular-nums;

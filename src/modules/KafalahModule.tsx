@@ -385,6 +385,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   color: 'var(--text-muted)',
                 }}
               >
+                <th className="py-3 px-3 w-11 text-center font-semibold">No.</th>
                 <SortableHeader
                   label="Penerima & Periode"
                   sortKey="namaPenerima"
@@ -458,11 +459,14 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {isLoading && kafalahTable.paginatedItems.length === 0 ? (
-                <TableSkeletonRows rows={6} columns={canManage ? 9 : 8} />
+                <TableSkeletonRows rows={6} columns={canManage ? 10 : 9} />
               ) : (
                 <>
-                  {kafalahTable.paginatedItems.map((r) => (
+                  {kafalahTable.paginatedItems.map((r, idx) => (
                     <tr key={r.id}>
+                      <td className="py-3.5 px-3 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        {kafalahTable.startIndex + idx + 1}
+                      </td>
                       <td className="py-3.5 px-5">
                         <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {r.namaPenerima}

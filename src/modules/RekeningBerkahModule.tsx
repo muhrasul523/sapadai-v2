@@ -492,6 +492,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
                   color: 'var(--text-muted)',
                 }}
               >
+                <th className="py-3 px-3 w-11 text-center font-bold">No.</th>
                 <th className="py-3 px-4 font-bold">
                   <SortableHeader
                     label="ID Dai"
@@ -542,21 +543,24 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {isLoading && table.paginatedItems.length === 0 ? (
-                <TableSkeletonRows rows={6} columns={6} />
+                <TableSkeletonRows rows={6} columns={7} />
               ) : table.paginatedItems.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                  <td colSpan={7} className="py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                     Tidak ada data SDM yang cocok dengan filter pencarian.
                   </td>
                 </tr>
               ) : (
-                table.paginatedItems.map((u) => {
+                table.paginatedItems.map((u, idx) => {
                   const norek = normalizeDigitsOnly(u.profil?.rekeningBerkahMobile);
                   return (
                     <tr
                       key={u.id}
-                      className="transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                      className="transition-colors"
                     >
+                      <td className="py-3 px-3 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        {table.startIndex + idx + 1}
+                      </td>
                       <td className="py-3 px-4 whitespace-nowrap">
                         <span
                           className="font-mono-code text-xs font-bold px-2 py-0.5 rounded-md"

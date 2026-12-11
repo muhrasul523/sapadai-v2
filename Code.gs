@@ -130,8 +130,8 @@ var SAPADAI_SHEETS = {
   ],
   Perizinan: [
     'id', 'userId', 'namaPemohon', 'gender', 'wilayahPenempatan', 'jenisPengajuan',
-    'tanggalMulai', 'tanggalSelesai', 'alasan', 'lampiranUrl', 'tanggalPengajuan',
-    'status', 'catatanKeputusan', 'diputuskanOleh'
+    'tanggalMulai', 'tanggalSelesai', 'durasiHari', 'alasan', 'lampiranUrl', 'tanggalPengajuan',
+    'status', 'catatanKeputusan', 'diputuskanOleh', 'tanggalKeputusan'
   ],
   InformasiPublik: [
     'id', 'tipe', 'judulAtauNama', 'kategoriAtauJabatan', 'deskripsiAtauDivisi',
@@ -181,6 +181,7 @@ var SAPADAI_SHEETS = {
 };
 
 var DEFAULT_PERSETUJUAN_FOLDER_ID = '1ocg5Wg2vlQ_p0C5hVw3eBh6zJTkkf3AJ';
+var DEFAULT_PERIZINAN_FOLDER_ID = '10rQzRXG7d0-F6BUs24OkcX22BYTTVhsN';
 
 var OFFICIAL_UNITS_SEED = [
   ['193', 'DPP'],
@@ -282,6 +283,17 @@ function getDefaultDriveFolders_() {
       description: 'Salinan screenshot persetujuan pimpinan pada Laporan Kinerja dengan nama file terformat rapi.',
       isSystem: true,
       active: true
+    },
+    {
+      key: 'perizinan_pimpinan',
+      label: 'Bukti Persetujuan Perizinan & Cuti',
+      folderId: DEFAULT_PERIZINAN_FOLDER_ID,
+      folderUrl: 'https://drive.google.com/drive/folders/' + DEFAULT_PERIZINAN_FOLDER_ID + '?usp=drive_link',
+      role: 'formatted',
+      namingFormat: 'IZIN - <TGL_MULAI> - <ID_DAI> - <NAMA_DAI> - <NO>.<ext>',
+      description: 'Salinan foto bukti persetujuan pimpinan pada pengajuan Perizinan & Cuti Dai/Daiyah.',
+      isSystem: true,
+      active: true
     }
   ];
 }
@@ -366,7 +378,7 @@ function saveDriveFoldersConfig_(payload) {
         role: rawKey === 'draf' || item.role === 'draf' ? 'draf' : 'formatted',
         namingFormat: String(item.namingFormat || '').trim(),
         description: String(item.description || '').trim(),
-        isSystem: rawKey === 'draf' || rawKey === 'ktp_wajah' || rawKey === 'persetujuan_pimpinan',
+        isSystem: rawKey === 'draf' || rawKey === 'ktp_wajah' || rawKey === 'persetujuan_pimpinan' || rawKey === 'perizinan_pimpinan',
         active: item.active !== false
       });
     });
@@ -379,6 +391,7 @@ function saveDriveFoldersConfig_(payload) {
       if (f.key === 'draf' && f.folderId) props.setProperty('DRIVE_ARCHIVE_ID', f.folderId);
       if (f.key === 'ktp_wajah' && f.folderId) props.setProperty('DRIVE_FOLDER_ID', f.folderId);
       if (f.key === 'persetujuan_pimpinan' && f.folderId) props.setProperty('PERSETUJUAN_FOLDER_ID', f.folderId);
+      if (f.key === 'perizinan_pimpinan' && f.folderId) props.setProperty('PERIZINAN_FOLDER_ID', f.folderId);
     });
 
     logActivity_({
@@ -3811,6 +3824,9 @@ function doGet(e) {
   if (action === 'getKinerjaScoringConfig') {
     return jsonOut_(getKinerjaScoringConfig_());
   }
+  if (action === 'getLeaveConfig') {
+    return jsonOut_(getLeaveConfig_());
+  }
   if (action === 'getDriveFolders') {
     return jsonOut_({ ok: true, folders: getDriveFoldersConfig_(), timestamp: nowWita_() });
   }
@@ -4659,6 +4675,196 @@ function saveKinerjaScoringConfig_(payload) {
 }
 
 /* ============================================================================
+   PERIZINAN & CUTI SEMESTERAN (Upload Bukti Drive + Pengaturan Jenis Perizinan)
+   ============================================================================ */
+
+function getPerizinanFolderId_() {
+  return getDriveFolderIdByKey_(
+    'perizinan_pimpinan',
+    getProp_('PERIZINAN_FOLDER_ID', DEFAULT_PERIZINAN_FOLDER_ID) || DEFAULT_PERIZINAN_FOLDER_ID
+  );
+}
+
+function getDefaultLeaveConfig_() {
+  return {
+    jenisPerizinan: [
+      'Izin berobat/sakit',
+      'Cuti semesteran',
+      'Izin keperluan pribadi',
+      'Izin keperluan keluarga'
+    ],
+    jatahCutiSemester: 14,
+    updatedAt: '',
+    updatedBy: ''
+  };
+}
+
+function getLeaveConfig_() {
+  var defaults = getDefaultLeaveConfig_();
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty('PERIZINAN_CONFIG_JSON');
+    if (!raw) return { ok: true, config: defaults, timestamp: nowWita_() };
+    var parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { ok: true, config: defaults, timestamp: nowWita_() };
+    var list = Array.isArray(parsed.jenisPerizinan)
+      ? parsed.jenisPerizinan.map(function(s) { return String(s || '').trim(); }).filter(Boolean)
+      : defaults.jenisPerizinan;
+    return {
+      ok: true,
+      config: {
+        jenisPerizinan: list.length > 0 ? list : defaults.jenisPerizinan,
+        jatahCutiSemester: Math.max(1, Number(parsed.jatahCutiSemester || 14) || 14),
+        updatedAt: String(parsed.updatedAt || ''),
+        updatedBy: String(parsed.updatedBy || '')
+      },
+      timestamp: nowWita_()
+    };
+  } catch (e) {
+    return { ok: true, config: defaults, timestamp: nowWita_() };
+  }
+}
+
+function saveLeaveConfig_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var incoming = (payload && payload.config) ? payload.config : payload;
+    var rawList = Array.isArray(incoming && incoming.jenisPerizinan) ? incoming.jenisPerizinan : [];
+    var cleanList = [];
+    rawList.forEach(function(item) {
+      var s = String(item || '').trim();
+      if (s && cleanList.indexOf(s) === -1) cleanList.push(s);
+    });
+    if (cleanList.length === 0) {
+      return { ok: false, error: 'Minimal harus ada 1 jenis perizinan.' };
+    }
+    var toSave = {
+      jenisPerizinan: cleanList,
+      jatahCutiSemester: Math.max(1, Number(incoming && incoming.jatahCutiSemester) || 14),
+      updatedAt: nowWita_(),
+      updatedBy: String((payload && payload.actorName) || 'Super Admin')
+    };
+    PropertiesService.getScriptProperties().setProperty('PERIZINAN_CONFIG_JSON', JSON.stringify(toSave));
+    logActivity_({
+      actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
+      actorName: String((payload && payload.actorName) || 'Super Admin'),
+      actorRole: 'super_admin',
+      module: 'Perizinan',
+      action: 'EDIT',
+      targetId: 'PERIZINAN_CONFIG',
+      summary: 'Memperbarui ' + cleanList.length + ' jenis perizinan & jatah cuti ' + toSave.jatahCutiSemester + ' hari/semester',
+      status: 'BERHASIL'
+    });
+    return { ok: true, config: toSave, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan pengaturan perizinan: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveLeaveWithFiles_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var leave = (payload && payload.leave) ? Object.assign({}, payload.leave) : Object.assign({}, payload || {});
+    var files = Array.isArray(payload && payload.files) ? payload.files : [];
+    delete leave.files;
+
+    if (!leave.id) {
+      leave.id = 'IZN-' + Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMdd-HHmmss');
+    }
+    if (!leave.tanggalPengajuan) {
+      leave.tanggalPengajuan = todayWita_();
+    }
+
+    // Hitung durasi inklusif otomatis jika tanggal mulai & selesai valid
+    if (leave.tanggalMulai && leave.tanggalSelesai) {
+      var d1 = new Date(String(leave.tanggalMulai) + 'T00:00:00Z');
+      var d2 = new Date(String(leave.tanggalSelesai) + 'T00:00:00Z');
+      if (!isNaN(d1.getTime()) && !isNaN(d2.getTime()) && d2.getTime() >= d1.getTime()) {
+        leave.durasiHari = Math.floor((d2.getTime() - d1.getTime()) / 86400000) + 1;
+      }
+    }
+
+    // Jika status berubah menjadi Disetujui / Ditolak dan belum ada tanggalKeputusan
+    if ((leave.status === 'Disetujui' || leave.status === 'Ditolak') && !leave.tanggalKeputusan) {
+      leave.tanggalKeputusan = Utilities.formatDate(new Date(), 'Asia/Makassar', 'dd/MM/yyyy HH:mm:ss');
+    }
+
+    // Upload maksimal 2 foto bukti persetujuan pimpinan ke Google Drive (Draf + Folder Perizinan)
+    var existingUrls = String(leave.lampiranUrl || '')
+      .split(/[\n,|]+/)
+      .map(function(s) { return s.trim(); })
+      .filter(function(s) { return /^https?:\/\//i.test(s); });
+
+    if (files.length > 0) {
+      var targetFolder = DriveApp.getFolderById(getPerizinanFolderId_());
+      var drafFolder = null;
+      try {
+        drafFolder = DriveApp.getFolderById(getDrafFolderId_());
+      } catch (eDraf) {
+        drafFolder = null;
+      }
+
+      var maxUpload = Math.min(files.length, 2);
+      var safeName = String(leave.namaPemohon || leave.userId || 'DAI').replace(/[\\/:*?"<>|]/g, '').trim();
+      var safeId = String(leave.userId || 'DAI').replace(/[^a-zA-Z0-9_-]/g, '');
+      var safeTgl = String(leave.tanggalMulai || todayWita_()).replace(/[^0-9-]/g, '');
+      var stampPrefix = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMdd_HHmmss');
+
+      for (var i = 0; i < maxUpload; i++) {
+        var f = files[i];
+        if (!f || !f.base64) continue;
+        var b64 = String(f.base64);
+        var mimeType = String(f.mimeType || 'image/jpeg');
+        var dataUriMatch = b64.match(/^data:([^;]+);base64,(.+)$/);
+        if (dataUriMatch) {
+          mimeType = dataUriMatch[1] || mimeType;
+          b64 = dataUriMatch[2];
+        }
+        var bytes = Utilities.base64Decode(b64);
+        var ext = inferImageExt_(mimeType, f.name || 'bukti.jpg');
+        var rawFileName = stampPrefix + '_' + safeId + '_' + (String(f.name || ('bukti_' + (i + 1) + ext)));
+        var formattedName = 'IZIN - ' + safeTgl + ' - ' + safeId + ' - ' + safeName + ' - ' + (existingUrls.length + 1) + ext;
+
+        var blob = Utilities.newBlob(bytes, mimeType, formattedName);
+        if (drafFolder) {
+          try {
+            drafFolder.createFile(Utilities.newBlob(bytes, mimeType, rawFileName));
+          } catch (eCopy) {}
+        }
+        var created = targetFolder.createFile(blob);
+        try {
+          created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+        } catch (eShare) {}
+        existingUrls.push('https://drive.google.com/file/d/' + created.getId() + '/view?usp=drivesdk');
+      }
+    }
+
+    leave.lampiranUrl = existingUrls.slice(0, 2).join(', ');
+    var res = upsertById_('Perizinan', 'id', leave);
+
+    logActivity_({
+      actorId: String((payload && payload.actorId) || leave.userId || 'USER'),
+      actorName: String((payload && payload.actorName) || leave.namaPemohon || 'Pemohon'),
+      actorRole: String((payload && payload.actorRole) || 'user'),
+      module: 'Perizinan',
+      action: leave.status === 'Menunggu' ? 'TAMBAH' : 'EDIT',
+      targetId: String(leave.id || ''),
+      summary: 'Perizinan ' + String(leave.jenisPengajuan || '') + ' (' + String(leave.durasiHari || 1) + ' hr · ' + String(leave.status || '-') + ')',
+      status: res.ok ? 'BERHASIL' : 'GAGAL'
+    });
+
+    return { ok: true, id: leave.id, leave: leave, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan pengajuan perizinan: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ============================================================================
    VERIFIKASI LAPORAN KINERJA (Sheet Riwayat_Verifikasi) & PEMBAGIAN VERIFIKATOR
    ============================================================================ */
 
@@ -5108,19 +5314,14 @@ function doPost(e) {
     });
     return jsonOut_(kRes);
   }
-  if (action === 'upsertLeave') {
-    var lRes = upsertById_('Perizinan', 'id', body.payload);
-    logActivity_({
-      actorId: String((body.payload && body.payload.userId) || 'USER'),
-      actorName: String((body.payload && body.payload.namaPemohon) || 'Pemohon'),
-      actorRole: 'user',
-      module: 'Perizinan',
-      action: 'EDIT',
-      targetId: String((body.payload && body.payload.id) || ''),
-      summary: 'Perizinan ' + String((body.payload && body.payload.jenisPengajuan) || '') + ' (' + String((body.payload && body.payload.status) || '-') + ')',
-      status: lRes.ok ? 'BERHASIL' : 'GAGAL'
-    });
-    return jsonOut_(lRes);
+  if (action === 'upsertLeave' || action === 'saveLeaveWithFiles') {
+    return jsonOut_(saveLeaveWithFiles_(body.payload || {}));
+  }
+  if (action === 'getLeaveConfig') {
+    return jsonOut_(getLeaveConfig_());
+  }
+  if (action === 'saveLeaveConfig') {
+    return jsonOut_(saveLeaveConfig_(body.payload || {}));
   }
   if (action === 'upsertDocument') return jsonOut_(upsertInformasiPublik_('DOKUMEN', body.payload || {}));
   if (action === 'upsertContact') return jsonOut_(upsertInformasiPublik_('NARAHUBUNG', body.payload || {}));
