@@ -19,6 +19,7 @@ import {
   Users,
   Wallet,
 } from 'lucide-react';
+import { SortableHeader, type SortDirection } from '../components/DataTableControls';
 import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
 import type {
   KafalahRecord,
@@ -70,6 +71,49 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const isPersonal = role === 'dai' || role === 'daiyah';
   const canonicalName = getCanonicalDaiName(currentUser);
   const daiList = scopedUsers.filter((u) => u.role === 'dai' || u.role === 'daiyah');
+
+  type RecentReportSortKey = 'nama' | 'periode' | 'wilayah' | 'binaan' | 'nilai' | 'status';
+  const [recentSort, setRecentSort] = React.useState<{ key: RecentReportSortKey; dir: SortDirection } | null>(null);
+  const toggleRecentSort = (key: RecentReportSortKey) => {
+    setRecentSort((prev) => {
+      if (prev && prev.key === key) {
+        return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      }
+      const isNumOrDate = key === 'periode' || key === 'binaan' || key === 'nilai';
+      return { key, dir: isNumOrDate ? 'desc' : 'asc' };
+    });
+  };
+  const sortedRecentReports = React.useMemo(() => {
+    const list = [...scopedReports];
+    if (recentSort) {
+      const factor = recentSort.dir === 'asc' ? 1 : -1;
+      list.sort((a, b) => {
+        let cmp = 0;
+        switch (recentSort.key) {
+          case 'nama':
+            cmp = String(a.namaPengirim || '').localeCompare(String(b.namaPengirim || ''), 'id', { sensitivity: 'base' });
+            break;
+          case 'periode':
+            cmp = String(a.periodeBulan || '').localeCompare(String(b.periodeBulan || ''));
+            break;
+          case 'wilayah':
+            cmp = String(a.wilayahPenempatan || '').localeCompare(String(b.wilayahPenempatan || ''), 'id', { sensitivity: 'base' });
+            break;
+          case 'binaan':
+            cmp = (Number(a.jumlahBinaanAktif) || 0) - (Number(b.jumlahBinaanAktif) || 0);
+            break;
+          case 'nilai':
+            cmp = (typeof a.nilaiKinerja === 'number' ? a.nilaiKinerja : -1) - (typeof b.nilaiKinerja === 'number' ? b.nilaiKinerja : -1);
+            break;
+          case 'status':
+            cmp = String(a.status || '').localeCompare(String(b.status || ''), 'id', { sensitivity: 'base' });
+            break;
+        }
+        return cmp * factor;
+      });
+    }
+    return list.slice(0, 5);
+  }, [scopedReports, recentSort]);
 
   // Hitung status verifikasi Kinerja terkini untuk Beranda Dai & Admin
   const activeKinerjaMonth =
@@ -582,16 +626,16 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                   color: 'var(--text-muted)',
                 }}
               >
-                <th className="py-3 px-5 font-semibold">Pengirim / ID</th>
-                <th className="py-3 px-4 font-semibold">Periode</th>
-                <th className="py-3 px-4 font-semibold">Wilayah Tugas</th>
-                <th className="py-3 px-4 font-semibold text-right">Binaan</th>
-                <th className="py-3 px-4 font-semibold text-right">Nilai</th>
-                <th className="py-3 px-5 font-semibold">Status</th>
+                <SortableHeader label="Pengirim / ID" sortKey="nama" activeKey={recentSort?.key || ('' as RecentReportSortKey)} direction={recentSort?.dir || 'asc'} onToggle={toggleRecentSort} className="py-3 px-5 font-semibold" />
+                <SortableHeader label="Periode" sortKey="periode" activeKey={recentSort?.key || ('' as RecentReportSortKey)} direction={recentSort?.dir || 'desc'} onToggle={toggleRecentSort} className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Wilayah Tugas" sortKey="wilayah" activeKey={recentSort?.key || ('' as RecentReportSortKey)} direction={recentSort?.dir || 'asc'} onToggle={toggleRecentSort} className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Binaan" sortKey="binaan" activeKey={recentSort?.key || ('' as RecentReportSortKey)} direction={recentSort?.dir || 'desc'} onToggle={toggleRecentSort} align="right" className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Nilai" sortKey="nilai" activeKey={recentSort?.key || ('' as RecentReportSortKey)} direction={recentSort?.dir || 'desc'} onToggle={toggleRecentSort} align="right" className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Status" sortKey="status" activeKey={recentSort?.key || ('' as RecentReportSortKey)} direction={recentSort?.dir || 'asc'} onToggle={toggleRecentSort} className="py-3 px-5 font-semibold" />
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {scopedReports.slice(0, 5).map((r) => (
+              {sortedRecentReports.map((r) => (
                 <tr key={r.id} className="hover:opacity-90">
                   <td className="py-3.5 px-5">
                     <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>

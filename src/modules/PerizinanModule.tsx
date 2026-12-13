@@ -31,7 +31,7 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
-import { TablePagination, useTablePagination } from '../components/DataTableControls';
+import { SortableHeader, TablePagination, useTablePagination, type SortDirection } from '../components/DataTableControls';
 import type {
   AuthRole,
   LeaveConfig,
@@ -260,6 +260,30 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
   const [semesterFilterEnabled, setSemesterFilterEnabled] = useState<boolean>(false);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [rekapFilterMode, setRekapFilterMode] = useState<'ALL' | 'has_leave' | 'over_quota'>('ALL');
+  type LeaveSortKey = 'nama' | 'tanggal' | 'jenis' | 'alasan' | 'bukti' | 'status' | 'catatan';
+  type RekapSortKey = 'nama' | 'wilayah' | 'total' | 'cuti' | 'sisa' | 'izin' | 'menunggu';
+  const [leaveSort, setLeaveSort] = useState<{ key: LeaveSortKey; dir: SortDirection } | null>(null);
+  const [rekapSort, setRekapSort] = useState<{ key: RekapSortKey; dir: SortDirection }>({ key: 'total', dir: 'desc' });
+
+  const toggleLeaveSort = (key: LeaveSortKey) => {
+    setLeaveSort((prev) => {
+      if (prev && prev.key === key) {
+        return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      }
+      const numericOrDate = key === 'tanggal' || key === 'bukti';
+      return { key, dir: numericOrDate ? 'desc' : 'asc' };
+    });
+  };
+
+  const toggleRekapSort = (key: RekapSortKey) => {
+    setRekapSort((prev) => {
+      if (prev.key === key) {
+        return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      }
+      const isText = key === 'nama' || key === 'wilayah';
+      return { key, dir: isText ? 'asc' : 'desc' };
+    });
+  };
 
   // Form Pengajuan (Dai/Daiyah)
   const todayIso = new Date().toISOString().slice(0, 10);
@@ -400,6 +424,47 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
         return true;
       })
       .sort((a, b) => {
+        if (leaveSort) {
+          const factor = leaveSort.dir === 'asc' ? 1 : -1;
+          const ua = userMap.get(String(a.userId || '').trim().toUpperCase());
+          const ub = userMap.get(String(b.userId || '').trim().toUpperCase());
+          let cmp = 0;
+          switch (leaveSort.key) {
+            case 'nama':
+              cmp = (a.namaPemohon || (ua ? getCanonicalDaiName(ua) : a.userId)).localeCompare(
+                b.namaPemohon || (ub ? getCanonicalDaiName(ub) : b.userId),
+                'id',
+                { sensitivity: 'base' }
+              );
+              break;
+            case 'tanggal':
+              cmp = String(a.tanggalMulai || '').localeCompare(String(b.tanggalMulai || ''));
+              if (cmp === 0) {
+                const da = a.durasiHari || calculateLeaveDurationDays(a.tanggalMulai, a.tanggalSelesai);
+                const db = b.durasiHari || calculateLeaveDurationDays(b.tanggalMulai, b.tanggalSelesai);
+                cmp = da - db;
+              }
+              break;
+            case 'jenis':
+              cmp = String(a.jenisPengajuan || '').localeCompare(String(b.jenisPengajuan || ''), 'id', { sensitivity: 'base' });
+              break;
+            case 'alasan':
+              cmp = String(a.alasan || '').localeCompare(String(b.alasan || ''), 'id', { sensitivity: 'base' });
+              break;
+            case 'bukti':
+              cmp = parseLeavePhotoUrls(a.lampiranUrl).length - parseLeavePhotoUrls(b.lampiranUrl).length;
+              break;
+            case 'status': {
+              const rank = (s: string) => (s === 'Menunggu' ? 0 : s === 'Disetujui' ? 1 : 2);
+              cmp = rank(a.status) - rank(b.status);
+              break;
+            }
+            case 'catatan':
+              cmp = String(a.catatanKeputusan || '').localeCompare(String(b.catatanKeputusan || ''), 'id', { sensitivity: 'base' });
+              break;
+          }
+          if (cmp !== 0) return cmp * factor;
+        }
         // Prioritaskan Menunggu di atas untuk reviewer, lalu tanggal terbaru
         if (isReviewer && statusFilter === 'ALL') {
           const pa = a.status === 'Menunggu' ? 0 : 1;
@@ -424,12 +489,13 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
     selectedSemester.key,
     searchQuery,
     isReviewer,
+    leaveSort,
   ]);
 
   // Pagination daftar pengajuan (default 20)
   const leavesPagination = useTablePagination(filteredLeaves, {
     defaultPageSize: 20,
-    resetDeps: [statusFilter, jenisFilter, genderFilter, wilayahFilter, semesterFilterEnabled, selectedSemesterKey, searchQuery],
+    resetDeps: [statusFilter, jenisFilter, genderFilter, wilayahFilter, semesterFilterEnabled, selectedSemesterKey, searchQuery, leaveSort?.key, leaveSort?.dir],
   });
 
   // Data Rekap Cuti & Izin Semesteran (per Dai)
@@ -459,19 +525,39 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
         return true;
       })
       .sort((a, b) => {
-        if (b.balance.totalHariDisetujui !== a.balance.totalHariDisetujui) {
-          return b.balance.totalHariDisetujui - a.balance.totalHariDisetujui;
+        const factor = rekapSort.dir === 'asc' ? 1 : -1;
+        let cmp = 0;
+        switch (rekapSort.key) {
+          case 'nama':
+            cmp = a.nama.localeCompare(b.nama, 'id', { sensitivity: 'base' });
+            break;
+          case 'wilayah':
+            cmp = a.wilayah.localeCompare(b.wilayah, 'id', { sensitivity: 'base' });
+            break;
+          case 'total':
+            cmp = a.balance.totalHariDisetujui - b.balance.totalHariDisetujui;
+            break;
+          case 'cuti':
+            cmp = a.balance.cutiTerpakai - b.balance.cutiTerpakai;
+            break;
+          case 'sisa':
+            cmp = a.balance.sisaCuti - b.balance.sisaCuti;
+            break;
+          case 'izin':
+            cmp = a.balance.hariIzin - b.balance.hariIzin;
+            break;
+          case 'menunggu':
+            cmp = a.balance.pendingHari - b.balance.pendingHari;
+            break;
         }
-        if (b.balance.pendingHari !== a.balance.pendingHari) {
-          return b.balance.pendingHari - a.balance.pendingHari;
-        }
-        return a.nama.localeCompare(b.nama, 'id');
+        if (cmp !== 0) return cmp * factor;
+        return a.nama.localeCompare(b.nama, 'id', { sensitivity: 'base' });
       });
-  }, [scopedDaiUsers, leaves, selectedSemester, quotaCuti, rekapFilterMode, searchQuery]);
+  }, [scopedDaiUsers, leaves, selectedSemester, quotaCuti, rekapFilterMode, searchQuery, rekapSort]);
 
   const rekapPagination = useTablePagination(semesterRekapRows, {
     defaultPageSize: 20,
-    resetDeps: [selectedSemesterKey, genderFilter, wilayahFilter, rekapFilterMode, searchQuery],
+    resetDeps: [selectedSemesterKey, genderFilter, wilayahFilter, rekapFilterMode, searchQuery, rekapSort.key, rekapSort.dir],
   });
 
   // KPI Ringkasan untuk Reviewer
@@ -1201,12 +1287,12 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                       style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
                     >
                       <th className="py-2.5 px-2.5 w-11 text-center font-bold">No.</th>
-                      <th className="py-2.5 px-3 font-bold min-w-[155px]">Tanggal &amp; Durasi</th>
-                      <th className="py-2.5 px-3 font-bold min-w-[150px]">Jenis Perizinan</th>
-                      <th className="py-2.5 px-3 font-bold min-w-[180px]">Alasan</th>
-                      <th className="py-2.5 px-2.5 font-bold text-center w-24">Bukti</th>
-                      <th className="py-2.5 px-3 font-bold w-32">Status</th>
-                      <th className="py-2.5 px-3 font-bold min-w-[155px]">Catatan &amp; Keputusan</th>
+                      <SortableHeader label="Tanggal & Durasi" sortKey="tanggal" activeKey={leaveSort?.key || ('' as LeaveSortKey)} direction={leaveSort?.dir || 'desc'} onToggle={toggleLeaveSort} className="py-2.5 px-3 font-bold min-w-[155px]" />
+                      <SortableHeader label="Jenis Perizinan" sortKey="jenis" activeKey={leaveSort?.key || ('' as LeaveSortKey)} direction={leaveSort?.dir || 'asc'} onToggle={toggleLeaveSort} className="py-2.5 px-3 font-bold min-w-[150px]" />
+                      <SortableHeader label="Alasan" sortKey="alasan" activeKey={leaveSort?.key || ('' as LeaveSortKey)} direction={leaveSort?.dir || 'asc'} onToggle={toggleLeaveSort} className="py-2.5 px-3 font-bold min-w-[180px]" />
+                      <SortableHeader label="Bukti" sortKey="bukti" activeKey={leaveSort?.key || ('' as LeaveSortKey)} direction={leaveSort?.dir || 'desc'} onToggle={toggleLeaveSort} align="center" className="py-2.5 px-2.5 font-bold w-24" />
+                      <SortableHeader label="Status" sortKey="status" activeKey={leaveSort?.key || ('' as LeaveSortKey)} direction={leaveSort?.dir || 'asc'} onToggle={toggleLeaveSort} className="py-2.5 px-3 font-bold w-32" />
+                      <SortableHeader label="Catatan & Keputusan" sortKey="catatan" activeKey={leaveSort?.key || ('' as LeaveSortKey)} direction={leaveSort?.dir || 'asc'} onToggle={toggleLeaveSort} className="py-2.5 px-3 font-bold min-w-[155px]" />
                       <th className="py-2.5 px-2.5 font-bold text-center w-16">Detail</th>
                     </tr>
                   </thead>
@@ -1492,11 +1578,11 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                     style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
                   >
                     <th className="py-2.5 px-2.5 w-11 text-center font-bold">No.</th>
-                    <th className="py-2.5 px-3 font-bold min-w-[185px]">Nama {isFemaleScope ? 'Daiyah' : 'Dai'}</th>
-                    <th className="py-2.5 px-3 font-bold min-w-[165px]">Tanggal &amp; Durasi</th>
-                    <th className="py-2.5 px-3 font-bold min-w-[180px]">Jenis &amp; Alasan</th>
-                    <th className="py-2.5 px-2.5 font-bold text-center w-24">Bukti</th>
-                    <th className="py-2.5 px-3 font-bold w-36">Status</th>
+                    <SortableHeader label={`Nama ${isFemaleScope ? 'Daiyah' : 'Dai'}`} sortKey="nama" activeKey={leaveSort?.key || ('' as LeaveSortKey)} direction={leaveSort?.dir || 'asc'} onToggle={toggleLeaveSort} className="py-2.5 px-3 font-bold min-w-[185px]" />
+                    <SortableHeader label="Tanggal & Durasi" sortKey="tanggal" activeKey={leaveSort?.key || ('' as LeaveSortKey)} direction={leaveSort?.dir || 'desc'} onToggle={toggleLeaveSort} className="py-2.5 px-3 font-bold min-w-[165px]" />
+                    <SortableHeader label="Jenis & Alasan" sortKey="jenis" activeKey={leaveSort?.key || ('' as LeaveSortKey)} direction={leaveSort?.dir || 'asc'} onToggle={toggleLeaveSort} className="py-2.5 px-3 font-bold min-w-[180px]" />
+                    <SortableHeader label="Bukti" sortKey="bukti" activeKey={leaveSort?.key || ('' as LeaveSortKey)} direction={leaveSort?.dir || 'desc'} onToggle={toggleLeaveSort} align="center" className="py-2.5 px-2.5 font-bold w-24" />
+                    <SortableHeader label="Status" sortKey="status" activeKey={leaveSort?.key || ('' as LeaveSortKey)} direction={leaveSort?.dir || 'asc'} onToggle={toggleLeaveSort} className="py-2.5 px-3 font-bold w-36" />
                     <th className="py-2.5 px-3 font-bold text-center w-24">Aksi</th>
                   </tr>
                 </thead>
@@ -1669,19 +1755,13 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                   style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
                 >
                   <th className="py-2.5 px-2.5 w-11 text-center font-bold">No.</th>
-                  <th className="py-2.5 px-3 font-bold min-w-[190px]">Nama {isFemaleScope ? 'Daiyah' : 'Dai'}</th>
-                  <th className="py-2.5 px-3 font-bold min-w-[140px]">Wilayah</th>
-                  <th className="py-2.5 px-2.5 font-bold text-center w-24">Total Disetujui</th>
-                  <th className="py-2.5 px-3 font-bold text-center w-36">
-                    Cuti Terpakai
-                    <span className="block text-[9px] font-normal normal-case opacity-75">Jatah {quotaCuti} hr</span>
-                  </th>
-                  <th className="py-2.5 px-2.5 font-bold text-center w-24">Sisa Cuti</th>
-                  <th className="py-2.5 px-2.5 font-bold text-center w-24">
-                    Hari Izin
-                    <span className="block text-[9px] font-normal normal-case opacity-75">&gt; {quotaCuti} hr</span>
-                  </th>
-                  <th className="py-2.5 px-2.5 font-bold text-center w-24">Menunggu</th>
+                  <SortableHeader label={`Nama ${isFemaleScope ? 'Daiyah' : 'Dai'}`} sortKey="nama" activeKey={rekapSort.key} direction={rekapSort.dir} onToggle={toggleRekapSort} className="py-2.5 px-3 font-bold min-w-[190px]" />
+                  <SortableHeader label="Wilayah" sortKey="wilayah" activeKey={rekapSort.key} direction={rekapSort.dir} onToggle={toggleRekapSort} className="py-2.5 px-3 font-bold min-w-[140px]" />
+                  <SortableHeader label="Total Disetujui" sortKey="total" activeKey={rekapSort.key} direction={rekapSort.dir} onToggle={toggleRekapSort} align="center" className="py-2.5 px-2.5 font-bold w-24" />
+                  <SortableHeader label={`Cuti Terpakai (${quotaCuti} hr)`} sortKey="cuti" activeKey={rekapSort.key} direction={rekapSort.dir} onToggle={toggleRekapSort} align="center" className="py-2.5 px-3 font-bold w-36" />
+                  <SortableHeader label="Sisa Cuti" sortKey="sisa" activeKey={rekapSort.key} direction={rekapSort.dir} onToggle={toggleRekapSort} align="center" className="py-2.5 px-2.5 font-bold w-24" />
+                  <SortableHeader label={`Hari Izin (> ${quotaCuti} hr)`} sortKey="izin" activeKey={rekapSort.key} direction={rekapSort.dir} onToggle={toggleRekapSort} align="center" className="py-2.5 px-2.5 font-bold w-24" />
+                  <SortableHeader label="Menunggu" sortKey="menunggu" activeKey={rekapSort.key} direction={rekapSort.dir} onToggle={toggleRekapSort} align="center" className="py-2.5 px-2.5 font-bold w-24" />
                 </tr>
               </thead>
               <tbody>

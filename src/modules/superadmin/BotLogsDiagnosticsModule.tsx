@@ -8,6 +8,7 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { SortableHeader, type SortDirection } from '../../components/DataTableControls';
 import {
   exportRowsToXlsx,
   getNowWitaString,
@@ -43,10 +44,22 @@ export const BotLogsDiagnosticsModule: React.FC<BotLogsDiagnosticsModuleProps> =
   const [chatTypeFilter, setChatTypeFilter] = useState<'Semua' | 'group' | 'private' | 'web_test'>('Semua');
   const [statusFilter, setStatusFilter] = useState<'Semua' | BotLogStatus>('Semua');
   const [selectedLog, setSelectedLog] = useState<BotChatLog | null>(null);
+  type BotLogSortKey = 'waktu' | 'pengirim' | 'pertanyaan' | 'status' | 'latensi';
+  const [logSort, setLogSort] = useState<{ key: BotLogSortKey; dir: SortDirection } | null>(null);
+
+  const toggleLogSort = (key: BotLogSortKey) => {
+    setLogSort((prev) => {
+      if (prev && prev.key === key) {
+        return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      }
+      const isDescDefault = key === 'waktu' || key === 'latensi';
+      return { key, dir: isDescDefault ? 'desc' : 'asc' };
+    });
+  };
 
   const filteredLogs = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return suite.chatLogs.filter((l) => {
+    const list = suite.chatLogs.filter((l) => {
       if (chatTypeFilter !== 'Semua' && l.chatType !== chatTypeFilter) return false;
       if (statusFilter !== 'Semua' && l.status !== statusFilter) return false;
       if (!q) return true;
@@ -58,7 +71,30 @@ export const BotLogsDiagnosticsModule: React.FC<BotLogsDiagnosticsModuleProps> =
         l.answer.toLowerCase().includes(q)
       );
     });
-  }, [suite.chatLogs, search, chatTypeFilter, statusFilter]);
+    if (!logSort) return list;
+    const factor = logSort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      let cmp = 0;
+      switch (logSort.key) {
+        case 'waktu':
+          cmp = String(a.timestampWita || '').localeCompare(String(b.timestampWita || ''));
+          break;
+        case 'pengirim':
+          cmp = String(a.senderName || '').localeCompare(String(b.senderName || ''), 'id', { sensitivity: 'base' });
+          break;
+        case 'pertanyaan':
+          cmp = String(a.question || '').localeCompare(String(b.question || ''), 'id', { sensitivity: 'base' });
+          break;
+        case 'status':
+          cmp = String(a.status || '').localeCompare(String(b.status || ''), 'id', { sensitivity: 'base' });
+          break;
+        case 'latensi':
+          cmp = (Number(a.responseMs) || 0) - (Number(b.responseMs) || 0);
+          break;
+      }
+      return cmp * factor;
+    });
+  }, [suite.chatLogs, search, chatTypeFilter, statusFilter, logSort]);
 
   const handleExportLogs = () => {
     if (filteredLogs.length === 0) {
@@ -289,11 +325,11 @@ export const BotLogsDiagnosticsModule: React.FC<BotLogsDiagnosticsModuleProps> =
                   color: 'var(--text-muted)',
                 }}
               >
-                <th className="py-3 px-4 font-semibold">Waktu (WITA)</th>
-                <th className="py-3 px-4 font-semibold">Jalur &amp; Pengirim</th>
-                <th className="py-3 px-4 font-semibold">Pertanyaan</th>
-                <th className="py-3 px-4 font-semibold">Status</th>
-                <th className="py-3 px-4 font-semibold text-right">Latensi / Chunk</th>
+                <SortableHeader label="Waktu (WITA)" sortKey="waktu" activeKey={logSort?.key || ('' as BotLogSortKey)} direction={logSort?.dir || 'desc'} onToggle={toggleLogSort} className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Jalur & Pengirim" sortKey="pengirim" activeKey={logSort?.key || ('' as BotLogSortKey)} direction={logSort?.dir || 'asc'} onToggle={toggleLogSort} className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Pertanyaan" sortKey="pertanyaan" activeKey={logSort?.key || ('' as BotLogSortKey)} direction={logSort?.dir || 'asc'} onToggle={toggleLogSort} className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Status" sortKey="status" activeKey={logSort?.key || ('' as BotLogSortKey)} direction={logSort?.dir || 'asc'} onToggle={toggleLogSort} className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Latensi / Chunk" sortKey="latensi" activeKey={logSort?.key || ('' as BotLogSortKey)} direction={logSort?.dir || 'desc'} onToggle={toggleLogSort} align="right" className="py-3 px-4 font-semibold" />
                 <th className="py-3 px-4 font-semibold text-right">Detail</th>
               </tr>
             </thead>

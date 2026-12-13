@@ -20,7 +20,13 @@ import {
   User,
   Users,
 } from 'lucide-react';
-import { TablePagination, useTablePagination } from '../components/DataTableControls';
+import {
+  SortIndicatorIcon,
+  TablePagination,
+  compareSortValues,
+  useTablePagination,
+  type SortDirection,
+} from '../components/DataTableControls';
 import type {
   AuthRole,
   KinerjaReportRecord,
@@ -118,10 +124,19 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
     return Array.from(set);
   }, [months, reports]);
 
+  const [tableSort, setTableSort] = useState<{ key: string; dir: SortDirection } | null>(null);
+  const toggleTableSort = (key: string, defaultDir: SortDirection = 'desc') => {
+    setTableSort((prev) =>
+      prev && prev.key === key
+        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: defaultDir }
+    );
+  };
+
   // Filtered reports for Keseluruhan table
   const filteredReports = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return reports.filter((r) => {
+    const list = reports.filter((r) => {
       if (selectedMonth !== 'ALL' && r.bulan_laporan !== selectedMonth) return false;
       if (!q) return true;
       const u = userMap.get(String(r.id_pengguna || '').toUpperCase());
@@ -135,12 +150,51 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
         penempatan.includes(q)
       );
     });
-  }, [reports, selectedMonth, searchQuery, userMap]);
+    if (!tableSort) return list;
+    const { key, dir } = tableSort;
+    return [...list].sort((a, b) => {
+      const valOf = (rec: KinerjaReportRecord): string | number | null => {
+        const u = userMap.get(String(rec.id_pengguna || '').toUpperCase());
+        const verif = resolveDaiMonthVerificationStatus(rec.id_pengguna, rec.bulan_laporan, rec, verifikasiList);
+        switch (key) {
+          case 'nama': return getCanonicalDaiName(u, rec.nama_dai);
+          case 'bulan': return rec.bulan_laporan || null;
+          case 'status': return verif.status || null;
+          case 'amanah': return rec.amanah || null;
+          case 'persetujuan': return splitPhotoUrls(rec.upload_persetujuan).length;
+          case 'a1': return toNum(rec.a1_jml);
+          case 'a2': return toNum(rec.a2_jml);
+          case 'a3': return toNum(rec.a3_jml);
+          case 'a4': return toNum(rec.a4_jml);
+          case 'a5': return toNum(rec.a5_jml);
+          case 'jam': return toNum(rec.waktu_berkantor_jam);
+          case 'sharing': return toNum(rec.sharing_dai_jml);
+          case 'ht': return toNum(rec.c1_aktif);
+          case 'dirosa': return toNum(rec.c2_dirosa_aktif);
+          case 'tahsin': return toNum(rec.c2_tahsin_aktif);
+          case 'total_hq': return toNum(rec.c2_total_aktif);
+          case 'khotbah': return toNum(rec.khotbah_jumat);
+          case 'taklim': return toNum(rec.taklim_tablig);
+          case 'sila_int': return toNum(rec.silaturahmi_internal_jml);
+          case 'sila_eks': return toNum(rec.silaturahmi_eksternal_jml);
+          case 'absen': return toNum(rec.ketidakhadiran_tarbiyah);
+          case 'marhalah': return `${rec.marhalah || ''} ${rec.nama_murabbi || ''}`.trim() || null;
+          case 'pimpinan': return rec.nama_pimpinan || null;
+          case 'waktu_masuk': return rec.timestamp || null;
+          case 'waktu_verif': return verif.latestVerif?.timestamp || null;
+          default: return null;
+        }
+      };
+      const primary = compareSortValues(valOf(a), valOf(b), dir);
+      if (primary !== 0) return primary;
+      return String(a.nama_dai || '').localeCompare(String(b.nama_dai || ''), 'id');
+    });
+  }, [reports, selectedMonth, searchQuery, userMap, tableSort, verifikasiList]);
 
   // Flexible pagination (default 20 baris per halaman)
   const reportPagination = useTablePagination(filteredReports, {
     defaultPageSize: 20,
-    resetDeps: [selectedMonth, searchQuery],
+    resetDeps: [selectedMonth, searchQuery, tableSort?.key || '', tableSort?.dir || ''],
   });
   const paginatedReports = reportPagination.paginatedItems;
 
@@ -619,7 +673,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                     <th
                       className="sticky left-0 z-30 text-center font-bold px-2.5 py-3 w-11 min-w-[44px] border-b whitespace-nowrap"
                       style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
+                        backgroundColor: 'var(--bg-popover-muted)',
                         borderColor: 'var(--border-subtle)',
                         color: 'var(--text-muted)',
                       }}
@@ -628,241 +682,72 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                     </th>
                     {/* STICKY FROZEN NAME COLUMN */}
                     <th
-                      className="sticky left-11 z-30 text-left font-bold px-3.5 py-3 min-w-[215px] max-w-[245px] border-b border-r whitespace-nowrap"
+                      onClick={() => toggleTableSort('nama', 'asc')}
+                      className="sticky left-11 z-30 text-left font-bold px-3.5 py-3 min-w-[215px] max-w-[245px] border-b border-r whitespace-nowrap cursor-pointer select-none"
                       style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
+                        backgroundColor: 'var(--bg-popover-muted)',
                         borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-primary)',
+                        color: tableSort?.key === 'nama' ? 'var(--accent-primary)' : 'var(--text-primary)',
                         boxShadow: '4px 0 10px -4px rgba(15, 23, 42, 0.16)',
                       }}
                     >
-                      Nama Dai (Terkunci)
+                      <span className="inline-flex items-center gap-1.5">
+                        Nama Dai (Terkunci)
+                        <SortIndicatorIcon active={tableSort?.key === 'nama'} direction={tableSort?.dir || 'asc'} />
+                      </span>
                     </th>
-                    <th
-                      className="text-left font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Bulan
-                    </th>
-                    <th
-                      className="text-left font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Status Verifikasi
-                    </th>
-                    <th
-                      className="text-left font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Amanah
-                    </th>
-                    <th
-                      className="text-center font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Persetujuan
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                      title="A1: Pengajar Al-Quran"
-                    >
-                      A1 Quran
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                      title="A2: Murabbi / Pra Murabbi"
-                    >
-                      A2 Murabbi
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                      title="A3: Pengurus / Pra Pengurus"
-                    >
-                      A3 Pengurus
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                      title="A4: Camaba STIBA"
-                    >
-                      A4 STIBA
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                      title="A5: Camaba Sekolah Dai"
-                    >
-                      A5 Sek.Dai
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Jam Kantor
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Sharing Dai
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      HT (HQ/Pst/Akt)
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Dirosa (HQ/Pst/Akt)
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Tahsin (HQ/Pst/Akt)
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Total HQ (HQ/Pst/Akt)
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Khotbah
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Taklim
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Sila. Int
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Sila. Eks
-                    </th>
-                    <th
-                      className="text-right font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Absen HT
-                    </th>
-                    <th
-                      className="text-left font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Marhalah & Murabbi
-                    </th>
-                    <th
-                      className="text-left font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Pimpinan Tempat Tugas
-                    </th>
-                    <th
-                      className="text-left font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Waktu Masuk
-                    </th>
-                    <th
-                      className="text-left font-semibold px-3 py-3 border-b whitespace-nowrap"
-                      style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }}
-                    >
-                      Waktu Diverifikasi
-                    </th>
+                    {[
+                      { key: 'bulan', label: 'Bulan', align: 'left', defDir: 'desc' as SortDirection },
+                      { key: 'status', label: 'Status Verifikasi', align: 'left', defDir: 'asc' as SortDirection },
+                      { key: 'amanah', label: 'Amanah', align: 'left', defDir: 'asc' as SortDirection },
+                      { key: 'persetujuan', label: 'Persetujuan', align: 'center', defDir: 'desc' as SortDirection },
+                      { key: 'a1', label: 'A1 Quran', align: 'right', defDir: 'desc' as SortDirection, title: 'A1: Pengajar Al-Quran' },
+                      { key: 'a2', label: 'A2 Murabbi', align: 'right', defDir: 'desc' as SortDirection, title: 'A2: Murabbi / Pra Murabbi' },
+                      { key: 'a3', label: 'A3 Pengurus', align: 'right', defDir: 'desc' as SortDirection, title: 'A3: Pengurus / Pra Pengurus' },
+                      { key: 'a4', label: 'A4 STIBA', align: 'right', defDir: 'desc' as SortDirection, title: 'A4: Camaba STIBA' },
+                      { key: 'a5', label: 'A5 Sek.Dai', align: 'right', defDir: 'desc' as SortDirection, title: 'A5: Camaba Sekolah Dai' },
+                      { key: 'jam', label: 'Jam Kantor', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'sharing', label: 'Sharing Dai', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'ht', label: 'HT (HQ/Pst/Akt)', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'dirosa', label: 'Dirosa (HQ/Pst/Akt)', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'tahsin', label: 'Tahsin (HQ/Pst/Akt)', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'total_hq', label: 'Total HQ (HQ/Pst/Akt)', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'khotbah', label: 'Khotbah', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'taklim', label: 'Taklim', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'sila_int', label: 'Sila. Int', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'sila_eks', label: 'Sila. Eks', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'absen', label: 'Absen HT', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'marhalah', label: 'Marhalah & Murabbi', align: 'left', defDir: 'asc' as SortDirection },
+                      { key: 'pimpinan', label: 'Pimpinan Tempat Tugas', align: 'left', defDir: 'asc' as SortDirection },
+                      { key: 'waktu_masuk', label: 'Waktu Masuk', align: 'left', defDir: 'desc' as SortDirection },
+                      { key: 'waktu_verif', label: 'Waktu Diverifikasi', align: 'left', defDir: 'desc' as SortDirection },
+                    ].map((col) => {
+                      const isActive = tableSort?.key === col.key;
+                      return (
+                        <th
+                          key={col.key}
+                          onClick={() => toggleTableSort(col.key, col.defDir)}
+                          title={col.title || `Urutkan berdasarkan ${col.label}`}
+                          className={`font-semibold px-3 py-3 border-b whitespace-nowrap cursor-pointer select-none ${
+                            col.align === 'right' ? 'text-right' : col.align === 'center' ? 'text-center' : 'text-left'
+                          }`}
+                          style={{
+                            backgroundColor: 'var(--bg-popover-muted)',
+                            borderColor: 'var(--border-subtle)',
+                            color: isActive ? 'var(--accent-primary)' : undefined,
+                          }}
+                        >
+                          <span className={`inline-flex items-center gap-1 ${col.align === 'right' ? 'justify-end' : col.align === 'center' ? 'justify-center' : 'justify-start'}`}>
+                            {col.label}
+                            <SortIndicatorIcon active={isActive} direction={tableSort?.dir || col.defDir} />
+                          </span>
+                        </th>
+                      );
+                    })}
                     <th
                       className="text-center font-semibold px-3 py-3 border-b whitespace-nowrap"
                       style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
+                        backgroundColor: 'var(--bg-popover-muted)',
                         borderColor: 'var(--border-subtle)',
                       }}
                     >

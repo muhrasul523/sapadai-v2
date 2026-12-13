@@ -121,7 +121,10 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
     });
   }, [admins, filterGender, filterStatus, search]);
 
-  const adminTable = useDataTable<AdminAccount, 'nama' | 'gender' | 'status' | 'kodeVerifikator'>({
+  const adminTable = useDataTable<
+    AdminAccount,
+    'nama' | 'gender' | 'whatsapp' | 'kodeAkses' | 'kodeVerifikator' | 'status' | 'updatedAt'
+  >({
     items: filtered,
     initialSortKey: 'nama',
     initialSortDir: 'asc',
@@ -132,10 +135,16 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
           return a.nama;
         case 'gender':
           return a.gender;
+        case 'whatsapp':
+          return a.whatsapp || '';
+        case 'kodeAkses':
+          return a.kodeAkses || '';
         case 'status':
           return a.status;
         case 'kodeVerifikator':
           return a.kodeVerifikator || '';
+        case 'updatedAt':
+          return a.updatedAt || '';
       }
     },
   });
@@ -456,8 +465,20 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                   direction={adminTable.sortDir}
                   onToggle={adminTable.toggleSort}
                 />
-                <th className="py-3 px-4 font-semibold">Nomor WhatsApp</th>
-                <th className="py-3 px-4 font-semibold">Kode Akses</th>
+                <SortableHeader
+                  label="Nomor WhatsApp"
+                  sortKey="whatsapp"
+                  activeKey={adminTable.sortKey}
+                  direction={adminTable.sortDir}
+                  onToggle={adminTable.toggleSort}
+                />
+                <SortableHeader
+                  label="Kode Akses"
+                  sortKey="kodeAkses"
+                  activeKey={adminTable.sortKey}
+                  direction={adminTable.sortDir}
+                  onToggle={adminTable.toggleSort}
+                />
                 <SortableHeader
                   label="Kode Verifikator"
                   sortKey="kodeVerifikator"
@@ -472,7 +493,13 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                   direction={adminTable.sortDir}
                   onToggle={adminTable.toggleSort}
                 />
-                <th className="py-3 px-4 font-semibold">Diperbarui</th>
+                <SortableHeader
+                  label="Diperbarui"
+                  sortKey="updatedAt"
+                  activeKey={adminTable.sortKey}
+                  direction={adminTable.sortDir}
+                  onToggle={adminTable.toggleSort}
+                />
                 <th className="py-3 px-4 font-semibold text-right">Aksi</th>
               </tr>
             </thead>

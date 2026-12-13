@@ -18,6 +18,7 @@ import {
   parseContactsFromSpreadsheet,
   validatePhoneBatch,
 } from '../../services/superAdminService';
+import { SortableHeader, type SortDirection } from '../../components/DataTableControls';
 import { SmartLoader } from '../../components/SmartLoader';
 import type {
   NumberCheckEntry,
@@ -49,6 +50,11 @@ export const NumberCheckerModule: React.FC<NumberCheckerModuleProps> = ({
   const [search, setSearch] = useState('');
   const [checking, setChecking] = useState(false);
   const [progress, setProgress] = useState({ done: 0, total: 0 });
+  type NumberSortKey = 'name' | 'phone' | 'source' | 'status';
+  const [numSort, setNumSort] = useState<{ key: NumberSortKey; dir: SortDirection } | null>(null);
+  const toggleNumSort = (key: NumberSortKey) => {
+    setNumSort((prev) => (prev && prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
+  };
   const stopRef = useRef(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
@@ -167,12 +173,32 @@ export const NumberCheckerModule: React.FC<NumberCheckerModuleProps> = ({
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
-    return entries.filter((e) => {
+    const list = entries.filter((e) => {
       if (filter !== 'Semua' && e.status !== filter) return false;
       if (q && !e.name.toLowerCase().includes(q) && !e.phone.includes(q)) return false;
       return true;
     });
-  }, [entries, filter, search]);
+    if (!numSort) return list;
+    const factor = numSort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      let cmp = 0;
+      switch (numSort.key) {
+        case 'name':
+          cmp = String(a.name || '').localeCompare(String(b.name || ''), 'id', { sensitivity: 'base' });
+          break;
+        case 'phone':
+          cmp = String(a.phone || '').localeCompare(String(b.phone || ''));
+          break;
+        case 'source':
+          cmp = String(a.source || '').localeCompare(String(b.source || ''), 'id', { sensitivity: 'base' });
+          break;
+        case 'status':
+          cmp = String(a.status || '').localeCompare(String(b.status || ''), 'id', { sensitivity: 'base' });
+          break;
+      }
+      return cmp * factor;
+    });
+  }, [entries, filter, search, numSort]);
 
   const handleExportExcel = () => {
     exportRowsToXlsx(
@@ -484,10 +510,10 @@ export const NumberCheckerModule: React.FC<NumberCheckerModuleProps> = ({
                       color: 'var(--text-muted)',
                     }}
                   >
-                    <th className="py-2.5 px-4 font-semibold">Nama</th>
-                    <th className="py-2.5 px-3 font-semibold">Nomor WA (628...)</th>
-                    <th className="py-2.5 px-3 font-semibold">Sumber</th>
-                    <th className="py-2.5 px-4 font-semibold">Status WA</th>
+                    <SortableHeader label="Nama" sortKey="name" activeKey={numSort?.key || ('' as NumberSortKey)} direction={numSort?.dir || 'asc'} onToggle={toggleNumSort} className="py-2.5 px-4 font-semibold" />
+                    <SortableHeader label="Nomor WA (628...)" sortKey="phone" activeKey={numSort?.key || ('' as NumberSortKey)} direction={numSort?.dir || 'asc'} onToggle={toggleNumSort} className="py-2.5 px-3 font-semibold" />
+                    <SortableHeader label="Sumber" sortKey="source" activeKey={numSort?.key || ('' as NumberSortKey)} direction={numSort?.dir || 'asc'} onToggle={toggleNumSort} className="py-2.5 px-3 font-semibold" />
+                    <SortableHeader label="Status WA" sortKey="status" activeKey={numSort?.key || ('' as NumberSortKey)} direction={numSort?.dir || 'asc'} onToggle={toggleNumSort} className="py-2.5 px-4 font-semibold" />
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>

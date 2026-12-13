@@ -40,7 +40,13 @@ import {
   Users,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
-import { TablePagination, useTablePagination } from '../components/DataTableControls';
+import {
+  SortIndicatorIcon,
+  TablePagination,
+  compareSortValues,
+  useTablePagination,
+  type SortDirection,
+} from '../components/DataTableControls';
 import type {
   AuthRole,
   KinerjaInitData,
@@ -237,6 +243,25 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
   const [selectedDaiId, setSelectedDaiId] = useState<string>('ALL');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [sortBy, setSortBy] = useState<SortKey>('latest_desc');
+  const [headerSort, setHeaderSort] = useState<{ key: string; dir: SortDirection } | null>(null);
+  const [personalSort, setPersonalSort] = useState<{ key: string; dir: SortDirection }>({
+    key: 'bulan',
+    dir: 'asc',
+  });
+  const toggleHeaderSort = (key: string, defaultDir: SortDirection = 'desc') => {
+    setHeaderSort((prev) =>
+      prev && prev.key === key
+        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: defaultDir }
+    );
+  };
+  const togglePersonalSort = (key: string, defaultDir: SortDirection = 'desc') => {
+    setPersonalSort((prev) =>
+      prev.key === key
+        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: defaultDir }
+    );
+  };
   const [tableTab, setTableTab] = useState<'lintas_bulan' | 'rincian_bulan'>('lintas_bulan');
   const [rincianMonthLabel, setRincianMonthLabel] = useState<string>('');
   const [detailDaiId, setDetailDaiId] = useState<string | null>(null);
@@ -562,6 +587,51 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
         : -1;
 
     list = [...list].sort((a, b) => {
+      if (headerSort) {
+        const { key, dir } = headerSort;
+        let cmp = 0;
+        if (key === 'nama') {
+          cmp = compareSortValues(a.nama, b.nama, dir);
+        } else if (key === 'wilayah') {
+          cmp = compareSortValues(a.wilayah, b.wilayah, dir);
+        } else if (key === 'avg') {
+          cmp = compareNullable(a.avgMetricValue, b.avgMetricValue, dir);
+        } else if (key === 'level') {
+          cmp = compareSortValues(a.latestLevelShort || null, b.latestLevelShort || null, dir);
+        } else if (key === 'leave') {
+          const la = a.totalLeaveDaysApproved > 0 ? a.totalLeaveDaysApproved : null;
+          const lb = b.totalLeaveDaysApproved > 0 ? b.totalLeaveDaysApproved : null;
+          cmp = compareNullable(la, lb, dir);
+        } else if (key.startsWith('month:')) {
+          const mIdx = Number(key.slice(6));
+          const va = a.cells[mIdx]?.metricValue ?? null;
+          const vb = b.cells[mIdx]?.metricValue ?? null;
+          cmp = compareNullable(va, vb, dir);
+        } else if (rincianIdx >= 0) {
+          const ca = a.cells[rincianIdx];
+          const cb = b.cells[rincianIdx];
+          const getRincianVal = (c: typeof ca): number | null => {
+            if (!c) return null;
+            if (key === 'r_nilai') return c.evalResult ? c.evalResult.totalNilai : null;
+            if (key === 'r_karya') return c.evalResult ? c.evalResult.totalKaryaUnggulanItem : null;
+            if (key === 'r_leave') return c.leaveSummary.totalHariDisetujui > 0 ? c.leaveSummary.totalHariDisetujui : null;
+            if (!c.report) return null;
+            switch (key) {
+              case 'r_berkantor': return toSafeNumber(c.report.waktu_berkantor_jam);
+              case 'r_tarbiah': return toSafeNumber(c.report.c1_aktif);
+              case 'r_quran': return toSafeNumber(c.report.c2_total_aktif);
+              case 'r_khotbah': return toSafeNumber(c.report.khotbah_jumat);
+              case 'r_dakwah': return toSafeNumber(c.report.taklim_tablig);
+              case 'r_silat': return toSafeNumber(c.report.silaturahmi_internal_jml) + toSafeNumber(c.report.silaturahmi_eksternal_jml);
+              default: return null;
+            }
+          };
+          cmp = compareNullable(getRincianVal(ca), getRincianVal(cb), dir);
+        }
+        if (cmp !== 0) return cmp;
+        return a.nama.localeCompare(b.nama, 'id');
+      }
+
       if (sortBy === 'nama_asc') return a.nama.localeCompare(b.nama, 'id');
 
       if (tableTab === 'rincian_bulan' && rincianIdx >= 0) {
@@ -608,10 +678,37 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
     leaveFilter,
     searchQuery,
     sortBy,
+    headerSort,
     tableTab,
     visibleMonths,
     activeRincianMonth,
   ]);
+
+  const sortedPersonalCells = useMemo(() => {
+    const raw = (allDaiTrendRows[0]?.cells || []).map((cell, origIdx) => ({ cell, origIdx }));
+    raw.sort((a, b) => {
+      const { key, dir } = personalSort;
+      const getVal = (item: typeof a): string | number | null => {
+        const c = item.cell;
+        if (key === 'bulan') return item.origIdx;
+        if (key === 'nilai') return c.evalResult ? c.evalResult.totalNilai : null;
+        if (key === 'level') return c.evalResult ? c.evalResult.level.nama : null;
+        if (key === 'karya') return c.evalResult ? c.evalResult.totalKaryaUnggulanItem : null;
+        if (key === 'leave') return c.leaveSummary.totalHariDisetujui > 0 ? c.leaveSummary.totalHariDisetujui : null;
+        if (!c.report) return null;
+        switch (key) {
+          case 'berkantor': return toSafeNumber(c.report.waktu_berkantor_jam);
+          case 'tarbiah': return toSafeNumber(c.report.c1_aktif);
+          case 'quran': return toSafeNumber(c.report.c2_total_aktif);
+          case 'khotbah': return toSafeNumber(c.report.khotbah_jumat);
+          case 'silat': return toSafeNumber(c.report.silaturahmi_internal_jml) + toSafeNumber(c.report.silaturahmi_eksternal_jml);
+          default: return item.origIdx;
+        }
+      };
+      return compareSortValues(getVal(a), getVal(b), dir);
+    });
+    return raw;
+  }, [allDaiTrendRows, personalSort]);
 
   // Pagination (default 20 baris per halaman)
   const {
@@ -638,6 +735,8 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
       selectedDaiId,
       searchQuery,
       sortBy,
+      headerSort?.key || '',
+      headerSort?.dir || '',
       tableTab,
       activeRincianMonth,
     ],
@@ -1736,7 +1835,10 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
               <select
                 aria-label="Urutkan Tabel"
                 value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as SortKey)}
+                onChange={(e) => {
+                  setHeaderSort(null);
+                  setSortBy(e.target.value as SortKey);
+                }}
                 className="input-field py-1.5 px-2.5 text-xs font-semibold"
               >
                 <option value="latest_desc">Tertinggi ({lastActiveMonthShort})</option>
@@ -1756,36 +1858,48 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
               <thead>
                 <tr
                   className="border-b text-[11px] uppercase tracking-wider"
-                  style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                  style={{ backgroundColor: 'var(--bg-popover-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
                 >
                   <th className="py-2.5 px-2.5 w-11 text-center font-bold">No.</th>
-                  <th className="py-2.5 px-3 font-bold min-w-[110px]">Bulan</th>
-                  <th className="py-2.5 px-2.5 font-bold text-right w-[82px]">Nilai</th>
-                  <th className="py-2.5 px-2.5 font-bold w-[110px]">Level</th>
-                  <th className="py-2.5 px-2.5 font-bold text-right w-[88px]">Berkantor</th>
-                  <th className="py-2.5 px-2.5 font-bold text-center w-[124px]">
-                    Halakah Tarbiah
+                  <th onClick={() => togglePersonalSort('bulan', 'asc')} className="py-2.5 px-3 font-bold min-w-[110px] cursor-pointer select-none">
+                    <span className="inline-flex items-center gap-1">Bulan <SortIndicatorIcon active={personalSort.key === 'bulan'} direction={personalSort.dir} /></span>
+                  </th>
+                  <th onClick={() => togglePersonalSort('nilai', 'desc')} className="py-2.5 px-2.5 font-bold text-right w-[82px] cursor-pointer select-none">
+                    <span className="inline-flex items-center justify-end gap-1">Nilai <SortIndicatorIcon active={personalSort.key === 'nilai'} direction={personalSort.dir} /></span>
+                  </th>
+                  <th onClick={() => togglePersonalSort('level', 'asc')} className="py-2.5 px-2.5 font-bold w-[110px] cursor-pointer select-none">
+                    <span className="inline-flex items-center gap-1">Level <SortIndicatorIcon active={personalSort.key === 'level'} direction={personalSort.dir} /></span>
+                  </th>
+                  <th onClick={() => togglePersonalSort('berkantor', 'desc')} className="py-2.5 px-2.5 font-bold text-right w-[88px] cursor-pointer select-none">
+                    <span className="inline-flex items-center justify-end gap-1">Berkantor <SortIndicatorIcon active={personalSort.key === 'berkantor'} direction={personalSort.dir} /></span>
+                  </th>
+                  <th onClick={() => togglePersonalSort('tarbiah', 'desc')} className="py-2.5 px-2.5 font-bold text-center w-[124px] cursor-pointer select-none">
+                    <span className="inline-flex items-center justify-center gap-1">Halakah Tarbiah <SortIndicatorIcon active={personalSort.key === 'tarbiah'} direction={personalSort.dir} /></span>
                     <span className="block text-[9px] font-normal normal-case opacity-75">Hlk · Pst · Aktif</span>
                   </th>
-                  <th className="py-2.5 px-2.5 font-bold text-center w-[124px]">
-                    Halakah Qur&apos;an
+                  <th onClick={() => togglePersonalSort('quran', 'desc')} className="py-2.5 px-2.5 font-bold text-center w-[124px] cursor-pointer select-none">
+                    <span className="inline-flex items-center justify-center gap-1">Halakah Qur&apos;an <SortIndicatorIcon active={personalSort.key === 'quran'} direction={personalSort.dir} /></span>
                     <span className="block text-[9px] font-normal normal-case opacity-75">Hlk · Pst · Aktif</span>
                   </th>
-                  <th className="py-2.5 px-2.5 font-bold text-right w-[84px]">
-                    Khotbah
+                  <th onClick={() => togglePersonalSort('khotbah', 'desc')} className="py-2.5 px-2.5 font-bold text-right w-[84px] cursor-pointer select-none">
+                    <span className="inline-flex items-center justify-end gap-1">Khotbah <SortIndicatorIcon active={personalSort.key === 'khotbah'} direction={personalSort.dir} /></span>
                     <span className="block text-[9px] font-normal normal-case opacity-75">Dakwah Umum</span>
                   </th>
-                  <th className="py-2.5 px-2.5 font-bold text-center w-[96px]">
-                    Silaturahmi
+                  <th onClick={() => togglePersonalSort('silat', 'desc')} className="py-2.5 px-2.5 font-bold text-center w-[96px] cursor-pointer select-none">
+                    <span className="inline-flex items-center justify-center gap-1">Silaturahmi <SortIndicatorIcon active={personalSort.key === 'silat'} direction={personalSort.dir} /></span>
                     <span className="block text-[9px] font-normal normal-case opacity-75">Int · Eks</span>
                   </th>
-                  <th className="py-2.5 px-2.5 font-bold text-right w-[88px]">Karya Ungg.</th>
-                  <th className="py-2.5 px-2.5 font-bold text-center w-[82px]">Izin / Cuti</th>
+                  <th onClick={() => togglePersonalSort('karya', 'desc')} className="py-2.5 px-2.5 font-bold text-right w-[88px] cursor-pointer select-none">
+                    <span className="inline-flex items-center justify-end gap-1">Karya Ungg. <SortIndicatorIcon active={personalSort.key === 'karya'} direction={personalSort.dir} /></span>
+                  </th>
+                  <th onClick={() => togglePersonalSort('leave', 'desc')} className="py-2.5 px-2.5 font-bold text-center w-[82px] cursor-pointer select-none">
+                    <span className="inline-flex items-center justify-center gap-1">Izin / Cuti <SortIndicatorIcon active={personalSort.key === 'leave'} direction={personalSort.dir} /></span>
+                  </th>
                   <th className="py-2.5 px-2.5 font-bold text-center w-16">Detail</th>
                 </tr>
               </thead>
               <tbody>
-                {(allDaiTrendRows[0]?.cells || []).map((cell, idx) => {
+                {sortedPersonalCells.map(({ cell, origIdx }, idx) => {
                   const ev = cell.evalResult;
                   const rep = cell.report;
                   const lvlColors = ev ? getLevelColorClasses(ev.level.color) : null;
@@ -1871,7 +1985,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
                             type="button"
                             onClick={() => {
                               setDetailDaiId(allDaiTrendRows[0].daiId);
-                              setDetailMonthIdx(idx);
+                              setDetailMonthIdx(origIdx);
                             }}
                             className="inline-flex items-center justify-center h-7 w-7 rounded-lg border hover:opacity-80"
                             style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-primary)' }}
@@ -1897,39 +2011,89 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
                 <thead>
                   <tr
                     className="border-b text-[11px] uppercase tracking-wider"
-                    style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                    style={{ backgroundColor: 'var(--bg-popover-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
                   >
                     <th
                       className="py-2.5 px-2.5 w-11 text-center font-bold sticky left-0 z-20"
-                      style={{ backgroundColor: 'var(--bg-muted)' }}
+                      style={{ backgroundColor: 'var(--bg-popover-muted)' }}
                     >
                       No.
                     </th>
                     <th
-                      className="py-2.5 px-3 font-bold sticky left-11 z-20 min-w-[195px] max-w-[230px] border-r"
-                      style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+                      onClick={() => toggleHeaderSort('nama', 'asc')}
+                      className="py-2.5 px-3 font-bold sticky left-11 z-20 min-w-[195px] max-w-[230px] border-r cursor-pointer select-none"
+                      style={{
+                        backgroundColor: 'var(--bg-popover-muted)',
+                        borderColor: 'var(--border-subtle)',
+                        color: headerSort?.key === 'nama' ? 'var(--accent-primary)' : undefined,
+                      }}
                     >
-                      Nama {isFemaleScope ? 'Daiyah' : 'Dai'}
+                      <span className="inline-flex items-center gap-1">
+                        Nama {isFemaleScope ? 'Daiyah' : 'Dai'}
+                        <SortIndicatorIcon active={headerSort?.key === 'nama'} direction={headerSort?.dir || 'asc'} />
+                      </span>
                     </th>
-                    <th className="py-2.5 px-3 font-bold min-w-[130px] max-w-[170px]">Wilayah</th>
-                    {visibleMonths.map((m, mIdx) => (
-                      <th
-                        key={m.ordinal}
-                        className="py-2.5 px-2.5 font-bold text-right w-[88px] whitespace-nowrap"
-                        style={
-                          mIdx === lastActiveMonthIdx
-                            ? { color: 'var(--accent-primary)' }
-                            : undefined
-                        }
-                      >
-                        {m.shortLabel}
-                      </th>
-                    ))}
-                    <th className="py-2.5 px-2.5 font-bold text-right w-[90px] whitespace-nowrap">
-                      {metricId === 'leave:days' ? 'Total Hari' : 'Rata-rata'}
+                    <th
+                      onClick={() => toggleHeaderSort('wilayah', 'asc')}
+                      className="py-2.5 px-3 font-bold min-w-[130px] max-w-[170px] cursor-pointer select-none"
+                      style={{ color: headerSort?.key === 'wilayah' ? 'var(--accent-primary)' : undefined }}
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        Wilayah
+                        <SortIndicatorIcon active={headerSort?.key === 'wilayah'} direction={headerSort?.dir || 'asc'} />
+                      </span>
                     </th>
-                    <th className="py-2.5 px-2.5 font-bold w-[108px] whitespace-nowrap">Level</th>
-                    <th className="py-2.5 px-2.5 font-bold text-center w-[84px] whitespace-nowrap">Izin/Cuti</th>
+                    {visibleMonths.map((m, mIdx) => {
+                      const mKey = `month:${mIdx}`;
+                      const isSorted = headerSort?.key === mKey;
+                      return (
+                        <th
+                          key={m.ordinal}
+                          onClick={() => toggleHeaderSort(mKey, 'desc')}
+                          className="py-2.5 px-2.5 font-bold text-right w-[94px] whitespace-nowrap cursor-pointer select-none"
+                          style={
+                            isSorted || (!headerSort && mIdx === lastActiveMonthIdx)
+                              ? { color: 'var(--accent-primary)' }
+                              : undefined
+                          }
+                        >
+                          <span className="inline-flex items-center justify-end gap-1">
+                            {m.shortLabel}
+                            <SortIndicatorIcon active={isSorted} direction={headerSort?.dir || 'desc'} />
+                          </span>
+                        </th>
+                      );
+                    })}
+                    <th
+                      onClick={() => toggleHeaderSort('avg', 'desc')}
+                      className="py-2.5 px-2.5 font-bold text-right w-[96px] whitespace-nowrap cursor-pointer select-none"
+                      style={{ color: headerSort?.key === 'avg' ? 'var(--accent-primary)' : undefined }}
+                    >
+                      <span className="inline-flex items-center justify-end gap-1">
+                        {metricId === 'leave:days' ? 'Total Hari' : 'Rata-rata'}
+                        <SortIndicatorIcon active={headerSort?.key === 'avg'} direction={headerSort?.dir || 'desc'} />
+                      </span>
+                    </th>
+                    <th
+                      onClick={() => toggleHeaderSort('level', 'asc')}
+                      className="py-2.5 px-2.5 font-bold w-[108px] whitespace-nowrap cursor-pointer select-none"
+                      style={{ color: headerSort?.key === 'level' ? 'var(--accent-primary)' : undefined }}
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        Level
+                        <SortIndicatorIcon active={headerSort?.key === 'level'} direction={headerSort?.dir || 'asc'} />
+                      </span>
+                    </th>
+                    <th
+                      onClick={() => toggleHeaderSort('leave', 'desc')}
+                      className="py-2.5 px-2.5 font-bold text-center w-[90px] whitespace-nowrap cursor-pointer select-none"
+                      style={{ color: headerSort?.key === 'leave' ? 'var(--accent-primary)' : undefined }}
+                    >
+                      <span className="inline-flex items-center justify-center gap-1">
+                        Izin/Cuti
+                        <SortIndicatorIcon active={headerSort?.key === 'leave'} direction={headerSort?.dir || 'desc'} />
+                      </span>
+                    </th>
                     <th className="py-2.5 px-2.5 font-bold text-center w-14">Detail</th>
                   </tr>
                 </thead>
@@ -2073,60 +2237,68 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
                 <thead>
                   <tr
                     className="border-b text-[10px] uppercase tracking-wide"
-                    style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                    style={{ backgroundColor: 'var(--bg-popover-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
                   >
                     <th
                       className="py-2.5 px-2 w-11 text-center font-bold sticky left-0 z-20"
-                      style={{ backgroundColor: 'var(--bg-muted)' }}
+                      style={{ backgroundColor: 'var(--bg-popover-muted)' }}
                     >
                       No.
                     </th>
                     <th
-                      className="py-2.5 px-3 font-bold sticky left-11 z-20 min-w-[185px] max-w-[220px] border-r"
-                      style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
+                      onClick={() => toggleHeaderSort('nama', 'asc')}
+                      className="py-2.5 px-3 font-bold sticky left-11 z-20 min-w-[185px] max-w-[220px] border-r cursor-pointer select-none"
+                      style={{
+                        backgroundColor: 'var(--bg-popover-muted)',
+                        borderColor: 'var(--border-subtle)',
+                        color: headerSort?.key === 'nama' ? 'var(--accent-primary)' : undefined,
+                      }}
                     >
-                      Nama {isFemaleScope ? 'Daiyah' : 'Dai'}
+                      <span className="inline-flex items-center gap-1">
+                        Nama {isFemaleScope ? 'Daiyah' : 'Dai'}
+                        <SortIndicatorIcon active={headerSort?.key === 'nama'} direction={headerSort?.dir || 'asc'} />
+                      </span>
                     </th>
-                    <th className="py-2.5 px-2.5 font-bold text-center w-[108px]">
-                      Nilai &amp;
+                    <th onClick={() => toggleHeaderSort('r_nilai', 'desc')} className="py-2.5 px-2.5 font-bold text-center w-[108px] cursor-pointer select-none" style={{ color: headerSort?.key === 'r_nilai' ? 'var(--accent-primary)' : undefined }}>
+                      <span className="inline-flex items-center justify-center gap-1">Nilai &amp; <SortIndicatorIcon active={headerSort?.key === 'r_nilai'} direction={headerSort?.dir || 'desc'} /></span>
                       <span className="block text-[9px] font-semibold opacity-75">Level</span>
                     </th>
-                    <th className="py-2.5 px-2.5 font-bold text-right w-[90px]">
-                      Berkantor
+                    <th onClick={() => toggleHeaderSort('r_berkantor', 'desc')} className="py-2.5 px-2.5 font-bold text-right w-[90px] cursor-pointer select-none" style={{ color: headerSort?.key === 'r_berkantor' ? 'var(--accent-primary)' : undefined }}>
+                      <span className="inline-flex items-center justify-end gap-1">Berkantor <SortIndicatorIcon active={headerSort?.key === 'r_berkantor'} direction={headerSort?.dir || 'desc'} /></span>
                       <span className="block text-[9px] font-normal normal-case opacity-75">
                         {getTargetLabel('waktu_berkantor_jam', 'Jam')}
                       </span>
                     </th>
-                    <th className="py-2.5 px-2.5 font-bold text-center w-[124px]">
-                      Halakah Tarbiah
+                    <th onClick={() => toggleHeaderSort('r_tarbiah', 'desc')} className="py-2.5 px-2.5 font-bold text-center w-[124px] cursor-pointer select-none" style={{ color: headerSort?.key === 'r_tarbiah' ? 'var(--accent-primary)' : undefined }}>
+                      <span className="inline-flex items-center justify-center gap-1">Halakah Tarbiah <SortIndicatorIcon active={headerSort?.key === 'r_tarbiah'} direction={headerSort?.dir || 'desc'} /></span>
                       <span className="block text-[9px] font-normal normal-case opacity-75">Hlk · Pst · Aktif</span>
                     </th>
-                    <th className="py-2.5 px-2.5 font-bold text-center w-[124px]">
-                      Halakah Qur&apos;an
+                    <th onClick={() => toggleHeaderSort('r_quran', 'desc')} className="py-2.5 px-2.5 font-bold text-center w-[124px] cursor-pointer select-none" style={{ color: headerSort?.key === 'r_quran' ? 'var(--accent-primary)' : undefined }}>
+                      <span className="inline-flex items-center justify-center gap-1">Halakah Qur&apos;an <SortIndicatorIcon active={headerSort?.key === 'r_quran'} direction={headerSort?.dir || 'desc'} /></span>
                       <span className="block text-[9px] font-normal normal-case opacity-75">Hlk · Pst · Aktif</span>
                     </th>
-                    <th className="py-2.5 px-2.5 font-bold text-right w-[86px]">
-                      Khotbah
+                    <th onClick={() => toggleHeaderSort('r_khotbah', 'desc')} className="py-2.5 px-2.5 font-bold text-right w-[86px] cursor-pointer select-none" style={{ color: headerSort?.key === 'r_khotbah' ? 'var(--accent-primary)' : undefined }}>
+                      <span className="inline-flex items-center justify-end gap-1">Khotbah <SortIndicatorIcon active={headerSort?.key === 'r_khotbah'} direction={headerSort?.dir || 'desc'} /></span>
                       <span className="block text-[9px] font-normal normal-case opacity-75">
                         {getTargetLabel('khotbah_jumat', 'Kali')}
                       </span>
                     </th>
-                    <th className="py-2.5 px-2.5 font-bold text-right w-[88px]">
-                      Dakwah
+                    <th onClick={() => toggleHeaderSort('r_dakwah', 'desc')} className="py-2.5 px-2.5 font-bold text-right w-[88px] cursor-pointer select-none" style={{ color: headerSort?.key === 'r_dakwah' ? 'var(--accent-primary)' : undefined }}>
+                      <span className="inline-flex items-center justify-end gap-1">Dakwah <SortIndicatorIcon active={headerSort?.key === 'r_dakwah'} direction={headerSort?.dir || 'desc'} /></span>
                       <span className="block text-[9px] font-normal normal-case opacity-75">
                         {getTargetLabel('taklim_tablig', 'Kali')}
                       </span>
                     </th>
-                    <th className="py-2.5 px-2.5 font-bold text-center w-[104px]">
-                      Silaturahmi
+                    <th onClick={() => toggleHeaderSort('r_silat', 'desc')} className="py-2.5 px-2.5 font-bold text-center w-[104px] cursor-pointer select-none" style={{ color: headerSort?.key === 'r_silat' ? 'var(--accent-primary)' : undefined }}>
+                      <span className="inline-flex items-center justify-center gap-1">Silaturahmi <SortIndicatorIcon active={headerSort?.key === 'r_silat'} direction={headerSort?.dir || 'desc'} /></span>
                       <span className="block text-[9px] font-normal normal-case opacity-75">Int · Eks</span>
                     </th>
-                    <th className="py-2.5 px-2.5 font-bold text-center w-[96px]">
-                      Karya Ungg.
+                    <th onClick={() => toggleHeaderSort('r_karya', 'desc')} className="py-2.5 px-2.5 font-bold text-center w-[96px] cursor-pointer select-none" style={{ color: headerSort?.key === 'r_karya' ? 'var(--accent-primary)' : undefined }}>
+                      <span className="inline-flex items-center justify-center gap-1">Karya Ungg. <SortIndicatorIcon active={headerSort?.key === 'r_karya'} direction={headerSort?.dir || 'desc'} /></span>
                       <span className="block text-[9px] font-normal normal-case opacity-75">Jumlah Item</span>
                     </th>
-                    <th className="py-2.5 px-2.5 font-bold text-center w-[84px]">
-                      Izin / Cuti
+                    <th onClick={() => toggleHeaderSort('r_leave', 'desc')} className="py-2.5 px-2.5 font-bold text-center w-[84px] cursor-pointer select-none" style={{ color: headerSort?.key === 'r_leave' ? 'var(--accent-primary)' : undefined }}>
+                      <span className="inline-flex items-center justify-center gap-1">Izin / Cuti <SortIndicatorIcon active={headerSort?.key === 'r_leave'} direction={headerSort?.dir || 'desc'} /></span>
                       <span className="block text-[9px] font-normal normal-case opacity-75">Bulan Ini</span>
                     </th>
                     <th className="py-2.5 px-2 font-bold text-center w-14">Detail</th>

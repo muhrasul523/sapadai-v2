@@ -31,7 +31,7 @@ interface ActivityLogModuleProps {
   onToast: (msg: string) => void;
 }
 
-type LogSortKey = 'timestamp' | 'actorName' | 'module' | 'action' | 'status';
+type LogSortKey = 'timestamp' | 'actorName' | 'module' | 'action' | 'summary' | 'status';
 
 function parseJsonObjectSafe(raw?: string): Record<string, string> {
   if (!raw || !raw.trim()) return {};
@@ -154,6 +154,8 @@ export const ActivityLogModule: React.FC<ActivityLogModuleProps> = ({
         return item.module;
       case 'action':
         return item.action;
+      case 'summary':
+        return item.summary;
       case 'status':
         return item.status;
     }
@@ -361,7 +363,13 @@ export const ActivityLogModule: React.FC<ActivityLogModuleProps> = ({
                   direction={table.sortDir}
                   onToggle={table.toggleSort}
                 />
-                <th className="py-3 px-4 text-left font-semibold">Ringkasan Perubahan</th>
+                <SortableHeader
+                  label="Ringkasan Perubahan"
+                  sortKey="summary"
+                  activeKey={table.sortKey}
+                  direction={table.sortDir}
+                  onToggle={table.toggleSort}
+                />
                 <SortableHeader
                   label="Status"
                   sortKey="status"

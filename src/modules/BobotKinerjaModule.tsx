@@ -13,6 +13,7 @@ import {
   Sparkles,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
+import { SortableHeader, type SortDirection } from '../components/DataTableControls';
 import type {
   KinerjaLevelColor,
   KinerjaScoringConfig,
@@ -75,6 +76,106 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
     () => computeIndicatorWeights(draft.indicators),
     [draft.indicators]
   );
+
+  type IndicatorSortKey = 'aktif' | 'label' | 'target' | 'satuan' | 'prioritas' | 'bobot' | 'nilaiMaks' | 'berlakuUntuk';
+  type KaryaSortKey = 'aktif' | 'kode' | 'label' | 'satuan' | 'nominalRp' | 'simQty' | 'simSub';
+  const [indSort, setIndSort] = useState<{ key: IndicatorSortKey; dir: SortDirection } | null>(null);
+  const [karyaSort, setKaryaSort] = useState<{ key: KaryaSortKey; dir: SortDirection } | null>(null);
+
+  const toggleIndSort = (key: IndicatorSortKey) => {
+    setIndSort((prev) => {
+      if (prev && prev.key === key) {
+        return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      }
+      const isText = key === 'label' || key === 'satuan' || key === 'berlakuUntuk';
+      return { key, dir: isText ? 'asc' : 'desc' };
+    });
+  };
+
+  const toggleKaryaSort = (key: KaryaSortKey) => {
+    setKaryaSort((prev) => {
+      if (prev && prev.key === key) {
+        return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      }
+      const isText = key === 'kode' || key === 'label' || key === 'satuan';
+      return { key, dir: isText ? 'asc' : 'desc' };
+    });
+  };
+
+  const sortedIndicatorEntries = useMemo(() => {
+    const list = weightSummary.items.map((item, origIdx) => ({ item, origIdx }));
+    if (!indSort) return list;
+    const factor = indSort.dir === 'asc' ? 1 : -1;
+    list.sort((a, b) => {
+      let cmp = 0;
+      switch (indSort.key) {
+        case 'aktif':
+          cmp = Number(a.item.aktif && a.item.prioritas > 0) - Number(b.item.aktif && b.item.prioritas > 0);
+          break;
+        case 'label':
+          cmp = a.item.label.localeCompare(b.item.label, 'id', { sensitivity: 'base' });
+          break;
+        case 'target':
+          cmp = a.item.target - b.item.target;
+          break;
+        case 'satuan':
+          cmp = a.item.satuan.localeCompare(b.item.satuan, 'id', { sensitivity: 'base' });
+          break;
+        case 'prioritas':
+          cmp = a.item.prioritas - b.item.prioritas;
+          break;
+        case 'bobot':
+          cmp = a.item.bobot - b.item.bobot;
+          break;
+        case 'nilaiMaks':
+          cmp = a.item.nilaiMaks - b.item.nilaiMaks;
+          break;
+        case 'berlakuUntuk':
+          cmp = a.item.berlakuUntuk.localeCompare(b.item.berlakuUntuk, 'id', { sensitivity: 'base' });
+          break;
+      }
+      return cmp !== 0 ? cmp * factor : a.origIdx - b.origIdx;
+    });
+    return list;
+  }, [weightSummary.items, indSort]);
+
+  const sortedKaryaEntries = useMemo(() => {
+    const list = draft.karyaUnggulan.map((ku, origIdx) => {
+      const qty = Math.max(0, Number(simKarya[ku.key] || 0));
+      const sub = ku.aktif ? qty * Math.max(0, ku.nominalRp) : 0;
+      return { ku, origIdx, qty, sub };
+    });
+    if (!karyaSort) return list;
+    const factor = karyaSort.dir === 'asc' ? 1 : -1;
+    list.sort((a, b) => {
+      let cmp = 0;
+      switch (karyaSort.key) {
+        case 'aktif':
+          cmp = Number(a.ku.aktif) - Number(b.ku.aktif);
+          break;
+        case 'kode':
+          cmp = a.ku.kode.localeCompare(b.ku.kode, 'id', { numeric: true });
+          break;
+        case 'label':
+          cmp = a.ku.label.localeCompare(b.ku.label, 'id', { sensitivity: 'base' });
+          break;
+        case 'satuan':
+          cmp = a.ku.satuan.localeCompare(b.ku.satuan, 'id', { sensitivity: 'base' });
+          break;
+        case 'nominalRp':
+          cmp = a.ku.nominalRp - b.ku.nominalRp;
+          break;
+        case 'simQty':
+          cmp = a.qty - b.qty;
+          break;
+        case 'simSub':
+          cmp = a.sub - b.sub;
+          break;
+      }
+      return cmp !== 0 ? cmp * factor : a.origIdx - b.origIdx;
+    });
+    return list;
+  }, [draft.karyaUnggulan, simKarya, karyaSort]);
 
   // Validasi kontinuitas 4 level
   const levelValidation = useMemo(() => {
@@ -397,18 +498,18 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                       color: 'var(--text-secondary)',
                     }}
                   >
-                    <th className="py-2.5 px-3 text-center w-14">Aktif</th>
-                    <th className="py-2.5 px-3 text-left min-w-[210px]">Indikator Kinerja</th>
-                    <th className="py-2.5 px-3 text-center w-28">Target</th>
-                    <th className="py-2.5 px-3 text-center w-24">Satuan</th>
-                    <th className="py-2.5 px-3 text-center w-28">Prioritas</th>
-                    <th className="py-2.5 px-3 text-right w-24">Bobot</th>
-                    <th className="py-2.5 px-3 text-right w-24">Nilai</th>
-                    <th className="py-2.5 px-3 text-center w-36">Berlaku Untuk</th>
+                    <SortableHeader label="Aktif" sortKey="aktif" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'desc'} onToggle={toggleIndSort} align="center" className="py-2.5 px-3 w-14" />
+                    <SortableHeader label="Indikator Kinerja" sortKey="label" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'asc'} onToggle={toggleIndSort} className="py-2.5 px-3 min-w-[210px]" />
+                    <SortableHeader label="Target" sortKey="target" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'desc'} onToggle={toggleIndSort} align="center" className="py-2.5 px-3 w-28" />
+                    <SortableHeader label="Satuan" sortKey="satuan" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'asc'} onToggle={toggleIndSort} align="center" className="py-2.5 px-3 w-24" />
+                    <SortableHeader label="Prioritas" sortKey="prioritas" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'desc'} onToggle={toggleIndSort} align="center" className="py-2.5 px-3 w-28" />
+                    <SortableHeader label="Bobot" sortKey="bobot" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'desc'} onToggle={toggleIndSort} align="right" className="py-2.5 px-3 w-24" />
+                    <SortableHeader label="Nilai" sortKey="nilaiMaks" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'desc'} onToggle={toggleIndSort} align="right" className="py-2.5 px-3 w-24" />
+                    <SortableHeader label="Berlaku Untuk" sortKey="berlakuUntuk" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'asc'} onToggle={toggleIndSort} align="center" className="py-2.5 px-3 w-36" />
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {weightSummary.items.map((item, idx) => {
+                  {sortedIndicatorEntries.map(({ item, origIdx: idx }) => {
                     const isActive = item.aktif && item.prioritas > 0;
                     return (
                       <tr
@@ -777,19 +878,17 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                     color: 'var(--text-secondary)',
                   }}
                 >
-                  <th className="py-2.5 px-3 text-center w-14">Aktif</th>
-                  <th className="py-2.5 px-3 text-center w-16">Kode</th>
-                  <th className="py-2.5 px-3 text-left min-w-[230px]">Poin Karya Unggulan</th>
-                  <th className="py-2.5 px-3 text-center w-24">Satuan</th>
-                  <th className="py-2.5 px-3 text-right w-44">Nominal per Capaian (Rp)</th>
-                  <th className="py-2.5 px-3 text-center w-28">Simulasi Jml</th>
-                  <th className="py-2.5 px-3 text-right w-36">Subtotal Simulasi</th>
+                  <SortableHeader label="Aktif" sortKey="aktif" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'desc'} onToggle={toggleKaryaSort} align="center" className="py-2.5 px-3 w-14" />
+                  <SortableHeader label="Kode" sortKey="kode" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'asc'} onToggle={toggleKaryaSort} align="center" className="py-2.5 px-3 w-16" />
+                  <SortableHeader label="Poin Karya Unggulan" sortKey="label" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'asc'} onToggle={toggleKaryaSort} className="py-2.5 px-3 min-w-[230px]" />
+                  <SortableHeader label="Satuan" sortKey="satuan" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'asc'} onToggle={toggleKaryaSort} align="center" className="py-2.5 px-3 w-24" />
+                  <SortableHeader label="Nominal per Capaian (Rp)" sortKey="nominalRp" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'desc'} onToggle={toggleKaryaSort} align="right" className="py-2.5 px-3 w-44" />
+                  <SortableHeader label="Simulasi Jml" sortKey="simQty" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'desc'} onToggle={toggleKaryaSort} align="center" className="py-2.5 px-3 w-28" />
+                  <SortableHeader label="Subtotal Simulasi" sortKey="simSub" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'desc'} onToggle={toggleKaryaSort} align="right" className="py-2.5 px-3 w-36" />
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {draft.karyaUnggulan.map((ku, idx) => {
-                  const qty = Math.max(0, Number(simKarya[ku.key] || 0));
-                  const sub = ku.aktif ? qty * Math.max(0, ku.nominalRp) : 0;
+                {sortedKaryaEntries.map(({ ku, origIdx: idx, qty, sub }) => {
                   return (
                     <tr
                       key={ku.key}

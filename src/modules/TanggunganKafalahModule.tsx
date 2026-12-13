@@ -35,9 +35,12 @@ import {
 import { AppModal } from '../components/AppModal';
 import { SyariAvatar } from '../components/BrandMark';
 import {
+  SortableHeader,
   TablePagination,
   TableSkeletonRows,
+  compareSortValues,
   useTablePagination,
+  type SortDirection,
 } from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SearchableSelect, type SearchableOption } from '../components/WilayahPicker';
@@ -413,12 +416,71 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
     });
   }, [allMatrixRows, isSuperAdmin, genderFilter, wilayahFilter, categoryFilter, search]);
 
-  const matrixPagination = useTablePagination(filteredMatrixRows, {
+  type MatrixSortKey =
+    | 'nama'
+    | 'termin'
+    | 'penambah'
+    | 'pengurang'
+    | 'khusus'
+    | 'tanggungan'
+    | 'persaudaraan';
+  const [matrixSortKey, setMatrixSortKey] = useState<MatrixSortKey>('nama');
+  const [matrixSortDir, setMatrixSortDir] = useState<SortDirection>('asc');
+  const toggleMatrixSort = (key: MatrixSortKey) => {
+    if (matrixSortKey === key) {
+      setMatrixSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setMatrixSortKey(key);
+      setMatrixSortDir(key === 'nama' || key === 'termin' ? 'asc' : 'desc');
+    }
+  };
+
+  const sortedMatrixRows = useMemo(() => {
+    const copy = [...filteredMatrixRows];
+    copy.sort((a, b) => {
+      const valOf = (row: DaiMatrixRow): string | number | null => {
+        switch (matrixSortKey) {
+          case 'nama':
+            return row.nama;
+          case 'termin':
+            return row.summary.terminRule?.terminTanggal || null;
+          case 'penambah':
+            return row.summary.totalPenambah > 0 ? row.summary.totalPenambah : null;
+          case 'pengurang':
+            return row.summary.totalPengurang > 0 ? row.summary.totalPengurang : null;
+          case 'khusus':
+            return row.summary.khususRule?.nominal ? row.summary.khususRule.nominal : null;
+          case 'tanggungan':
+            return row.summary.totalTanggungan > 0 ? row.summary.totalTanggungan : null;
+          case 'persaudaraan':
+            return row.summary.totalPersaudaraan > 0 ? row.summary.totalPersaudaraan : null;
+        }
+      };
+      const primary = compareSortValues(valOf(a), valOf(b), matrixSortDir);
+      if (primary !== 0) return primary;
+      return compareSortValues(a.nama, b.nama, 'asc');
+    });
+    return copy;
+  }, [filteredMatrixRows, matrixSortKey, matrixSortDir]);
+
+  const matrixPagination = useTablePagination(sortedMatrixRows, {
     defaultPageSize: 20,
-    resetDeps: [selectedMonth, search, genderFilter, wilayahFilter, categoryFilter],
+    resetDeps: [selectedMonth, search, genderFilter, wilayahFilter, categoryFilter, matrixSortKey, matrixSortDir],
   });
 
   // Daftar Aturan & Riwayat (Flat)
+  type DaftarSortKey = 'nama' | 'kategori' | 'nominal' | 'detail' | 'periode';
+  const [daftarSortKey, setDaftarSortKey] = useState<DaftarSortKey>('periode');
+  const [daftarSortDir, setDaftarSortDir] = useState<SortDirection>('desc');
+  const toggleDaftarSort = (key: DaftarSortKey) => {
+    if (daftarSortKey === key) {
+      setDaftarSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
+    } else {
+      setDaftarSortKey(key);
+      setDaftarSortDir(key === 'nominal' || key === 'periode' ? 'desc' : 'asc');
+    }
+  };
+
   const filteredFlatRules = useMemo(() => {
     const q = search.trim().toLowerCase();
     return scopedRules
@@ -444,8 +506,28 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
         return true;
       })
       .sort((a, b) => {
-        const cmp = compareYearMonth(b.bulanMulai, a.bulanMulai);
-        if (cmp !== 0) return cmp;
+        const valOf = (r: KafalahTanggunganRule): string | number | null => {
+          const u = daiMap.get(r.daiId.trim().toUpperCase());
+          switch (daftarSortKey) {
+            case 'nama':
+              return u ? getCanonicalDaiName(u) : r.namaDai || r.daiId;
+            case 'kategori':
+              return CATEGORY_META_MAP[r.kategori]?.shortLabel || r.kategori;
+            case 'nominal':
+              return r.kategori === 'termin' ? (r.terminTanggal || null) : r.nominal;
+            case 'detail':
+              return (
+                r.pihakPenanggung ||
+                r.persaudaraanNamaWilayah ||
+                r.keterangan ||
+                null
+              );
+            case 'periode':
+              return r.bulanMulai || null;
+          }
+        };
+        const primary = compareSortValues(valOf(a), valOf(b), daftarSortDir);
+        if (primary !== 0) return primary;
         return String(b.updatedAt || b.createdAt || '').localeCompare(
           String(a.updatedAt || a.createdAt || '')
         );
@@ -460,11 +542,13 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
     categoryFilter,
     search,
     daiMap,
+    daftarSortKey,
+    daftarSortDir,
   ]);
 
   const daftarPagination = useTablePagination(filteredFlatRules, {
     defaultPageSize: 20,
-    resetDeps: [selectedMonth, daftarScope, search, genderFilter, wilayahFilter, categoryFilter],
+    resetDeps: [selectedMonth, daftarScope, search, genderFilter, wilayahFilter, categoryFilter, daftarSortKey, daftarSortDir],
   });
 
   // KPI Dinamis untuk bulan & filter aktif
@@ -1701,25 +1785,73 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                 >
                   <th
                     className="py-3 px-2.5 w-11 text-center font-semibold sticky left-0 z-20"
-                    style={{ backgroundColor: 'var(--bg-surface-muted)' }}
+                    style={{ backgroundColor: 'var(--bg-popover-muted)' }}
                   >
                     No.
                   </th>
-                  <th
-                    className="py-3 px-3.5 min-w-[205px] max-w-[240px] font-semibold sticky left-11 z-20 border-r"
+                  <SortableHeader
+                    label="Dai / Daiyah"
+                    sortKey="nama"
+                    activeKey={matrixSortKey}
+                    direction={matrixSortDir}
+                    onToggle={toggleMatrixSort}
+                    className="py-3 px-3.5 min-w-[205px] max-w-[240px] sticky left-11 z-20 border-r"
                     style={{
-                      backgroundColor: 'var(--bg-surface-muted)',
+                      backgroundColor: 'var(--bg-popover-muted)',
                       borderColor: 'var(--border-subtle)',
                     }}
-                  >
-                    Dai / Daiyah
-                  </th>
-                  <th className="py-3 px-3 min-w-[115px] font-semibold">Termin</th>
-                  <th className="py-3 px-3 min-w-[130px] text-right font-semibold">Penambah</th>
-                  <th className="py-3 px-3 min-w-[130px] text-right font-semibold">Pengurang</th>
-                  <th className="py-3 px-3 min-w-[135px] text-right font-semibold">Khusus</th>
-                  <th className="py-3 px-3 min-w-[175px] font-semibold">Tanggungan Pihak Lain</th>
-                  <th className="py-3 px-3 min-w-[185px] font-semibold">Persaudaraan DPW / DPD</th>
+                  />
+                  <SortableHeader
+                    label="Termin"
+                    sortKey="termin"
+                    activeKey={matrixSortKey}
+                    direction={matrixSortDir}
+                    onToggle={toggleMatrixSort}
+                    className="py-3 px-3 min-w-[115px]"
+                  />
+                  <SortableHeader
+                    label="Penambah"
+                    sortKey="penambah"
+                    activeKey={matrixSortKey}
+                    direction={matrixSortDir}
+                    onToggle={toggleMatrixSort}
+                    align="right"
+                    className="py-3 px-3 min-w-[130px]"
+                  />
+                  <SortableHeader
+                    label="Pengurang"
+                    sortKey="pengurang"
+                    activeKey={matrixSortKey}
+                    direction={matrixSortDir}
+                    onToggle={toggleMatrixSort}
+                    align="right"
+                    className="py-3 px-3 min-w-[130px]"
+                  />
+                  <SortableHeader
+                    label="Khusus"
+                    sortKey="khusus"
+                    activeKey={matrixSortKey}
+                    direction={matrixSortDir}
+                    onToggle={toggleMatrixSort}
+                    align="right"
+                    className="py-3 px-3 min-w-[135px]"
+                  />
+                  <SortableHeader
+                    label="Tanggungan Pihak Lain"
+                    sortKey="tanggungan"
+                    activeKey={matrixSortKey}
+                    direction={matrixSortDir}
+                    onToggle={toggleMatrixSort}
+                    className="py-3 px-3 min-w-[175px]"
+                  />
+                  <SortableHeader
+                    label="Persaudaraan DPW / DPD"
+                    sortKey="persaudaraan"
+                    activeKey={matrixSortKey}
+                    direction={matrixSortDir}
+                    onToggle={toggleMatrixSort}
+                    className="py-3 px-3 min-w-[185px]"
+                  />
                   <th className="py-3 px-3.5 text-right font-semibold min-w-[100px]">Aksi</th>
                 </tr>
               </thead>
@@ -1927,11 +2059,47 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                   }}
                 >
                   <th className="py-3 px-3 w-11 text-center font-semibold">No.</th>
-                  <th className="py-3 px-3.5 min-w-[190px] font-semibold">Dai / Daiyah</th>
-                  <th className="py-3 px-3 min-w-[125px] font-semibold">Kategori</th>
-                  <th className="py-3 px-3 min-w-[135px] text-right font-semibold">Nominal / Termin</th>
-                  <th className="py-3 px-3 min-w-[210px] font-semibold">Pihak / Wilayah &amp; Keterangan</th>
-                  <th className="py-3 px-3 min-w-[165px] font-semibold">Periode Berlaku</th>
+                  <SortableHeader
+                    label="Dai / Daiyah"
+                    sortKey="nama"
+                    activeKey={daftarSortKey}
+                    direction={daftarSortDir}
+                    onToggle={toggleDaftarSort}
+                    className="py-3 px-3.5 min-w-[190px]"
+                  />
+                  <SortableHeader
+                    label="Kategori"
+                    sortKey="kategori"
+                    activeKey={daftarSortKey}
+                    direction={daftarSortDir}
+                    onToggle={toggleDaftarSort}
+                    className="py-3 px-3 min-w-[125px]"
+                  />
+                  <SortableHeader
+                    label="Nominal / Termin"
+                    sortKey="nominal"
+                    activeKey={daftarSortKey}
+                    direction={daftarSortDir}
+                    onToggle={toggleDaftarSort}
+                    align="right"
+                    className="py-3 px-3 min-w-[135px]"
+                  />
+                  <SortableHeader
+                    label="Pihak / Wilayah & Keterangan"
+                    sortKey="detail"
+                    activeKey={daftarSortKey}
+                    direction={daftarSortDir}
+                    onToggle={toggleDaftarSort}
+                    className="py-3 px-3 min-w-[210px]"
+                  />
+                  <SortableHeader
+                    label="Periode Berlaku"
+                    sortKey="periode"
+                    activeKey={daftarSortKey}
+                    direction={daftarSortDir}
+                    onToggle={toggleDaftarSort}
+                    className="py-3 px-3 min-w-[165px]"
+                  />
                   {canEdit && <th className="py-3 px-3.5 text-right font-semibold min-w-[140px]">Aksi</th>}
                 </tr>
               </thead>

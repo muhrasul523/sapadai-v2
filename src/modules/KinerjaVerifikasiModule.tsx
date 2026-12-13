@@ -39,7 +39,13 @@ import {
   XCircle,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
-import { TablePagination, useTablePagination } from '../components/DataTableControls';
+import {
+  SortableHeader,
+  TablePagination,
+  compareSortValues,
+  useTablePagination,
+  type SortDirection,
+} from '../components/DataTableControls';
 import { apiService } from '../services/apiService';
 import type {
   AdminAccount,
@@ -1890,6 +1896,15 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
   const [searchQuery, setSearchQuery] = useState<string>('');
   // Urutan default: paling atas yang paling lama / paling cepat mengisi laporan (FIFO)
   const [sortOrder, setSortOrder] = useState<VerifSortOrder>('oldest');
+  type VerifTableSortKey = 'nama' | 'wilayah' | 'waktu_masuk' | 'waktu_verif' | 'status' | 'leave' | 'catatan';
+  const [tableHeaderSort, setTableHeaderSort] = useState<{ key: VerifTableSortKey; dir: SortDirection } | null>(null);
+  const toggleVerifHeaderSort = (key: VerifTableSortKey) => {
+    setTableHeaderSort((prev) =>
+      prev && prev.key === key
+        ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+        : { key, dir: key === 'waktu_masuk' || key === 'waktu_verif' || key === 'leave' ? 'desc' : 'asc' }
+    );
+  };
 
   const [viewMode, setViewMode] = useState<VerifViewMode>(() => {
     try {
@@ -2088,6 +2103,23 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
     });
 
     return [...list].sort((a, b) => {
+      if (tableHeaderSort) {
+        const { key, dir } = tableHeaderSort;
+        const valOf = (r: DaiVerifikasiRow): string | number | null => {
+          switch (key) {
+            case 'nama': return r.nama;
+            case 'wilayah': return r.penempatanLabel;
+            case 'waktu_masuk': return r.report ? r.submitMs : null;
+            case 'waktu_verif': return r.latestVerif?.timestamp || null;
+            case 'status': return r.status;
+            case 'leave': return r.leaveSummary && r.leaveSummary.totalHariDisetujui > 0 ? r.leaveSummary.totalHariDisetujui : null;
+            case 'catatan': return r.latestVerif?.catatan || null;
+          }
+        };
+        const cmp = compareSortValues(valOf(a), valOf(b), dir);
+        if (cmp !== 0) return cmp;
+        return a.nama.localeCompare(b.nama, 'id');
+      }
       if (sortOrder === 'name_asc') return a.nama.localeCompare(b.nama, 'id');
       if (sortOrder === 'name_desc') return b.nama.localeCompare(a.nama, 'id');
       if (Boolean(a.report) !== Boolean(b.report)) {
@@ -2100,11 +2132,11 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
       if (a.submitMs !== b.submitMs) return b.submitMs - a.submitMs;
       return a.nama.localeCompare(b.nama, 'id');
     });
-  }, [kpiBaseRows, statusFilter, wilayahFilter, searchQuery, sortOrder]);
+  }, [kpiBaseRows, statusFilter, wilayahFilter, searchQuery, sortOrder, tableHeaderSort]);
 
   const modalTablePagination = useTablePagination(filteredRows, {
     defaultPageSize: 20,
-    resetDeps: [selectedBulan, statusFilter, wilayahFilter, verifikatorFilter, searchQuery, sortOrder],
+    resetDeps: [selectedBulan, statusFilter, wilayahFilter, verifikatorFilter, searchQuery, sortOrder, tableHeaderSort?.key || '', tableHeaderSort?.dir || ''],
   });
 
   const activeRowIndex = useMemo(() => {
@@ -2565,13 +2597,13 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
                   }}
                 >
                   <th className="py-3 px-3 w-11 text-center">No.</th>
-                  <th className="py-3 px-3 min-w-[200px]">Nama Dai / Daiyah</th>
-                  <th className="py-3 px-3 min-w-[165px]">Wilayah Penempatan</th>
-                  <th className="py-3 px-3 whitespace-nowrap">Waktu Masuk</th>
-                  <th className="py-3 px-3 whitespace-nowrap">Waktu Diverifikasi</th>
-                  <th className="py-3 px-3 whitespace-nowrap">Status</th>
-                  <th className="py-3 px-3 text-center whitespace-nowrap">Izin/Cuti</th>
-                  <th className="py-3 px-3 min-w-[165px]">Catatan Terakhir</th>
+                  <SortableHeader label="Nama Dai / Daiyah" sortKey="nama" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.key === 'nama' ? tableHeaderSort.dir : 'asc'} onToggle={toggleVerifHeaderSort} className="py-3 px-3 min-w-[200px]" />
+                  <SortableHeader label="Wilayah Penempatan" sortKey="wilayah" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.dir || 'asc'} onToggle={toggleVerifHeaderSort} className="py-3 px-3 min-w-[165px]" />
+                  <SortableHeader label="Waktu Masuk" sortKey="waktu_masuk" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.dir || 'desc'} onToggle={toggleVerifHeaderSort} className="py-3 px-3 whitespace-nowrap" />
+                  <SortableHeader label="Waktu Diverifikasi" sortKey="waktu_verif" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.dir || 'desc'} onToggle={toggleVerifHeaderSort} className="py-3 px-3 whitespace-nowrap" />
+                  <SortableHeader label="Status" sortKey="status" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.dir || 'asc'} onToggle={toggleVerifHeaderSort} className="py-3 px-3 whitespace-nowrap" />
+                  <SortableHeader label="Izin/Cuti" sortKey="leave" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.dir || 'desc'} onToggle={toggleVerifHeaderSort} align="center" className="py-3 px-3 whitespace-nowrap" />
+                  <SortableHeader label="Catatan Terakhir" sortKey="catatan" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.dir || 'asc'} onToggle={toggleVerifHeaderSort} className="py-3 px-3 min-w-[165px]" />
                   <th className="py-3 px-3 text-right whitespace-nowrap">Aksi</th>
                 </tr>
               </thead>
@@ -2884,6 +2916,27 @@ export const RekapVerifikatorPanel: React.FC<RekapVerifikatorPanelProps> = ({
     };
   }, [assignments, latestReportByDai, selectedBulan, verifikasiList, activeDais]);
 
+  type RekapVerifSortKey = 'name' | 'assignedCount' | 'laporanMasuk' | 'diterima' | 'ditolak' | 'totalDiverifikasi' | 'pct';
+  const [rekapSortKey, setRekapSortKey] = useState<RekapVerifSortKey>('totalDiverifikasi');
+  const [rekapSortDir, setRekapSortDir] = useState<SortDirection>('desc');
+  const toggleRekapSort = (key: RekapVerifSortKey) => {
+    if (rekapSortKey === key) setRekapSortDir((d) => (d === 'asc' ? 'desc' : 'asc'));
+    else {
+      setRekapSortKey(key);
+      setRekapSortDir(key === 'name' ? 'asc' : 'desc');
+    }
+  };
+
+  const sortedRekapRows = useMemo(() => {
+    return [...rekapRows.rows].sort((a, b) => {
+      const valOf = (r: (typeof rekapRows.rows)[number]): string | number => {
+        if (rekapSortKey === 'pct') return r.laporanMasuk > 0 ? Math.round((r.totalDiverifikasi / r.laporanMasuk) * 100) : 0;
+        return r[rekapSortKey];
+      };
+      return compareSortValues(valOf(a), valOf(b), rekapSortDir);
+    });
+  }, [rekapRows.rows, rekapSortKey, rekapSortDir]);
+
   const totals = useMemo(() => {
     const sum = rekapRows.rows.reduce(
       (acc, r) => ({
@@ -2974,24 +3027,24 @@ export const RekapVerifikatorPanel: React.FC<RekapVerifikatorPanelProps> = ({
                 }}
               >
                 <th className="py-3 px-3 w-10 text-center">No</th>
-                <th className="py-3 px-3 min-w-[200px]">Nama Verifikator</th>
-                <th className="py-3 px-3 text-right">Dai Ditugaskan</th>
-                <th className="py-3 px-3 text-right">Laporan Masuk</th>
-                <th className="py-3 px-3 text-right">Diterima</th>
-                <th className="py-3 px-3 text-right">Ditolak</th>
-                <th className="py-3 px-3 text-right">Total Diverifikasi</th>
-                <th className="py-3 px-3 min-w-[180px]">% Diverifikasi (dari Masuk)</th>
+                <SortableHeader label="Nama Verifikator" sortKey="name" activeKey={rekapSortKey} direction={rekapSortDir} onToggle={toggleRekapSort} className="py-3 px-3 min-w-[200px]" />
+                <SortableHeader label="Dai Ditugaskan" sortKey="assignedCount" activeKey={rekapSortKey} direction={rekapSortDir} onToggle={toggleRekapSort} align="right" className="py-3 px-3" />
+                <SortableHeader label="Laporan Masuk" sortKey="laporanMasuk" activeKey={rekapSortKey} direction={rekapSortDir} onToggle={toggleRekapSort} align="right" className="py-3 px-3" />
+                <SortableHeader label="Diterima" sortKey="diterima" activeKey={rekapSortKey} direction={rekapSortDir} onToggle={toggleRekapSort} align="right" className="py-3 px-3" />
+                <SortableHeader label="Ditolak" sortKey="ditolak" activeKey={rekapSortKey} direction={rekapSortDir} onToggle={toggleRekapSort} align="right" className="py-3 px-3" />
+                <SortableHeader label="Total Diverifikasi" sortKey="totalDiverifikasi" activeKey={rekapSortKey} direction={rekapSortDir} onToggle={toggleRekapSort} align="right" className="py-3 px-3" />
+                <SortableHeader label="% Diverifikasi (dari Masuk)" sortKey="pct" activeKey={rekapSortKey} direction={rekapSortDir} onToggle={toggleRekapSort} className="py-3 px-3 min-w-[180px]" />
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {rekapRows.rows.length === 0 ? (
+              {sortedRekapRows.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                     Belum ada pembagian verifikator maupun riwayat verifikasi pada periode {selectedBulan || '-'}.
                   </td>
                 </tr>
               ) : (
-                rekapRows.rows.map((r, idx) => (
+                sortedRekapRows.map((r, idx) => (
                   <tr key={`${r.id}-${idx}`}>
                     <td className="py-3 px-3 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
                       {idx + 1}

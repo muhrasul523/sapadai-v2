@@ -398,7 +398,42 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
-/* Global Zebra Striping untuk seluruh tabel di aplikasi agar baris ganjil & genap jelas dibedakan */
+/* Global Zebra Striping & Independent Table Scroll dengan Sticky Header di seluruh menu */
+.table-scroll-container,
+div.overflow-x-auto:has(> table),
+div.overflow-auto:has(> table) {
+  overflow-x: auto;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+div.overflow-x-auto:has(> table):not([class*="max-h-"]),
+div.overflow-auto:has(> table):not([class*="max-h-"]) {
+  max-height: min(62vh, 640px);
+}
+
+.table-scroll-container > table thead,
+div.overflow-x-auto:has(> table) > table thead,
+div.overflow-auto:has(> table) > table thead {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+}
+
+.table-scroll-container > table thead th,
+div.overflow-x-auto:has(> table) > table thead th,
+div.overflow-auto:has(> table) > table thead th {
+  background-color: var(--bg-popover-muted);
+  box-shadow: inset 0 -1px 0 var(--border-subtle);
+}
+
+.table-scroll-container > table thead th.sticky,
+div.overflow-x-auto:has(> table) > table thead th.sticky,
+div.overflow-auto:has(> table) > table thead th.sticky {
+  z-index: 30;
+}
+
 table tbody tr:nth-child(odd) {
   --table-row-bg: var(--bg-surface);
   background-color: var(--table-row-bg);

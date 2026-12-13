@@ -10,6 +10,7 @@ import {
   ShieldAlert,
   Trash2,
 } from 'lucide-react';
+import { SortableHeader, type SortDirection } from '../../components/DataTableControls';
 import { getNowWitaString } from '../../services/superAdminService';
 import type {
   BotChatLog,
@@ -47,10 +48,50 @@ export const QuotaApiKeyModule: React.FC<QuotaApiKeyModuleProps> = ({
   const [fallbackModel, setFallbackModel] = useState(suite.gateway.geminiFallbackModel);
   const [exhaustedMsg, setExhaustedMsg] = useState(suite.gateway.quotaExhaustedMessage);
 
-  const sortedKeys = useMemo(
-    () => [...suite.apiKeys].sort((a, b) => a.priority - b.priority),
-    [suite.apiKeys]
-  );
+  type KeySortKey = 'priority' | 'label' | 'health' | 'usageToday' | 'total429' | 'notes';
+  const [keySort, setKeySort] = useState<{ key: KeySortKey; dir: SortDirection }>({ key: 'priority', dir: 'asc' });
+
+  const toggleKeySort = (key: KeySortKey) => {
+    setKeySort((prev) => {
+      if (prev.key === key) {
+        return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      }
+      const isDescDefault = key === 'usageToday' || key === 'total429';
+      return { key, dir: isDescDefault ? 'desc' : 'asc' };
+    });
+  };
+
+  const sortedKeys = useMemo(() => {
+    const factor = keySort.dir === 'asc' ? 1 : -1;
+    return [...suite.apiKeys].sort((a, b) => {
+      let cmp = 0;
+      switch (keySort.key) {
+        case 'priority':
+          cmp = a.priority - b.priority;
+          break;
+        case 'label':
+          cmp = a.label.localeCompare(b.label, 'id', { sensitivity: 'base' });
+          break;
+        case 'health':
+          cmp = `${a.healthState} ${a.status}`.localeCompare(`${b.healthState} ${b.status}`, 'id', { sensitivity: 'base' });
+          break;
+        case 'usageToday':
+          cmp = a.usageToday - b.usageToday;
+          break;
+        case 'total429':
+          cmp = a.total429 - b.total429;
+          break;
+        case 'notes':
+          cmp = (a.lastError !== '-' ? a.lastError : a.notes).localeCompare(
+            b.lastError !== '-' ? b.lastError : b.notes,
+            'id',
+            { sensitivity: 'base' }
+          );
+          break;
+      }
+      return cmp !== 0 ? cmp * factor : a.priority - b.priority;
+    });
+  }, [suite.apiKeys, keySort]);
 
   const poolSummary = useMemo(() => {
     const activeKeys = suite.apiKeys.filter((k) => k.status === 'ACTIVE');
@@ -436,12 +477,12 @@ export const QuotaApiKeyModule: React.FC<QuotaApiKeyModuleProps> = ({
                   color: 'var(--text-muted)',
                 }}
               >
-                <th className="py-3 px-4 font-semibold">Prioritas</th>
-                <th className="py-3 px-4 font-semibold">Label &amp; Key Tersamar</th>
-                <th className="py-3 px-4 font-semibold">Status &amp; Kesehatan</th>
-                <th className="py-3 px-4 font-semibold text-right">Pakai Hari Ini</th>
-                <th className="py-3 px-4 font-semibold text-right">Total 429</th>
-                <th className="py-3 px-4 font-semibold">Catatan / Error Terakhir</th>
+                <SortableHeader label="Prioritas" sortKey="priority" activeKey={keySort.key} direction={keySort.dir} onToggle={toggleKeySort} className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Label & Key Tersamar" sortKey="label" activeKey={keySort.key} direction={keySort.dir} onToggle={toggleKeySort} className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Status & Kesehatan" sortKey="health" activeKey={keySort.key} direction={keySort.dir} onToggle={toggleKeySort} className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Pakai Hari Ini" sortKey="usageToday" activeKey={keySort.key} direction={keySort.dir} onToggle={toggleKeySort} align="right" className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Total 429" sortKey="total429" activeKey={keySort.key} direction={keySort.dir} onToggle={toggleKeySort} align="right" className="py-3 px-4 font-semibold" />
+                <SortableHeader label="Catatan / Error Terakhir" sortKey="notes" activeKey={keySort.key} direction={keySort.dir} onToggle={toggleKeySort} className="py-3 px-4 font-semibold" />
                 <th className="py-3 px-4 font-semibold text-right">Aksi</th>
               </tr>
             </thead>

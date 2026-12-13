@@ -493,51 +493,46 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
                 }}
               >
                 <th className="py-3 px-3 w-11 text-center font-bold">No.</th>
-                <th className="py-3 px-4 font-bold">
-                  <SortableHeader
-                    label="ID Dai"
-                    sortKey="id"
-                    activeKey={table.sortKey}
-                    direction={table.sortDir}
-                    onToggle={table.toggleSort}
-                  />
-                </th>
-                <th className="py-3 px-3 font-bold">
-                  <SortableHeader
-                    label="Nama Lengkap"
-                    sortKey="nama"
-                    activeKey={table.sortKey}
-                    direction={table.sortDir}
-                    onToggle={table.toggleSort}
-                  />
-                </th>
-                <th className="py-3 px-3 font-bold">
-                  <SortableHeader
-                    label="Jenis Kelamin"
-                    sortKey="gender"
-                    activeKey={table.sortKey}
-                    direction={table.sortDir}
-                    onToggle={table.toggleSort}
-                  />
-                </th>
-                <th className="py-3 px-3 font-bold">
-                  <SortableHeader
-                    label="Penempatan"
-                    sortKey="unit"
-                    activeKey={table.sortKey}
-                    direction={table.sortDir}
-                    onToggle={table.toggleSort}
-                  />
-                </th>
-                <th className="py-3 px-3 font-bold">
-                  <SortableHeader
-                    label="Rekening Berkah Mobile"
-                    sortKey="rekening"
-                    activeKey={table.sortKey}
-                    direction={table.sortDir}
-                    onToggle={table.toggleSort}
-                  />
-                </th>
+                <SortableHeader
+                  label="ID Dai"
+                  sortKey="id"
+                  activeKey={table.sortKey}
+                  direction={table.sortDir}
+                  onToggle={table.toggleSort}
+                  className="py-3 px-4 font-bold"
+                />
+                <SortableHeader
+                  label="Nama Lengkap"
+                  sortKey="nama"
+                  activeKey={table.sortKey}
+                  direction={table.sortDir}
+                  onToggle={table.toggleSort}
+                  className="py-3 px-3 font-bold"
+                />
+                <SortableHeader
+                  label="Jenis Kelamin"
+                  sortKey="gender"
+                  activeKey={table.sortKey}
+                  direction={table.sortDir}
+                  onToggle={table.toggleSort}
+                  className="py-3 px-3 font-bold"
+                />
+                <SortableHeader
+                  label="Penempatan"
+                  sortKey="unit"
+                  activeKey={table.sortKey}
+                  direction={table.sortDir}
+                  onToggle={table.toggleSort}
+                  className="py-3 px-3 font-bold"
+                />
+                <SortableHeader
+                  label="Rekening Berkah Mobile"
+                  sortKey="rekening"
+                  activeKey={table.sortKey}
+                  direction={table.sortDir}
+                  onToggle={table.toggleSort}
+                  className="py-3 px-3 font-bold"
+                />
                 <th className="py-3 px-4 text-right font-bold">Aksi</th>
               </tr>
             </thead>

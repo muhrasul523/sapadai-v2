@@ -201,6 +201,20 @@ export function useTablePagination<T>(
   };
 }
 
+export const SortIndicatorIcon: React.FC<{ active: boolean; direction: SortDirection }> = ({
+  active,
+  direction,
+}) =>
+  active ? (
+    direction === 'asc' ? (
+      <ArrowUp className="h-3.5 w-3.5 shrink-0" />
+    ) : (
+      <ArrowDown className="h-3.5 w-3.5 shrink-0" />
+    )
+  ) : (
+    <ArrowUpDown className="h-3 w-3 shrink-0 opacity-45" />
+  );
+
 interface SortableHeaderProps<K extends string> {
   label: string;
   sortKey: K;
@@ -209,6 +223,7 @@ interface SortableHeaderProps<K extends string> {
   onToggle: (key: K) => void;
   align?: 'left' | 'right' | 'center';
   className?: string;
+  style?: React.CSSProperties;
 }
 
 export function SortableHeader<K extends string>({
@@ -219,6 +234,7 @@ export function SortableHeader<K extends string>({
   onToggle,
   align = 'left',
   className = '',
+  style,
 }: SortableHeaderProps<K>) {
   const isActive = activeKey === sortKey;
   const justifyClass =
@@ -226,27 +242,20 @@ export function SortableHeader<K extends string>({
 
   return (
     <th
-      className={`py-3 px-4 font-semibold select-none whitespace-nowrap ${
+      onClick={() => onToggle(sortKey)}
+      style={style}
+      title={`Urutkan berdasarkan ${label}`}
+      className={`py-3 px-4 font-semibold select-none whitespace-nowrap cursor-pointer transition-colors hover:opacity-90 ${
         align === 'right' ? 'text-right' : align === 'center' ? 'text-center' : 'text-left'
       } ${className}`}
     >
-      <button
-        type="button"
-        onClick={() => onToggle(sortKey)}
-        className={`inline-flex items-center gap-1.5 cursor-pointer transition-colors hover:opacity-85 ${justifyClass}`}
+      <span
+        className={`inline-flex items-center gap-1.5 ${justifyClass}`}
         style={{ color: isActive ? 'var(--accent-primary)' : 'inherit' }}
       >
         <span>{label}</span>
-        {isActive ? (
-          direction === 'asc' ? (
-            <ArrowUp className="h-3.5 w-3.5 shrink-0" />
-          ) : (
-            <ArrowDown className="h-3.5 w-3.5 shrink-0" />
-          )
-        ) : (
-          <ArrowUpDown className="h-3 w-3 shrink-0 opacity-45" />
-        )}
-      </button>
+        <SortIndicatorIcon active={isActive} direction={direction} />
+      </span>
     </th>
   );
 }

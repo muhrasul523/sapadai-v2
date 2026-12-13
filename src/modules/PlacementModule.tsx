@@ -1283,6 +1283,26 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
     }
   };
 
+  const [rekapSort, setRekapSort] = useState<{ key: 'name' | 'aktif' | 'tidakAktif' | 'total'; dir: 'asc' | 'desc' }>({
+    key: 'total',
+    dir: 'desc',
+  });
+  const toggleRekapSort = (key: 'name' | 'aktif' | 'tidakAktif' | 'total') => {
+    setRekapSort((prev) =>
+      prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'name' ? 'asc' : 'desc' }
+    );
+  };
+
+  const [riwayatSort, setRiwayatSort] = useState<{ key: 'tanggal' | 'unit' | 'wilayah' | 'sk' | 'status'; dir: 'asc' | 'desc' }>({
+    key: 'tanggal',
+    dir: 'desc',
+  });
+  const toggleRiwayatSort = (key: 'tanggal' | 'unit' | 'wilayah' | 'sk' | 'status') => {
+    setRiwayatSort((prev) =>
+      prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'tanggal' ? 'desc' : 'asc' }
+    );
+  };
+
   const rekapRows = useMemo(() => {
     const map = new Map<string, { name: string; aktif: number; tidakAktif: number; total: number }>();
     for (const u of visibleList) {
@@ -1300,14 +1320,45 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
       cur.total += 1;
       map.set(key, cur);
     }
-    return Array.from(map.values()).sort((a, b) => b.total - a.total);
-  }, [visibleList, rekapTab]);
+    const factor = rekapSort.dir === 'asc' ? 1 : -1;
+    return Array.from(map.values()).sort((a, b) => {
+      if (rekapSort.key === 'name') {
+        return a.name.localeCompare(b.name, 'id', { sensitivity: 'base' }) * factor;
+      }
+      return (a[rekapSort.key] - b[rekapSort.key]) * factor;
+    });
+  }, [visibleList, rekapTab, rekapSort]);
 
   const targetRiwayatList = useMemo(() => {
     const targetId = isDaiSelf ? currentUser.id : riwayatTarget?.id;
     if (!targetId) return [];
-    return placementHistory.filter((h) => h.idDai === targetId);
-  }, [placementHistory, isDaiSelf, currentUser.id, riwayatTarget]);
+    const list = placementHistory.filter((h) => h.idDai === targetId);
+    const factor = riwayatSort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      let cmp = 0;
+      switch (riwayatSort.key) {
+        case 'tanggal':
+          cmp = String(a.tanggalMutasi || '').localeCompare(String(b.tanggalMutasi || ''));
+          break;
+        case 'unit':
+          cmp = String(a.unit || '').localeCompare(String(b.unit || ''), 'id', { sensitivity: 'base' });
+          break;
+        case 'wilayah': {
+          const wa = [a.kelurahan, a.kecamatan, a.kabupaten, a.provinsi].filter(Boolean).join(', ');
+          const wb = [b.kelurahan, b.kecamatan, b.kabupaten, b.provinsi].filter(Boolean).join(', ');
+          cmp = wa.localeCompare(wb, 'id', { sensitivity: 'base' });
+          break;
+        }
+        case 'sk':
+          cmp = String(a.skPenempatan || '').localeCompare(String(b.skPenempatan || ''), 'id', { sensitivity: 'base' });
+          break;
+        case 'status':
+          cmp = String(a.status || '').localeCompare(String(b.status || ''), 'id', { sensitivity: 'base' });
+          break;
+      }
+      return cmp * factor;
+    });
+  }, [placementHistory, isDaiSelf, currentUser.id, riwayatTarget, riwayatSort]);
 
   const handleAddUnit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1402,11 +1453,11 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                     color: 'var(--text-muted)',
                   }}
                 >
-                  <th className="py-3 px-4 font-semibold">Tanggal</th>
-                  <th className="py-3 px-4 font-semibold">Unit</th>
-                  <th className="py-3 px-4 font-semibold">Wilayah</th>
-                  <th className="py-3 px-4 font-semibold">SK Penempatan</th>
-                  <th className="py-3 px-4 font-semibold">Status</th>
+                  <SortableHeader label="Tanggal" sortKey="tanggal" activeKey={riwayatSort.key} direction={riwayatSort.dir} onToggle={toggleRiwayatSort} className="py-3 px-4 font-semibold" />
+                  <SortableHeader label="Unit" sortKey="unit" activeKey={riwayatSort.key} direction={riwayatSort.dir} onToggle={toggleRiwayatSort} className="py-3 px-4 font-semibold" />
+                  <SortableHeader label="Wilayah" sortKey="wilayah" activeKey={riwayatSort.key} direction={riwayatSort.dir} onToggle={toggleRiwayatSort} className="py-3 px-4 font-semibold" />
+                  <SortableHeader label="SK Penempatan" sortKey="sk" activeKey={riwayatSort.key} direction={riwayatSort.dir} onToggle={toggleRiwayatSort} className="py-3 px-4 font-semibold" />
+                  <SortableHeader label="Status" sortKey="status" activeKey={riwayatSort.key} direction={riwayatSort.dir} onToggle={toggleRiwayatSort} className="py-3 px-4 font-semibold" />
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -2267,10 +2318,10 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                     color: 'var(--text-muted)',
                   }}
                 >
-                  <th className="py-2.5 px-4 font-semibold">{rekapTab}</th>
-                  <th className="py-2.5 px-3 font-semibold text-right">Aktif</th>
-                  <th className="py-2.5 px-3 font-semibold text-right">Tidak Aktif</th>
-                  <th className="py-2.5 px-4 font-semibold text-right">Total</th>
+                  <SortableHeader label={rekapTab} sortKey="name" activeKey={rekapSort.key} direction={rekapSort.dir} onToggle={toggleRekapSort} className="py-2.5 px-4 font-semibold" />
+                  <SortableHeader label="Aktif" sortKey="aktif" activeKey={rekapSort.key} direction={rekapSort.dir} onToggle={toggleRekapSort} align="right" className="py-2.5 px-3 font-semibold" />
+                  <SortableHeader label="Tidak Aktif" sortKey="tidakAktif" activeKey={rekapSort.key} direction={rekapSort.dir} onToggle={toggleRekapSort} align="right" className="py-2.5 px-3 font-semibold" />
+                  <SortableHeader label="Total" sortKey="total" activeKey={rekapSort.key} direction={rekapSort.dir} onToggle={toggleRekapSort} align="right" className="py-2.5 px-4 font-semibold" />
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>

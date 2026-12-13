@@ -19,6 +19,7 @@ import {
   UsersRound,
   X,
 } from 'lucide-react';
+import { SortableHeader, type SortDirection } from '../../components/DataTableControls';
 import {
   downloadContactsTemplateXlsx,
   exportRowsToXlsx,
@@ -110,13 +111,72 @@ export const WaGroupsModule: React.FC<WaGroupsModuleProps> = ({
     [suite.groups, selectedJid]
   );
 
+  type ParticipantSortKey = 'name' | 'role' | 'activity';
+  type GroupHistorySortKey = 'name' | 'waktu' | 'hasil' | 'status';
+  const [participantSort, setParticipantSort] = useState<{ key: ParticipantSortKey; dir: SortDirection } | null>(null);
+  const [historySort, setHistorySort] = useState<{ key: GroupHistorySortKey; dir: SortDirection } | null>(null);
+
+  const toggleParticipantSort = (key: ParticipantSortKey) => {
+    setParticipantSort((prev) => {
+      if (prev && prev.key === key) return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      return { key, dir: key === 'activity' ? 'desc' : 'asc' };
+    });
+  };
+
+  const toggleHistorySort = (key: GroupHistorySortKey) => {
+    setHistorySort((prev) => {
+      if (prev && prev.key === key) return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      return { key, dir: key === 'waktu' || key === 'hasil' ? 'desc' : 'asc' };
+    });
+  };
+
   const filteredParticipants = useMemo(() => {
     if (!activeGroup) return [];
     const q = memberSearch.trim().toLowerCase();
-    return activeGroup.participants.filter(
+    const list = activeGroup.participants.filter(
       (p) => !q || p.displayName.toLowerCase().includes(q) || p.phone.includes(q)
     );
-  }, [activeGroup, memberSearch]);
+    if (!participantSort) return list;
+    const factor = participantSort.dir === 'asc' ? 1 : -1;
+    return [...list].sort((a, b) => {
+      let cmp = 0;
+      switch (participantSort.key) {
+        case 'name':
+          cmp = a.displayName.localeCompare(b.displayName, 'id', { sensitivity: 'base' });
+          break;
+        case 'role':
+          cmp = a.role.localeCompare(b.role, 'id', { sensitivity: 'base' });
+          break;
+        case 'activity':
+          cmp = (a.messageCount ?? 0) - (b.messageCount ?? 0);
+          break;
+      }
+      return cmp * factor;
+    });
+  }, [activeGroup, memberSearch, participantSort]);
+
+  const sortedGroupHistory = useMemo(() => {
+    if (!historySort) return suite.groupHistory;
+    const factor = historySort.dir === 'asc' ? 1 : -1;
+    return [...suite.groupHistory].sort((a, b) => {
+      let cmp = 0;
+      switch (historySort.key) {
+        case 'name':
+          cmp = a.groupName.localeCompare(b.groupName, 'id', { sensitivity: 'base' });
+          break;
+        case 'waktu':
+          cmp = a.createdAtWita.localeCompare(b.createdAtWita);
+          break;
+        case 'hasil':
+          cmp = a.addedCount - b.addedCount || a.totalTarget - b.totalTarget;
+          break;
+        case 'status':
+          cmp = a.status.localeCompare(b.status, 'id', { sensitivity: 'base' });
+          break;
+      }
+      return cmp * factor;
+    });
+  }, [suite.groupHistory, historySort]);
 
   const handleOpenByDirectJid = (e: React.FormEvent) => {
     e.preventDefault();
@@ -765,9 +825,9 @@ export const WaGroupsModule: React.FC<WaGroupsModuleProps> = ({
                             color: 'var(--text-muted)',
                           }}
                         >
-                          <th className="py-2.5 px-4 font-semibold">Nama & Nomor</th>
-                          <th className="py-2.5 px-3 font-semibold">Peran</th>
-                          <th className="py-2.5 px-3 font-semibold text-right">Keaktifan</th>
+                          <SortableHeader label="Nama & Nomor" sortKey="name" activeKey={participantSort?.key || ('' as ParticipantSortKey)} direction={participantSort?.dir || 'asc'} onToggle={toggleParticipantSort} className="py-2.5 px-4 font-semibold" />
+                          <SortableHeader label="Peran" sortKey="role" activeKey={participantSort?.key || ('' as ParticipantSortKey)} direction={participantSort?.dir || 'asc'} onToggle={toggleParticipantSort} className="py-2.5 px-3 font-semibold" />
+                          <SortableHeader label="Keaktifan" sortKey="activity" activeKey={participantSort?.key || ('' as ParticipantSortKey)} direction={participantSort?.dir || 'desc'} onToggle={toggleParticipantSort} align="right" className="py-2.5 px-3 font-semibold" />
                           <th className="py-2.5 px-4 font-semibold text-right">Aksi</th>
                         </tr>
                       </thead>
@@ -1106,15 +1166,15 @@ export const WaGroupsModule: React.FC<WaGroupsModuleProps> = ({
                     color: 'var(--text-muted)',
                   }}
                 >
-                  <th className="py-3 px-5 font-semibold">Nama Grup & JID</th>
-                  <th className="py-3 px-4 font-semibold">Waktu (WITA)</th>
-                  <th className="py-3 px-4 font-semibold text-right">Hasil Peserta</th>
-                  <th className="py-3 px-4 font-semibold">Status</th>
+                  <SortableHeader label="Nama Grup & JID" sortKey="name" activeKey={historySort?.key || ('' as GroupHistorySortKey)} direction={historySort?.dir || 'asc'} onToggle={toggleHistorySort} className="py-3 px-5 font-semibold" />
+                  <SortableHeader label="Waktu (WITA)" sortKey="waktu" activeKey={historySort?.key || ('' as GroupHistorySortKey)} direction={historySort?.dir || 'desc'} onToggle={toggleHistorySort} className="py-3 px-4 font-semibold" />
+                  <SortableHeader label="Hasil Peserta" sortKey="hasil" activeKey={historySort?.key || ('' as GroupHistorySortKey)} direction={historySort?.dir || 'desc'} onToggle={toggleHistorySort} align="right" className="py-3 px-4 font-semibold" />
+                  <SortableHeader label="Status" sortKey="status" activeKey={historySort?.key || ('' as GroupHistorySortKey)} direction={historySort?.dir || 'asc'} onToggle={toggleHistorySort} className="py-3 px-4 font-semibold" />
                   <th className="py-3 px-5 font-semibold text-right">Aksi</th>
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {suite.groupHistory.map((h) => (
+                {sortedGroupHistory.map((h) => (
                   <tr key={h.id}>
                     <td className="py-3.5 px-5">
                       <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>

@@ -28,6 +28,7 @@ import {
 import { AppModal } from '../components/AppModal';
 import { ROLE_LABELS } from '../components/AppShell';
 import { SyariAvatar } from '../components/BrandMark';
+import { SortableHeader, type SortDirection } from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
 import { SearchableSelect, WilayahPicker } from '../components/WilayahPicker';
@@ -70,7 +71,7 @@ interface RoleAndSKModuleProps {
   onToast: (msg: string) => void;
 }
 
-type SortKey = 'namaLengkap' | 'pulauPenempatan' | 'provinsiPenempatan' | 'kabupatenPenempatan' | 'unitPenempatan' | 'tanggalMutasi';
+type SortKey = 'namaLengkap' | 'pulauPenempatan' | 'provinsiPenempatan' | 'kabupatenPenempatan' | 'unitPenempatan' | 'skPenempatan' | 'tanggalMutasi';
 type RekapTab = 'Unit' | 'Pulau' | 'Provinsi' | 'Kabupaten';
 type RekapSortKey = 'originalIndex' | 'aktif' | 'tidakAktif' | 'total';
 
@@ -513,6 +514,63 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
     setRekapSort((prev) => ({ key, asc: prev.key === key ? !prev.asc : true }));
   };
 
+  type PersonalHistorySortKey = 'tanggal' | 'sk' | 'lokasi' | 'kode';
+  type MultiRoleSortKey = 'nama' | 'roles' | 'whatsapp' | 'status';
+  type UnitTableSortKey = 'kode' | 'unit';
+  const [myHistSort, setMyHistSort] = useState<{ key: PersonalHistorySortKey; dir: SortDirection }>({ key: 'tanggal', dir: 'desc' });
+  const [multiRoleSort, setMultiRoleSort] = useState<{ key: MultiRoleSortKey; dir: SortDirection } | null>(null);
+  const [unitTableSort, setUnitTableSort] = useState<{ key: UnitTableSortKey; dir: SortDirection }>({ key: 'kode', dir: 'asc' });
+
+  const toggleMyHistSort = (key: PersonalHistorySortKey) => {
+    setMyHistSort((prev) =>
+      prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: key === 'tanggal' ? 'desc' : 'asc' }
+    );
+  };
+  const toggleMultiRoleSort = (key: MultiRoleSortKey) => {
+    setMultiRoleSort((prev) => (prev && prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
+  };
+  const toggleUnitTableSort = (key: UnitTableSortKey) => {
+    setUnitTableSort((prev) => (prev.key === key ? { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' } : { key, dir: 'asc' }));
+  };
+
+  const sortedMultiRoleUsers = useMemo(() => {
+    if (!multiRoleSort) return allUsers.slice(0, 100);
+    const factor = multiRoleSort.dir === 'asc' ? 1 : -1;
+    return [...allUsers]
+      .sort((a, b) => {
+        let cmp = 0;
+        switch (multiRoleSort.key) {
+          case 'nama':
+            cmp = a.namaLengkap.localeCompare(b.namaLengkap, 'id', { sensitivity: 'base' });
+            break;
+          case 'roles': {
+            const ra = (a.roles?.length ? a.roles : [a.role]).map((r) => ROLE_LABELS[r]).join(' · ');
+            const rb = (b.roles?.length ? b.roles : [b.role]).map((r) => ROLE_LABELS[r]).join(' · ');
+            cmp = ra.localeCompare(rb, 'id', { sensitivity: 'base' });
+            break;
+          }
+          case 'whatsapp':
+            cmp = String(a.whatsapp || '').localeCompare(String(b.whatsapp || ''));
+            break;
+          case 'status':
+            cmp = String(a.statusKeaktifan || '').localeCompare(String(b.statusKeaktifan || ''), 'id', { sensitivity: 'base' });
+            break;
+        }
+        return cmp * factor;
+      })
+      .slice(0, 100);
+  }, [allUsers, multiRoleSort]);
+
+  const sortedUnitList = useMemo(() => {
+    const factor = unitTableSort.dir === 'asc' ? 1 : -1;
+    return [...unitList].sort((a, b) => {
+      if (unitTableSort.key === 'kode') {
+        return a.kode.localeCompare(b.kode, 'id', { numeric: true }) * factor;
+      }
+      return a.unit.localeCompare(b.unit, 'id', { sensitivity: 'base' }) * factor;
+    });
+  }, [unitList, unitTableSort]);
+
   const openCreateModal = () => {
     const defaultGender: GenderCode = 'L';
     setPlacementModalMode('create');
@@ -937,7 +995,29 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
   if (isDaiSelf) {
     const myHistory = placementHistory
       .filter((h) => h.idDai === currentUser.id)
-      .sort((a, b) => (a.tanggalMutasi < b.tanggalMutasi ? 1 : -1));
+      .sort((a, b) => {
+        const factor = myHistSort.dir === 'asc' ? 1 : -1;
+        let cmp = 0;
+        switch (myHistSort.key) {
+          case 'tanggal':
+            cmp = String(a.tanggalMutasi || '').localeCompare(String(b.tanggalMutasi || ''));
+            break;
+          case 'sk':
+            cmp = String(a.skPenempatan || '').localeCompare(String(b.skPenempatan || ''), 'id', { sensitivity: 'base' });
+            break;
+          case 'lokasi':
+            cmp = `${a.unit || ''} ${a.kabupaten || a.provinsi || ''}`.localeCompare(
+              `${b.unit || ''} ${b.kabupaten || b.provinsi || ''}`,
+              'id',
+              { sensitivity: 'base' }
+            );
+            break;
+          case 'kode':
+            cmp = String(a.idPenempatan || a.idWilayah || '').localeCompare(String(b.idPenempatan || b.idWilayah || ''));
+            break;
+        }
+        return cmp * factor;
+      });
 
     return (
       <div className="space-y-6">
@@ -1053,10 +1133,10 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
                     color: 'var(--text-muted)',
                   }}
                 >
-                  <th className="py-3 px-5 font-semibold">Tanggal SK</th>
-                  <th className="py-3 px-4 font-semibold">SK Penempatan</th>
-                  <th className="py-3 px-4 font-semibold">Unit & Lokasi</th>
-                  <th className="py-3 px-5 font-semibold">Kode Penempatan</th>
+                  <SortableHeader label="Tanggal SK" sortKey="tanggal" activeKey={myHistSort.key} direction={myHistSort.dir} onToggle={toggleMyHistSort} className="py-3 px-5 font-semibold" />
+                  <SortableHeader label="SK Penempatan" sortKey="sk" activeKey={myHistSort.key} direction={myHistSort.dir} onToggle={toggleMyHistSort} className="py-3 px-4 font-semibold" />
+                  <SortableHeader label="Unit & Lokasi" sortKey="lokasi" activeKey={myHistSort.key} direction={myHistSort.dir} onToggle={toggleMyHistSort} className="py-3 px-4 font-semibold" />
+                  <SortableHeader label="Kode Penempatan" sortKey="kode" activeKey={myHistSort.key} direction={myHistSort.dir} onToggle={toggleMyHistSort} className="py-3 px-5 font-semibold" />
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -1547,7 +1627,14 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
                         <ArrowDownUp className="h-3 w-3 opacity-60" />
                       </button>
                     </th>
-                    <th className="py-3 px-4 font-semibold">SK Penempatan & Riwayat</th>
+                    <SortableHeader
+                      label="SK Penempatan & Riwayat"
+                      sortKey="skPenempatan"
+                      activeKey={sortConfig.key}
+                      direction={sortConfig.asc ? 'asc' : 'desc'}
+                      onToggle={handleSort}
+                      className="py-3 px-4 font-semibold"
+                    />
                     <th className="py-3 px-4 font-semibold text-right">
                       {isSuperAdmin ? 'Aksi' : 'Riwayat'}
                     </th>
@@ -1763,15 +1850,15 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
                     color: 'var(--text-muted)',
                   }}
                 >
-                  <th className="py-3 px-5 font-semibold">Akun & ID</th>
-                  <th className="py-3 px-4 font-semibold">Daftar Peran Dimiliki (Multi-Role)</th>
-                  <th className="py-3 px-4 font-semibold">WhatsApp</th>
-                  <th className="py-3 px-4 font-semibold">Status</th>
+                  <SortableHeader label="Akun & ID" sortKey="nama" activeKey={multiRoleSort?.key || ('' as MultiRoleSortKey)} direction={multiRoleSort?.dir || 'asc'} onToggle={toggleMultiRoleSort} className="py-3 px-5 font-semibold" />
+                  <SortableHeader label="Daftar Peran Dimiliki (Multi-Role)" sortKey="roles" activeKey={multiRoleSort?.key || ('' as MultiRoleSortKey)} direction={multiRoleSort?.dir || 'asc'} onToggle={toggleMultiRoleSort} className="py-3 px-4 font-semibold" />
+                  <SortableHeader label="WhatsApp" sortKey="whatsapp" activeKey={multiRoleSort?.key || ('' as MultiRoleSortKey)} direction={multiRoleSort?.dir || 'asc'} onToggle={toggleMultiRoleSort} className="py-3 px-4 font-semibold" />
+                  <SortableHeader label="Status" sortKey="status" activeKey={multiRoleSort?.key || ('' as MultiRoleSortKey)} direction={multiRoleSort?.dir || 'asc'} onToggle={toggleMultiRoleSort} className="py-3 px-4 font-semibold" />
                   <th className="py-3 px-5 font-semibold text-right">Atur Multi-Role</th>
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {allUsers.slice(0, 100).map((u) => {
+                {sortedMultiRoleUsers.map((u) => {
                   const list = u.roles?.length ? u.roles : [u.role];
                   return (
                     <tr key={u.id}>
@@ -1883,13 +1970,13 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
                       color: 'var(--text-muted)',
                     }}
                   >
-                    <th className="py-3 px-5 font-semibold w-28">Kode</th>
-                    <th className="py-3 px-4 font-semibold">Nama Unit (Sheet Unit)</th>
+                    <SortableHeader label="Kode" sortKey="kode" activeKey={unitTableSort.key} direction={unitTableSort.dir} onToggle={toggleUnitTableSort} className="py-3 px-5 font-semibold w-28" />
+                    <SortableHeader label="Nama Unit (Sheet Unit)" sortKey="unit" activeKey={unitTableSort.key} direction={unitTableSort.dir} onToggle={toggleUnitTableSort} className="py-3 px-4 font-semibold" />
                     <th className="py-3 px-5 font-semibold text-right">Hapus</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {unitList.map((u, idx) => (
+                  {sortedUnitList.map((u, idx) => (
                     <tr key={`${u.kode}-${u.unit}-${idx}`}>
                       <td className="py-3 px-5 font-mono-code font-bold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
                         {u.kode}
