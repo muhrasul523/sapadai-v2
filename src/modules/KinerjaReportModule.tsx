@@ -1409,7 +1409,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   Pengaturan Jadwal, Akses, Amanah & Tombol Konfirmasi
                 </h2>
                 <p className="text-xs mt-1" style={{ color: 'var(--text-secondary)' }}>
-                  Disimpan ringan di server Apps Script (tanpa tab sheet tambahan) dan langsung tersinkron ke seluruh browser & pengguna.
+                  Perubahan yang disimpan langsung berlaku untuk seluruh pengguna.
                 </p>
               </div>
               <button

@@ -52,11 +52,11 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
           Manajemen Akun Dai
         </h1>
         <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-          Kelola nomor WhatsApp, ganti/reset kata sandi dengan verifikasi token 5 menit (Wapisender WA &amp; Email resmi{' '}
+          Kelola nomor WhatsApp, ganti/reset kata sandi dengan kode verifikasi 5 menit melalui WhatsApp &amp; Email resmi{' '}
           <span className="font-mono-code font-semibold">
             {gateway?.emailSenderAlias || 'lajnahdai.dpp@gmail.com'}
           </span>
-          ), serta cek status akun Anda.
+          , serta cek status akun Anda.
         </p>
       </div>
 

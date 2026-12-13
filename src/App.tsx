@@ -52,6 +52,8 @@ import type {
   ContactPerson,
   DocumentItem,
   KafalahRecord,
+  KafalahTanggunganConfig,
+  KafalahTanggunganRule,
   KinerjaInitData,
   KinerjaReportRecord,
   KinerjaScoringConfig,
@@ -138,6 +140,12 @@ export default function App() {
   );
   const [leaveConfig, setLeaveConfig] = useState<LeaveConfig>(() =>
     apiService.getCachedLeaveConfig()
+  );
+  const [kafalahTanggunganRules, setKafalahTanggunganRules] = useState<KafalahTanggunganRule[]>(
+    () => apiService.getCachedKafalahTanggunganRules()
+  );
+  const [kafalahTanggunganConfig, setKafalahTanggunganConfig] = useState<KafalahTanggunganConfig>(
+    () => apiService.getCachedKafalahTanggunganConfig()
   );
   const [savingScoringConfig, setSavingScoringConfig] = useState(false);
 
@@ -266,6 +274,12 @@ export default function App() {
     void apiService.getLeaveConfig().then((lRes) => {
       if (!cancelled && lRes.config) {
         setLeaveConfig(lRes.config);
+      }
+    });
+    void apiService.listKafalahTanggungan().then((ktRes) => {
+      if (!cancelled) {
+        if (Array.isArray(ktRes.items)) setKafalahTanggunganRules(ktRes.items);
+        if (ktRes.config) setKafalahTanggunganConfig(ktRes.config);
       }
     });
 
@@ -712,6 +726,42 @@ export default function App() {
     return { ok: res.ok, error: res.error };
   };
 
+  const handleSaveKafalahTanggunganRules = async (
+    items: KafalahTanggunganRule | KafalahTanggunganRule[]
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await apiService.upsertKafalahTanggungan(items, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role === 'public' ? undefined : session.role,
+    });
+    if (Array.isArray(res.items)) setKafalahTanggunganRules(res.items);
+    if (res.config) setKafalahTanggunganConfig(res.config);
+    return { ok: res.ok, error: res.error };
+  };
+
+  const handleDeleteKafalahTanggunganRule = async (
+    id: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await apiService.deleteKafalahTanggungan(id, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role === 'public' ? undefined : session.role,
+    });
+    if (Array.isArray(res.items)) setKafalahTanggunganRules(res.items);
+    return { ok: res.ok, error: res.error };
+  };
+
+  const handleSaveKafalahTanggunganConfig = async (
+    cfg: KafalahTanggunganConfig
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await apiService.saveKafalahTanggunganConfig(cfg, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+    });
+    if (res.config) setKafalahTanggunganConfig(res.config);
+    return { ok: res.ok, error: res.error };
+  };
+
   const handleSaveDocument = async (doc: DocumentItem) => {
     const next = await apiService.upsertDocument(doc);
     setSnapshot(next);
@@ -730,16 +780,14 @@ export default function App() {
   const handleReloadData = async () => {
     setSyncingOverlay((prev) => ({
       active: true,
-      label: 'Menyinkronkan data dari Google Apps Script...',
+      label: 'Memuat data terbaru...',
       seed: prev.seed + 1,
     }));
     const res = await apiService.bootstrap({ lite: true });
     setSnapshot(res.data);
     if (res.data.branding) setBranding(res.data.branding);
     setSyncingOverlay((prev) => ({ ...prev, active: false }));
-    showToast(
-      res.notice || 'Data berhasil disinkronkan dari Google Apps Script.'
-    );
+    showToast(res.notice || 'Data terbaru berhasil dimuat.');
     if (res.mode === 'lite') {
       void apiService.bootstrapDetails(res.data).then((fullSnap) => {
         if (fullSnap) setSnapshot(fullSnap);
@@ -958,17 +1006,30 @@ export default function App() {
           />
         );
       case 'tanggungan_kafalah':
-        return (
+        return session.role === 'super_admin' ||
+          session.role === 'admin' ||
+          session.role === 'admin_muslimah' ? (
           <TanggunganKafalahModule
             role={session.role}
             currentUser={currentUser}
-            allUsers={snapshot.users}
             scopedUsers={scopedUsers}
+            rules={kafalahTanggunganRules}
+            config={kafalahTanggunganConfig}
             isLoading={isDataLoading}
-            onUpdateUser={handleSaveUser}
+            onSaveRules={handleSaveKafalahTanggunganRules}
+            onDeleteRule={handleDeleteKafalahTanggunganRule}
+            onSaveConfig={
+              session.role === 'super_admin' ? handleSaveKafalahTanggunganConfig : undefined
+            }
+            onRefresh={async () => {
+              const res = await apiService.listKafalahTanggungan();
+              if (Array.isArray(res.items)) setKafalahTanggunganRules(res.items);
+              if (res.config) setKafalahTanggunganConfig(res.config);
+              showToast('Data Tanggungan & Penyesuaian Kafalah berhasil disegarkan.');
+            }}
             onToast={showToast}
           />
-        );
+        ) : null;
       case 'perizinan':
         return (
           <PerizinanModule

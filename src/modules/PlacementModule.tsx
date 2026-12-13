@@ -722,7 +722,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
         Kolom: 'SK Penempatan',
         Wajib: 'Disarankan',
         Keterangan:
-          'Nomor/Teks SK Penempatan. Jika dikosongkan, sistem otomatis mengisi sesuai Unit & Wilayah terdeteksi.',
+          'Nomor/Teks SK Penempatan. Jika dikosongkan, akan terisi otomatis sesuai Unit & Wilayah terdeteksi.',
       },
       {
         Kolom: 'Unit Penempatan (Opsional)',
@@ -818,8 +818,8 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
       if (needsKecIndex || needsKelIndex) {
         setImportParseStatus(
           needsKelIndex
-            ? 'Memuat indeks resmi Kecamatan & Kelurahan Kemendagri...'
-            : 'Memuat indeks resmi Kecamatan Kemendagri...'
+            ? 'Memuat daftar resmi Kecamatan & Kelurahan Kemendagri...'
+            : 'Memuat daftar resmi Kecamatan Kemendagri...'
         );
       }
 
@@ -1212,7 +1212,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
 
       if (preview.length === 0) {
         setImportError(
-          'Tidak ditemukan baris data. Pastikan kolom "ID Dai" dan "Kode Wilayah" terisi pada sheet pertama.'
+          'Tidak ditemukan baris data. Pastikan kolom "ID Dai" dan "Kode Wilayah" terisi pada lembar pertama berkas.'
         );
       } else {
         setImportRows(preview);

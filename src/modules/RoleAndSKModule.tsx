@@ -2169,7 +2169,7 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
                 onChange={(e) => setFormRecordHistory(e.target.checked)}
               />
               <span style={{ color: 'var(--text-secondary)' }}>
-                Catat otomatis ke Sheet <strong>Riwayat</strong> (arsip mutasi SK)
+                Catat otomatis ke <strong>Riwayat Mutasi SK</strong>
               </span>
             </label>
           </div>
@@ -2412,12 +2412,12 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
       <AppModal
         open={Boolean(isSuperAdmin && showImportModal)}
         onClose={() => setShowImportModal(false)}
-        title="Import CSV / Excel Database Penempatan"
+        title="Impor Data Penempatan (Excel / CSV)"
         maxWidthClass="max-w-lg"
       >
         <div className="space-y-4 text-xs">
           <p style={{ color: 'var(--text-secondary)' }}>
-            Unggah file <span className="font-mono-code">.csv</span> atau <span className="font-mono-code">.xlsx</span> dari sheet <strong>Penempatan</strong> (kolom <span className="font-mono-code">ID_Dai, Nama, Status, ID_Penempatan, Unit, ID_Wilayah, Pulau, Provinsi, Kabupaten, SK_Penempatan, TanggalMutasi, LastUpdate</span>). Data digabung otomatis berdasarkan <span className="font-mono-code">ID_Dai</span> tanpa duplikat.
+            Unggah berkas <span className="font-mono-code">.csv</span> atau <span className="font-mono-code">.xlsx</span> data <strong>Penempatan</strong> (kolom <span className="font-mono-code">ID_Dai, Nama, Status, ID_Penempatan, Unit, ID_Wilayah, Pulau, Provinsi, Kabupaten, SK_Penempatan, TanggalMutasi, LastUpdate</span>). Data digabung otomatis berdasarkan <span className="font-mono-code">ID_Dai</span> tanpa duplikat.
           </p>
 
           <div>

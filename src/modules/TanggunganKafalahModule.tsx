@@ -1,606 +1,2627 @@
-import React, { useMemo, useState } from 'react';
-import { Download, Edit3, HeartHandshake, Plus, Search, Trash2, Users } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Building2,
+  Calendar,
+  CalendarClock,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Download,
+  Edit3,
+  Eye,
+  HeartHandshake,
+  Lock,
+  MapPin,
+  MinusCircle,
+  Pencil,
+  Plus,
+  PlusCircle,
+  RefreshCw,
+  Scissors,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sparkles,
+  Trash2,
+  Unlock,
+  X,
+} from 'lucide-react';
 import { AppModal } from '../components/AppModal';
 import { SyariAvatar } from '../components/BrandMark';
 import {
-  SortableHeader,
   TablePagination,
   TableSkeletonRows,
-  useDataTable,
+  useTablePagination,
 } from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { SearchableSelect, type SearchableOption } from '../components/WilayahPicker';
+import { wilayahService, type WilayahMaster } from '../services/wilayahService';
 import type {
   AuthRole,
-  GenderCode,
-  TanggunganItem,
+  KafalahTanggunganCategory,
+  KafalahTanggunganConfig,
+  KafalahTanggunganRule,
+  PersaudaraanTingkat,
+  TerminOptionItem,
   UserAccount,
 } from '../types/sapadai';
-import { exportToCSV, formatDateId } from '../utils/formatters';
+import { exportToCSV, formatRupiah } from '../utils/formatters';
+import {
+  CATEGORY_META_MAP,
+  KAFALAH_TANGGUNGAN_CATEGORIES,
+  clampDayOfMonth,
+  closeRuleBeforeMonth,
+  compareYearMonth,
+  countInclusiveMonths,
+  describeRuleValidityForMonth,
+  formatRulePeriodLabel,
+  formatRupiahInputValue,
+  formatTerminDateRange,
+  formatTerminOptionLabel,
+  formatYearMonthId,
+  formatYearMonthShortId,
+  getCurrentYearMonth,
+  getMonthOptions,
+  getYearOptions,
+  isRuleActiveInMonth,
+  matchTerminOptionForRule,
+  parseRupiahInput,
+  parseYearMonth,
+  resolveDaiMonthKafalahRules,
+  shiftYearMonth,
+  toYearMonth,
+  type DaiMonthlyKafalahSummary,
+} from '../utils/kafalahTanggunganHelpers';
+import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
 
 interface TanggunganKafalahModuleProps {
   role: AuthRole;
   currentUser: UserAccount;
-  allUsers: UserAccount[];
   scopedUsers: UserAccount[];
+  rules: KafalahTanggunganRule[];
+  config: KafalahTanggunganConfig;
   isLoading?: boolean;
-  onUpdateUser: (updated: UserAccount) => Promise<void>;
+  onSaveRules: (
+    items: KafalahTanggunganRule | KafalahTanggunganRule[]
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteRule: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onSaveConfig?: (
+    nextConfig: KafalahTanggunganConfig
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onRefresh?: () => Promise<void>;
   onToast: (msg: string) => void;
 }
 
-type TanggunganSortKey =
-  | 'daiNama'
-  | 'nama'
-  | 'hubungan'
-  | 'gender'
-  | 'tanggalLahir'
-  | 'statusTanggungan';
+type MainTab = 'rekap' | 'daftar' | 'pengaturan';
+type PeriodMode = 'seterusnya' | 'satu_bulan' | 'rentang';
 
-const HUBUNGAN_OPTIONS: TanggunganItem['hubungan'][] = [
-  'Istri',
-  'Suami',
-  'Anak',
-  'Orang Tua',
-  'Lainnya',
-];
+interface DaiMatrixRow {
+  user: UserAccount;
+  nama: string;
+  wilayah: string;
+  provinsi: string;
+  summary: DaiMonthlyKafalahSummary;
+}
+
+const MONTH_OPTIONS = getMonthOptions();
 
 export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = ({
   role,
   currentUser,
-  allUsers,
   scopedUsers,
+  rules,
+  config,
   isLoading = false,
-  onUpdateUser,
+  onSaveRules,
+  onDeleteRule,
+  onSaveConfig,
+  onRefresh,
   onToast,
 }) => {
   const isSuperAdmin = role === 'super_admin';
-  const isDaiSelf = role === 'dai' || role === 'daiyah';
-  const canEditOwn = isDaiSelf;
-  const canEditAny = isSuperAdmin;
+  const isAdminIkhwan = role === 'admin';
+  const isAdminMuslimah = role === 'admin_muslimah';
+  const isAllowedRole = isSuperAdmin || isAdminIkhwan || isAdminMuslimah;
 
+  const canEdit =
+    isSuperAdmin ||
+    (isAdminIkhwan && Boolean(config.allowAdminEdit)) ||
+    (isAdminMuslimah && Boolean(config.allowAdminMuslimahEdit));
+
+  // State bulan aktif yang sedang dilihat / dikelola (YYYY-MM)
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => getCurrentYearMonth());
+  const [activeTab, setActiveTab] = useState<MainTab>('rekap');
+
+  // Filter bersama
   const [search, setSearch] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'Aktif Ditanggung' | 'Tidak Ditanggung'>('ALL');
-  const [hubunganFilter, setHubunganFilter] = useState<'ALL' | TanggunganItem['hubungan']>('ALL');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
-  const [selectedDaiId, setSelectedDaiId] = useState<string>(currentUser.id);
-  const [modalOpen, setModalOpen] = useState(false);
-  const [targetUserId, setTargetUserId] = useState<string>(currentUser.id);
-  const [editingItem, setEditingItem] = useState<TanggunganItem | null>(null);
+  const [wilayahFilter, setWilayahFilter] = useState<string>('ALL');
+  const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'HAS_ANY' | KafalahTanggunganCategory>('ALL');
+  const [daftarScope, setDaftarScope] = useState<'active_month' | 'all_history'>('active_month');
+  const [refreshing, setRefreshing] = useState(false);
+
+  // Master wilayah resmi Kemendagri (untuk Persaudaraan DPW / DPD)
+  const [wilayahMaster, setWilayahMaster] = useState<WilayahMaster | null>(null);
+  useEffect(() => {
+    let active = true;
+    wilayahService
+      .loadMaster()
+      .then((m) => {
+        if (active) setWilayahMaster(m);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Modal Kelola 1 Dai
+  const [manageDaiId, setManageDaiId] = useState<string | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
+  const [stoppingRuleId, setStoppingRuleId] = useState<string | null>(null);
+
+  // Modal Tambah / Edit Aturan
+  const [editorOpen, setEditorOpen] = useState(false);
+  const [editingRuleId, setEditingRuleId] = useState<string | null>(null);
+  const [splitSourceRule, setSplitSourceRule] = useState<KafalahTanggunganRule | null>(null);
+  const [formDaiId, setFormDaiId] = useState<string>('');
+  const [formKategori, setFormKategori] = useState<KafalahTanggunganCategory>('tanggungan');
+  const [formBulanMulai, setFormBulanMulai] = useState<string>(selectedMonth);
+  const [formPeriodMode, setFormPeriodMode] = useState<PeriodMode>('seterusnya');
+  const [formBulanSelesai, setFormBulanSelesai] = useState<string>(selectedMonth);
+  const [formNominalText, setFormNominalText] = useState<string>('');
+  const [formTerminTanggal, setFormTerminTanggal] = useState<string>(() =>
+    config.terminOptions[0]
+      ? formatTerminOptionLabel(config.terminOptions[0])
+      : 'Termin 1 (Tgl 1–5)'
+  );
+  const [formPihakPenanggung, setFormPihakPenanggung] = useState<string>(
+    config.pihakPenanggungOptions[0] || 'DPW'
+  );
+  const [formPersaudaraanTingkat, setFormPersaudaraanTingkat] = useState<PersaudaraanTingkat>('DPW');
+  const [formPersaudaraanKode, setFormPersaudaraanKode] = useState<string>('');
+  const [formPersaudaraanNama, setFormPersaudaraanNama] = useState<string>('');
+  const [formPersaudaraanProv, setFormPersaudaraanProv] = useState<string>('');
+  const [formPersaudaraanKab, setFormPersaudaraanKab] = useState<string>('');
+  const [formKeterangan, setFormKeterangan] = useState<string>('');
+  const [formError, setFormError] = useState<string>('');
   const [saveState, setSaveState] = useState<SaveVisualState>('idle');
 
-  const directoryUsers = useMemo(() => {
-    const base = isSuperAdmin ? allUsers : scopedUsers;
-    if (isDaiSelf) return [currentUser];
-    return base.filter((u) => {
-      if (genderFilter !== 'ALL' && u.gender !== genderFilter) return false;
+  // Pengaturan Super Admin (editable draft)
+  const [cfgAllowAdmin, setCfgAllowAdmin] = useState<boolean>(config.allowAdminEdit);
+  const [cfgAllowMuslimah, setCfgAllowMuslimah] = useState<boolean>(config.allowAdminMuslimahEdit);
+  const [cfgPihakList, setCfgPihakList] = useState<string[]>(config.pihakPenanggungOptions);
+  const [cfgTerminOptions, setCfgTerminOptions] = useState<TerminOptionItem[]>(config.terminOptions);
+  const [newPihakInput, setNewPihakInput] = useState('');
+  const [editingPihakIdx, setEditingPihakIdx] = useState<number | null>(null);
+  const [editingPihakVal, setEditingPihakVal] = useState('');
+  const [newTerminNama, setNewTerminNama] = useState('');
+  const [newTerminStart, setNewTerminStart] = useState<number>(1);
+  const [newTerminEnd, setNewTerminEnd] = useState<number>(5);
+  const [editingTerminId, setEditingTerminId] = useState<string | null>(null);
+  const [editingTerminNama, setEditingTerminNama] = useState('');
+  const [editingTerminStart, setEditingTerminStart] = useState<number>(1);
+  const [editingTerminEnd, setEditingTerminEnd] = useState<number>(5);
+  const [cfgSaveState, setCfgSaveState] = useState<SaveVisualState>('idle');
+  const [togglingPerm, setTogglingPerm] = useState<'admin' | 'muslimah' | null>(null);
+
+  useEffect(() => {
+    setCfgAllowAdmin(config.allowAdminEdit);
+    setCfgAllowMuslimah(config.allowAdminMuslimahEdit);
+    setCfgPihakList(config.pihakPenanggungOptions);
+    setCfgTerminOptions(config.terminOptions);
+  }, [config]);
+
+  // Daftar Dai/Daiyah sesuai RBAC role aktif (tidak menampilkan Super Admin / akun non-Dai)
+  const directoryDai = useMemo(() => {
+    return scopedUsers
+      .filter((u) => {
+        if (u.role === 'super_admin') return false;
+        if (isAdminIkhwan && u.gender !== 'L') return false;
+        if (isAdminMuslimah && u.gender !== 'P') return false;
+        return true;
+      })
+      .sort((a, b) => getCanonicalDaiName(a).localeCompare(getCanonicalDaiName(b), 'id'));
+  }, [scopedUsers, isAdminIkhwan, isAdminMuslimah]);
+
+  const daiMap = useMemo(() => {
+    const map = new Map<string, UserAccount>();
+    directoryDai.forEach((u) => map.set(u.id.trim().toUpperCase(), u));
+    return map;
+  }, [directoryDai]);
+
+  // Rules scoped by gender (Admin Ikhwan hanya lihat L, Admin Muslimah hanya lihat P)
+  const scopedRules = useMemo(() => {
+    return rules.filter((r) => {
+      if (isAdminIkhwan && r.gender !== 'L') return false;
+      if (isAdminMuslimah && r.gender !== 'P') return false;
       return true;
     });
-  }, [isSuperAdmin, isDaiSelf, allUsers, scopedUsers, currentUser, genderFilter]);
+  }, [rules, isAdminIkhwan, isAdminMuslimah]);
 
-  const flatRows = useMemo(() => {
+  // Opsi filter wilayah provinsi
+  const wilayahOptions = useMemo(() => {
+    const set = new Set<string>();
+    directoryDai.forEach((u) => {
+      const p = (u.provinsiPenempatan || '').trim();
+      if (p) set.add(p);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+  }, [directoryDai]);
+
+  // Matriks Rekap Bulanan per Dai
+  const allMatrixRows = useMemo<DaiMatrixRow[]>(() => {
+    return directoryDai.map((u) => {
+      const nama = getCanonicalDaiName(u);
+      const wilayah = [u.kabupatenPenempatan, u.provinsiPenempatan].filter(Boolean).join(', ') || '-';
+      const provinsi = u.provinsiPenempatan || 'Belum Diatur';
+      const summary = resolveDaiMonthKafalahRules(u.id, scopedRules, selectedMonth);
+      return { user: u, nama, wilayah, provinsi, summary };
+    });
+  }, [directoryDai, scopedRules, selectedMonth]);
+
+  const filteredMatrixRows = useMemo(() => {
     const q = search.trim().toLowerCase();
-    const list: { user: UserAccount; item: TanggunganItem }[] = [];
-    for (const u of directoryUsers) {
-      for (const item of u.tanggungan || []) {
-        if (statusFilter !== 'ALL' && item.statusTanggungan !== statusFilter) continue;
-        if (hubunganFilter !== 'ALL' && item.hubungan !== hubunganFilter) continue;
-        if (
-          q &&
-          !u.namaLengkap.toLowerCase().includes(q) &&
-          !u.id.toLowerCase().includes(q) &&
-          !item.nama.toLowerCase().includes(q) &&
-          !item.hubungan.toLowerCase().includes(q) &&
-          !(item.keterangan || '').toLowerCase().includes(q)
-        ) {
-          continue;
-        }
-        list.push({ user: u, item });
-      }
-    }
-    return list;
-  }, [directoryUsers, search, statusFilter, hubunganFilter]);
+    return allMatrixRows.filter((row) => {
+      if (isSuperAdmin && genderFilter !== 'ALL' && row.user.gender !== genderFilter) return false;
+      if (wilayahFilter !== 'ALL' && row.provinsi !== wilayahFilter) return false;
+      if (categoryFilter === 'HAS_ANY' && !row.summary.hasAnyRule) return false;
+      if (categoryFilter === 'termin' && !row.summary.terminRule) return false;
+      if (categoryFilter === 'penambah' && row.summary.penambahList.length === 0) return false;
+      if (categoryFilter === 'pengurang' && row.summary.pengurangList.length === 0) return false;
+      if (categoryFilter === 'khusus' && !row.summary.khususRule) return false;
+      if (categoryFilter === 'tanggungan' && row.summary.tanggunganList.length === 0) return false;
+      if (categoryFilter === 'persaudaraan' && row.summary.persaudaraanList.length === 0) return false;
 
-  const tanggunganTable = useDataTable<{ user: UserAccount; item: TanggunganItem }, TanggunganSortKey>({
-    items: flatRows,
-    initialSortKey: isDaiSelf ? 'nama' : 'daiNama',
-    initialSortDir: 'asc',
-    defaultPageSize: 20,
-    getSortValue: ({ user, item }, key) => {
-      switch (key) {
-        case 'daiNama':
-          return user.namaLengkap;
-        case 'nama':
-          return item.nama;
-        case 'hubungan':
-          return item.hubungan;
-        case 'gender':
-          return item.gender;
-        case 'tanggalLahir':
-          return item.tanggalLahir || '';
-        case 'statusTanggungan':
-          return item.statusTanggungan;
+      if (q) {
+        const rulesText = row.summary.allActiveRules
+          .map((r) => `${r.terminTanggal || ''} ${r.pihakPenanggung || ''} ${r.persaudaraanNamaWilayah || ''} ${r.persaudaraanKodeWilayah || ''} ${r.keterangan || ''}`)
+          .join(' ');
+        const hay = `${row.nama} ${row.user.id} ${row.wilayah} ${rulesText}`.toLowerCase();
+        if (!hay.includes(q)) return false;
       }
-    },
+      return true;
+    });
+  }, [allMatrixRows, isSuperAdmin, genderFilter, wilayahFilter, categoryFilter, search]);
+
+  const matrixPagination = useTablePagination(filteredMatrixRows, {
+    defaultPageSize: 20,
+    resetDeps: [selectedMonth, search, genderFilter, wilayahFilter, categoryFilter],
   });
 
-  const summary = useMemo(() => {
-    const totalTanggungan = flatRows.length;
-    const aktif = flatRows.filter((r) => r.item.statusTanggungan === 'Aktif Ditanggung').length;
-    const daiMemilikiTanggungan = new Set(flatRows.map((r) => r.user.id)).size;
-    return { totalTanggungan, aktif, daiMemilikiTanggungan };
-  }, [flatRows]);
+  // Daftar Aturan & Riwayat (Flat)
+  const filteredFlatRules = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return scopedRules
+      .filter((r) => {
+        if (daftarScope === 'active_month' && !isRuleActiveInMonth(r, selectedMonth)) return false;
+        if (isSuperAdmin && genderFilter !== 'ALL' && r.gender !== genderFilter) return false;
+        if (wilayahFilter !== 'ALL') {
+          const u = daiMap.get(r.daiId.trim().toUpperCase());
+          if ((u?.provinsiPenempatan || 'Belum Diatur') !== wilayahFilter) return false;
+        }
+        if (
+          categoryFilter !== 'ALL' &&
+          categoryFilter !== 'HAS_ANY' &&
+          r.kategori !== categoryFilter
+        ) {
+          return false;
+        }
+        if (q) {
+          const u = daiMap.get(r.daiId.trim().toUpperCase());
+          const hay = `${r.namaDai} ${u ? getCanonicalDaiName(u) : ''} ${r.daiId} ${r.kategori} ${r.terminTanggal || ''} ${r.pihakPenanggung || ''} ${r.persaudaraanNamaWilayah || ''} ${r.persaudaraanKodeWilayah || ''} ${r.keterangan || ''}`.toLowerCase();
+          if (!hay.includes(q)) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const cmp = compareYearMonth(b.bulanMulai, a.bulanMulai);
+        if (cmp !== 0) return cmp;
+        return String(b.updatedAt || b.createdAt || '').localeCompare(
+          String(a.updatedAt || a.createdAt || '')
+        );
+      });
+  }, [
+    scopedRules,
+    daftarScope,
+    selectedMonth,
+    isSuperAdmin,
+    genderFilter,
+    wilayahFilter,
+    categoryFilter,
+    search,
+    daiMap,
+  ]);
 
-  const openAddModal = (ownerId?: string) => {
-    const uid = ownerId || (isDaiSelf ? currentUser.id : selectedDaiId || directoryUsers[0]?.id || currentUser.id);
-    setTargetUserId(uid);
-    setEditingItem({
-      id: `TGG-${Date.now().toString().slice(-5)}`,
-      nama: '',
-      hubungan: currentUser.gender === 'P' && isDaiSelf ? 'Anak' : 'Istri',
-      gender: 'P',
-      tanggalLahir: '',
-      statusTanggungan: 'Aktif Ditanggung',
-      keterangan: '',
-    });
-    setSaveState('idle');
-    setModalOpen(true);
+  const daftarPagination = useTablePagination(filteredFlatRules, {
+    defaultPageSize: 20,
+    resetDeps: [selectedMonth, daftarScope, search, genderFilter, wilayahFilter, categoryFilter],
+  });
+
+  // KPI Dinamis untuk bulan & filter aktif
+  const kpi = useMemo(() => {
+    let totalPenambah = 0;
+    let countPenambahDai = 0;
+    let totalPengurang = 0;
+    let countPengurangDai = 0;
+    let totalKhusus = 0;
+    let countKhususDai = 0;
+    let totalTanggungan = 0;
+    let countTanggunganDai = 0;
+    let totalPersaudaraan = 0;
+    let countPersaudaraanDai = 0;
+    let countTerminDai = 0;
+    let unmatchedTerminCount = 0;
+
+    const terminCounts = new Map<string, number>();
+    config.terminOptions.forEach((opt) => terminCounts.set(opt.id, 0));
+
+    for (const row of filteredMatrixRows) {
+      const s = row.summary;
+      if (s.terminRule) {
+        countTerminDai++;
+        const matched = matchTerminOptionForRule(
+          s.terminRule.terminTanggal,
+          config.terminOptions
+        );
+        if (matched) {
+          terminCounts.set(matched.id, (terminCounts.get(matched.id) || 0) + 1);
+        } else {
+          unmatchedTerminCount++;
+        }
+      }
+      if (s.totalPenambah > 0) {
+        totalPenambah += s.totalPenambah;
+        countPenambahDai++;
+      }
+      if (s.totalPengurang > 0) {
+        totalPengurang += s.totalPengurang;
+        countPengurangDai++;
+      }
+      if (s.khususRule && s.khususRule.nominal > 0) {
+        totalKhusus += s.khususRule.nominal;
+        countKhususDai++;
+      }
+      if (s.totalTanggungan > 0) {
+        totalTanggungan += s.totalTanggungan;
+        countTanggunganDai++;
+      }
+      if (s.totalPersaudaraan > 0) {
+        totalPersaudaraan += s.totalPersaudaraan;
+        countPersaudaraanDai++;
+      }
+    }
+
+    const terminBreakdown = config.terminOptions.map((opt) => ({
+      option: opt,
+      count: terminCounts.get(opt.id) || 0,
+    }));
+
+    return {
+      totalPenambah,
+      countPenambahDai,
+      totalPengurang,
+      countPengurangDai,
+      totalKhusus,
+      countKhususDai,
+      totalTanggungan,
+      countTanggunganDai,
+      totalPersaudaraan,
+      countPersaudaraanDai,
+      countTerminDai,
+      terminBreakdown,
+      unmatchedTerminCount,
+      totalDaiTeratur: filteredMatrixRows.filter((r) => r.summary.hasAnyRule).length,
+    };
+  }, [filteredMatrixRows, config.terminOptions]);
+
+  // Opsi SearchableSelect Dai
+  const daiSelectOptions = useMemo<SearchableOption[]>(() => {
+    return directoryDai.map((u) => ({
+      value: u.id,
+      label: getCanonicalDaiName(u),
+      sublabel: `${u.id} · ${u.provinsiPenempatan || '-'}`,
+    }));
+  }, [directoryDai]);
+
+  // Opsi SearchableSelect Wilayah DPW (Provinsi) & DPD (Kabupaten/Kota)
+  const dpwOptions = useMemo<SearchableOption[]>(() => {
+    if (!wilayahMaster) return [];
+    return wilayahMaster.provinsi.map((p) => ({
+      value: p.id,
+      label: `DPW ${p.nama}`,
+      sublabel: `Kode ${p.id} · ${p.pulau}`,
+    }));
+  }, [wilayahMaster]);
+
+  const dpdOptions = useMemo<SearchableOption[]>(() => {
+    if (!wilayahMaster) return [];
+    return wilayahMaster.kabupaten.map((k) => ({
+      value: k.id,
+      label: `DPD ${k.nama}`,
+      sublabel: `${k.prov} · Kode ${k.id}`,
+    }));
+  }, [wilayahMaster]);
+
+  const handleSelectPersaudaraanWilayah = (code: string) => {
+    if (!code || !wilayahMaster) {
+      setFormPersaudaraanKode('');
+      setFormPersaudaraanNama('');
+      setFormPersaudaraanProv('');
+      setFormPersaudaraanKab('');
+      return;
+    }
+    if (formPersaudaraanTingkat === 'DPW') {
+      const prov = wilayahMaster.provinsi.find((p) => p.id === code);
+      if (prov) {
+        setFormPersaudaraanKode(prov.id);
+        setFormPersaudaraanNama(`DPW ${prov.nama}`);
+        setFormPersaudaraanProv(prov.nama);
+        setFormPersaudaraanKab('');
+      }
+    } else {
+      const kab = wilayahMaster.kabupaten.find((k) => k.id === code);
+      if (kab) {
+        setFormPersaudaraanKode(kab.id);
+        setFormPersaudaraanNama(`DPD ${kab.nama}`);
+        setFormPersaudaraanProv(kab.prov);
+        setFormPersaudaraanKab(kab.nama);
+      }
+    }
   };
 
-  const openEditModal = (ownerId: string, item: TanggunganItem) => {
-    setTargetUserId(ownerId);
-    setEditingItem({ ...item });
+  // Helper buka Modal Tambah
+  const openAddModal = (
+    presetDaiId?: string,
+    presetKategori: KafalahTanggunganCategory = 'tanggungan'
+  ) => {
+    if (!canEdit) {
+      onToast('Mode lihat saja. Hubungi Super Admin untuk membuka izin pengeditan.');
+      return;
+    }
+    setEditingRuleId(null);
+    setSplitSourceRule(null);
+    setFormDaiId(presetDaiId || directoryDai[0]?.id || '');
+    setFormKategori(presetKategori);
+    setFormBulanMulai(selectedMonth);
+    setFormPeriodMode('seterusnya');
+    setFormBulanSelesai(selectedMonth);
+    setFormNominalText('');
+    const defaultTerminLabel = config.terminOptions[0]
+      ? formatTerminOptionLabel(config.terminOptions[0])
+      : 'Termin 1 (Tgl 1–5)';
+    setFormTerminTanggal(defaultTerminLabel);
+    setFormPihakPenanggung(config.pihakPenanggungOptions[0] || 'DPW');
+    setFormPersaudaraanTingkat('DPW');
+    setFormPersaudaraanKode('');
+    setFormPersaudaraanNama('');
+    setFormPersaudaraanProv('');
+    setFormPersaudaraanKab('');
+    setFormKeterangan('');
+    setFormError('');
     setSaveState('idle');
-    setModalOpen(true);
+    setEditorOpen(true);
   };
 
-  const handleSave = async (e: React.FormEvent) => {
+  // Helper buka Modal Edit langsung aturan
+  const openEditModal = (rule: KafalahTanggunganRule) => {
+    if (!canEdit) return;
+    const defaultTerminLabel = config.terminOptions[0]
+      ? formatTerminOptionLabel(config.terminOptions[0])
+      : 'Termin 1 (Tgl 1–5)';
+    const matchedTermin = matchTerminOptionForRule(rule.terminTanggal, config.terminOptions);
+    setEditingRuleId(rule.id);
+    setSplitSourceRule(null);
+    setFormDaiId(rule.daiId);
+    setFormKategori(rule.kategori);
+    setFormBulanMulai(rule.bulanMulai || selectedMonth);
+    if (!rule.bulanSelesai) {
+      setFormPeriodMode('seterusnya');
+      setFormBulanSelesai(rule.bulanMulai || selectedMonth);
+    } else if (rule.bulanSelesai === rule.bulanMulai) {
+      setFormPeriodMode('satu_bulan');
+      setFormBulanSelesai(rule.bulanSelesai);
+    } else {
+      setFormPeriodMode('rentang');
+      setFormBulanSelesai(
+        compareYearMonth(rule.bulanSelesai, rule.bulanMulai || selectedMonth) < 0
+          ? rule.bulanMulai || selectedMonth
+          : rule.bulanSelesai
+      );
+    }
+    setFormNominalText(rule.nominal > 0 ? formatRupiahInputValue(rule.nominal) : '');
+    setFormTerminTanggal(
+      matchedTermin
+        ? formatTerminOptionLabel(matchedTermin)
+        : rule.terminTanggal || defaultTerminLabel
+    );
+    setFormPihakPenanggung(rule.pihakPenanggung || config.pihakPenanggungOptions[0] || 'DPW');
+    setFormPersaudaraanTingkat(rule.persaudaraanTingkat || 'DPW');
+    setFormPersaudaraanKode(rule.persaudaraanKodeWilayah || '');
+    setFormPersaudaraanNama(rule.persaudaraanNamaWilayah || '');
+    setFormPersaudaraanProv(rule.persaudaraanProvinsi || '');
+    setFormPersaudaraanKab(rule.persaudaraanKabupaten || '');
+    setFormKeterangan(rule.keterangan || '');
+    setFormError('');
+    setSaveState('idle');
+    setEditorOpen(true);
+  };
+
+  // Helper buka Modal Ubah Mulai Bulan Terpilih (Split aturan tanpa ubah bulan sebelumnya!)
+  const openSplitFromSelectedMonth = (rule: KafalahTanggunganRule) => {
+    if (!canEdit) return;
+    const defaultTerminLabel = config.terminOptions[0]
+      ? formatTerminOptionLabel(config.terminOptions[0])
+      : 'Termin 1 (Tgl 1–5)';
+    const matchedTermin = matchTerminOptionForRule(rule.terminTanggal, config.terminOptions);
+    setEditingRuleId(null);
+    setSplitSourceRule(rule);
+    setFormDaiId(rule.daiId);
+    setFormKategori(rule.kategori);
+    setFormBulanMulai(selectedMonth);
+    if (!rule.bulanSelesai) {
+      setFormPeriodMode('seterusnya');
+      setFormBulanSelesai(selectedMonth);
+    } else if (compareYearMonth(rule.bulanSelesai, selectedMonth) > 0) {
+      setFormPeriodMode('rentang');
+      setFormBulanSelesai(rule.bulanSelesai);
+    } else {
+      setFormPeriodMode('satu_bulan');
+      setFormBulanSelesai(selectedMonth);
+    }
+    setFormNominalText(rule.nominal > 0 ? formatRupiahInputValue(rule.nominal) : '');
+    setFormTerminTanggal(
+      matchedTermin
+        ? formatTerminOptionLabel(matchedTermin)
+        : rule.terminTanggal || defaultTerminLabel
+    );
+    setFormPihakPenanggung(rule.pihakPenanggung || config.pihakPenanggungOptions[0] || 'DPW');
+    setFormPersaudaraanTingkat(rule.persaudaraanTingkat || 'DPW');
+    setFormPersaudaraanKode(rule.persaudaraanKodeWilayah || '');
+    setFormPersaudaraanNama(rule.persaudaraanNamaWilayah || '');
+    setFormPersaudaraanProv(rule.persaudaraanProvinsi || '');
+    setFormPersaudaraanKab(rule.persaudaraanKabupaten || '');
+    setFormKeterangan(rule.keterangan || '');
+    setFormError('');
+    setSaveState('idle');
+    setEditorOpen(true);
+  };
+
+  // Hentikan aturan mulai bulan terpilih (tutup bulanSelesai ke bulan sebelumnya)
+  const handleStopRuleFromSelectedMonth = async (rule: KafalahTanggunganRule) => {
+    if (!canEdit) return;
+    setStoppingRuleId(rule.id);
+    try {
+      const closed = closeRuleBeforeMonth(
+        rule,
+        selectedMonth,
+        `${currentUser.namaLengkap} (${currentUser.id})`
+      );
+      const res = await onSaveRules(closed);
+      if (res.ok) {
+        onToast(
+          `Aturan ${CATEGORY_META_MAP[rule.kategori].shortLabel} dihentikan mulai ${formatYearMonthShortId(selectedMonth)} (riwayat sebelumnya tetap terjaga).`
+        );
+      } else {
+        onToast(res.error || 'Gagal menghentikan aturan.');
+      }
+    } finally {
+      setStoppingRuleId(null);
+    }
+  };
+
+  const handleConfirmDelete = async (rule: KafalahTanggunganRule) => {
+    if (!canEdit) return;
+    setDeletingId(rule.id);
+    try {
+      const res = await onDeleteRule(rule.id);
+      if (res.ok) {
+        onToast(`Data ${CATEGORY_META_MAP[rule.kategori].shortLabel} untuk ${rule.namaDai} dihapus.`);
+        setConfirmDeleteId(null);
+      } else {
+        onToast(res.error || 'Gagal menghapus data.');
+      }
+    } finally {
+      setDeletingId(null);
+    }
+  };
+
+  // Simpan Form Tambah / Edit / Split
+  const handleSubmitForm = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editingItem || !editingItem.nama.trim()) return;
-    const owner = (isSuperAdmin ? allUsers : scopedUsers).find((u) => u.id === targetUserId) || currentUser;
+    setFormError('');
+
+    const targetDai = directoryDai.find((u) => u.id === formDaiId);
+    if (!targetDai) {
+      setFormError('Pilih Dai / Daiyah terlebih dahulu.');
+      return;
+    }
+
+    const nominalNum = parseRupiahInput(formNominalText);
+    const meta = CATEGORY_META_MAP[formKategori];
+
+    if (formKategori === 'termin') {
+      if (!formTerminTanggal.trim()) {
+        setFormError('Tentukan tanggal pencairan termin terlebih dahulu.');
+        return;
+      }
+    } else if (meta.requiresNominal && nominalNum <= 0) {
+      setFormError('Masukkan nominal Rupiah lebih dari 0.');
+      return;
+    }
+
+    if (formKategori === 'tanggungan' && !formPihakPenanggung.trim()) {
+      setFormError('Pilih pihak penanggung kafalah terlebih dahulu.');
+      return;
+    }
+
+    if (formKategori === 'persaudaraan') {
+      if (!formPersaudaraanTingkat) {
+        setFormError('Pilih tingkat persaudaraan (DPW atau DPD).');
+        return;
+      }
+      if (!formPersaudaraanKode || !formPersaudaraanNama) {
+        setFormError(
+          `Pilih nama ${formPersaudaraanTingkat === 'DPW' ? 'Provinsi (DPW)' : 'Kabupaten/Kota (DPD)'} berdasarkan kode wilayah.`
+        );
+        return;
+      }
+    }
+
+    const computedBulanSelesai =
+      formPeriodMode === 'seterusnya'
+        ? ''
+        : formPeriodMode === 'satu_bulan'
+          ? formBulanMulai
+          : formBulanSelesai;
+
+    if (
+      formPeriodMode === 'rentang' &&
+      (!computedBulanSelesai || compareYearMonth(computedBulanSelesai, formBulanMulai) < 0)
+    ) {
+      setFormError('Bulan selesai tidak boleh lebih awal dari bulan mulai.');
+      return;
+    }
 
     setSaveState('saving');
     try {
-      const prevList = Array.isArray(owner.tanggungan) ? [...owner.tanggungan] : [];
-      const idx = prevList.findIndex((t) => t.id === editingItem.id);
-      const cleanItem: TanggunganItem = {
-        ...editingItem,
-        nama: editingItem.nama.trim(),
-        keterangan: (editingItem.keterangan || '').trim(),
+      const nowIso = new Date().toISOString().slice(0, 16).replace('T', ' ');
+      const actorLabel = `${currentUser.namaLengkap} (${currentUser.id})`;
+      const existingObj = editingRuleId ? rules.find((r) => r.id === editingRuleId) : null;
+
+      const newRule: KafalahTanggunganRule = {
+        id: existingObj?.id || `TKF-${Date.now()}-${Math.floor(Math.random() * 900 + 100)}`,
+        daiId: targetDai.id,
+        namaDai: getCanonicalDaiName(targetDai),
+        gender: targetDai.gender,
+        kategori: formKategori,
+        bulanMulai: formBulanMulai,
+        bulanSelesai: computedBulanSelesai,
+        nominal: formKategori === 'termin' ? 0 : nominalNum,
+        terminTanggal: formKategori === 'termin' ? formTerminTanggal.trim() : '',
+        pihakPenanggung: formKategori === 'tanggungan' ? formPihakPenanggung.trim() : '',
+        persaudaraanTingkat: formKategori === 'persaudaraan' ? formPersaudaraanTingkat : '',
+        persaudaraanKodeWilayah: formKategori === 'persaudaraan' ? formPersaudaraanKode : '',
+        persaudaraanNamaWilayah: formKategori === 'persaudaraan' ? formPersaudaraanNama : '',
+        persaudaraanProvinsi: formKategori === 'persaudaraan' ? formPersaudaraanProv : '',
+        persaudaraanKabupaten: formKategori === 'persaudaraan' ? formPersaudaraanKab : '',
+        keterangan: formKeterangan.trim(),
+        status: 'Aktif',
+        createdAt: existingObj?.createdAt || nowIso,
+        createdBy: existingObj?.createdBy || actorLabel,
+        updatedAt: nowIso,
+        updatedBy: actorLabel,
       };
-      if (idx >= 0) prevList[idx] = cleanItem;
-      else prevList.push(cleanItem);
 
-      const activeCount = prevList.filter((t) => t.statusTanggungan === 'Aktif Ditanggung').length;
+      const payloadBatch: KafalahTanggunganRule[] = [];
+      if (splitSourceRule && compareYearMonth(formBulanMulai, splitSourceRule.bulanMulai) > 0) {
+        payloadBatch.push(closeRuleBeforeMonth(splitSourceRule, formBulanMulai, actorLabel));
+      }
+      payloadBatch.push(newRule);
 
-      await onUpdateUser({
-        ...owner,
-        tanggungan: prevList,
-        profil: {
-          ...owner.profil,
-          jumlahTanggungan: activeCount,
-        },
-      });
-      setSaveState('saved');
-      window.setTimeout(() => {
+      const res = await onSaveRules(payloadBatch.length === 1 ? payloadBatch[0] : payloadBatch);
+      if (res.ok) {
+        setSaveState('saved');
+        onToast(
+          splitSourceRule
+            ? `${meta.label} diperbarui mulai ${formatYearMonthShortId(formBulanMulai)} tanpa mengubah riwayat sebelumnya.`
+            : `${meta.label} untuk ${newRule.namaDai} berhasil disimpan.`
+        );
+        window.setTimeout(() => {
+          setSaveState('idle');
+          setEditorOpen(false);
+        }, 350);
+      } else {
         setSaveState('idle');
-        setModalOpen(false);
-      }, 450);
-      onToast(`Data tanggungan "${cleanItem.nama}" berhasil disimpan.`);
+        onToast(res.error || 'Data belum berhasil disimpan penuh. Silakan coba lagi.');
+      }
     } catch {
       setSaveState('idle');
+      setFormError('Terjadi kendala saat menyimpan data. Silakan coba lagi.');
     }
   };
 
-  const handleDelete = async (owner: UserAccount, itemId: string, itemName: string) => {
-    const prevList = Array.isArray(owner.tanggungan) ? owner.tanggungan : [];
-    const nextList = prevList.filter((t) => t.id !== itemId);
-    const activeCount = nextList.filter((t) => t.statusTanggungan === 'Aktif Ditanggung').length;
-    await onUpdateUser({
-      ...owner,
-      tanggungan: nextList,
-      profil: {
-        ...owner.profil,
-        jumlahTanggungan: activeCount,
-      },
-    });
-    onToast(`Tanggungan "${itemName}" dihapus.`);
+  // Toggle cepat izin edit Admin / Admin Muslimah oleh Super Admin
+  const handleQuickTogglePermission = async (target: 'admin' | 'muslimah') => {
+    if (!isSuperAdmin || !onSaveConfig || togglingPerm) return;
+    setTogglingPerm(target);
+    try {
+      const nextCfg: KafalahTanggunganConfig = {
+        ...config,
+        allowAdminEdit: target === 'admin' ? !config.allowAdminEdit : config.allowAdminEdit,
+        allowAdminMuslimahEdit:
+          target === 'muslimah' ? !config.allowAdminMuslimahEdit : config.allowAdminMuslimahEdit,
+      };
+      const res = await onSaveConfig(nextCfg);
+      if (res.ok) {
+        const who = target === 'admin' ? 'Admin (Ikhwan)' : 'Admin Muslimah';
+        const enabled = target === 'admin' ? nextCfg.allowAdminEdit : nextCfg.allowAdminMuslimahEdit;
+        onToast(`Izin edit ${who} sekarang ${enabled ? 'DIAKTIFKAN' : 'DINONAKTIFKAN (hanya lihat)'}.`);
+      } else {
+        onToast(res.error || 'Gagal memperbarui izin edit.');
+      }
+    } finally {
+      setTogglingPerm(null);
+    }
   };
 
-  const handleExport = () => {
+  // Simpan seluruh pengaturan Super Admin
+  const handleSaveSettings = async () => {
+    if (!isSuperAdmin || !onSaveConfig) return;
+    if (cfgPihakList.length === 0) {
+      onToast('Minimal harus ada 1 pilihan pihak penanggung.');
+      return;
+    }
+    if (cfgTerminOptions.length === 0) {
+      onToast('Minimal harus ada 1 pilihan termin pencairan.');
+      return;
+    }
+    setCfgSaveState('saving');
+    try {
+      const res = await onSaveConfig({
+        allowAdminEdit: cfgAllowAdmin,
+        allowAdminMuslimahEdit: cfgAllowMuslimah,
+        pihakPenanggungOptions: cfgPihakList,
+        terminOptions: cfgTerminOptions,
+        terminPresets: cfgTerminOptions.map((t) => formatTerminOptionLabel(t)),
+      });
+      if (res.ok) {
+        setCfgSaveState('saved');
+        onToast('Pengaturan Tanggungan Kafalah & hak akses edit berhasil disimpan.');
+        window.setTimeout(() => setCfgSaveState('idle'), 900);
+      } else {
+        setCfgSaveState('idle');
+        onToast(res.error || 'Gagal menyimpan pengaturan.');
+      }
+    } catch {
+      setCfgSaveState('idle');
+    }
+  };
+
+  const handleAddPihak = () => {
+    const val = newPihakInput.trim();
+    if (!val) return;
+    if (cfgPihakList.some((x) => x.toLowerCase() === val.toLowerCase())) {
+      onToast('Pihak penanggung tersebut sudah ada.');
+      return;
+    }
+    setCfgPihakList((prev) => [...prev, val]);
+    setNewPihakInput('');
+  };
+
+  const handleMovePihak = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= cfgPihakList.length) return;
+    const next = [...cfgPihakList];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    setCfgPihakList(next);
+  };
+
+  const handleCommitEditPihak = (index: number) => {
+    const val = editingPihakVal.trim();
+    if (!val) {
+      setEditingPihakIdx(null);
+      return;
+    }
+    const next = [...cfgPihakList];
+    next[index] = val;
+    setCfgPihakList(next);
+    setEditingPihakIdx(null);
+  };
+
+  const handleAddTermin = () => {
+    const nama = newTerminNama.trim();
+    if (!nama) {
+      onToast('Isi nama termin terlebih dahulu (mis. Termin 1).');
+      return;
+    }
+    if (cfgTerminOptions.some((x) => x.nama.toLowerCase() === nama.toLowerCase())) {
+      onToast('Nama termin tersebut sudah ada.');
+      return;
+    }
+    const start = clampDayOfMonth(newTerminStart, 1);
+    const end = Math.max(start, clampDayOfMonth(newTerminEnd, start));
+    setCfgTerminOptions((prev) => [
+      ...prev,
+      {
+        id: `TRM-${Date.now()}-${Math.floor(Math.random() * 100)}`,
+        nama,
+        tanggalMulai: start,
+        tanggalSelesai: end,
+      },
+    ]);
+    setNewTerminNama('');
+    setNewTerminStart(Math.min(31, end + 1));
+    setNewTerminEnd(Math.min(31, end + 5));
+  };
+
+  const handleMoveTermin = (index: number, delta: -1 | 1) => {
+    const target = index + delta;
+    if (target < 0 || target >= cfgTerminOptions.length) return;
+    const next = [...cfgTerminOptions];
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    setCfgTerminOptions(next);
+  };
+
+  const handleStartEditTermin = (opt: TerminOptionItem) => {
+    setEditingTerminId(opt.id);
+    setEditingTerminNama(opt.nama);
+    setEditingTerminStart(opt.tanggalMulai);
+    setEditingTerminEnd(opt.tanggalSelesai);
+  };
+
+  const handleCommitEditTermin = (id: string) => {
+    const nama = editingTerminNama.trim();
+    if (!nama) {
+      setEditingTerminId(null);
+      return;
+    }
+    const start = clampDayOfMonth(editingTerminStart, 1);
+    const end = Math.max(start, clampDayOfMonth(editingTerminEnd, start));
+    setCfgTerminOptions((prev) =>
+      prev.map((item) =>
+        item.id === id
+          ? { ...item, nama, tanggalMulai: start, tanggalSelesai: end }
+          : item
+      )
+    );
+    setEditingTerminId(null);
+  };
+
+  const handleExportCsv = () => {
     exportToCSV(
-      `tanggungan-kafalah-${new Date().toISOString().slice(0, 10)}.csv`,
+      `tanggungan-kafalah-${selectedMonth}.csv`,
       [
-        'ID Dai/Daiyah',
+        'No',
+        'ID Dai',
         'Nama Dai/Daiyah',
-        'Nama Tanggungan',
-        'Hubungan',
-        'Jenis Kelamin',
-        'Tanggal Lahir',
-        'Status Tanggungan',
-        'Keterangan',
+        'Gender',
+        'Wilayah',
+        'Bulan',
+        'Termin Pencairan',
+        'Penambah (Rp)',
+        'Pengurang (Rp)',
+        'Kafalah Khusus (Rp)',
+        'Tanggungan Pihak Lain (Rp)',
+        'Pihak Penanggung',
+        'Persaudaraan DPW/DPD (Rp)',
+        'DPW/DPD Persaudaraan',
       ],
-      flatRows.map(({ user, item }) => [
-        user.id,
-        user.namaLengkap,
-        item.nama,
-        item.hubungan,
-        item.gender === 'P' ? 'Perempuan' : 'Laki-laki',
-        item.tanggalLahir,
-        item.statusTanggungan,
-        item.keterangan || '',
+      filteredMatrixRows.map((row, idx) => [
+        idx + 1,
+        row.user.id,
+        row.nama,
+        row.user.gender === 'P' ? 'Daiyah' : 'Dai',
+        row.wilayah,
+        formatYearMonthId(selectedMonth),
+        row.summary.terminRule?.terminTanggal || '-',
+        row.summary.totalPenambah,
+        row.summary.totalPengurang,
+        row.summary.khususRule?.nominal || 0,
+        row.summary.totalTanggungan,
+        row.summary.tanggunganList
+          .map((t) => `${t.pihakPenanggung || '-'}${t.keterangan ? ` (${t.keterangan})` : ''}`)
+          .join('; ') || '-',
+        row.summary.totalPersaudaraan,
+        row.summary.persaudaraanList
+          .map((p) => `${p.persaudaraanNamaWilayah || '-'}${p.persaudaraanKodeWilayah ? ` [${p.persaudaraanKodeWilayah}]` : ''}`)
+          .join('; ') || '-',
       ])
     );
-    onToast('Rekap tanggungan kafalah berhasil diekspor (CSV).');
+    onToast(`Rekap Tanggungan Kafalah ${formatYearMonthId(selectedMonth)} berhasil diekspor.`);
   };
 
+  const handleRefresh = async () => {
+    if (!onRefresh || refreshing) return;
+    setRefreshing(true);
+    try {
+      await onRefresh();
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
+  // Guard jika Dai/Daiyah entah bagaimana membuka menu ini
+  if (!isAllowedRole) {
+    return (
+      <div className="surface-card p-8 text-center space-y-2">
+        <Lock className="h-8 w-8 mx-auto" style={{ color: 'var(--text-muted)' }} />
+        <h2 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+          Akses Terbatas
+        </h2>
+        <p className="text-xs max-w-md mx-auto" style={{ color: 'var(--text-secondary)' }}>
+          Menu Tanggungan &amp; Penyesuaian Kafalah hanya dapat diakses oleh pengelola.
+        </p>
+      </div>
+    );
+  }
+
+  const parsedSelMonth = parseYearMonth(selectedMonth) || {
+    year: new Date().getFullYear(),
+    month: new Date().getMonth() + 1,
+  };
+  const yearOptions = getYearOptions(parsedSelMonth.year);
+
+  const managedRow = manageDaiId
+    ? allMatrixRows.find((r) => r.user.id === manageDaiId) || null
+    : null;
+
+  const parsedFormStart = parseYearMonth(formBulanMulai) || parsedSelMonth;
+  const safeFormBulanSelesai =
+    compareYearMonth(formBulanSelesai, formBulanMulai) < 0 ? formBulanMulai : formBulanSelesai;
+  const parsedFormEnd = parseYearMonth(safeFormBulanSelesai) || parsedFormStart;
+  const formYearOptions = getYearOptions(Math.max(parsedFormStart.year, parsedFormEnd.year));
+  const validEndYears = formYearOptions.filter((y) => y >= parsedFormStart.year);
+  const validEndMonths =
+    parsedFormEnd.year === parsedFormStart.year
+      ? MONTH_OPTIONS.filter((m) => m.value >= parsedFormStart.month)
+      : MONTH_OPTIONS;
+  const DAY_OF_MONTH_OPTIONS = Array.from({ length: 31 }, (_, i) => i + 1);
+
   return (
-    <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-            Tanggungan Kafalah Dai
+    <div className="space-y-5">
+      {/* =====================================================================
+          HEADER & PEMILIH BULAN DINAMIS + TOMBOL IZIN EDIT TERPISAH
+         ===================================================================== */}
+      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
+        <div className="space-y-1">
+          <h1
+            className="text-xl sm:text-2xl font-extrabold tracking-tight"
+            style={{ color: 'var(--text-primary)' }}
+          >
+            Tanggungan &amp; Penyesuaian Kafalah
           </h1>
-          <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            {isDaiSelf
-              ? 'Kelola daftar anggota keluarga tanggungan kafalah Anda (istri/suami, anak, atau tanggungan lainnya).'
-              : isSuperAdmin
-                ? 'Pantau dan kelola daftar tanggungan keluarga penerima kafalah seluruh Dai & Daiyah.'
-                : role === 'admin_muslimah'
-                  ? 'Daftar tanggungan kafalah Daiyah (Perempuan) — mode lihat saja.'
-                  : 'Daftar tanggungan kafalah Dai (Laki-laki) — mode lihat saja.'}
+          <p className="text-xs sm:text-sm max-w-3xl" style={{ color: 'var(--text-secondary)' }}>
+            Nominal kafalah berpatokan pada nilai kinerja masing-masing Dai/Daiyah. Atur termin pencairan, faktor penambah/pengurang, kafalah khusus, tanggungan pihak lain, serta persaudaraan DPW/DPD secara dinamis per bulan.
           </p>
         </div>
 
-        <div className="flex items-center gap-2 self-start">
-          {!isDaiSelf && (
+        {/* Pemilih Bulan Aktif + Aksi Utama */}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <div
+            className="inline-flex items-center gap-1 rounded-xl border p-1"
+            style={{
+              backgroundColor: 'var(--bg-surface)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
             <button
               type="button"
-              onClick={handleExport}
-              className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+              onClick={() => setSelectedMonth((prev) => shiftYearMonth(prev, -1))}
+              className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              style={{ color: 'var(--text-primary)' }}
+              title="Bulan Sebelumnya"
+              aria-label="Bulan Sebelumnya"
             >
-              <Download className="h-3.5 w-3.5" />
-              <span>Ekspor CSV</span>
+              <ChevronLeft className="h-4 w-4" />
             </button>
-          )}
-          {(canEditOwn || canEditAny) && (
-            <button
-              type="button"
-              onClick={() => openAddModal(isDaiSelf ? currentUser.id : undefined)}
-              className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Tambah Tanggungan</span>
-            </button>
-          )}
-        </div>
-      </div>
-
-      {/* Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-        <div className="surface-card p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Total Tanggungan Tercatat</span>
-            <HeartHandshake className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-          </div>
-          <div className="mt-2 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-            {summary.totalTanggungan}
-          </div>
-        </div>
-        <div className="surface-card p-5">
-          <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Aktif Ditanggung Kafalah</span>
-          <div className="mt-2 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--status-success)' }}>
-            {summary.aktif}
-          </div>
-        </div>
-        <div className="surface-card p-5">
-          <div className="flex items-center justify-between">
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              {isDaiSelf ? 'Status Pernikahan' : 'SDM Memiliki Tanggungan'}
-            </span>
-            <Users className="h-4 w-4" style={{ color: 'var(--accent-secondary)' }} />
-          </div>
-          <div className="mt-2 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-            {isDaiSelf ? currentUser.profil.statusPernikahan : summary.daiMemilikiTanggungan}
-          </div>
-        </div>
-      </div>
-
-      {/* Filter Bar */}
-      <div className="surface-card p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search
-              className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
-              style={{ color: 'var(--text-muted)' }}
-            />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder={
-                isDaiSelf
-                  ? 'Cari nama tanggungan atau keterangan...'
-                  : 'Cari nama Dai/Daiyah, ID, atau nama tanggungan...'
-              }
-              className="input-field w-full pl-10 pr-4 py-2 text-xs"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {isSuperAdmin && (
-              <div
-                className="inline-flex items-center gap-1 p-1 rounded-xl border"
-                style={{
-                  backgroundColor: 'var(--bg-surface-muted)',
-                  borderColor: 'var(--border-subtle)',
-                }}
+            <div className="inline-flex items-center gap-1 px-1">
+              <Calendar className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+              <select
+                aria-label="Pilih Bulan"
+                value={parsedSelMonth.month}
+                onChange={(e) =>
+                  setSelectedMonth(toYearMonth(parsedSelMonth.year, Number(e.target.value)))
+                }
+                className="bg-transparent text-xs font-bold outline-none cursor-pointer"
+                style={{ color: 'var(--text-primary)' }}
               >
-                {(
-                  [
-                    ['ALL', 'Semua'],
-                    ['L', 'Dai (L)'],
-                    ['P', 'Daiyah (P)'],
-                  ] as const
-                ).map(([val, label]) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => setGenderFilter(val)}
-                    className="rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor: genderFilter === val ? 'var(--accent-primary)' : 'transparent',
-                      color: genderFilter === val ? '#ffffff' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {label}
-                  </button>
+                {MONTH_OPTIONS.map((m) => (
+                  <option key={m.value} value={m.value}>
+                    {m.label}
+                  </option>
                 ))}
-              </div>
-            )}
+              </select>
+              <select
+                aria-label="Pilih Tahun"
+                value={parsedSelMonth.year}
+                onChange={(e) =>
+                  setSelectedMonth(toYearMonth(Number(e.target.value), parsedSelMonth.month))
+                }
+                className="bg-transparent text-xs font-bold outline-none cursor-pointer tabular-nums"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {yearOptions.map((y) => (
+                  <option key={y} value={y}>
+                    {y}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSelectedMonth((prev) => shiftYearMonth(prev, 1))}
+              className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              style={{ color: 'var(--text-primary)' }}
+              title="Bulan Berikutnya"
+              aria-label="Bulan Berikutnya"
+            >
+              <ChevronRight className="h-4 w-4" />
+            </button>
+          </div>
 
-            <div
-              className="inline-flex items-center gap-1 p-1 rounded-xl border"
+          {onRefresh && (
+            <button
+              type="button"
+              onClick={handleRefresh}
+              disabled={refreshing}
+              className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap disabled:opacity-60"
               style={{
-                backgroundColor: 'var(--bg-surface-muted)',
                 borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
               }}
             >
-              {(
-                [
-                  ['ALL', 'Semua Status'],
-                  ['Aktif Ditanggung', 'Aktif'],
-                  ['Tidak Ditanggung', 'Nonaktif'],
-                ] as const
-              ).map(([val, label]) => (
-                <button
-                  key={val}
-                  type="button"
-                  onClick={() => setStatusFilter(val)}
-                  className="rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                  style={{
-                    backgroundColor: statusFilter === val ? 'var(--accent-primary)' : 'transparent',
-                    color: statusFilter === val ? '#ffffff' : 'var(--text-secondary)',
-                  }}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>Segarkan</span>
+            </button>
+          )}
 
-            <select
-              value={hubunganFilter}
-              onChange={(e) => setHubunganFilter(e.target.value as 'ALL' | TanggunganItem['hubungan'])}
-              className="input-field px-3 py-1.5 text-xs"
-              aria-label="Filter hubungan keluarga"
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <Download className="h-3.5 w-3.5" />
+            <span>Unduh Rekap</span>
+          </button>
+
+          {canEdit && (
+            <button
+              type="button"
+              onClick={() => openAddModal()}
+              className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
             >
-              <option value="ALL">Semua Hubungan</option>
-              {HUBUNGAN_OPTIONS.map((h) => (
-                <option key={h} value={h}>
-                  {h}
-                </option>
-              ))}
-            </select>
+              <Plus className="h-4 w-4" />
+              <span>Tambah Data</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* =====================================================================
+          BAR HAK AKSES EDIT (SUPER ADMIN: 2 TOMBOL TERPISAH; ADMIN: STATUS MODE)
+         ===================================================================== */}
+      {isSuperAdmin ? (
+        <div className="surface-card px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+            <div className="text-xs">
+              <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                Kontrol Izin Edit Pengelola:
+              </span>{' '}
+              <span style={{ color: 'var(--text-secondary)' }}>
+                Aktifkan atau nonaktifkan izin edit secara terpisah untuk Admin (Dai) dan Admin Muslimah (Daiyah).
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              disabled={togglingPerm === 'admin'}
+              onClick={() => handleQuickTogglePermission('admin')}
+              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap disabled:opacity-60 ${
+                config.allowAdminEdit
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                  : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600'
+              }`}
+            >
+              {config.allowAdminEdit ? (
+                <Unlock className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>Admin (Ikhwan): {config.allowAdminEdit ? 'Boleh Edit' : 'Hanya Lihat'}</span>
+            </button>
+
+            <button
+              type="button"
+              disabled={togglingPerm === 'muslimah'}
+              onClick={() => handleQuickTogglePermission('muslimah')}
+              className={`inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap disabled:opacity-60 ${
+                config.allowAdminMuslimahEdit
+                  ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                  : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600'
+              }`}
+            >
+              {config.allowAdminMuslimahEdit ? (
+                <Unlock className="h-3.5 w-3.5 shrink-0" />
+              ) : (
+                <Lock className="h-3.5 w-3.5 shrink-0" />
+              )}
+              <span>
+                Admin Muslimah: {config.allowAdminMuslimahEdit ? 'Boleh Edit' : 'Hanya Lihat'}
+              </span>
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="surface-card px-4 py-2.5 flex items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            {canEdit ? (
+              <Unlock className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            ) : (
+              <Eye className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+            )}
+            <span style={{ color: 'var(--text-secondary)' }}>
+              {canEdit ? (
+                <>
+                  <strong style={{ color: 'var(--text-primary)' }}>Mode Edit Diizinkan</strong> — Anda dapat menambahkan dan memperbarui data tanggungan kafalah {isAdminMuslimah ? 'Daiyah' : 'Dai'}.
+                </>
+              ) : (
+                <>
+                  <strong style={{ color: 'var(--text-primary)' }}>Mode Lihat Saja</strong> — Anda dapat memantau data tanggungan kafalah {isAdminMuslimah ? 'Daiyah' : 'Dai'}. Perubahan data dibuka oleh Super Admin.
+                </>
+              )}
+            </span>
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          4 KARTU REKAP BULAN AKTIF (TERMIN, KHUSUS, PENAMBAH, TANGGUNGAN)
+         ===================================================================== */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+        {/* 1. TERMIN */}
+        <div className="surface-card p-4 flex flex-col justify-between gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="text-[11px] font-extrabold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Termin
+            </span>
+            <CalendarClock className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
+          </div>
+          <div className="space-y-1.5">
+            {kpi.terminBreakdown.map(({ option, count }) => (
+              <div
+                key={option.id}
+                className="flex items-center justify-between gap-2 text-xs"
+              >
+                <span className="truncate font-medium" style={{ color: 'var(--text-secondary)' }}>
+                  <strong style={{ color: 'var(--text-primary)' }}>{option.nama}</strong>{' '}
+                  <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    ({formatTerminDateRange(option)})
+                  </span>
+                </span>
+                <span className="font-extrabold tabular-nums text-sky-700 dark:text-sky-300 shrink-0">
+                  {count} orang
+                </span>
+              </div>
+            ))}
+            {kpi.unmatchedTerminCount > 0 && (
+              <div className="flex items-center justify-between gap-2 text-xs">
+                <span className="font-medium" style={{ color: 'var(--text-muted)' }}>
+                  Lainnya
+                </span>
+                <span className="font-bold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                  {kpi.unmatchedTerminCount} orang
+                </span>
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* 2. KHUSUS */}
+        <div className="surface-card p-4 flex flex-col justify-between gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="text-[11px] font-extrabold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Khusus
+            </span>
+            <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+          </div>
+          <div className="space-y-1">
+            <div className="text-lg sm:text-xl font-extrabold tabular-nums text-amber-700 dark:text-amber-300">
+              {formatRupiah(kpi.totalKhusus)}
+            </div>
+            <div className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+              {kpi.countKhususDai} orang
+            </div>
+          </div>
+          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            Kafalah khusus non-kinerja · {formatYearMonthShortId(selectedMonth)}
+          </div>
+        </div>
+
+        {/* 3. PENAMBAH */}
+        <div className="surface-card p-4 flex flex-col justify-between gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="text-[11px] font-extrabold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Penambah
+            </span>
+            <PlusCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          </div>
+          <div className="space-y-1">
+            <div className="text-lg sm:text-xl font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
+              {formatRupiah(kpi.totalPenambah)}
+            </div>
+            <div className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+              {kpi.countPenambahDai} orang
+            </div>
+          </div>
+          <div
+            className="pt-2 border-t flex items-center justify-between gap-2 text-[11px] tabular-nums"
+            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+          >
+            <span className="inline-flex items-center gap-1">
+              <MinusCircle className="h-3 w-3 text-rose-600 dark:text-rose-400" />
+              Pengurang ({kpi.countPengurangDai} org)
+            </span>
+            <span className="font-bold text-rose-700 dark:text-rose-400">
+              -{formatRupiah(kpi.totalPengurang)}
+            </span>
+          </div>
+        </div>
+
+        {/* 4. TANGGUNGAN (DPW/DPD & PERSAUDARAAN) */}
+        <div className="surface-card p-4 flex flex-col justify-between gap-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="text-[11px] font-extrabold uppercase tracking-wider"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Tanggungan
+            </span>
+            <div className="inline-flex items-center gap-1 shrink-0">
+              <Building2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
+              <HeartHandshake className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
+            </div>
+          </div>
+          <div className="space-y-2">
+            <div className="flex items-baseline justify-between gap-2">
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                  DPW / DPD &amp; Lainnya
+                </div>
+                <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  {kpi.countTanggunganDai} orang
+                </div>
+              </div>
+              <div className="text-sm font-extrabold tabular-nums text-indigo-700 dark:text-indigo-300 shrink-0">
+                {formatRupiah(kpi.totalTanggungan)}
+              </div>
+            </div>
+            <div
+              className="pt-2 border-t flex items-baseline justify-between gap-2"
+              style={{ borderColor: 'var(--border-subtle)' }}
+            >
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Persaudaraan
+                </div>
+                <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  {kpi.countPersaudaraanDai} orang
+                </div>
+              </div>
+              <div className="text-sm font-extrabold tabular-nums text-teal-700 dark:text-teal-300 shrink-0">
+                {formatRupiah(kpi.totalPersaudaraan)}
+              </div>
+            </div>
           </div>
         </div>
       </div>
 
-      {/* Tanggungan Table */}
-      <div className="surface-card overflow-hidden">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left border-collapse text-xs">
-            <thead>
-              <tr
-                className="border-b"
+      {/* =====================================================================
+          NAVIGASI TAB UTAMA
+         ===================================================================== */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div
+          className="inline-flex items-center gap-1 p-1 rounded-xl border overflow-x-auto max-w-full"
+          style={{
+            backgroundColor: 'var(--bg-surface-muted)',
+            borderColor: 'var(--border-subtle)',
+          }}
+        >
+          <button
+            type="button"
+            onClick={() => setActiveTab('rekap')}
+            className="rounded-lg px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+            style={{
+              backgroundColor: activeTab === 'rekap' ? 'var(--accent-primary)' : 'transparent',
+              color: activeTab === 'rekap' ? '#ffffff' : 'var(--text-secondary)',
+            }}
+          >
+            Rekap {formatYearMonthShortId(selectedMonth)} ({filteredMatrixRows.length})
+          </button>
+          <button
+            type="button"
+            onClick={() => setActiveTab('daftar')}
+            className="rounded-lg px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+            style={{
+              backgroundColor: activeTab === 'daftar' ? 'var(--accent-primary)' : 'transparent',
+              color: activeTab === 'daftar' ? '#ffffff' : 'var(--text-secondary)',
+            }}
+          >
+            Daftar Aturan &amp; Riwayat ({scopedRules.length})
+          </button>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('pengaturan')}
+              className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap transition-colors"
+              style={{
+                backgroundColor: activeTab === 'pengaturan' ? 'var(--accent-primary)' : 'transparent',
+                color: activeTab === 'pengaturan' ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              <Settings className="h-3.5 w-3.5" />
+              <span>Pengaturan &amp; Pihak Penanggung</span>
+            </button>
+          )}
+        </div>
+
+        <div className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+          Periode aktif: <strong style={{ color: 'var(--text-primary)' }}>{formatYearMonthId(selectedMonth)}</strong> · {kpi.totalDaiTeratur} dari {filteredMatrixRows.length} memiliki catatan
+        </div>
+      </div>
+
+      {/* =====================================================================
+          FILTER BAR RINGKAS (UNTUK TAB REKAP & DAFTAR)
+         ===================================================================== */}
+      {activeTab !== 'pengaturan' && (
+        <div className="surface-card p-3.5 space-y-3">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="relative flex-1 max-w-md">
+              <Search
+                className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <input
+                type="text"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                placeholder="Cari nama Dai/Daiyah, ID, wilayah, pihak penanggung, atau DPW/DPD..."
+                className="input-field w-full pl-9 pr-3 py-2 text-xs"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {isSuperAdmin && (
+                <div
+                  className="inline-flex items-center gap-1 p-1 rounded-xl border"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  {(
+                    [
+                      ['ALL', 'Semua'],
+                      ['L', 'Dai (L)'],
+                      ['P', 'Daiyah (P)'],
+                    ] as const
+                  ).map(([val, label]) => (
+                    <button
+                      key={val}
+                      type="button"
+                      onClick={() => setGenderFilter(val)}
+                      className="rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                      style={{
+                        backgroundColor: genderFilter === val ? 'var(--accent-primary)' : 'transparent',
+                        color: genderFilter === val ? '#ffffff' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {label}
+                    </button>
+                  ))}
+                </div>
+              )}
+
+              <select
+                value={wilayahFilter}
+                onChange={(e) => setWilayahFilter(e.target.value)}
+                aria-label="Filter Provinsi Wilayah"
+                className="input-field px-2.5 py-1.5 text-xs font-semibold max-w-[190px]"
+              >
+                <option value="ALL">Semua Wilayah</option>
+                {wilayahOptions.map((w) => (
+                  <option key={w} value={w}>
+                    {w}
+                  </option>
+                ))}
+              </select>
+
+              {activeTab === 'daftar' && (
+                <div
+                  className="inline-flex items-center gap-1 p-1 rounded-xl border"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <button
+                    type="button"
+                    onClick={() => setDaftarScope('active_month')}
+                    className="rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    style={{
+                      backgroundColor: daftarScope === 'active_month' ? 'var(--accent-primary)' : 'transparent',
+                      color: daftarScope === 'active_month' ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Aktif {formatYearMonthShortId(selectedMonth)}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDaftarScope('all_history')}
+                    className="rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                    style={{
+                      backgroundColor: daftarScope === 'all_history' ? 'var(--accent-primary)' : 'transparent',
+                      color: daftarScope === 'all_history' ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Semua Periode
+                  </button>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* Filter Kategori 6 Poin (Tombol Ringkas) */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setCategoryFilter('ALL')}
+              className="rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              style={{
+                borderColor: categoryFilter === 'ALL' ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                backgroundColor: categoryFilter === 'ALL' ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                color: categoryFilter === 'ALL' ? 'var(--accent-primary)' : 'var(--text-secondary)',
+              }}
+            >
+              Semua
+            </button>
+            {activeTab === 'rekap' && (
+              <button
+                type="button"
+                onClick={() => setCategoryFilter('HAS_ANY')}
+                className="rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
                 style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-surface-muted)',
-                  color: 'var(--text-muted)',
+                  borderColor: categoryFilter === 'HAS_ANY' ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                  backgroundColor: categoryFilter === 'HAS_ANY' ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                  color: categoryFilter === 'HAS_ANY' ? 'var(--accent-primary)' : 'var(--text-secondary)',
                 }}
               >
-                <th className="py-3 px-3 w-11 text-center font-semibold">No.</th>
-                {!isDaiSelf && (
-                  <SortableHeader
-                    label="Dai / Daiyah"
-                    sortKey="daiNama"
-                    activeKey={tanggunganTable.sortKey}
-                    direction={tanggunganTable.sortDir}
-                    onToggle={tanggunganTable.toggleSort}
-                  />
-                )}
-                <SortableHeader
-                  label="Nama Tanggungan"
-                  sortKey="nama"
-                  activeKey={tanggunganTable.sortKey}
-                  direction={tanggunganTable.sortDir}
-                  onToggle={tanggunganTable.toggleSort}
-                />
-                <SortableHeader
-                  label="Hubungan"
-                  sortKey="hubungan"
-                  activeKey={tanggunganTable.sortKey}
-                  direction={tanggunganTable.sortDir}
-                  onToggle={tanggunganTable.toggleSort}
-                />
-                <SortableHeader
-                  label="Jenis Kelamin"
-                  sortKey="gender"
-                  activeKey={tanggunganTable.sortKey}
-                  direction={tanggunganTable.sortDir}
-                  onToggle={tanggunganTable.toggleSort}
-                />
-                <SortableHeader
-                  label="Tanggal Lahir"
-                  sortKey="tanggalLahir"
-                  activeKey={tanggunganTable.sortKey}
-                  direction={tanggunganTable.sortDir}
-                  onToggle={tanggunganTable.toggleSort}
-                />
-                <SortableHeader
-                  label="Status Kafalah"
-                  sortKey="statusTanggungan"
-                  activeKey={tanggunganTable.sortKey}
-                  direction={tanggunganTable.sortDir}
-                  onToggle={tanggunganTable.toggleSort}
-                />
-                {(canEditOwn || canEditAny) && (
-                  <th className="py-3 px-5 font-semibold text-right">Aksi</th>
-                )}
-              </tr>
-            </thead>
-            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {isLoading && tanggunganTable.paginatedItems.length === 0 ? (
-                <TableSkeletonRows
-                  rows={6}
-                  columns={isDaiSelf ? 7 : canEditAny ? 8 : 7}
-                />
-              ) : (
-                <>
-                  {tanggunganTable.paginatedItems.map(({ user, item }, idx) => {
-                    const canModifyRow = canEditAny || (canEditOwn && user.id === currentUser.id);
-                    return (
-                      <tr key={`${user.id}-${item.id}`}>
-                        <td className="py-3.5 px-3 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
-                          {tanggunganTable.startIndex + idx + 1}
-                        </td>
-                        {!isDaiSelf && (
-                          <td className="py-3.5 px-4">
-                            <div className="flex items-center gap-2.5">
-                              <SyariAvatar name={user.namaLengkap} gender={user.gender} size="sm" />
-                              <div>
-                                <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                                  {user.namaLengkap}
+                Ada Catatan ({kpi.totalDaiTeratur})
+              </button>
+            )}
+            {KAFALAH_TANGGUNGAN_CATEGORIES.map((cat) => (
+              <button
+                key={cat.key}
+                type="button"
+                onClick={() => setCategoryFilter(cat.key)}
+                className="rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                style={{
+                  borderColor: categoryFilter === cat.key ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                  backgroundColor: categoryFilter === cat.key ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                  color: categoryFilter === cat.key ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                {cat.shortLabel}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 1: REKAP BULANAN PER DAI (MATRIKS 6 KOMPONEN)
+         ===================================================================== */}
+      {activeTab === 'rekap' && (
+        <div className="surface-card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr
+                  className="border-b"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  <th
+                    className="py-3 px-2.5 w-11 text-center font-semibold sticky left-0 z-20"
+                    style={{ backgroundColor: 'var(--bg-surface-muted)' }}
+                  >
+                    No.
+                  </th>
+                  <th
+                    className="py-3 px-3.5 min-w-[205px] max-w-[240px] font-semibold sticky left-11 z-20 border-r"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    Dai / Daiyah
+                  </th>
+                  <th className="py-3 px-3 min-w-[115px] font-semibold">Termin</th>
+                  <th className="py-3 px-3 min-w-[130px] text-right font-semibold">Penambah</th>
+                  <th className="py-3 px-3 min-w-[130px] text-right font-semibold">Pengurang</th>
+                  <th className="py-3 px-3 min-w-[135px] text-right font-semibold">Khusus</th>
+                  <th className="py-3 px-3 min-w-[175px] font-semibold">Tanggungan Pihak Lain</th>
+                  <th className="py-3 px-3 min-w-[185px] font-semibold">Persaudaraan DPW / DPD</th>
+                  <th className="py-3 px-3.5 text-right font-semibold min-w-[100px]">Aksi</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                {isLoading && matrixPagination.paginatedItems.length === 0 ? (
+                  <TableSkeletonRows rows={6} columns={9} />
+                ) : (
+                  <>
+                    {matrixPagination.paginatedItems.map((row, idx) => {
+                      const s = row.summary;
+                      return (
+                        <tr key={row.user.id}>
+                          <td className="py-3 px-2.5 text-center tabular-nums font-semibold sticky left-0 z-10 sticky-cell-zebra" style={{ color: 'var(--text-muted)' }}>
+                            {matrixPagination.startIndex + idx + 1}
+                          </td>
+                          <td
+                            className="py-3 px-3.5 sticky left-11 z-10 sticky-cell-zebra border-r"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0">
+                              <SyariAvatar name={row.nama} gender={row.user.gender} size="sm" />
+                              <div className="min-w-0">
+                                <div className="font-bold truncate max-w-[170px]" style={{ color: 'var(--text-primary)' }} title={row.nama}>
+                                  {row.nama}
                                 </div>
-                                <div className="font-mono-code text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                                  {user.id}
+                                <div className="text-[10px] truncate max-w-[170px]" style={{ color: 'var(--text-muted)' }} title={`${row.user.id} · ${row.wilayah}`}>
+                                  <span className="font-mono-code">{row.user.id}</span> · {row.provinsi}
                                 </div>
                               </div>
                             </div>
                           </td>
+
+                          {/* Termin */}
+                          <td className="py-3 px-3 whitespace-nowrap">
+                            {s.terminRule ? (
+                              <div>
+                                <div className="font-bold text-sky-700 dark:text-sky-300">
+                                  {s.terminRule.terminTanggal}
+                                </div>
+                                <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                  {describeRuleValidityForMonth(s.terminRule, selectedMonth)}
+                                </div>
+                              </div>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)' }}>—</span>
+                            )}
+                          </td>
+
+                          {/* Penambah */}
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
+                            {s.totalPenambah > 0 ? (
+                              <div>
+                                <div className="font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                  +{formatRupiah(s.totalPenambah)}
+                                </div>
+                                <div className="text-[10px] truncate max-w-[140px] ml-auto" style={{ color: 'var(--text-muted)' }} title={s.penambahList.map((x) => x.keterangan).filter(Boolean).join(', ')}>
+                                  {s.penambahList.length > 1
+                                    ? `${s.penambahList.length} item`
+                                    : s.penambahList[0]?.keterangan || describeRuleValidityForMonth(s.penambahList[0], selectedMonth)}
+                                </div>
+                              </div>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)' }}>—</span>
+                            )}
+                          </td>
+
+                          {/* Pengurang */}
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
+                            {s.totalPengurang > 0 ? (
+                              <div>
+                                <div className="font-bold tabular-nums text-rose-700 dark:text-rose-400">
+                                  -{formatRupiah(s.totalPengurang)}
+                                </div>
+                                <div className="text-[10px] truncate max-w-[140px] ml-auto" style={{ color: 'var(--text-muted)' }} title={s.pengurangList.map((x) => x.keterangan).filter(Boolean).join(', ')}>
+                                  {s.pengurangList.length > 1
+                                    ? `${s.pengurangList.length} item`
+                                    : s.pengurangList[0]?.keterangan || describeRuleValidityForMonth(s.pengurangList[0], selectedMonth)}
+                                </div>
+                              </div>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)' }}>—</span>
+                            )}
+                          </td>
+
+                          {/* Khusus */}
+                          <td className="py-3 px-3 text-right whitespace-nowrap">
+                            {s.khususRule ? (
+                              <div>
+                                <div className="font-bold tabular-nums text-amber-700 dark:text-amber-300">
+                                  {formatRupiah(s.khususRule.nominal)}
+                                </div>
+                                <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                  Non-kinerja · {formatYearMonthShortId(s.khususRule.bulanMulai)}
+                                </div>
+                              </div>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)' }}>—</span>
+                            )}
+                          </td>
+
+                          {/* Tanggungan Pihak Lain */}
+                          <td className="py-3 px-3">
+                            {s.tanggunganList.length > 0 ? (
+                              <div className="space-y-0.5">
+                                <div className="font-bold tabular-nums text-indigo-700 dark:text-indigo-300">
+                                  {formatRupiah(s.totalTanggungan)}
+                                </div>
+                                <div className="text-[10px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                                  {s.tanggunganList
+                                    .map((t) =>
+                                      t.keterangan
+                                        ? `${t.pihakPenanggung} (${t.keterangan})`
+                                        : t.pihakPenanggung
+                                    )
+                                    .join(' · ')}
+                                </div>
+                              </div>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)' }}>—</span>
+                            )}
+                          </td>
+
+                          {/* Persaudaraan DPW / DPD */}
+                          <td className="py-3 px-3">
+                            {s.persaudaraanList.length > 0 ? (
+                              <div className="space-y-0.5">
+                                <div className="font-bold tabular-nums text-teal-700 dark:text-teal-300">
+                                  {formatRupiah(s.totalPersaudaraan)}
+                                </div>
+                                <div className="text-[10px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                                  {s.persaudaraanList
+                                    .map((p) =>
+                                      p.persaudaraanKodeWilayah
+                                        ? `${p.persaudaraanNamaWilayah} (${p.persaudaraanKodeWilayah})`
+                                        : p.persaudaraanNamaWilayah
+                                    )
+                                    .join(' · ')}
+                                </div>
+                              </div>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)' }}>—</span>
+                            )}
+                          </td>
+
+                          {/* Aksi */}
+                          <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                            <button
+                              type="button"
+                              onClick={() => setManageDaiId(row.user.id)}
+                              className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap hover:opacity-85"
+                              style={{
+                                borderColor: s.hasAnyRule ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                                backgroundColor: s.hasAnyRule ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                                color: s.hasAnyRule ? 'var(--accent-primary)' : 'var(--text-primary)',
+                              }}
+                            >
+                              {canEdit ? <Edit3 className="h-3 w-3" /> : <Eye className="h-3 w-3" />}
+                              <span>{canEdit ? 'Kelola' : 'Rincian'}</span>
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })}
+                    {matrixPagination.totalItems === 0 && (
+                      <tr>
+                        <td colSpan={9} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                          Tidak ada Dai/Daiyah yang cocok dengan filter pencarian pada bulan {formatYearMonthId(selectedMonth)}.
+                        </td>
+                      </tr>
+                    )}
+                  </>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <TablePagination
+            page={matrixPagination.page}
+            totalPages={matrixPagination.totalPages}
+            pageSize={matrixPagination.pageSize}
+            totalItems={matrixPagination.totalItems}
+            startIndex={matrixPagination.startIndex}
+            endIndex={matrixPagination.endIndex}
+            onPageChange={matrixPagination.setPage}
+            onPageSizeChange={matrixPagination.setPageSize}
+            itemLabel={isAdminMuslimah ? 'Daiyah' : 'Dai'}
+          />
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 2: DAFTAR ATURAN & RIWAYAT PER BULAN
+         ===================================================================== */}
+      {activeTab === 'daftar' && (
+        <div className="surface-card overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left border-collapse text-xs">
+              <thead>
+                <tr
+                  className="border-b"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    color: 'var(--text-muted)',
+                  }}
+                >
+                  <th className="py-3 px-3 w-11 text-center font-semibold">No.</th>
+                  <th className="py-3 px-3.5 min-w-[190px] font-semibold">Dai / Daiyah</th>
+                  <th className="py-3 px-3 min-w-[125px] font-semibold">Kategori</th>
+                  <th className="py-3 px-3 min-w-[135px] text-right font-semibold">Nominal / Termin</th>
+                  <th className="py-3 px-3 min-w-[210px] font-semibold">Pihak / Wilayah &amp; Keterangan</th>
+                  <th className="py-3 px-3 min-w-[165px] font-semibold">Periode Berlaku</th>
+                  {canEdit && <th className="py-3 px-3.5 text-right font-semibold min-w-[140px]">Aksi</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                {daftarPagination.paginatedItems.map((rule, idx) => {
+                  const meta = CATEGORY_META_MAP[rule.kategori];
+                  const u = daiMap.get(rule.daiId.trim().toUpperCase());
+                  const canSplitAtSelected =
+                    isRuleActiveInMonth(rule, selectedMonth) &&
+                    compareYearMonth(selectedMonth, rule.bulanMulai) > 0;
+                  return (
+                    <tr key={rule.id}>
+                      <td className="py-3 px-3 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        {daftarPagination.startIndex + idx + 1}
+                      </td>
+                      <td className="py-3 px-3.5">
+                        <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                          {u ? getCanonicalDaiName(u) : rule.namaDai || rule.daiId}
+                        </div>
+                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          <span className="font-mono-code">{rule.daiId}</span>
+                          {u?.provinsiPenempatan ? ` · ${u.provinsiPenempatan}` : ''}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <span className={`font-bold ${meta.accentText}`}>{meta.shortLabel}</span>
+                      </td>
+                      <td className="py-3 px-3 text-right whitespace-nowrap">
+                        {rule.kategori === 'termin' ? (
+                          <span className="font-bold text-sky-700 dark:text-sky-300">
+                            {rule.terminTanggal || '-'}
+                          </span>
+                        ) : (
+                          <span className={`font-bold tabular-nums ${meta.accentText}`}>
+                            {rule.kategori === 'pengurang' ? '-' : rule.kategori === 'penambah' ? '+' : ''}
+                            {formatRupiah(rule.nominal)}
+                          </span>
                         )}
-                        <td className="py-3.5 px-4">
+                      </td>
+                      <td className="py-3 px-3">
+                        {rule.kategori === 'tanggungan' && rule.pihakPenanggung && (
                           <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {item.nama}
+                            Pihak: {rule.pihakPenanggung}
                           </div>
-                          {item.keterangan && (
-                            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                              {item.keterangan}
+                        )}
+                        {rule.kategori === 'persaudaraan' && rule.persaudaraanNamaWilayah && (
+                          <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {rule.persaudaraanNamaWilayah}{' '}
+                            {rule.persaudaraanKodeWilayah && (
+                              <span className="font-mono-code text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                ({rule.persaudaraanKodeWilayah})
+                              </span>
+                            )}
+                          </div>
+                        )}
+                        <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                          {rule.keterangan || (rule.kategori === 'tanggungan' || rule.kategori === 'persaudaraan' ? '' : '—')}
+                        </div>
+                      </td>
+                      <td className="py-3 px-3 whitespace-nowrap">
+                        <div className="font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                          {formatRulePeriodLabel(rule)}
+                        </div>
+                        {rule.updatedBy && (
+                          <div className="text-[10px] truncate max-w-[160px]" style={{ color: 'var(--text-muted)' }}>
+                            Oleh {rule.updatedBy}
+                          </div>
+                        )}
+                      </td>
+                      {canEdit && (
+                        <td className="py-3 px-3.5 text-right whitespace-nowrap">
+                          {confirmDeleteId === rule.id ? (
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={deletingId === rule.id}
+                                onClick={() => handleConfirmDelete(rule)}
+                                className="rounded-lg bg-red-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                              >
+                                {deletingId === rule.id ? '...' : 'Hapus'}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(null)}
+                                className="rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer"
+                                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                              >
+                                Batal
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="inline-flex items-center gap-1">
+                              {canSplitAtSelected && (
+                                <button
+                                  type="button"
+                                  onClick={() => openSplitFromSelectedMonth(rule)}
+                                  className="p-1.5 rounded-lg border cursor-pointer"
+                                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--accent-primary)' }}
+                                  title={`Ubah mulai ${formatYearMonthShortId(selectedMonth)} (jaga riwayat bulan sebelumnya)`}
+                                >
+                                  <Scissors className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(rule)}
+                                className="p-1.5 rounded-lg border cursor-pointer"
+                                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                                title="Edit aturan"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmDeleteId(rule.id)}
+                                className="p-1.5 rounded-lg border cursor-pointer text-rose-600 dark:text-rose-400"
+                                style={{ borderColor: 'var(--border-subtle)' }}
+                                title="Hapus permanen"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
                             </div>
                           )}
                         </td>
-                        <td className="py-3.5 px-4 font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                          {item.hubungan}
-                        </td>
-                        <td className="py-3.5 px-4" style={{ color: 'var(--text-secondary)' }}>
-                          {item.gender === 'P' ? 'Perempuan' : 'Laki-laki'}
-                        </td>
-                        <td className="py-3.5 px-4 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                          {item.tanggalLahir ? formatDateId(item.tanggalLahir) : '-'}
-                        </td>
-                        <td className="py-3.5 px-4">
+                      )}
+                    </tr>
+                  );
+                })}
+                {daftarPagination.totalItems === 0 && (
+                  <tr>
+                    <td
+                      colSpan={canEdit ? 7 : 6}
+                      className="py-10 text-center"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Belum ada catatan tanggungan atau penyesuaian kafalah pada filter ini.
+                      {canEdit && ' Klik "Tambah Data" untuk membuat aturan baru.'}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+
+          <TablePagination
+            page={daftarPagination.page}
+            totalPages={daftarPagination.totalPages}
+            pageSize={daftarPagination.pageSize}
+            totalItems={daftarPagination.totalItems}
+            startIndex={daftarPagination.startIndex}
+            endIndex={daftarPagination.endIndex}
+            onPageChange={daftarPagination.setPage}
+            onPageSizeChange={daftarPagination.setPageSize}
+            itemLabel="aturan"
+          />
+        </div>
+      )}
+
+      {/* =====================================================================
+          TAB 3: PENGATURAN & HAK AKSES (KHUSUS SUPER ADMIN)
+         ===================================================================== */}
+      {activeTab === 'pengaturan' && isSuperAdmin && (
+        <div className="space-y-5">
+          {/* 1. Hak Akses Edit Admin & Admin Muslimah (Terpisah) */}
+          <div className="surface-card p-5 space-y-4">
+            <div>
+              <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                Hak Akses Edit Pengelola (Terpisah)
+              </h2>
+              <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                Secara bawaan, Admin dan Admin Muslimah hanya dapat melihat data. Aktifkan izin di bawah jika ingin memberikan wewenang edit sesuai cakupannya masing-masing.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              <div
+                className="rounded-xl border p-4 flex items-center justify-between gap-3"
+                style={{
+                  borderColor: cfgAllowAdmin ? 'var(--status-success)' : 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                }}
+              >
+                <div className="space-y-0.5">
+                  <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                    Admin (Ikhwan) — Cakupan Dai
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    {cfgAllowAdmin
+                      ? 'Diizinkan menambah, mengubah, dan menghapus data Dai.'
+                      : 'Hanya dapat melihat data Dai (tidak bisa mengedit).'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCfgAllowAdmin((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    cfgAllowAdmin
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600'
+                  }`}
+                >
+                  {cfgAllowAdmin ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                  <span>{cfgAllowAdmin ? 'Diizinkan' : 'Terkunci'}</span>
+                </button>
+              </div>
+
+              <div
+                className="rounded-xl border p-4 flex items-center justify-between gap-3"
+                style={{
+                  borderColor: cfgAllowMuslimah ? 'var(--status-success)' : 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                }}
+              >
+                <div className="space-y-0.5">
+                  <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                    Admin Muslimah (Akhwat) — Cakupan Daiyah
+                  </div>
+                  <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    {cfgAllowMuslimah
+                      ? 'Diizinkan menambah, mengubah, dan menghapus data Daiyah.'
+                      : 'Hanya dapat melihat data Daiyah (tidak bisa mengedit).'}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setCfgAllowMuslimah((prev) => !prev)}
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 transition-colors ${
+                    cfgAllowMuslimah
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600'
+                  }`}
+                >
+                  {cfgAllowMuslimah ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                  <span>{cfgAllowMuslimah ? 'Diizinkan' : 'Terkunci'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* 2. Daftar Pihak Penanggung (Kategori Tanggungan) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
+            <div className="surface-card p-5 space-y-4">
+              <div>
+                <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                  Daftar Pihak Penanggung (Kategori Tanggungan)
+                </h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Pilihan pihak selain DPP yang menanggung kafalah Dai/Daiyah. Dapat ditambah, diubah namanya, atau diatur urutannya.
+                </p>
+              </div>
+
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={newPihakInput}
+                  onChange={(e) => setNewPihakInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      handleAddPihak();
+                    }
+                  }}
+                  placeholder="Tambah pihak penanggung baru (mis. Yayasan / Muhsinin)..."
+                  className="input-field flex-1 px-3 py-2 text-xs"
+                />
+                <button
+                  type="button"
+                  onClick={handleAddPihak}
+                  className="btn-primary inline-flex items-center gap-1 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Tambah</span>
+                </button>
+              </div>
+
+              <div className="divide-y rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
+                {cfgPihakList.map((item, idx) => (
+                  <div
+                    key={`${item}-${idx}`}
+                    className="px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+                    style={{ backgroundColor: 'var(--bg-surface)' }}
+                  >
+                    {editingPihakIdx === idx ? (
+                      <div className="flex items-center gap-1.5 flex-1">
+                        <input
+                          type="text"
+                          value={editingPihakVal}
+                          onChange={(e) => setEditingPihakVal(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleCommitEditPihak(idx);
+                            if (e.key === 'Escape') setEditingPihakIdx(null);
+                          }}
+                          className="input-field flex-1 px-2.5 py-1 text-xs"
+                          autoFocus
+                        />
+                        <button
+                          type="button"
+                          onClick={() => handleCommitEditPihak(idx)}
+                          className="p-1.5 rounded-lg bg-emerald-600 text-white cursor-pointer"
+                          title="Simpan nama"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingPihakIdx(null)}
+                          className="p-1.5 rounded-lg border cursor-pointer"
+                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                          title="Batal"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="tabular-nums text-[11px] font-semibold w-5" style={{ color: 'var(--text-muted)' }}>
+                            {idx + 1}.
+                          </span>
+                          <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                            {item}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMovePihak(idx, -1)}
+                            className="p-1 rounded border cursor-pointer disabled:opacity-30"
+                            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                            title="Naikkan"
+                          >
+                            <ArrowUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === cfgPihakList.length - 1}
+                            onClick={() => handleMovePihak(idx, 1)}
+                            className="p-1 rounded border cursor-pointer disabled:opacity-30"
+                            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                            title="Turunkan"
+                          >
+                            <ArrowDown className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setEditingPihakIdx(idx);
+                              setEditingPihakVal(item);
+                            }}
+                            className="p-1 rounded border cursor-pointer"
+                            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                            title="Ubah nama"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={cfgPihakList.length <= 1}
+                            onClick={() =>
+                              setCfgPihakList((prev) => prev.filter((_, i) => i !== idx))
+                            }
+                            className="p-1 rounded border cursor-pointer text-rose-600 dark:text-rose-400 disabled:opacity-30"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                            title="Hapus"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* 3. Daftar Termin Pencairan (Nama + Rentang Tanggal) */}
+            <div className="surface-card p-5 space-y-4">
+              <div>
+                <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                  Pengaturan Daftar Termin Pencairan
+                </h2>
+                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                  Tambahkan, ubah nama, dan atur rentang tanggal (dari tanggal berapa sampai tanggal berapa) untuk setiap termin pencairan kafalah.
+                </p>
+              </div>
+
+              <div
+                className="rounded-xl border p-3 space-y-2.5"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                }}
+              >
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-end">
+                  <div className="sm:col-span-5">
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Nama Termin
+                    </label>
+                    <input
+                      type="text"
+                      value={newTerminNama}
+                      onChange={(e) => setNewTerminNama(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddTermin();
+                        }
+                      }}
+                      placeholder={`Mis. Termin ${cfgTerminOptions.length + 1}`}
+                      className="input-field w-full px-3 py-2 text-xs"
+                    />
+                  </div>
+                  <div className="sm:col-span-3">
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Dari Tgl
+                    </label>
+                    <select
+                      value={newTerminStart}
+                      onChange={(e) => {
+                        const s = clampDayOfMonth(Number(e.target.value), 1);
+                        setNewTerminStart(s);
+                        if (newTerminEnd < s) setNewTerminEnd(s);
+                      }}
+                      className="input-field w-full px-2.5 py-2 text-xs font-semibold tabular-nums"
+                    >
+                      {DAY_OF_MONTH_OPTIONS.map((d) => (
+                        <option key={d} value={d}>
+                          Tgl {d}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="sm:col-span-4 flex items-end gap-1.5">
+                    <div className="flex-1">
+                      <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                        Sampai Tgl
+                      </label>
+                      <select
+                        value={Math.max(newTerminStart, newTerminEnd)}
+                        onChange={(e) => setNewTerminEnd(clampDayOfMonth(Number(e.target.value), newTerminStart))}
+                        className="input-field w-full px-2.5 py-2 text-xs font-semibold tabular-nums"
+                      >
+                        {DAY_OF_MONTH_OPTIONS.filter((d) => d >= newTerminStart).map((d) => (
+                          <option key={d} value={d}>
+                            Tgl {d}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleAddTermin}
+                      className="btn-primary inline-flex items-center gap-1 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Tambah</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div className="divide-y rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
+                {cfgTerminOptions.map((opt, idx) => (
+                  <div
+                    key={opt.id}
+                    className="px-3 py-2.5 flex items-center justify-between gap-2 text-xs"
+                    style={{ backgroundColor: 'var(--bg-surface)' }}
+                  >
+                    {editingTerminId === opt.id ? (
+                      <div className="flex flex-wrap items-center gap-1.5 flex-1">
+                        <input
+                          type="text"
+                          value={editingTerminNama}
+                          onChange={(e) => setEditingTerminNama(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') handleCommitEditTermin(opt.id);
+                            if (e.key === 'Escape') setEditingTerminId(null);
+                          }}
+                          className="input-field flex-1 min-w-[110px] px-2.5 py-1 text-xs font-semibold"
+                          autoFocus
+                        />
+                        <select
+                          aria-label="Dari tanggal"
+                          value={editingTerminStart}
+                          onChange={(e) => {
+                            const s = clampDayOfMonth(Number(e.target.value), 1);
+                            setEditingTerminStart(s);
+                            if (editingTerminEnd < s) setEditingTerminEnd(s);
+                          }}
+                          className="input-field px-2 py-1 text-xs font-semibold tabular-nums"
+                        >
+                          {DAY_OF_MONTH_OPTIONS.map((d) => (
+                            <option key={d} value={d}>
+                              Tgl {d}
+                            </option>
+                          ))}
+                        </select>
+                        <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>s.d.</span>
+                        <select
+                          aria-label="Sampai tanggal"
+                          value={Math.max(editingTerminStart, editingTerminEnd)}
+                          onChange={(e) =>
+                            setEditingTerminEnd(clampDayOfMonth(Number(e.target.value), editingTerminStart))
+                          }
+                          className="input-field px-2 py-1 text-xs font-semibold tabular-nums"
+                        >
+                          {DAY_OF_MONTH_OPTIONS.filter((d) => d >= editingTerminStart).map((d) => (
+                            <option key={d} value={d}>
+                              Tgl {d}
+                            </option>
+                          ))}
+                        </select>
+                        <button
+                          type="button"
+                          onClick={() => handleCommitEditTermin(opt.id)}
+                          className="p-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white cursor-pointer"
+                          title="Simpan termin"
+                        >
+                          <Check className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setEditingTerminId(null)}
+                          className="p-1.5 rounded-lg border cursor-pointer"
+                          style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                          title="Batal"
+                        >
+                          <X className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : (
+                      <>
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span className="tabular-nums text-[11px] font-semibold w-5 shrink-0" style={{ color: 'var(--text-muted)' }}>
+                            {idx + 1}.
+                          </span>
+                          <CalendarClock className="h-3.5 w-3.5 text-sky-600 dark:text-sky-400 shrink-0" />
+                          <span className="font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                            {opt.nama}
+                          </span>
                           <span
-                            className="font-semibold text-xs"
+                            className="text-[11px] font-semibold tabular-nums px-2 py-0.5 rounded-md border shrink-0"
                             style={{
-                              color:
-                                item.statusTanggungan === 'Aktif Ditanggung'
-                                  ? 'var(--status-success)'
-                                  : 'var(--text-muted)',
+                              borderColor: 'var(--border-subtle)',
+                              backgroundColor: 'var(--bg-surface-muted)',
+                              color: 'var(--text-secondary)',
                             }}
                           >
-                            {item.statusTanggungan}
+                            {formatTerminDateRange(opt)}
                           </span>
-                        </td>
-                        {(canEditOwn || canEditAny) && (
-                          <td className="py-3.5 px-5 text-right whitespace-nowrap">
-                            {canModifyRow && (
-                              <div className="inline-flex items-center gap-1.5">
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            disabled={idx === 0}
+                            onClick={() => handleMoveTermin(idx, -1)}
+                            className="p-1 rounded border cursor-pointer disabled:opacity-30"
+                            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                            title="Naikkan"
+                          >
+                            <ArrowUp className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={idx === cfgTerminOptions.length - 1}
+                            onClick={() => handleMoveTermin(idx, 1)}
+                            className="p-1 rounded border cursor-pointer disabled:opacity-30"
+                            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                            title="Turunkan"
+                          >
+                            <ArrowDown className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleStartEditTermin(opt)}
+                            className="p-1 rounded border cursor-pointer"
+                            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                            title="Ubah termin"
+                          >
+                            <Pencil className="h-3 w-3" />
+                          </button>
+                          <button
+                            type="button"
+                            disabled={cfgTerminOptions.length <= 1}
+                            onClick={() =>
+                              setCfgTerminOptions((prev) => prev.filter((item) => item.id !== opt.id))
+                            }
+                            className="p-1 rounded border cursor-pointer text-rose-600 dark:text-rose-400 disabled:opacity-30"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                            title="Hapus"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                          </button>
+                        </div>
+                      </>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <SaveButton
+              type="button"
+              onClick={handleSaveSettings}
+              state={cfgSaveState}
+              label="Simpan Semua Pengaturan"
+              savingLabel="Menyimpan..."
+              savedLabel="Pengaturan Tersimpan!"
+            />
+          </div>
+        </div>
+      )}
+
+      {/* =====================================================================
+          MODAL 1: KELOLA / RINCIAN 6 KOMPONEN UNTUK 1 DAI PADA BULAN TERPILIH
+         ===================================================================== */}
+      <AppModal
+        open={Boolean(managedRow)}
+        onClose={() => {
+          setManageDaiId(null);
+          setConfirmDeleteId(null);
+        }}
+        maxWidthClass="max-w-3xl"
+        title={managedRow ? `${managedRow.nama}` : 'Rincian Tanggungan Kafalah'}
+        subtitle={
+          managedRow
+            ? `${managedRow.user.id} · ${managedRow.wilayah} · Periode ${formatYearMonthId(selectedMonth)}`
+            : undefined
+        }
+        footer={
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Perubahan yang dibuat mulai {formatYearMonthShortId(selectedMonth)} tidak akan merusak catatan bulan sebelumnya.
+            </div>
+            <button
+              type="button"
+              onClick={() => setManageDaiId(null)}
+              className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+            >
+              Tutup
+            </button>
+          </div>
+        }
+      >
+        {managedRow && (
+          <div className="space-y-4">
+            {KAFALAH_TANGGUNGAN_CATEGORIES.map((cat) => {
+              const items = managedRow.summary.allActiveRules.filter((r) => r.kategori === cat.key);
+              return (
+                <div
+                  key={cat.key}
+                  className="rounded-xl border overflow-hidden"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div
+                    className="px-3.5 py-2.5 flex items-center justify-between gap-2 border-b"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div>
+                      <div className={`text-xs font-extrabold ${cat.accentText}`}>
+                        {cat.label}
+                      </div>
+                      <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {cat.description}
+                      </div>
+                    </div>
+                    {canEdit && (
+                      <button
+                        type="button"
+                        onClick={() => openAddModal(managedRow.user.id, cat.key)}
+                        className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0"
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-surface)',
+                          color: 'var(--text-primary)',
+                        }}
+                      >
+                        <Plus className="h-3 w-3" />
+                        <span>Tambah {cat.shortLabel}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                    {items.length === 0 ? (
+                      <div className="px-3.5 py-3 text-xs" style={{ color: 'var(--text-muted)' }}>
+                        Belum ada pengaturan {cat.shortLabel.toLowerCase()} pada {formatYearMonthId(selectedMonth)}.
+                      </div>
+                    ) : (
+                      items.map((rule) => {
+                        const isInherited = compareYearMonth(selectedMonth, rule.bulanMulai) > 0;
+                        return (
+                          <div
+                            key={rule.id}
+                            className="px-3.5 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 text-xs"
+                            style={{ backgroundColor: 'var(--bg-surface)' }}
+                          >
+                            <div className="space-y-0.5 min-w-0">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span className={`font-extrabold tabular-nums ${cat.accentText}`}>
+                                  {rule.kategori === 'termin'
+                                    ? rule.terminTanggal
+                                    : `${rule.kategori === 'pengurang' ? '-' : rule.kategori === 'penambah' ? '+' : ''}${formatRupiah(rule.nominal)}`}
+                                </span>
+                                <span style={{ color: 'var(--text-muted)' }}>·</span>
+                                <span className="font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                  {formatRulePeriodLabel(rule)}
+                                </span>
+                              </div>
+                              {rule.kategori === 'tanggungan' && rule.pihakPenanggung && (
+                                <div className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                  Pihak Penanggung: {rule.pihakPenanggung}
+                                </div>
+                              )}
+                              {rule.kategori === 'persaudaraan' && rule.persaudaraanNamaWilayah && (
+                                <div className="text-[11px] font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                  {rule.persaudaraanNamaWilayah}
+                                  {rule.persaudaraanKodeWilayah
+                                    ? ` · Kode Wilayah ${rule.persaudaraanKodeWilayah}`
+                                    : ''}
+                                </div>
+                              )}
+                              {rule.keterangan && (
+                                <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                                  {rule.keterangan}
+                                </div>
+                              )}
+                            </div>
+
+                            {canEdit && (
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                                {isInherited && (
+                                  <>
+                                    <button
+                                      type="button"
+                                      onClick={() => openSplitFromSelectedMonth(rule)}
+                                      className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
+                                      style={{
+                                        borderColor: 'var(--accent-primary)',
+                                        color: 'var(--accent-primary)',
+                                        backgroundColor: 'var(--accent-soft)',
+                                      }}
+                                    >
+                                      <Scissors className="h-3 w-3" />
+                                      <span>Ubah Mulai {formatYearMonthShortId(selectedMonth)}</span>
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={stoppingRuleId === rule.id}
+                                      onClick={() => handleStopRuleFromSelectedMonth(rule)}
+                                      className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap text-amber-700 dark:text-amber-300"
+                                      style={{ borderColor: 'var(--border-subtle)' }}
+                                    >
+                                      <span>
+                                        {stoppingRuleId === rule.id
+                                          ? 'Menghentikan...'
+                                          : `Hentikan di ${formatYearMonthShortId(selectedMonth)}`}
+                                      </span>
+                                    </button>
+                                  </>
+                                )}
                                 <button
                                   type="button"
-                                  onClick={() => openEditModal(user.id, item)}
-                                  className="p-1.5 rounded-lg border cursor-pointer"
+                                  onClick={() => openEditModal(rule)}
+                                  className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer"
                                   style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
-                                  title="Edit"
                                 >
-                                  <Edit3 className="h-3.5 w-3.5" />
+                                  <Edit3 className="h-3 w-3" />
+                                  <span>Edit</span>
                                 </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDelete(user, item.id, item.nama)}
-                                  className="p-1.5 rounded-lg border cursor-pointer text-red-600 dark:text-red-400"
-                                  style={{ borderColor: 'var(--border-subtle)' }}
-                                  title="Hapus"
-                                >
-                                  <Trash2 className="h-3.5 w-3.5" />
-                                </button>
+                                {confirmDeleteId === rule.id ? (
+                                  <button
+                                    type="button"
+                                    disabled={deletingId === rule.id}
+                                    onClick={() => handleConfirmDelete(rule)}
+                                    className="rounded-lg bg-rose-600 px-2.5 py-1 text-[11px] font-semibold text-white cursor-pointer"
+                                  >
+                                    {deletingId === rule.id ? '...' : 'Ya, Hapus'}
+                                  </button>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    onClick={() => setConfirmDeleteId(rule.id)}
+                                    className="p-1.5 rounded-lg border cursor-pointer text-rose-600 dark:text-rose-400"
+                                    style={{ borderColor: 'var(--border-subtle)' }}
+                                    title="Hapus permanen"
+                                  >
+                                    <Trash2 className="h-3 w-3" />
+                                  </button>
+                                )}
                               </div>
                             )}
-                          </td>
-                        )}
-                      </tr>
-                    );
-                  })}
-                  {tanggunganTable.totalItems === 0 && (
-                    <tr>
-                      <td
-                        colSpan={isDaiSelf ? 6 : canEditAny ? 7 : 6}
-                        className="py-10 text-center"
-                        style={{ color: 'var(--text-muted)' }}
-                      >
-                        Belum ada data tanggungan kafalah yang cocok dengan filter ini.
-                        {(canEditOwn || canEditAny) && ' Klik "Tambah Tanggungan" untuk menambahkan.'}
-                      </td>
-                    </tr>
-                  )}
-                </>
-              )}
-            </tbody>
-          </table>
-        </div>
-        <TablePagination
-          page={tanggunganTable.page}
-          totalPages={tanggunganTable.totalPages}
-          pageSize={tanggunganTable.pageSize}
-          totalItems={tanggunganTable.totalItems}
-          startIndex={tanggunganTable.startIndex}
-          endIndex={tanggunganTable.endIndex}
-          onPageChange={tanggunganTable.setPage}
-          onPageSizeChange={tanggunganTable.setPageSize}
-          itemLabel="tanggungan"
-        />
-      </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </AppModal>
 
-      {/* Add / Edit Tanggungan Modal */}
+      {/* =====================================================================
+          MODAL 2: FORM TAMBAH / EDIT / SPLIT ATURAN TANGGUNGAN KAFALAH
+         ===================================================================== */}
       <AppModal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        maxWidthClass="max-w-lg"
-        title="Data Tanggungan Kafalah"
-        subtitle="Jumlah tanggungan aktif otomatis disinkronkan ke profil & perhitungan kafalah."
-        onSubmit={handleSave}
+        open={editorOpen}
+        onClose={() => setEditorOpen(false)}
+        maxWidthClass="max-w-xl"
+        title={
+          splitSourceRule
+            ? `Ubah Mulai ${formatYearMonthId(formBulanMulai)}`
+            : editingRuleId
+              ? 'Ubah Data Tanggungan & Penyesuaian Kafalah'
+              : 'Tambah Data Tanggungan & Penyesuaian Kafalah'
+        }
+        subtitle="Atur berlaku seterusnya atau hanya pada rentang bulan tertentu sesuai kebutuhan."
+        onSubmit={handleSubmitForm}
         footer={
           <div className="flex justify-end gap-2">
             <button
               type="button"
-              onClick={() => setModalOpen(false)}
+              onClick={() => setEditorOpen(false)}
               className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer"
               style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
             >
@@ -609,161 +2630,503 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
             <SaveButton
               type="submit"
               state={saveState}
-              label="Simpan Tanggungan"
+              label={splitSourceRule ? 'Terapkan Perubahan' : 'Simpan Data'}
               savingLabel="Menyimpan..."
               savedLabel="Tersimpan!"
             />
           </div>
         }
       >
-        {editingItem && (
-          <div className="space-y-3.5 text-xs">
-            {isSuperAdmin && (
-              <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Pilih Dai / Daiyah
-                </label>
-                <select
-                  value={targetUserId}
-                  onChange={(e) => {
-                    setTargetUserId(e.target.value);
-                    setSelectedDaiId(e.target.value);
-                  }}
-                  className="input-field w-full px-3 py-2"
-                >
-                  {allUsers.map((u) => (
-                    <option key={u.id} value={u.id}>
-                      {u.id} — {u.namaLengkap}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            <div>
-              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Nama Lengkap Anggota Keluarga <span className="text-red-500">*</span>
-              </label>
-              <input
-                type="text"
-                value={editingItem.nama}
-                onChange={(e) => setEditingItem({ ...editingItem, nama: e.target.value })}
-                placeholder="Nama lengkap tanggungan"
-                className="input-field w-full px-3 py-2.5"
-                required
-              />
+        <div className="space-y-4 text-xs">
+          {splitSourceRule && (
+            <div
+              className="rounded-xl border p-3 text-xs"
+              style={{
+                borderColor: 'var(--accent-primary)',
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <strong>Mode Perbarui Mulai Bulan Ini:</strong> Aturan lama (sejak{' '}
+              {formatYearMonthShortId(splitSourceRule.bulanMulai)}) otomatis dihentikan pada{' '}
+              <strong>{formatYearMonthShortId(shiftYearMonth(formBulanMulai, -1))}</strong> agar riwayat bulan sebelumnya tetap utuh, lalu aturan baru di bawah mulai berlaku pada{' '}
+              <strong>{formatYearMonthShortId(formBulanMulai)}</strong>.
             </div>
+          )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Hubungan Keluarga
-                </label>
-                <select
-                  value={editingItem.hubungan}
-                  onChange={(e) =>
-                    setEditingItem({
-                      ...editingItem,
-                      hubungan: e.target.value as TanggunganItem['hubungan'],
-                    })
-                  }
-                  className="input-field w-full px-3 py-2"
-                >
-                  {HUBUNGAN_OPTIONS.map((h) => (
-                    <option key={h} value={h}>
-                      {h}
-                    </option>
-                  ))}
-                </select>
-              </div>
+          {formError && (
+            <div className="rounded-xl border border-rose-300 dark:border-rose-800 bg-rose-50 dark:bg-rose-950/40 px-3 py-2.5 text-xs font-semibold text-rose-700 dark:text-rose-300">
+              {formError}
+            </div>
+          )}
 
-              <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Jenis Kelamin
-                </label>
-                <div className="grid grid-cols-2 gap-1.5">
-                  {(['L', 'P'] as GenderCode[]).map((g) => (
+          {/* 1. Pilih Dai / Daiyah */}
+          <div>
+            <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+              Dai / Daiyah <span className="text-rose-500">*</span>
+            </label>
+            <SearchableSelect
+              value={formDaiId}
+              onChange={setFormDaiId}
+              options={daiSelectOptions}
+              placeholder="Cari nama atau ID Dai/Daiyah..."
+              searchPlaceholder="Ketik nama, ID, atau provinsi..."
+              disabled={Boolean(editingRuleId || splitSourceRule)}
+              clearable={false}
+            />
+          </div>
+
+          {/* 2. Pilih Kategori (6 Poin) */}
+          <div>
+            <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+              Kategori Pengaturan <span className="text-rose-500">*</span>
+            </label>
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+              {KAFALAH_TANGGUNGAN_CATEGORIES.map((cat) => {
+                const active = formKategori === cat.key;
+                return (
+                  <button
+                    key={cat.key}
+                    type="button"
+                    disabled={Boolean(splitSourceRule)}
+                    onClick={() => {
+                      setFormKategori(cat.key);
+                      setFormError('');
+                    }}
+                    className="rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer disabled:opacity-60"
+                    style={{
+                      borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                      backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                    }}
+                  >
+                    <div
+                      className="font-bold text-xs"
+                      style={{ color: active ? 'var(--accent-primary)' : 'var(--text-primary)' }}
+                    >
+                      {cat.shortLabel}
+                    </div>
+                    <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                      {cat.key === 'termin'
+                        ? 'Tanggal pencairan'
+                        : cat.key === 'penambah'
+                          ? 'Di luar kinerja'
+                          : cat.key === 'pengurang'
+                            ? 'Potongan kafalah'
+                            : cat.key === 'khusus'
+                              ? 'Non-nilai kinerja'
+                              : cat.key === 'tanggungan'
+                                ? 'Selain DPP'
+                                : 'Program DPW/DPD'}
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
+            <p className="mt-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              {CATEGORY_META_MAP[formKategori].description}
+            </p>
+          </div>
+
+          {/* 3A. Field Khusus TERMIN */}
+          {formKategori === 'termin' && (
+            <div className="space-y-2.5">
+              <label className="block font-semibold" style={{ color: 'var(--text-primary)' }}>
+                Pilih Termin Pencairan <span className="text-rose-500">*</span>
+              </label>
+              <div className="grid grid-cols-2 gap-2">
+                {config.terminOptions.map((opt) => {
+                  const fullLabel = formatTerminOptionLabel(opt);
+                  const active =
+                    formTerminTanggal === fullLabel ||
+                    matchTerminOptionForRule(formTerminTanggal, [opt]) !== null;
+                  return (
                     <button
-                      key={g}
+                      key={opt.id}
                       type="button"
-                      onClick={() => setEditingItem({ ...editingItem, gender: g })}
-                      className="rounded-lg border py-2 text-xs font-semibold cursor-pointer"
+                      onClick={() => setFormTerminTanggal(fullLabel)}
+                      className="rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer"
                       style={{
-                        borderColor:
-                          editingItem.gender === g ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                        backgroundColor:
-                          editingItem.gender === g ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                        color:
-                          editingItem.gender === g ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                        borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
                       }}
                     >
-                      {g === 'L' ? 'Laki-laki' : 'Perempuan'}
+                      <div
+                        className="font-bold text-xs"
+                        style={{ color: active ? 'var(--accent-primary)' : 'var(--text-primary)' }}
+                      >
+                        {opt.nama}
+                      </div>
+                      <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                        {formatTerminDateRange(opt)}
+                      </div>
                     </button>
-                  ))}
-                </div>
+                  );
+                })}
+              </div>
+              <select
+                aria-label="Pilih Termin Pencairan"
+                value={formTerminTanggal}
+                onChange={(e) => setFormTerminTanggal(e.target.value)}
+                className="input-field w-full px-3 py-2 text-xs font-semibold"
+              >
+                {!config.terminOptions.some(
+                  (opt) => formatTerminOptionLabel(opt) === formTerminTanggal
+                ) &&
+                  formTerminTanggal && (
+                    <option value={formTerminTanggal}>{formTerminTanggal}</option>
+                  )}
+                {config.terminOptions.map((opt) => {
+                  const fullLabel = formatTerminOptionLabel(opt);
+                  return (
+                    <option key={opt.id} value={fullLabel}>
+                      {fullLabel}
+                    </option>
+                  );
+                })}
+              </select>
+            </div>
+          )}
+
+          {/* 3B. Field Nominal Rupiah (Penambah, Pengurang, Khusus, Tanggungan, Persaudaraan) */}
+          {formKategori !== 'termin' && (
+            <div>
+              <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                Nominal {CATEGORY_META_MAP[formKategori].label} (Rp) <span className="text-rose-500">*</span>
+              </label>
+              <div className="relative">
+                <span
+                  className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-xs"
+                  style={{ color: 'var(--text-muted)' }}
+                >
+                  Rp
+                </span>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  value={formNominalText}
+                  onChange={(e) => {
+                    const num = parseRupiahInput(e.target.value);
+                    setFormNominalText(num > 0 ? formatRupiahInputValue(num) : '');
+                  }}
+                  placeholder="Contoh: 500.000"
+                  className="input-field w-full pl-9 pr-3 py-2.5 text-sm font-bold tabular-nums"
+                />
               </div>
             </div>
+          )}
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          {/* 3C. Field Khusus TANGGUNGAN: Pihak Penanggung */}
+          {formKategori === 'tanggungan' && (
+            <div>
+              <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                Pihak yang Menanggung Kafalah <span className="text-rose-500">*</span>
+              </label>
+              <div className="flex flex-wrap gap-1.5 mb-2">
+                {config.pihakPenanggungOptions.map((pihak) => (
+                  <button
+                    key={pihak}
+                    type="button"
+                    onClick={() => setFormPihakPenanggung(pihak)}
+                    className="rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer"
+                    style={{
+                      borderColor:
+                        formPihakPenanggung === pihak
+                          ? 'var(--accent-primary)'
+                          : 'var(--border-subtle)',
+                      backgroundColor:
+                        formPihakPenanggung === pihak ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                      color:
+                        formPihakPenanggung === pihak
+                          ? 'var(--accent-primary)'
+                          : 'var(--text-secondary)',
+                    }}
+                  >
+                    {pihak}
+                  </button>
+                ))}
+              </div>
+              <select
+                value={formPihakPenanggung}
+                onChange={(e) => setFormPihakPenanggung(e.target.value)}
+                className="input-field w-full px-3 py-2 text-xs"
+              >
+                {config.pihakPenanggungOptions.map((pihak) => (
+                  <option key={pihak} value={pihak}>
+                    {pihak}
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* 3D. Field Khusus PERSAUDARAAN: Pilih DPW (Provinsi) atau DPD (Kabupaten/Kota) berbasis Kode Wilayah */}
+          {formKategori === 'persaudaraan' && (
+            <div className="space-y-3 rounded-xl border p-3.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+              <div className="flex items-center gap-1.5 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                <MapPin className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+                <span>Wilayah Program Persaudaraan (Kode Wilayah Resmi)</span>
+              </div>
+
+              <div className="grid grid-cols-2 gap-2">
+                {(['DPW', 'DPD'] as const).map((tingkat) => (
+                  <button
+                    key={tingkat}
+                    type="button"
+                    onClick={() => {
+                      if (formPersaudaraanTingkat !== tingkat) {
+                        setFormPersaudaraanTingkat(tingkat);
+                        setFormPersaudaraanKode('');
+                        setFormPersaudaraanNama('');
+                        setFormPersaudaraanProv('');
+                        setFormPersaudaraanKab('');
+                      }
+                    }}
+                    className="rounded-lg border py-2 px-3 text-xs font-bold cursor-pointer"
+                    style={{
+                      borderColor:
+                        formPersaudaraanTingkat === tingkat
+                          ? 'var(--accent-primary)'
+                          : 'var(--border-subtle)',
+                      backgroundColor:
+                        formPersaudaraanTingkat === tingkat ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                      color:
+                        formPersaudaraanTingkat === tingkat
+                          ? 'var(--accent-primary)'
+                          : 'var(--text-secondary)',
+                    }}
+                  >
+                    {tingkat === 'DPW' ? 'DPW (Tingkat Provinsi)' : 'DPD (Tingkat Kab / Kota)'}
+                  </button>
+                ))}
+              </div>
+
               <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Tanggal Lahir
+                <label className="block font-semibold mb-1 text-xs" style={{ color: 'var(--text-primary)' }}>
+                  {formPersaudaraanTingkat === 'DPW'
+                    ? 'Pilih DPW (Provinsi)'
+                    : 'Pilih DPD (Kabupaten / Kota)'}{' '}
+                  <span className="text-rose-500">*</span>
                 </label>
-                <input
-                  type="date"
-                  value={editingItem.tanggalLahir}
-                  onChange={(e) => setEditingItem({ ...editingItem, tanggalLahir: e.target.value })}
-                  className="input-field w-full px-3 py-2"
+                <SearchableSelect
+                  value={formPersaudaraanKode}
+                  onChange={handleSelectPersaudaraanWilayah}
+                  options={formPersaudaraanTingkat === 'DPW' ? dpwOptions : dpdOptions}
+                  selectedLabelOverride={formPersaudaraanNama || undefined}
+                  placeholder={
+                    formPersaudaraanTingkat === 'DPW'
+                      ? 'Ketik nama provinsi (mis. Sulawesi Selatan, Jawa Barat)...'
+                      : 'Ketik nama kabupaten/kota (mis. Kota Makassar, Gowa, Bandung)...'
+                  }
+                  loading={!wilayahMaster}
                 />
               </div>
 
+              {formPersaudaraanKode && (
+                <div className="grid grid-cols-2 gap-2 text-[11px]">
+                  <div className="rounded-lg border px-2.5 py-1.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>Kode Wilayah: </span>
+                    <strong className="font-mono-code" style={{ color: 'var(--text-primary)' }}>
+                      {formPersaudaraanKode}
+                    </strong>
+                  </div>
+                  <div className="rounded-lg border px-2.5 py-1.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                    <span style={{ color: 'var(--text-muted)' }}>Provinsi: </span>
+                    <strong style={{ color: 'var(--text-primary)' }}>{formPersaudaraanProv || '-'}</strong>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* 4. Pengaturan Periode Berlaku Dinamis */}
+          <div
+            className="rounded-xl border p-3.5 space-y-3"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-muted)',
+            }}
+          >
+            <div className="flex items-center gap-1.5 font-semibold" style={{ color: 'var(--text-primary)' }}>
+              <Sparkles className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+              <span>Periode Berlaku (Dinamis per Bulan)</span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Status Tanggungan
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Mulai Berlaku Bulan <span className="text-rose-500">*</span>
                 </label>
                 <div className="grid grid-cols-2 gap-1.5">
-                  {(['Aktif Ditanggung', 'Tidak Ditanggung'] as const).map((st) => (
+                  <select
+                    value={parsedFormStart.month}
+                    onChange={(e) => {
+                      const nextStart = toYearMonth(parsedFormStart.year, Number(e.target.value));
+                      setFormBulanMulai(nextStart);
+                      if (compareYearMonth(formBulanSelesai, nextStart) < 0) {
+                        setFormBulanSelesai(nextStart);
+                      }
+                    }}
+                    className="input-field px-2.5 py-2 text-xs font-semibold"
+                  >
+                    {MONTH_OPTIONS.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={parsedFormStart.year}
+                    onChange={(e) => {
+                      const nextStart = toYearMonth(Number(e.target.value), parsedFormStart.month);
+                      setFormBulanMulai(nextStart);
+                      if (compareYearMonth(formBulanSelesai, nextStart) < 0) {
+                        setFormBulanSelesai(nextStart);
+                      }
+                    }}
+                    className="input-field px-2.5 py-2 text-xs font-semibold tabular-nums"
+                  >
+                    {formYearOptions.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Masa Berlaku
+                </label>
+                <div className="grid grid-cols-3 gap-1">
+                  {(
+                    [
+                      ['seterusnya', 'Seterusnya'],
+                      ['satu_bulan', '1 Bulan'],
+                      ['rentang', 'Rentang'],
+                    ] as const
+                  ).map(([mKey, mLabel]) => (
                     <button
-                      key={st}
+                      key={mKey}
                       type="button"
-                      onClick={() => setEditingItem({ ...editingItem, statusTanggungan: st })}
-                      className="rounded-lg border py-2 px-1.5 text-[11px] font-semibold cursor-pointer"
+                      onClick={() => {
+                        setFormPeriodMode(mKey);
+                        if (mKey === 'rentang' && compareYearMonth(formBulanSelesai, formBulanMulai) < 0) {
+                          setFormBulanSelesai(shiftYearMonth(formBulanMulai, 2));
+                        }
+                      }}
+                      className="rounded-lg border py-2 px-1 text-[11px] font-semibold cursor-pointer whitespace-nowrap"
                       style={{
                         borderColor:
-                          editingItem.statusTanggungan === st
-                            ? 'var(--accent-primary)'
-                            : 'var(--border-subtle)',
+                          formPeriodMode === mKey ? 'var(--accent-primary)' : 'var(--border-subtle)',
                         backgroundColor:
-                          editingItem.statusTanggungan === st
-                            ? 'var(--accent-soft)'
-                            : 'var(--bg-surface)',
+                          formPeriodMode === mKey ? 'var(--accent-soft)' : 'var(--bg-surface)',
                         color:
-                          editingItem.statusTanggungan === st
-                            ? 'var(--accent-primary)'
-                            : 'var(--text-secondary)',
+                          formPeriodMode === mKey ? 'var(--accent-primary)' : 'var(--text-secondary)',
                       }}
                     >
-                      {st === 'Aktif Ditanggung' ? 'Aktif' : 'Nonaktif'}
+                      {mLabel}
                     </button>
                   ))}
                 </div>
               </div>
             </div>
 
-            <div>
-              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Keterangan (Opsional)
-              </label>
-              <input
-                type="text"
-                value={editingItem.keterangan || ''}
-                onChange={(e) => setEditingItem({ ...editingItem, keterangan: e.target.value })}
-                placeholder="Contoh: Pelajar SD / Balita / Domisili ikut orang tua"
-                className="input-field w-full px-3 py-2"
-              />
+            {formPeriodMode === 'rentang' && (
+              <div>
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Sampai Dengan Bulan (Inklusif) <span className="text-rose-500">*</span>
+                </label>
+                <div className="grid grid-cols-2 gap-1.5 max-w-xs">
+                  <select
+                    aria-label="Bulan Selesai"
+                    value={parsedFormEnd.month}
+                    onChange={(e) => {
+                      const nextEnd = toYearMonth(parsedFormEnd.year, Number(e.target.value));
+                      setFormBulanSelesai(
+                        compareYearMonth(nextEnd, formBulanMulai) < 0 ? formBulanMulai : nextEnd
+                      );
+                    }}
+                    className="input-field px-2.5 py-2 text-xs font-semibold"
+                  >
+                    {validEndMonths.map((m) => (
+                      <option key={m.value} value={m.value}>
+                        {m.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    aria-label="Tahun Selesai"
+                    value={parsedFormEnd.year}
+                    onChange={(e) => {
+                      const nextYear = Number(e.target.value);
+                      const clampedMonth =
+                        nextYear === parsedFormStart.year &&
+                        parsedFormEnd.month < parsedFormStart.month
+                          ? parsedFormStart.month
+                          : parsedFormEnd.month;
+                      setFormBulanSelesai(toYearMonth(nextYear, clampedMonth));
+                    }}
+                    className="input-field px-2.5 py-2 text-xs font-semibold tabular-nums"
+                  >
+                    {validEndYears.map((y) => (
+                      <option key={y} value={y}>
+                        {y}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+            )}
+
+            <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+              {formPeriodMode === 'seterusnya' ? (
+                <>
+                  Berlaku mulai <strong>{formatYearMonthId(formBulanMulai)}</strong> dan{' '}
+                  <strong>otomatis mengikuti</strong> pada bulan-bulan berikutnya sampai diubah atau dihentikan.
+                </>
+              ) : formPeriodMode === 'satu_bulan' ? (
+                <>
+                  Hanya berlaku khusus pada bulan <strong>{formatYearMonthId(formBulanMulai)}</strong> saja.
+                </>
+              ) : (
+                <>
+                  Berlaku mulai <strong>{formatYearMonthId(formBulanMulai)}</strong> s.d.{' '}
+                  <strong>{formatYearMonthId(safeFormBulanSelesai)}</strong> (
+                  {countInclusiveMonths(formBulanMulai, safeFormBulanSelesai)} bulan).
+                </>
+              )}
             </div>
           </div>
-        )}
+
+          {/* 5. Keterangan / Rincian */}
+          <div>
+            <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+              {formKategori === 'tanggungan'
+                ? 'Nama Lembaga / Keterangan Tambahan (Opsional)'
+                : 'Keterangan / Alasan (Opsional)'}
+            </label>
+            <textarea
+              rows={2}
+              value={formKeterangan}
+              onChange={(e) => setFormKeterangan(e.target.value)}
+              placeholder={
+                formKategori === 'tanggungan'
+                  ? 'Contoh: Ponpes Tahfidz Al-Hidayah / Sekolah Islam Terpadu...'
+                  : formKategori === 'persaudaraan'
+                    ? 'Contoh: Program Persaudaraan Tahap I'
+                    : formKategori === 'penambah'
+                      ? 'Contoh: Tunjangan daerah 3T / Amanah koordinator'
+                      : formKategori === 'pengurang'
+                        ? 'Contoh: Potongan cicilan / penyesuaian administrasi'
+                        : formKategori === 'khusus'
+                          ? 'Contoh: Kebijakan khusus tugas belajar / masa adaptasi'
+                          : 'Contoh: Pencairan gelombang pertama'
+              }
+              className="input-field w-full px-3 py-2 text-xs"
+            />
+          </div>
+        </div>
       </AppModal>
     </div>
   );

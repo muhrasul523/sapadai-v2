@@ -600,7 +600,9 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
         setTanggalSelesai(todayIso);
         setDaiTab('riwayat');
       } else {
-        onToast(res.error || 'Pengajuan tersimpan sementara, namun gagal tersinkronisasi.');
+        onToast(
+          res.error || 'Pengajuan belum berhasil terkirim. Silakan periksa koneksi internet lalu coba kembali.'
+        );
       }
     } finally {
       setSubmitting(false);

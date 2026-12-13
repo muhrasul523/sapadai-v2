@@ -16,6 +16,8 @@ import type {
   DocumentItem,
   DriveFolderEntry,
   KafalahRecord,
+  KafalahTanggunganConfig,
+  KafalahTanggunganRule,
   KinerjaConfig,
   KinerjaInitData,
   KinerjaMonthItem,
@@ -38,6 +40,11 @@ import type {
   WaGatewaySettings,
 } from '../types/sapadai';
 import { normalizeWhatsApp } from '../utils/formatters';
+import {
+  DEFAULT_KAFALAH_TANGGUNGAN_CONFIG,
+  normalizeKafalahTanggunganConfig,
+  sanitizeRule,
+} from '../utils/kafalahTanggunganHelpers';
 import { normalizeKinerjaScoringConfig } from '../utils/kinerjaScoring';
 import {
   buildProfileFlatRecord,
@@ -547,14 +554,14 @@ export const apiService = {
           data: this.loadLocalSnapshot(),
           source: 'gas',
           mode: 'full',
-          notice: 'Endpoint GAS merespons error. Periksa deployment Web App Apps Script (/exec).',
+          notice: 'Sebagian data belum dapat dimuat saat ini. Silakan coba muat ulang beberapa saat lagi.',
         };
       } catch {
         return {
           data: this.loadLocalSnapshot(),
           source: 'gas',
           mode: 'full',
-          notice: 'Endpoint GAS belum terjangkau. Periksa URL Web App (/exec) atau koneksi internet.',
+          notice: 'Koneksi sedang terkendala. Menampilkan data terakhir yang tersimpan di perangkat.',
         };
       }
     }
@@ -673,15 +680,15 @@ export const apiService = {
       try {
         json = JSON.parse(text);
       } catch {
-        return { ok: false, error: `Respons GAS bukan JSON valid (HTTP ${res.status})` };
+        return { ok: false, error: 'Layanan sedang sibuk. Silakan coba beberapa saat lagi.' };
       }
       if (json.ok) {
         this.saveConfig({ lastSyncedAt: new Date().toISOString() });
         return { ok: true, data: json };
       }
-      return { ok: false, error: String(json.error || `Gagal menjalankan ${action}`), data: json };
+      return { ok: false, error: String(json.error || 'Proses belum berhasil. Silakan coba kembali.'), data: json };
     } catch {
-      return { ok: false, error: 'Gagal menghubungi URL Web App GAS. Periksa koneksi & akses "Anyone".' };
+      return { ok: false, error: 'Koneksi internet sedang terkendala. Silakan periksa jaringan Anda lalu coba lagi.' };
     }
   },
 
@@ -1204,6 +1211,234 @@ export const apiService = {
     };
   },
 
+  /* --------------------------------------------------------------------------
+     TANGGUNGAN & PENYESUAIAN KAFALAH BULANAN + IZIN EDIT ADMIN TERPISAH
+     -------------------------------------------------------------------------- */
+  getCachedKafalahTanggunganRules(): KafalahTanggunganRule[] {
+    try {
+      const raw = localStorage.getItem('sapadai_kafalah_tanggungan_rules_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.map((item) => sanitizeRule(item));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  },
+
+  getCachedKafalahTanggunganConfig(): KafalahTanggunganConfig {
+    try {
+      const raw = localStorage.getItem('sapadai_kafalah_tanggungan_config_v1');
+      if (raw) {
+        return normalizeKafalahTanggunganConfig(JSON.parse(raw));
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_KAFALAH_TANGGUNGAN_CONFIG };
+  },
+
+  async listKafalahTanggungan(): Promise<{
+    ok: boolean;
+    items: KafalahTanggunganRule[];
+    config: KafalahTanggunganConfig;
+    error?: string;
+  }> {
+    const cfg = this.getConfig();
+    const cachedItems = this.getCachedKafalahTanggunganRules();
+    const cachedConfig = this.getCachedKafalahTanggunganConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, items: cachedItems, config: cachedConfig };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=listKafalahTanggungan&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && Array.isArray(json.items)) {
+          const cleanItems = json.items.map((x: Partial<KafalahTanggunganRule>) => sanitizeRule(x));
+          const cleanConfig = json.config
+            ? normalizeKafalahTanggunganConfig(json.config)
+            : cachedConfig;
+          try {
+            localStorage.setItem('sapadai_kafalah_tanggungan_rules_v1', JSON.stringify(cleanItems));
+            localStorage.setItem('sapadai_kafalah_tanggungan_config_v1', JSON.stringify(cleanConfig));
+          } catch {
+            // ignore
+          }
+          return { ok: true, items: cleanItems, config: cleanConfig };
+        }
+      }
+    } catch {
+      // fallback to cache
+    }
+    return { ok: false, items: cachedItems, config: cachedConfig };
+  },
+
+  async upsertKafalahTanggungan(
+    itemsInput: KafalahTanggunganRule | KafalahTanggunganRule[],
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{
+    ok: boolean;
+    items: KafalahTanggunganRule[];
+    config?: KafalahTanggunganConfig;
+    error?: string;
+  }> {
+    const batch = (Array.isArray(itemsInput) ? itemsInput : [itemsInput]).map((item) =>
+      sanitizeRule(item)
+    );
+    const localList = [...this.getCachedKafalahTanggunganRules()];
+    for (const entry of batch) {
+      const idx = localList.findIndex((x) => x.id === entry.id);
+      if (idx >= 0) localList[idx] = entry;
+      else localList.unshift(entry);
+    }
+    try {
+      localStorage.setItem('sapadai_kafalah_tanggungan_rules_v1', JSON.stringify(localList));
+    } catch {
+      // ignore
+    }
+
+    const res = await this.postToGasIfEnabled('upsertKafalahTanggungan', {
+      items: batch,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+
+    if (res.ok && res.data && Array.isArray(res.data.items)) {
+      const synced = res.data.items.map((x: Partial<KafalahTanggunganRule>) => sanitizeRule(x));
+      const nextCfg = res.data.config
+        ? normalizeKafalahTanggunganConfig(res.data.config)
+        : undefined;
+      try {
+        localStorage.setItem('sapadai_kafalah_tanggungan_rules_v1', JSON.stringify(synced));
+        if (nextCfg) {
+          localStorage.setItem('sapadai_kafalah_tanggungan_config_v1', JSON.stringify(nextCfg));
+        }
+      } catch {
+        // ignore
+      }
+      return { ok: true, items: synced, config: nextCfg };
+    }
+
+    return {
+      ok: false,
+      items: localList,
+      error: res.error || 'Tersimpan sementara, namun gagal menyinkronkan ke pusat.',
+    };
+  },
+
+  async deleteKafalahTanggungan(
+    id: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{
+    ok: boolean;
+    items: KafalahTanggunganRule[];
+    error?: string;
+  }> {
+    const localList = this.getCachedKafalahTanggunganRules().filter((x) => x.id !== id);
+    try {
+      localStorage.setItem('sapadai_kafalah_tanggungan_rules_v1', JSON.stringify(localList));
+    } catch {
+      // ignore
+    }
+
+    const res = await this.postToGasIfEnabled('deleteKafalahTanggungan', {
+      id,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+
+    if (res.ok && res.data && Array.isArray(res.data.items)) {
+      const synced = res.data.items.map((x: Partial<KafalahTanggunganRule>) => sanitizeRule(x));
+      try {
+        localStorage.setItem('sapadai_kafalah_tanggungan_rules_v1', JSON.stringify(synced));
+      } catch {
+        // ignore
+      }
+      return { ok: true, items: synced };
+    }
+
+    return {
+      ok: false,
+      items: localList,
+      error: res.error || 'Dihapus sementara, namun gagal menyinkronkan ke pusat.',
+    };
+  },
+
+  async getKafalahTanggunganConfig(): Promise<{
+    ok: boolean;
+    config: KafalahTanggunganConfig;
+    error?: string;
+  }> {
+    const cfg = this.getConfig();
+    const cached = this.getCachedKafalahTanggunganConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, config: cached };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=getKafalahTanggunganConfig&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && json.config) {
+          const next = normalizeKafalahTanggunganConfig(json.config);
+          try {
+            localStorage.setItem('sapadai_kafalah_tanggungan_config_v1', JSON.stringify(next));
+          } catch {
+            // ignore
+          }
+          return { ok: true, config: next };
+        }
+      }
+    } catch {
+      // fallback
+    }
+    return { ok: false, config: cached };
+  },
+
+  async saveKafalahTanggunganConfig(
+    config: KafalahTanggunganConfig,
+    actor?: { actorId?: string; actorName?: string }
+  ): Promise<{ ok: boolean; config: KafalahTanggunganConfig; error?: string }> {
+    const normalized = normalizeKafalahTanggunganConfig(config);
+    try {
+      localStorage.setItem('sapadai_kafalah_tanggungan_config_v1', JSON.stringify(normalized));
+    } catch {
+      // ignore
+    }
+    const res = await this.postToGasIfEnabled('saveKafalahTanggunganConfig', {
+      config: normalized,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+    });
+    if (res.ok && res.data && res.data.config) {
+      const synced = normalizeKafalahTanggunganConfig(res.data.config);
+      try {
+        localStorage.setItem('sapadai_kafalah_tanggungan_config_v1', JSON.stringify(synced));
+      } catch {
+        // ignore
+      }
+      return { ok: true, config: synced };
+    }
+    return {
+      ok: false,
+      config: normalized,
+      error: res.error || 'Tersimpan sementara, namun gagal menyinkronkan ke pusat.',
+    };
+  },
+
   async upsertDocument(doc: DocumentItem): Promise<SapadaiStateSnapshot> {
     const snap = this.loadLocalSnapshot();
     const idx = snap.documents.findIndex((d) => d.id === doc.id);
@@ -1251,7 +1486,7 @@ export const apiService = {
       return {
         ok: false,
         error:
-          'Backend Live GAS belum terhubung. Super Admin dapat login menggunakan pintasan "." untuk mengatur URL Web App GAS.',
+          'Layanan masuk belum aktif. Silakan hubungi pengelola aplikasi.',
         source: 'gas',
       };
     }
@@ -1287,13 +1522,13 @@ export const apiService = {
       }
       return {
         ok: false,
-        error: json?.error || json?.message || 'Kredensial login tidak valid.',
+        error: json?.error || json?.message || 'Nomor WhatsApp, email, atau kata sandi tidak sesuai.',
         source: 'gas',
       };
-    } catch (err) {
+    } catch {
       return {
         ok: false,
-        error: `Gagal menghubungi server login GAS: ${err instanceof Error ? err.message : 'Koneksi terputus.'}`,
+        error: 'Koneksi sedang terputus. Periksa jaringan internet Anda lalu coba masuk kembali.',
         source: 'gas',
       };
     }
@@ -1620,7 +1855,7 @@ export const apiService = {
         updated,
         notFound,
         synced: res.ok,
-        error: res.ok ? undefined : res.error || 'Gagal sinkronisasi ke Google Sheets.',
+        error: res.ok ? undefined : res.error || 'Data belum berhasil disimpan. Silakan coba lagi.',
       };
     }
 
@@ -1661,7 +1896,7 @@ export const apiService = {
     if (!cfg.gasEndpointUrl.trim()) {
       return {
         ok: false,
-        message: 'Backend Live GAS belum dikonfigurasi. Hubungi Super Admin untuk mengatur URL Web App GAS.',
+        message: 'Layanan belum tersedia saat ini. Silakan hubungi pengelola.',
       };
     }
 
@@ -1680,14 +1915,14 @@ export const apiService = {
     if (res.ok && res.data) {
       return {
         ok: true,
-        message: String(res.data.message || 'Token OTP berhasil dikirim ke WA Baru dan Email.'),
+        message: String(res.data.message || 'Kode verifikasi berhasil dikirim ke WA Baru dan Email.'),
         email: String(res.data.email || ''),
         waSent: Boolean(res.data.waSent),
         emailSent: Boolean(res.data.emailSent),
         ttlMinutes,
       };
     }
-    return { ok: false, message: res.error || 'Gagal mengirim token OTP Ganti WA.' };
+    return { ok: false, message: res.error || 'Gagal mengirim kode verifikasi ganti WA.' };
   },
 
   async accountVerifyOtp(params: {
@@ -1698,11 +1933,11 @@ export const apiService = {
     const cleanKey = normalizeWhatsApp(params.key);
     const cleanToken = params.token.trim();
     if (!cleanKey || cleanToken.length !== 6) {
-      return { ok: false, message: 'Masukkan kode token OTP 6 digit dengan benar.' };
+      return { ok: false, message: 'Masukkan 6 digit kode verifikasi dengan benar.' };
     }
     const cfg = this.getConfig();
     if (!cfg.gasEndpointUrl.trim()) {
-      return { ok: false, message: 'Backend Live GAS belum dikonfigurasi.' };
+      return { ok: false, message: 'Layanan belum tersedia saat ini.' };
     }
     const res = await this.postToGasIfEnabled('accountVerifyOtp', {
       jenis: params.jenis,
@@ -1712,8 +1947,8 @@ export const apiService = {
     return {
       ok: res.ok,
       message: res.ok
-        ? String(res.data?.message || 'Token valid. Silakan buat kata sandi baru.')
-        : res.error || 'Token OTP tidak valid atau sudah kedaluwarsa.',
+        ? String(res.data?.message || 'Kode verifikasi cocok. Silakan buat kata sandi baru.')
+        : res.error || 'Kode verifikasi tidak cocok atau sudah kedaluwarsa.',
     };
   },
 
@@ -1735,7 +1970,7 @@ export const apiService = {
 
     const cfg = this.getConfig();
     if (!cfg.gasEndpointUrl.trim()) {
-      return { ok: false, message: 'Backend Live GAS belum dikonfigurasi.' };
+      return { ok: false, message: 'Layanan belum tersedia saat ini.' };
     }
 
     const res = await this.postToGasIfEnabled('accountExecuteChangeWa', {
@@ -1792,7 +2027,7 @@ export const apiService = {
     }
     const cfg = this.getConfig();
     if (!cfg.gasEndpointUrl.trim()) {
-      return { ok: false, message: 'Backend Live GAS belum dikonfigurasi.' };
+      return { ok: false, message: 'Layanan belum tersedia saat ini.' };
     }
     const res = await this.postToGasIfEnabled('accountCheckWaForPassword', { wa });
     if (res.ok && res.data) {
@@ -1822,7 +2057,7 @@ export const apiService = {
     const ttlMinutes = Math.max(1, params.gateway?.passwordTokenTtlMinutes || 5);
     const cfg = this.getConfig();
     if (!cfg.gasEndpointUrl.trim()) {
-      return { ok: false, message: 'Backend Live GAS belum dikonfigurasi.' };
+      return { ok: false, message: 'Layanan belum tersedia saat ini.' };
     }
     const res = await this.postToGasIfEnabled('accountRequestOtpPassword', {
       wa,
@@ -1836,13 +2071,13 @@ export const apiService = {
     if (res.ok && res.data) {
       return {
         ok: true,
-        message: String(res.data.message || 'Token OTP Ganti Sandi berhasil dikirim ke WA & Email.'),
+        message: String(res.data.message || 'Kode verifikasi ganti sandi berhasil dikirim ke WA & Email.'),
         waSent: Boolean(res.data.waSent),
         emailSent: Boolean(res.data.emailSent),
         ttlMinutes,
       };
     }
-    return { ok: false, message: res.error || 'Gagal mengirim token OTP Ganti Sandi.' };
+    return { ok: false, message: res.error || 'Gagal mengirim kode verifikasi ganti sandi.' };
   },
 
   async accountExecuteChangePassword(params: {
@@ -1857,7 +2092,7 @@ export const apiService = {
     }
     const cfg = this.getConfig();
     if (!cfg.gasEndpointUrl.trim()) {
-      return { ok: false, message: 'Backend Live GAS belum dikonfigurasi.' };
+      return { ok: false, message: 'Layanan belum tersedia saat ini.' };
     }
     const res = await this.postToGasIfEnabled('accountExecuteChangePassword', {
       wa,
@@ -1890,7 +2125,7 @@ export const apiService = {
     const wa = normalizeWhatsApp(params.wa);
     const cfg = this.getConfig();
     if (!cfg.gasEndpointUrl.trim()) {
-      return { ok: false, message: 'Backend Live GAS belum dikonfigurasi.' };
+      return { ok: false, message: 'Layanan belum tersedia saat ini.' };
     }
     const res = await this.postToGasIfEnabled('accountSendInfo', {
       wa,
@@ -1992,7 +2227,7 @@ export const apiService = {
         total: 0,
         offset: opts?.offset ?? 0,
         source: 'gas',
-        error: res.error || 'Gagal mengambil daftar akun dari Sheet Akun.',
+        error: res.error || 'Gagal memuat daftar akun.',
       };
     }
 
@@ -2074,7 +2309,7 @@ export const apiService = {
         return {
           ok: false,
           snapshot: snap,
-          message: res.error || 'Gagal menyimpan perubahan akun ke Sheet Akun.',
+          message: res.error || 'Gagal menyimpan perubahan akun.',
         };
       }
     }
@@ -2082,7 +2317,7 @@ export const apiService = {
     return {
       ok: true,
       snapshot: snap,
-      message: `Akun ${targetName} (${cleanId}) berhasil diperbarui & disinkronkan.`,
+      message: `Akun ${targetName} (${cleanId}) berhasil diperbarui.`,
     };
   },
 
@@ -2315,7 +2550,7 @@ export const apiService = {
         ok: false,
         logs: this.loadLocalSnapshot().activityLogs || [],
         source: 'gas',
-        error: res.error || 'Gagal memuat riwayat aktivitas dari Google Sheets.',
+        error: res.error || 'Gagal memuat riwayat aktivitas terbaru.',
       };
     }
     return {
@@ -2342,7 +2577,7 @@ export const apiService = {
   async getKinerjaInit(): Promise<{ ok: boolean; data?: KinerjaInitData; error?: string }> {
     const cfg = this.getConfig();
     if (!cfg.gasEndpointUrl.trim()) {
-      return { ok: false, error: 'Endpoint GAS belum dikonfigurasi.' };
+      return { ok: false, error: 'Layanan laporan belum tersedia saat ini.' };
     }
     try {
       const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
@@ -2659,7 +2894,7 @@ export const apiService = {
     return {
       ok: false,
       folders,
-      error: res.error || 'Tersimpan lokal, namun belum tersinkron ke Google Apps Script.',
+      error: res.error || 'Perubahan belum berhasil disimpan penuh. Silakan coba lagi.',
     };
   },
 
@@ -2824,7 +3059,7 @@ export const apiService = {
     return {
       ok: false,
       assignments,
-      error: res.error || 'Pembagian verifikator belum tersinkron. Coba simpan ulang.',
+      error: res.error || 'Pembagian verifikator belum berhasil disimpan. Coba simpan ulang.',
     };
   },
 

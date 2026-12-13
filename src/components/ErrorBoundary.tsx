@@ -19,7 +19,7 @@ export class ErrorBoundary extends React.Component<
   static getDerivedStateFromError(error: Error): ErrorBoundaryState {
     return {
       hasError: true,
-      message: error?.message || 'Terjadi kesalahan tak terduga saat memuat tampilan.',
+      message: error?.message || 'Halaman sedang mengalami gangguan sementara.',
     };
   }
 
@@ -38,17 +38,11 @@ export class ErrorBoundary extends React.Component<
             <div className="flex justify-center">
               <BrandMark size={48} />
             </div>
-            <h1 className="text-lg font-extrabold">Terjadi Gangguan Tampilan</h1>
+            <h1 className="text-lg font-extrabold">Tampilan Perlu Dimuat Ulang</h1>
             <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-              Aplikasi SAPADAI menangkap kesalahan runtime agar layar tidak kosong. Klik tombol di
-              bawah untuk memuat ulang aplikasi.
+              Terjadi kendala sementara saat menampilkan halaman ini. Silakan tekan tombol di
+              bawah untuk memuat ulang aplikasi dengan normal.
             </p>
-            <div
-              className="surface-muted p-3 text-[11px] font-mono-code text-left break-words"
-              style={{ color: 'var(--text-muted)' }}
-            >
-              {this.state.message}
-            </div>
             <button
               type="button"
               onClick={() => window.location.reload()}

@@ -130,7 +130,7 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     key: 'tanggungan_kafalah',
     label: 'Tanggungan Kafalah Dai',
     icon: HeartHandshake,
-    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+    roles: ['super_admin', 'admin', 'admin_muslimah'],
   },
   {
     key: 'perizinan',
@@ -302,7 +302,7 @@ export const AppShell: React.FC<AppShellProps> = ({
     role === 'super_admin'
       ? ['dashboard', 'sdm', 'verifikasi_laporan', 'konfigurasi_gas']
       : role === 'dai' || role === 'daiyah'
-        ? ['dashboard', 'laporan', 'kinerja_kafalah', 'tanggungan_kafalah']
+        ? ['dashboard', 'laporan', 'kinerja_kafalah', 'perizinan']
         : ['dashboard', 'sdm', 'laporan', 'verifikasi_laporan'];
 
   const renderSidebarBody = (isMobile = false) => {

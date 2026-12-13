@@ -720,7 +720,7 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
                   className="inline-flex items-center gap-1.5 font-semibold hover:underline"
                   style={{ color: 'var(--accent-primary)' }}
                 >
-                  <span>Buka Lampiran Google Drive</span>
+                  <span>Buka Lampiran Berkas</span>
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
               )}

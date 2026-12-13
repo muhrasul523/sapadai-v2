@@ -81,7 +81,7 @@ export const ActivityLogModule: React.FC<ActivityLogModuleProps> = ({
       if (!res.ok && res.error) {
         onToast(res.error);
       } else if (res.source === 'gas') {
-        onToast(`Berhasil memuat ${res.logs.length} riwayat aktivitas terbaru dari Google Sheets.`);
+        onToast(`Berhasil memuat ${res.logs.length} riwayat aktivitas terbaru.`);
       }
     } finally {
       setRefreshing(false);

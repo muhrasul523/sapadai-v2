@@ -521,8 +521,8 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
       await loadAccounts(true);
       onToast(
         res.synced
-          ? `Import massal selesai: ${res.added} akun baru, ${res.updated} akun diperbarui.`
-          : `Import lokal selesai (${res.added} baru, ${res.updated} diperbarui), namun sinkronisasi GAS gagal: ${res.error}`
+          ? `Impor massal selesai: ${res.added} akun baru, ${res.updated} akun diperbarui.`
+          : `Impor selesai (${res.added} baru, ${res.updated} diperbarui), namun sebagian data belum tersimpan penuh: ${res.error}`
       );
       setImportOpen(false);
       setParsedImportRows([]);
@@ -599,7 +599,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                 className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
               >
                 <RefreshCw className={`h-3.5 w-3.5 ${fetching || backgroundSyncing ? 'animate-spin' : ''}`} />
-                <span>{backgroundSyncing ? 'Menyinkronkan...' : 'Muat Ulang'}</span>
+                <span>{backgroundSyncing ? 'Memuat...' : 'Muat Ulang'}</span>
               </button>
               <button
                 type="button"
@@ -655,7 +655,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
             value: stats.total,
             icon: Users,
             accent: 'var(--accent-primary)',
-            sub: 'Sinkron SDM & Sheet Akun',
+            sub: 'Terhubung dengan data SDM & Akun',
           },
           {
             label: 'Aktif (Bisa Login)',
@@ -978,7 +978,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         open={Boolean(editingRow)}
         onClose={() => setEditingRow(null)}
         title={editingRow ? `Edit Akun — ${editingRow.nama}` : 'Edit Akun'}
-        subtitle={editingRow ? `ID: ${editingRow.id} · Perubahan otomatis sinkron ke Sheet Akun & SDM` : ''}
+        subtitle={editingRow ? `ID: ${editingRow.id} · Perubahan otomatis memperbarui data akun & SDM` : ''}
         maxWidthClass="max-w-lg"
       >
         {editingRow && (
@@ -1185,7 +1185,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
           {importProgress && (
             <div className="space-y-1.5">
               <div className="flex justify-between text-[11px] font-semibold tabular-nums">
-                <span style={{ color: 'var(--text-primary)' }}>Menyinkronkan ke Google Sheets (Batch 80)...</span>
+                <span style={{ color: 'var(--text-primary)' }}>Menyimpan daftar akun...</span>
                 <span style={{ color: 'var(--accent-primary)' }}>
                   {importProgress.processed} / {importProgress.total}
                 </span>

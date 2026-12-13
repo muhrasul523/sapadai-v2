@@ -564,6 +564,72 @@ export interface LeaveConfig {
   updatedBy?: string;
 }
 
+export type KafalahTanggunganCategory =
+  | 'termin'
+  | 'penambah'
+  | 'pengurang'
+  | 'khusus'
+  | 'tanggungan'
+  | 'persaudaraan';
+
+export type PersaudaraanTingkat = 'DPW' | 'DPD' | '';
+
+export interface KafalahTanggunganRule {
+  id: string;
+  daiId: string;
+  namaDai: string;
+  gender: GenderCode;
+  kategori: KafalahTanggunganCategory;
+  /** Format YYYY-MM, contoh: '2027-01' */
+  bulanMulai: string;
+  /** Format YYYY-MM atau '' (kosong berarti berlaku seterusnya mulai bulanMulai) */
+  bulanSelesai: string;
+  /** Nominal dalam Rupiah (untuk termin bernilai 0) */
+  nominal: number;
+  /** Khusus kategori termin: tanggal/jadwal pencairan, contoh 'Tanggal 5' */
+  terminTanggal?: string;
+  /** Khusus kategori tanggungan: pihak penanggung, contoh 'DPW', 'DPD', 'Ponpes', 'Sekolah', 'Rumah Quran' */
+  pihakPenanggung?: string;
+  /** Khusus kategori persaudaraan: tingkat DPW (Provinsi) atau DPD (Kabupaten/Kota) */
+  persaudaraanTingkat?: PersaudaraanTingkat;
+  /** Khusus kategori persaudaraan: kode wilayah resmi Kemendagri (provId atau kabId) */
+  persaudaraanKodeWilayah?: string;
+  /** Khusus kategori persaudaraan: label gabungan mis. 'DPW Sulawesi Selatan' atau 'DPD Kota Makassar' */
+  persaudaraanNamaWilayah?: string;
+  persaudaraanProvinsi?: string;
+  persaudaraanKabupaten?: string;
+  keterangan?: string;
+  status: 'Aktif' | 'Nonaktif';
+  createdAt?: string;
+  createdBy?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface TerminOptionItem {
+  id: string;
+  nama: string;
+  /** Tanggal mulai pencairan dalam bulan (1–31) */
+  tanggalMulai: number;
+  /** Tanggal selesai pencairan dalam bulan (1–31) */
+  tanggalSelesai: number;
+}
+
+export interface KafalahTanggunganConfig {
+  /** Izin edit terpisah untuk Admin (Ikhwan) */
+  allowAdminEdit: boolean;
+  /** Izin edit terpisah untuk Admin Muslimah (Akhwat) */
+  allowAdminMuslimahEdit: boolean;
+  /** Daftar pihak penanggung dinamis untuk kategori Tanggungan */
+  pihakPenanggungOptions: string[];
+  /** Daftar termin pencairan terstruktur (nama + rentang tanggal 1–31) */
+  terminOptions: TerminOptionItem[];
+  /** Kompatibilitas mundur label termin lama */
+  terminPresets?: string[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface LeaveRequest {
   id: string;
   userId: string;

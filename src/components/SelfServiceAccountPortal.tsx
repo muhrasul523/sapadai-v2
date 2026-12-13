@@ -253,14 +253,14 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
       category: 'Token Sandi (5 Menit)',
       status: 'Terkirim',
     });
-    onToast?.('Token OTP Ganti WA berhasil dikirim (berlaku 5 menit).');
+    onToast?.('Kode verifikasi ganti WA berhasil dikirim (berlaku 5 menit).');
   };
 
   const handleVerifyOtpWa = async (e: React.FormEvent) => {
     e.preventDefault();
     setAlert(null);
     if (waToken.trim().length !== 6) {
-      setAlert({ type: 'error', text: 'Masukkan 6 digit kode token OTP.' });
+      setAlert({ type: 'error', text: 'Masukkan 6 digit kode verifikasi.' });
       return;
     }
     setWaLoading(true);
@@ -275,7 +275,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
       return;
     }
     setWaStep(3);
-    setAlert({ type: 'info', text: 'Token valid. Silakan buat kata sandi baru Anda.' });
+    setAlert({ type: 'info', text: 'Kode verifikasi cocok. Silakan buat kata sandi baru Anda.' });
   };
 
   const handleExecuteChangeWa = async (e: React.FormEvent) => {
@@ -375,14 +375,14 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
       category: 'Token Sandi (5 Menit)',
       status: 'Terkirim',
     });
-    onToast?.('Token OTP Ganti Sandi terkirim (berlaku 5 menit).');
+    onToast?.('Kode verifikasi ganti sandi terkirim (berlaku 5 menit).');
   };
 
   const handleVerifyOtpPass = async (e: React.FormEvent) => {
     e.preventDefault();
     setAlert(null);
     if (!passFoundAccount || passToken.trim().length !== 6) {
-      setAlert({ type: 'error', text: 'Masukkan kode token OTP 6 digit.' });
+      setAlert({ type: 'error', text: 'Masukkan 6 digit kode verifikasi.' });
       return;
     }
     setPassLoading(true);
@@ -397,7 +397,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
       return;
     }
     setPassStep(3);
-    setAlert({ type: 'info', text: 'Token valid. Silakan buat kata sandi baru Anda.' });
+    setAlert({ type: 'info', text: 'Kode verifikasi cocok. Silakan buat kata sandi baru Anda.' });
   };
 
   const handleExecuteChangePass = async (e: React.FormEvent) => {
@@ -539,7 +539,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
       >
         <Info className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--accent-primary)' }} />
         <div>
-          Notifikasi token 5 menit dikirim melalui WhatsApp (Wapisender) &amp; Email resmi{' '}
+          Kode verifikasi (berlaku 5 menit) dikirim melalui WhatsApp &amp; Email resmi{' '}
           <strong className="font-mono-code" style={{ color: 'var(--text-primary)' }}>
             {senderAlias}
           </strong>
@@ -628,7 +628,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                   <span>Ganti Nomor WhatsApp &amp; Kata Sandi</span>
                 </h3>
                 <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Token OTP 6 digit (berlaku 5 menit) akan dikirim ke WA Baru &amp; Email. Setelah berhasil, pemberitahuan keamanan dikirim ke WA Lama &amp; Email.
+                  Kode verifikasi 6 digit (berlaku 5 menit) akan dikirim ke WA Baru &amp; Email. Setelah berhasil, pemberitahuan keamanan dikirim ke WA Lama &amp; Email.
                 </p>
               </div>
 
@@ -636,7 +636,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
               <div className="grid grid-cols-3 gap-2 text-[11px]">
                 {[
                   { n: 1, label: '1. Data WA' },
-                  { n: 2, label: '2. Verifikasi OTP' },
+                  { n: 2, label: '2. Kode Verifikasi' },
                   { n: 3, label: '3. Sandi Baru' },
                 ].map((s) => (
                   <div
@@ -747,7 +747,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                     className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                   >
                     <Send className="h-3.5 w-3.5" />
-                    <span>{waLoading ? 'Mengirim Token OTP...' : 'Kirim Token OTP ke WA Baru & Email'}</span>
+                    <span>{waLoading ? 'Mengirim Kode...' : 'Kirim Kode Verifikasi ke WA Baru & Email'}</span>
                   </button>
                 </form>
               )}
@@ -763,7 +763,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                   >
                     <div>
                       <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                        OTP dikirim ke WA Baru: <span className="font-mono-code">{waBaru}</span>
+                        Kode verifikasi dikirim ke WA Baru: <span className="font-mono-code">{waBaru}</span>
                       </div>
                       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                         Cek WhatsApp baru atau kotak masuk Email Anda.
@@ -783,7 +783,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
 
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Masukkan Kode Token OTP (6 Digit)
+                      Masukkan Kode Verifikasi (6 Digit)
                     </label>
                     <input
                       type="text"
@@ -811,7 +811,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                       className="btn-primary flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                     >
                       <ShieldCheck className="h-4 w-4" />
-                      <span>{waLoading ? 'Memverifikasi...' : 'Verifikasi Token OTP'}</span>
+                      <span>{waLoading ? 'Memverifikasi...' : 'Verifikasi Kode'}</span>
                     </button>
                   </div>
                 </form>
@@ -886,7 +886,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
               <div>
                 <h3 className="text-sm font-bold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
                   <KeyRound className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                  <span>Ganti / Lupa Kata Sandi (Token 5 Menit)</span>
+                  <span>Ganti / Lupa Kata Sandi (Kode 5 Menit)</span>
                 </h3>
                 <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                   Masukkan nomor WhatsApp terdaftar Anda untuk menerima kode verifikasi 6 digit melalui WhatsApp &amp; Email.
@@ -896,7 +896,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
               <div className="grid grid-cols-3 gap-2 text-[11px]">
                 {[
                   { n: 1, label: '1. Cek Nomor WA' },
-                  { n: 2, label: '2. Verifikasi OTP' },
+                  { n: 2, label: '2. Kode Verifikasi' },
                   { n: 3, label: '3. Sandi Baru' },
                 ].map((s) => (
                   <div
@@ -994,7 +994,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                         className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                       >
                         <Send className="h-3.5 w-3.5" />
-                        <span>{passLoading ? 'Mengirim OTP...' : 'Kirim Token OTP (5 Menit) ke WA & Email'}</span>
+                        <span>{passLoading ? 'Mengirim Kode...' : 'Kirim Kode Verifikasi (5 Menit) ke WA & Email'}</span>
                       </button>
                     </div>
                   )}
@@ -1012,7 +1012,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                   >
                     <div>
                       <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                        OTP dikirim ke <span className="font-mono-code">{passFoundAccount.wa}</span>
+                        Kode verifikasi dikirim ke <span className="font-mono-code">{passFoundAccount.wa}</span>
                       </div>
                       <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                         {passFoundAccount.email
@@ -1034,7 +1034,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
 
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Masukkan Kode Token OTP (6 Digit)
+                      Masukkan Kode Verifikasi (6 Digit)
                     </label>
                     <input
                       type="text"
@@ -1062,7 +1062,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                       className="btn-primary flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                     >
                       <ShieldCheck className="h-4 w-4" />
-                      <span>{passLoading ? 'Memverifikasi...' : 'Verifikasi Token OTP'}</span>
+                      <span>{passLoading ? 'Memverifikasi...' : 'Verifikasi Kode'}</span>
                     </button>
                   </div>
                 </form>

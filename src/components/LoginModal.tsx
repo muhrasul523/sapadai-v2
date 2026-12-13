@@ -158,7 +158,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     try {
       const res = await apiService.loginWithCredentials(loginMethod, rawId, rawPass);
       if (!res.ok || !res.user) {
-        setErrorMsg(res.error || 'Login gagal. Periksa kembali kredensial Anda.');
+        setErrorMsg(
+          res.error || 'Gagal masuk. Periksa kembali nomor WhatsApp, email, atau kata sandi Anda.'
+        );
         return;
       }
       onSelectSession(res.user.role, res.user.id, res.user);

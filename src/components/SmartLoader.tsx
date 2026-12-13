@@ -18,16 +18,16 @@ export type LoaderVariant =
 
 export const ALL_LOADER_VARIANTS: { id: LoaderVariant; label: string; idealFor: string }[] = [
   { id: 'circle', label: 'Circle Ring', idealFor: 'Aksi tombol & simpan cepat' },
-  { id: 'bar', label: 'Sliding Bar', idealFor: 'Pindah halaman & sinkronisasi' },
-  { id: 'dots', label: 'Wave Dots', idealFor: 'AI berpikir & balasan chat' },
-  { id: 'time', label: 'Time / Clock', idealFor: 'Token 5 menit & penjadwalan' },
-  { id: 'wifi', label: 'Wi-Fi Signal', idealFor: 'Ping GAS & koneksi Wapisender' },
+  { id: 'bar', label: 'Sliding Bar', idealFor: 'Pindah halaman & pembaruan data' },
+  { id: 'dots', label: 'Wave Dots', idealFor: 'Memproses pesan & balasan' },
+  { id: 'time', label: 'Time / Clock', idealFor: 'Kode verifikasi & penjadwalan' },
+  { id: 'wifi', label: 'Wi-Fi Signal', idealFor: 'Pemeriksaan koneksi jaringan' },
   { id: 'icon', label: 'Emblem SAPADAI', idealFor: 'Perpindahan peran & portal' },
   { id: 'skeleton', label: 'Card Skeleton', idealFor: 'Memuat tabel & dasbor data' },
-  { id: 'orbit', label: 'Orbital Ring', idealFor: 'Rotasi API Key & proses AI' },
-  { id: 'percent', label: 'Percent Bar', idealFor: 'Batch WA, ekspor & pengiriman' },
+  { id: 'orbit', label: 'Orbital Ring', idealFor: 'Pemrosesan layanan otomatis' },
+  { id: 'percent', label: 'Percent Bar', idealFor: 'Pengiriman massal & unduh rekap' },
   { id: 'bouncing', label: 'Bouncing Pillars', idealFor: 'Pemrosesan dokumen & verifikasi' },
-  { id: 'pulse_grid', label: 'Mosaic Grid', idealFor: 'Pembaruan data multi-sheet' },
+  { id: 'pulse_grid', label: 'Mosaic Grid', idealFor: 'Pembaruan data menyeluruh' },
 ];
 
 export type LoaderContext =

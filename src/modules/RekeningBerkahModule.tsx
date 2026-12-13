@@ -159,7 +159,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
         setEditSaveState('idle');
       }, 450);
       if (res.error) {
-        onToast(`Sinkronisasi ke Google Sheets gagal: ${res.error}`);
+        onToast(`Penyimpanan belum berhasil: ${res.error}`);
       } else {
         onToast(
           cleanNumber
@@ -284,7 +284,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
       setImportFileName('');
       if (res.error) {
         onToast(
-          `${res.updated} rekening diperbarui lokal, namun sinkronisasi GAS terkendala: ${res.error}`
+          `${res.updated} rekening diperbarui, namun sebagian belum tersimpan penuh: ${res.error}`
         );
       } else {
         onToast(
@@ -683,7 +683,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
                 className="input-field w-full px-3.5 py-2.5 text-sm font-mono-code tabular-nums"
               />
               <p className="text-[11px] mt-1.5" style={{ color: 'var(--text-muted)' }}>
-                Tersimpan ke Sheet <code>Update_Profil</code> kolom <code>rekening_berkah_mobile</code> dan langsung tampil (read-only) di Profil Dai bersangkutan.
+                Nomor rekening akan otomatis muncul dan terkunci (hanya baca) pada halaman Profil Dai bersangkutan.
               </p>
             </div>
 
@@ -770,7 +770,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
               Pilih file Excel (.xlsx) atau CSV berisi <code>ID_Dai</code> dan <code>Rekening_Berkah_Mobile</code>
             </p>
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Sistem otomatis mencocokkan ID Dai dan memperbarui kolom <code>rekening_berkah_mobile</code> tanpa mengubah biodata profil lainnya.
+              ID Dai akan dicocokkan secara otomatis dan hanya memperbarui nomor Rekening Berkah Mobile tanpa mengubah biodata profil lainnya.
             </p>
             <label className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer mt-2">
               <FileSpreadsheet className="h-3.5 w-3.5" />

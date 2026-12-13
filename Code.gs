@@ -45,7 +45,8 @@ var SAPADAI_SHEET_ORDER = [
   'InformasiPublik',
   'Admin',
   'Aktivitas',
-  'Riwayat_Login'
+  'Riwayat_Login',
+  'TanggunganKafalah'
 ];
 
 var SAPADAI_SHEET_CONFIG = {
@@ -64,6 +65,7 @@ var SAPADAI_SHEET_CONFIG = {
   Admin:              { name: '13_Admin',               aliases: ['Admin', 'Admin_Muslimah'] },
   Aktivitas:          { name: '14_Riwayat_Aktivitas',   aliases: ['Aktivitas'] },
   Riwayat_Login:      { name: '15_Riwayat_Login',       aliases: ['Riwayat_Login'] },
+  TanggunganKafalah:  { name: '16_Tanggungan_Kafalah',  aliases: ['TanggunganKafalah', 'Tanggungan_Kafalah'] },
   LaporanKinerja:     { name: 'LaporanKinerja',         aliases: ['LaporanKinerja'] }
 };
 
@@ -177,6 +179,13 @@ var SAPADAI_SHEETS = {
   Admin: [
     'id', 'nama', 'wa', 'kode_akses', 'gender', 'role', 'email',
     'status', 'kode_verifikator', 'created_at', 'updated_at'
+  ],
+  TanggunganKafalah: [
+    'id', 'daiId', 'namaDai', 'gender', 'kategori',
+    'bulanMulai', 'bulanSelesai', 'nominal', 'terminTanggal',
+    'pihakPenanggung', 'persaudaraanTingkat', 'persaudaraanKodeWilayah',
+    'persaudaraanNamaWilayah', 'persaudaraanProvinsi', 'persaudaraanKabupaten',
+    'keterangan', 'status', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
   ]
 };
 
@@ -3827,6 +3836,12 @@ function doGet(e) {
   if (action === 'getLeaveConfig') {
     return jsonOut_(getLeaveConfig_());
   }
+  if (action === 'listKafalahTanggungan') {
+    return jsonOut_(listKafalahTanggungan_());
+  }
+  if (action === 'getKafalahTanggunganConfig') {
+    return jsonOut_(getKafalahTanggunganConfig_());
+  }
   if (action === 'getDriveFolders') {
     return jsonOut_({ ok: true, folders: getDriveFoldersConfig_(), timestamp: nowWita_() });
   }
@@ -4763,6 +4778,358 @@ function saveLeaveConfig_(payload) {
   }
 }
 
+/* ============================================================================
+   TANGGUNGAN & PENYESUAIAN KAFALAH BULANAN (16_Tanggungan_Kafalah + Config)
+   ============================================================================ */
+
+function getDefaultKafalahTanggunganConfig_() {
+  return {
+    allowAdminEdit: false,
+    allowAdminMuslimahEdit: false,
+    pihakPenanggungOptions: ['DPW', 'DPD', 'Ponpes', 'Sekolah', 'Rumah Quran'],
+    terminOptions: [
+      { id: 'TRM-1', nama: 'Termin 1', tanggalMulai: 1, tanggalSelesai: 5 },
+      { id: 'TRM-2', nama: 'Termin 2', tanggalMulai: 6, tanggalSelesai: 10 },
+      { id: 'TRM-3', nama: 'Termin 3', tanggalMulai: 11, tanggalSelesai: 15 },
+      { id: 'TRM-4', nama: 'Termin 4', tanggalMulai: 16, tanggalSelesai: 25 }
+    ],
+    terminPresets: [
+      'Termin 1 (Tgl 1–5)',
+      'Termin 2 (Tgl 6–10)',
+      'Termin 3 (Tgl 11–15)',
+      'Termin 4 (Tgl 16–25)'
+    ],
+    updatedAt: '',
+    updatedBy: ''
+  };
+}
+
+function sanitizeTerminOptionsGas_(rawList, fallbackList) {
+  var out = [];
+  if (Array.isArray(rawList)) {
+    rawList.forEach(function(item, idx) {
+      if (!item || typeof item !== 'object') return;
+      var nama = String(item.nama || '').trim();
+      if (!nama) return;
+      var start = Math.min(31, Math.max(1, Math.round(Number(item.tanggalMulai) || 1)));
+      var end = Math.min(31, Math.max(start, Math.round(Number(item.tanggalSelesai) || start)));
+      out.push({
+        id: String(item.id || ('TRM-' + (idx + 1))).trim(),
+        nama: nama,
+        tanggalMulai: start,
+        tanggalSelesai: end
+      });
+    });
+  }
+  return out.length > 0 ? out : fallbackList;
+}
+
+function getKafalahTanggunganConfig_() {
+  var defaults = getDefaultKafalahTanggunganConfig_();
+  try {
+    var raw = PropertiesService.getScriptProperties().getProperty('KAFALAH_TANGGUNGAN_CONFIG_JSON');
+    if (!raw) return { ok: true, config: defaults, timestamp: nowWita_() };
+    var parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object') return { ok: true, config: defaults, timestamp: nowWita_() };
+    var pihak = Array.isArray(parsed.pihakPenanggungOptions)
+      ? parsed.pihakPenanggungOptions.map(function(s) { return String(s || '').trim(); }).filter(Boolean)
+      : defaults.pihakPenanggungOptions;
+    var terminOptions = sanitizeTerminOptionsGas_(parsed.terminOptions, defaults.terminOptions);
+    var terminPresets = terminOptions.map(function(t) {
+      return t.nama + ' (Tgl ' + (t.tanggalMulai === t.tanggalSelesai ? t.tanggalMulai : (t.tanggalMulai + '–' + t.tanggalSelesai)) + ')';
+    });
+    return {
+      ok: true,
+      config: {
+        allowAdminEdit: Boolean(parsed.allowAdminEdit),
+        allowAdminMuslimahEdit: Boolean(parsed.allowAdminMuslimahEdit),
+        pihakPenanggungOptions: pihak.length > 0 ? pihak : defaults.pihakPenanggungOptions,
+        terminOptions: terminOptions,
+        terminPresets: terminPresets,
+        updatedAt: String(parsed.updatedAt || ''),
+        updatedBy: String(parsed.updatedBy || '')
+      },
+      timestamp: nowWita_()
+    };
+  } catch (err) {
+    return { ok: true, config: defaults, timestamp: nowWita_() };
+  }
+}
+
+function saveKafalahTanggunganConfig_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var incoming = (payload && payload.config) ? payload.config : payload;
+    var defaults = getDefaultKafalahTanggunganConfig_();
+
+    var cleanPihak = [];
+    (Array.isArray(incoming && incoming.pihakPenanggungOptions) ? incoming.pihakPenanggungOptions : defaults.pihakPenanggungOptions)
+      .forEach(function(item) {
+        var s = String(item || '').trim();
+        if (s && cleanPihak.indexOf(s) === -1) cleanPihak.push(s);
+      });
+    if (cleanPihak.length === 0) cleanPihak = defaults.pihakPenanggungOptions;
+
+    var cleanTerminOptions = sanitizeTerminOptionsGas_(incoming && incoming.terminOptions, defaults.terminOptions);
+    var cleanTerminPresets = cleanTerminOptions.map(function(t) {
+      return t.nama + ' (Tgl ' + (t.tanggalMulai === t.tanggalSelesai ? t.tanggalMulai : (t.tanggalMulai + '–' + t.tanggalSelesai)) + ')';
+    });
+
+    var toSave = {
+      allowAdminEdit: Boolean(incoming && incoming.allowAdminEdit),
+      allowAdminMuslimahEdit: Boolean(incoming && incoming.allowAdminMuslimahEdit),
+      pihakPenanggungOptions: cleanPihak,
+      terminOptions: cleanTerminOptions,
+      terminPresets: cleanTerminPresets,
+      updatedAt: nowWita_(),
+      updatedBy: String((payload && payload.actorName) || 'Super Admin')
+    };
+
+    PropertiesService.getScriptProperties().setProperty('KAFALAH_TANGGUNGAN_CONFIG_JSON', JSON.stringify(toSave));
+    logActivity_({
+      actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
+      actorName: String((payload && payload.actorName) || 'Super Admin'),
+      actorRole: 'super_admin',
+      module: 'Tanggungan Kafalah',
+      action: 'EDIT',
+      targetId: 'KAFALAH_TANGGUNGAN_CONFIG',
+      summary: 'Pengaturan Tanggungan Kafalah: Edit Admin=' + (toSave.allowAdminEdit ? 'ON' : 'OFF') +
+        ', Edit Admin Muslimah=' + (toSave.allowAdminMuslimahEdit ? 'ON' : 'OFF') +
+        ', ' + cleanPihak.length + ' pihak penanggung, ' + cleanTerminOptions.length + ' termin',
+      status: 'BERHASIL'
+    });
+    return { ok: true, config: toSave, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan pengaturan tanggungan kafalah: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function formatSheetYmValue_(val) {
+  if (!val) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, 'Asia/Makassar', 'yyyy-MM');
+  }
+  var s = String(val || '').replace(/^'+/, '').trim();
+  if (/^\d{4}-(0[1-9]|1[0-2])$/.test(s)) return s;
+  var m = s.match(/^(\d{4})[-/](\d{1,2})/);
+  if (m) return m[1] + '-' + ('0' + Number(m[2])).slice(-2);
+  return '';
+}
+
+function listKafalahTanggungan_() {
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'TanggunganKafalah', SAPADAI_SHEETS.TanggunganKafalah);
+    var cfg = getKafalahTanggunganConfig_().config;
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) {
+      return { ok: true, items: [], config: cfg, timestamp: nowWita_() };
+    }
+    var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    var headers = values[0].map(function(h) { return String(h || '').trim(); });
+    var idx = {};
+    headers.forEach(function(h, i) { if (h) idx[h] = i; });
+
+    var items = [];
+    for (var r = 1; r < values.length; r++) {
+      var row = values[r];
+      var idVal = idx.id !== undefined ? String(row[idx.id] || '').replace(/^'+/, '').trim() : '';
+      var daiIdVal = idx.daiId !== undefined ? String(row[idx.daiId] || '').replace(/^'+/, '').trim() : '';
+      if (!idVal && !daiIdVal) continue;
+      items.push({
+        id: idVal || ('TKF-' + r),
+        daiId: daiIdVal,
+        namaDai: idx.namaDai !== undefined ? String(row[idx.namaDai] || '').trim() : '',
+        gender: idx.gender !== undefined && String(row[idx.gender] || '').toUpperCase() === 'P' ? 'P' : 'L',
+        kategori: idx.kategori !== undefined ? String(row[idx.kategori] || 'tanggungan').trim().toLowerCase() : 'tanggungan',
+        bulanMulai: idx.bulanMulai !== undefined ? formatSheetYmValue_(row[idx.bulanMulai]) : '',
+        bulanSelesai: idx.bulanSelesai !== undefined ? formatSheetYmValue_(row[idx.bulanSelesai]) : '',
+        nominal: idx.nominal !== undefined ? (Number(row[idx.nominal]) || 0) : 0,
+        terminTanggal: idx.terminTanggal !== undefined ? String(row[idx.terminTanggal] || '').replace(/^'+/, '').trim() : '',
+        pihakPenanggung: idx.pihakPenanggung !== undefined ? String(row[idx.pihakPenanggung] || '').trim() : '',
+        persaudaraanTingkat: idx.persaudaraanTingkat !== undefined ? String(row[idx.persaudaraanTingkat] || '').trim().toUpperCase() : '',
+        persaudaraanKodeWilayah: idx.persaudaraanKodeWilayah !== undefined ? String(row[idx.persaudaraanKodeWilayah] || '').replace(/^'+/, '').trim() : '',
+        persaudaraanNamaWilayah: idx.persaudaraanNamaWilayah !== undefined ? String(row[idx.persaudaraanNamaWilayah] || '').trim() : '',
+        persaudaraanProvinsi: idx.persaudaraanProvinsi !== undefined ? String(row[idx.persaudaraanProvinsi] || '').trim() : '',
+        persaudaraanKabupaten: idx.persaudaraanKabupaten !== undefined ? String(row[idx.persaudaraanKabupaten] || '').trim() : '',
+        keterangan: idx.keterangan !== undefined ? String(row[idx.keterangan] || '').trim() : '',
+        status: idx.status !== undefined && String(row[idx.status] || '') === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
+        createdAt: idx.createdAt !== undefined ? String(row[idx.createdAt] || '').trim() : '',
+        createdBy: idx.createdBy !== undefined ? String(row[idx.createdBy] || '').trim() : '',
+        updatedAt: idx.updatedAt !== undefined ? String(row[idx.updatedAt] || '').trim() : '',
+        updatedBy: idx.updatedBy !== undefined ? String(row[idx.updatedBy] || '').trim() : ''
+      });
+    }
+    return { ok: true, items: items, config: cfg, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal membaca data tanggungan kafalah: ' + err.message, items: [] };
+  }
+}
+
+function ensureTanggunganTextColumns_(sheet, hm) {
+  var textCols = ['id', 'daiId', 'bulanMulai', 'bulanSelesai', 'terminTanggal', 'persaudaraanKodeWilayah'];
+  var maxRows = Math.max(sheet.getLastRow() + 5, 20);
+  textCols.forEach(function(colName) {
+    var colIdx = hm[colName];
+    if (colIdx) {
+      try {
+        sheet.getRange(2, colIdx, maxRows, 1).setNumberFormat('@');
+      } catch (eFmt) {}
+    }
+  });
+}
+
+function upsertKafalahTanggungan_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'TanggunganKafalah', SAPADAI_SHEETS.TanggunganKafalah);
+    var hm = getHeaderMap_(sheet);
+    ensureTanggunganTextColumns_(sheet, hm);
+
+    var rawItems = Array.isArray(payload && payload.items)
+      ? payload.items
+      : (payload && payload.item ? [payload.item] : (payload && payload.id ? [payload] : []));
+
+    if (rawItems.length === 0) {
+      return { ok: false, error: 'Tidak ada data tanggungan kafalah yang dikirim.' };
+    }
+
+    var idCol = hm.id || 1;
+    var lastRow = sheet.getLastRow();
+    var existingMap = {};
+    if (lastRow >= 2) {
+      var idVals = sheet.getRange(2, idCol, lastRow - 1, 1).getValues();
+      for (var i = 0; i < idVals.length; i++) {
+        var key = String(idVals[i][0] || '').replace(/^'+/, '').trim();
+        if (key) existingMap[key] = i + 2;
+      }
+    }
+
+    var now = nowWita_();
+    var actorId = String((payload && payload.actorId) || 'ADMIN');
+    var actorName = String((payload && payload.actorName) || 'Super Admin');
+    var actorRole = String((payload && payload.actorRole) || 'super_admin');
+    var savedIds = [];
+
+    rawItems.forEach(function(src) {
+      if (!src || typeof src !== 'object') return;
+      var itemId = String(src.id || ('TKF-' + Date.now() + '-' + Math.floor(Math.random() * 1000))).trim();
+      var targetRow = existingMap[itemId] || -1;
+      var isNew = targetRow < 2;
+
+      var record = {
+        id: "'" + itemId,
+        daiId: "'" + String(src.daiId || '').trim(),
+        namaDai: String(src.namaDai || '').trim(),
+        gender: String(src.gender || '').toUpperCase() === 'P' ? 'P' : 'L',
+        kategori: String(src.kategori || 'tanggungan').trim().toLowerCase(),
+        bulanMulai: src.bulanMulai ? ("'" + formatSheetYmValue_(src.bulanMulai)) : '',
+        bulanSelesai: src.bulanSelesai ? ("'" + formatSheetYmValue_(src.bulanSelesai)) : '',
+        nominal: String(src.kategori || '').toLowerCase() === 'termin' ? 0 : (Number(src.nominal) || 0),
+        terminTanggal: src.terminTanggal ? ("'" + String(src.terminTanggal).trim()) : '',
+        pihakPenanggung: String(src.pihakPenanggung || '').trim(),
+        persaudaraanTingkat: String(src.persaudaraanTingkat || '').trim().toUpperCase(),
+        persaudaraanKodeWilayah: src.persaudaraanKodeWilayah ? ("'" + String(src.persaudaraanKodeWilayah).trim()) : '',
+        persaudaraanNamaWilayah: String(src.persaudaraanNamaWilayah || '').trim(),
+        persaudaraanProvinsi: String(src.persaudaraanProvinsi || '').trim(),
+        persaudaraanKabupaten: String(src.persaudaraanKabupaten || '').trim(),
+        keterangan: String(src.keterangan || '').trim(),
+        status: String(src.status || 'Aktif') === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
+        createdAt: isNew ? (String(src.createdAt || '') || now) : (String(src.createdAt || '') || now),
+        createdBy: isNew ? (String(src.createdBy || '') || actorName) : (String(src.createdBy || '') || actorName),
+        updatedAt: now,
+        updatedBy: actorName
+      };
+
+      writeRowByHeaderMap_(sheet, hm, targetRow, record);
+      if (isNew) {
+        existingMap[itemId] = sheet.getLastRow();
+      }
+      savedIds.push(itemId);
+    });
+
+    var first = rawItems[0] || {};
+    logActivity_({
+      actorId: actorId,
+      actorName: actorName,
+      actorRole: actorRole,
+      module: 'Tanggungan Kafalah',
+      action: 'EDIT',
+      targetId: String(first.daiId || savedIds[0] || ''),
+      summary: 'Simpan ' + savedIds.length + ' data Tanggungan Kafalah (' + String(first.kategori || '-') + ') untuk ' + String(first.namaDai || first.daiId || '-'),
+      status: 'BERHASIL'
+    });
+
+    var fresh = listKafalahTanggungan_();
+    return {
+      ok: true,
+      savedIds: savedIds,
+      items: fresh.items || [],
+      config: fresh.config,
+      timestamp: nowWita_()
+    };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan data tanggungan kafalah: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteKafalahTanggungan_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var targetId = String((payload && payload.id) || '').trim();
+    if (!targetId) return { ok: false, error: 'ID data tanggungan kafalah kosong.' };
+    var ss = getSpreadsheet_();
+    var sheet = resolveSheet_(ss, 'TanggunganKafalah');
+    if (!sheet || sheet.getLastRow() < 2) {
+      return { ok: true, items: [], timestamp: nowWita_() };
+    }
+    var hm = getHeaderMap_(sheet);
+    var idCol = hm.id || 1;
+    var vals = sheet.getRange(2, idCol, sheet.getLastRow() - 1, 1).getValues();
+    var deleted = false;
+    for (var i = vals.length - 1; i >= 0; i--) {
+      if (String(vals[i][0] || '').replace(/^'+/, '').trim() === targetId) {
+        sheet.deleteRow(i + 2);
+        deleted = true;
+        break;
+      }
+    }
+
+    logActivity_({
+      actorId: String((payload && payload.actorId) || 'ADMIN'),
+      actorName: String((payload && payload.actorName) || 'Super Admin'),
+      actorRole: String((payload && payload.actorRole) || 'super_admin'),
+      module: 'Tanggungan Kafalah',
+      action: 'HAPUS',
+      targetId: targetId,
+      summary: 'Hapus data Tanggungan Kafalah ID ' + targetId + (deleted ? '' : ' (tidak ditemukan)'),
+      status: 'BERHASIL'
+    });
+
+    var fresh = listKafalahTanggungan_();
+    return {
+      ok: true,
+      deleted: deleted,
+      items: fresh.items || [],
+      config: fresh.config,
+      timestamp: nowWita_()
+    };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menghapus data tanggungan kafalah: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function saveLeaveWithFiles_(payload) {
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -5322,6 +5689,22 @@ function doPost(e) {
   }
   if (action === 'saveLeaveConfig') {
     return jsonOut_(saveLeaveConfig_(body.payload || {}));
+  }
+  // Tanggungan & Penyesuaian Kafalah Bulanan (16_Tanggungan_Kafalah + Izin Edit Admin Terpisah)
+  if (action === 'listKafalahTanggungan') {
+    return jsonOut_(listKafalahTanggungan_());
+  }
+  if (action === 'upsertKafalahTanggungan') {
+    return jsonOut_(upsertKafalahTanggungan_(body.payload || {}));
+  }
+  if (action === 'deleteKafalahTanggungan') {
+    return jsonOut_(deleteKafalahTanggungan_(body.payload || {}));
+  }
+  if (action === 'getKafalahTanggunganConfig') {
+    return jsonOut_(getKafalahTanggunganConfig_());
+  }
+  if (action === 'saveKafalahTanggunganConfig') {
+    return jsonOut_(saveKafalahTanggunganConfig_(body.payload || {}));
   }
   if (action === 'upsertDocument') return jsonOut_(upsertInformasiPublik_('DOKUMEN', body.payload || {}));
   if (action === 'upsertContact') return jsonOut_(upsertInformasiPublik_('NARAHUBUNG', body.payload || {}));
