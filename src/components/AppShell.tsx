@@ -121,16 +121,16 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
-    key: 'kinerja_kafalah',
-    label: 'Kinerja dan Kafalah Dai',
-    icon: Wallet,
-    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-  },
-  {
     key: 'tanggungan_kafalah',
     label: 'Tanggungan Kafalah Dai',
     icon: HeartHandshake,
     roles: ['super_admin', 'admin', 'admin_muslimah'],
+  },
+  {
+    key: 'kinerja_kafalah',
+    label: 'Kinerja dan Kafalah Dai',
+    icon: Wallet,
+    roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
     key: 'perizinan',

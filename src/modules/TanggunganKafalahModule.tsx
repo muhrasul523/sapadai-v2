@@ -1,16 +1,19 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertCircle,
   ArrowDown,
   ArrowUp,
   Building2,
   Calendar,
   CalendarClock,
   Check,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Download,
   Edit3,
   Eye,
+  FileSpreadsheet,
   HeartHandshake,
   Lock,
   MapPin,
@@ -26,6 +29,7 @@ import {
   Sparkles,
   Trash2,
   Unlock,
+  Upload,
   X,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
@@ -75,6 +79,11 @@ import {
   type DaiMonthlyKafalahSummary,
 } from '../utils/kafalahTanggunganHelpers';
 import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
+import {
+  downloadKafalahFlatTemplate,
+  parseKafalahExcelWorkbook,
+  type KafalahImportParseResult,
+} from '../utils/kafalahImportHelper';
 
 interface TanggunganKafalahModuleProps {
   role: AuthRole;
@@ -84,7 +93,8 @@ interface TanggunganKafalahModuleProps {
   config: KafalahTanggunganConfig;
   isLoading?: boolean;
   onSaveRules: (
-    items: KafalahTanggunganRule | KafalahTanggunganRule[]
+    items: KafalahTanggunganRule | KafalahTanggunganRule[],
+    options?: { dedupeByKey?: boolean; skipReturnItems?: boolean }
   ) => Promise<{ ok: boolean; error?: string }>;
   onDeleteRule: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onSaveConfig?: (
@@ -214,6 +224,122 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
     setCfgPihakList(config.pihakPenanggungOptions);
     setCfgTerminOptions(config.terminOptions);
   }, [config]);
+
+  // Modal Impor Excel (mendukung format 6-tab matriks bulanan & format daftar datar)
+  const [importModalOpen, setImportModalOpen] = useState(false);
+  const [importFileName, setImportFileName] = useState('');
+  const [importBuffer, setImportBuffer] = useState<ArrayBuffer | null>(null);
+  const [importTreatOngoing, setImportTreatOngoing] = useState(true);
+  const [importDefaultPihak, setImportDefaultPihak] = useState<string>(
+    config.pihakPenanggungOptions[0] || 'DPW'
+  );
+  const [importResult, setImportResult] = useState<KafalahImportParseResult | null>(null);
+  const [importError, setImportError] = useState('');
+  const [importing, setImporting] = useState(false);
+  const [importProgress, setImportProgress] = useState<{ saved: number; total: number; batch: number; totalBatches: number } | null>(null);
+
+  useEffect(() => {
+    if (!importBuffer) return;
+    try {
+      const parsed = parseKafalahExcelWorkbook(importBuffer, {
+        users: scopedUsers,
+        config,
+        wilayahMaster,
+        treatLastMonthAsOngoing: importTreatOngoing,
+        defaultTanggunganPihak: importDefaultPihak || config.pihakPenanggungOptions[0] || 'DPW',
+        actorLabel: currentUser.namaLengkap || 'Super Admin',
+      });
+      setImportResult(parsed);
+      setImportError(
+        parsed.rules.length === 0
+          ? 'Tidak ditemukan data yang dapat diimpor dari berkas tersebut. Pastikan nama lembar atau judul kolom sesuai.'
+          : ''
+      );
+    } catch {
+      setImportResult(null);
+      setImportError('Berkas Excel tidak dapat dibaca. Pastikan berkas berformat .xlsx atau .xls yang valid.');
+    }
+  }, [
+    importBuffer,
+    importTreatOngoing,
+    importDefaultPihak,
+    scopedUsers,
+    config,
+    wilayahMaster,
+    currentUser.namaLengkap,
+  ]);
+
+  const openImportModal = () => {
+    setImportFileName('');
+    setImportBuffer(null);
+    setImportResult(null);
+    setImportError('');
+    setImportProgress(null);
+    setImportDefaultPihak(config.pihakPenanggungOptions[0] || 'DPW');
+    setImportModalOpen(true);
+  };
+
+  const handleImportFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setImportFileName(file.name);
+    setImportError('');
+    try {
+      const buf = await file.arrayBuffer();
+      setImportBuffer(buf);
+    } catch {
+      setImportError('Gagal membaca berkas yang dipilih. Silakan coba pilih ulang.');
+    }
+  };
+
+  const handleConfirmImport = async () => {
+    if (!importResult || importResult.rules.length === 0 || importing) return;
+    setImporting(true);
+    setImportError('');
+    const allRules = importResult.rules;
+    const chunkSize = 80;
+    const totalBatches = Math.ceil(allRules.length / chunkSize);
+    setImportProgress({ saved: 0, total: allRules.length, batch: 1, totalBatches });
+
+    try {
+      for (let b = 0; b < totalBatches; b++) {
+        const start = b * chunkSize;
+        const slice = allRules.slice(start, start + chunkSize);
+        const isLast = b === totalBatches - 1;
+        setImportProgress({
+          saved: start,
+          total: allRules.length,
+          batch: b + 1,
+          totalBatches,
+        });
+        const res = await onSaveRules(slice, {
+          dedupeByKey: true,
+          skipReturnItems: !isLast,
+        });
+        if (!res.ok) {
+          setImportError(
+            res.error ||
+              `Penyimpanan terhenti pada gelombang ${b + 1} dari ${totalBatches}. Sebagian data mungkin sudah tersimpan.`
+          );
+          setImporting(false);
+          return;
+        }
+      }
+      setImportProgress({
+        saved: allRules.length,
+        total: allRules.length,
+        batch: totalBatches,
+        totalBatches,
+      });
+      onToast(`Berhasil mengimpor ${allRules.length} data Tanggungan & Penyesuaian Kafalah.`);
+      setImportModalOpen(false);
+    } catch {
+      setImportError('Terjadi kendala saat menyimpan data impor. Silakan coba lagi.');
+    } finally {
+      setImporting(false);
+    }
+  };
 
   // Daftar Dai/Daiyah sesuai RBAC role aktif (tidak menampilkan Super Admin / akun non-Dai)
   const directoryDai = useMemo(() => {
@@ -1095,6 +1221,22 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
             <Download className="h-3.5 w-3.5" />
             <span>Unduh Rekap</span>
           </button>
+
+          {canEdit && (
+            <button
+              type="button"
+              onClick={openImportModal}
+              className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              style={{
+                borderColor: 'var(--border-accent)',
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent-primary)',
+              }}
+            >
+              <Upload className="h-3.5 w-3.5" />
+              <span>Impor Excel</span>
+            </button>
+          )}
 
           {canEdit && (
             <button
@@ -3126,6 +3268,386 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
               className="input-field w-full px-3 py-2 text-xs"
             />
           </div>
+        </div>
+      </AppModal>
+
+      {/* =====================================================================
+          MODAL IMPOR EXCEL (FORMAT MATRIKS 6 TAB & FORMAT DAFTAR)
+         ===================================================================== */}
+      <AppModal
+        open={importModalOpen}
+        onClose={() => {
+          if (!importing) setImportModalOpen(false);
+        }}
+        title="Impor Data Tanggungan & Penyesuaian Kafalah"
+        subtitle="Unggah langsung file Excel 6 tab (Termin, Penambah, Pengurang, Khusus, Tanggungan, Persaudaraan) atau gunakan template daftar."
+        maxWidthClass="max-w-3xl"
+        footer={
+          <div className="flex flex-wrap items-center justify-between gap-2 w-full">
+            <button
+              type="button"
+              onClick={() => downloadKafalahFlatTemplate(config)}
+              disabled={importing}
+              className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <FileSpreadsheet className="h-3.5 w-3.5" />
+              <span>Unduh Template Excel</span>
+            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setImportModalOpen(false)}
+                disabled={importing}
+                className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                Batal
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmImport}
+                disabled={importing || !importResult || importResult.rules.length === 0}
+                className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                <span>
+                  {importing
+                    ? 'Menyimpan Data...'
+                    : importResult && importResult.rules.length > 0
+                      ? `Simpan ${importResult.rules.length.toLocaleString('id-ID')} Data`
+                      : 'Simpan Data'}
+                </span>
+              </button>
+            </div>
+          </div>
+        }
+      >
+        <div className="space-y-4 text-xs">
+          {/* Panduan ringkas */}
+          <div
+            className="rounded-xl border p-3.5 space-y-1.5"
+            style={{
+              borderColor: 'var(--border-accent)',
+              backgroundColor: 'var(--accent-soft)',
+            }}
+          >
+            <div className="font-bold flex items-center gap-1.5" style={{ color: 'var(--accent-primary)' }}>
+              <FileSpreadsheet className="h-4 w-4 shrink-0" />
+              <span>Dua Cara Cepat Memasukkan Data Lama Tanpa Mengisi ID Baris</span>
+            </div>
+            <ul className="list-disc pl-5 space-y-1" style={{ color: 'var(--text-secondary)' }}>
+              <li>
+                <strong style={{ color: 'var(--text-primary)' }}>Langsung dari File 6 Tab (Matriks Bulanan):</strong>{' '}
+                Unduh file Anda sebagai <strong>Microsoft Excel (.xlsx)</strong> yang berisi lembar{' '}
+                <strong>TERMIN, PENAMBAH, PENGURANG, KHUSUS, TANGGUNGAN, PERSAUDARAAN</strong> dengan kolom bulan (mis.{' '}
+                <em>Oktober 2026</em>, <em>November 2026</em>, dst.), lalu pilih berkasnya di bawah. Bulan berurutan dengan nilai sama akan otomatis diringkas menjadi 1 aturan rapi.
+              </li>
+              <li>
+                <strong style={{ color: 'var(--text-primary)' }}>Template Daftar Sederhana:</strong>{' '}
+                Klik tombol <strong>Unduh Template Excel</strong> di kiri bawah, isi kolom yang diperlukan (tanpa perlu mengisi ID unik), lalu unggah di sini.
+              </li>
+            </ul>
+          </div>
+
+          {/* Zona pilih file */}
+          <label
+            className="flex flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed p-5 text-center cursor-pointer transition-colors"
+            style={{
+              borderColor: importFileName ? 'var(--accent-primary)' : 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-subtle)',
+            }}
+          >
+            <input
+              type="file"
+              accept=".xlsx,.xls"
+              onChange={handleImportFileSelected}
+              disabled={importing}
+              className="hidden"
+            />
+            <div
+              className="flex h-10 w-10 items-center justify-center rounded-xl"
+              style={{
+                backgroundColor: 'var(--accent-soft)',
+                color: 'var(--accent-primary)',
+              }}
+            >
+              <Upload className="h-5 w-5" />
+            </div>
+            <div>
+              <p className="font-bold text-sm" style={{ color: 'var(--text-primary)' }}>
+                {importFileName ? importFileName : 'Klik untuk Memilih File Excel (.xlsx / .xls)'}
+              </p>
+              <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                {importFileName
+                  ? 'Klik lagi untuk mengganti file yang dipilih.'
+                  : 'Seluruh ID unik setiap aturan akan dibuat otomatis saat disimpan.'}
+              </p>
+            </div>
+          </label>
+
+          {/* Opsi pembacaan matriks */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <label
+              className="flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface)',
+              }}
+            >
+              <input
+                type="checkbox"
+                checked={importTreatOngoing}
+                onChange={(e) => setImportTreatOngoing(e.target.checked)}
+                disabled={importing}
+                className="mt-0.5 h-4 w-4 rounded accent-emerald-600 cursor-pointer"
+              />
+              <div>
+                <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Berlaku Seterusnya jika aktif sampai bulan terakhir
+                </div>
+                <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  Contoh: nilai yang sama terus aktif sampai kolom bulan terakhir dianggap berlanjut ke bulan berikutnya, sedangkan nilai 1 bulan tetap berakhir di bulan tersebut.
+                </p>
+              </div>
+            </label>
+
+            <div
+              className="rounded-xl border p-3 space-y-1.5"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface)',
+              }}
+            >
+              <label className="block font-semibold" style={{ color: 'var(--text-primary)' }}>
+                Pihak Penanggung Bawaan (Lembar TANGGUNGAN)
+              </label>
+              <select
+                value={importDefaultPihak}
+                onChange={(e) => setImportDefaultPihak(e.target.value)}
+                disabled={importing}
+                className="input-field w-full px-3 py-1.5 text-xs"
+              >
+                {config.pihakPenanggungOptions.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Dipakai jika lembar TANGGUNGAN belum memiliki kolom nama pihak penanggung.
+              </p>
+            </div>
+          </div>
+
+          {/* Pesan kesalahan */}
+          {importError && (
+            <div
+              className="flex items-start gap-2 rounded-xl border p-3"
+              style={{
+                borderColor: 'var(--status-danger-border)',
+                backgroundColor: 'var(--status-danger-bg)',
+                color: 'var(--status-danger-text)',
+              }}
+            >
+              <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+              <span>{importError}</span>
+            </div>
+          )}
+
+          {/* Progress simpan per gelombang */}
+          {importing && importProgress && (
+            <div
+              className="rounded-xl border p-3.5 space-y-2"
+              style={{
+                borderColor: 'var(--border-accent)',
+                backgroundColor: 'var(--accent-soft)',
+              }}
+            >
+              <div className="flex items-center justify-between gap-2 font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                <span>
+                  Menyimpan gelombang {importProgress.batch} dari {importProgress.totalBatches}...
+                </span>
+                <span className="tabular-nums">
+                  {Math.min(importProgress.saved, importProgress.total).toLocaleString('id-ID')} /{' '}
+                  {importProgress.total.toLocaleString('id-ID')} data
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.max(8, Math.round((importProgress.batch / Math.max(1, importProgress.totalBatches)) * 100))}%`,
+                    backgroundColor: 'var(--accent-primary)',
+                  }}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Pratinjau hasil pembacaan */}
+          {importResult && importResult.sheetsSummary.length > 0 && (
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2 font-bold" style={{ color: 'var(--text-primary)' }}>
+                  <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                  <span>
+                    Ditemukan {importResult.rules.length.toLocaleString('id-ID')} aturan siap disimpan
+                  </span>
+                </div>
+                <span
+                  className="rounded-lg border px-2.5 py-0.5 text-[11px] font-semibold"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-subtle)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  {importResult.formatDetected === 'matriks_multi_tab'
+                    ? 'Format Matriks Multi-Tab'
+                    : importResult.formatDetected === 'daftar_flat'
+                      ? 'Format Daftar Sederhana'
+                      : 'Format Gabungan'}
+                </span>
+              </div>
+
+              {/* Ringkasan per lembar */}
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                {importResult.sheetsSummary.map((sh) => {
+                  const meta =
+                    sh.kategori !== 'campuran' ? CATEGORY_META_MAP[sh.kategori] : null;
+                  return (
+                    <div
+                      key={sh.sheetName}
+                      className="rounded-xl border p-2.5"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: 'var(--bg-surface)',
+                      }}
+                    >
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                          {sh.sheetName}
+                        </span>
+                        <span
+                          className="tabular-nums font-extrabold"
+                          style={{ color: 'var(--accent-primary)' }}
+                        >
+                          {sh.rulesGenerated.toLocaleString('id-ID')}
+                        </span>
+                      </div>
+                      <div className="text-[11px] mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
+                        {sh.format === 'matriks' && sh.firstMonth && sh.lastMonth
+                          ? `${formatYearMonthShortId(sh.firstMonth)} – ${formatYearMonthShortId(sh.lastMonth)}`
+                          : meta?.shortLabel || 'Daftar Data'}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Peringatan ringan */}
+              {importResult.warnings.length > 0 && (
+                <div
+                  className="rounded-xl border p-3 space-y-1 text-[11px]"
+                  style={{
+                    borderColor: 'var(--status-warning-border)',
+                    backgroundColor: 'var(--status-warning-bg)',
+                    color: 'var(--status-warning-text)',
+                  }}
+                >
+                  {importResult.warnings.map((w, i) => (
+                    <div key={i}>• {w}</div>
+                  ))}
+                </div>
+              )}
+
+              {/* Sampel data pratinjau */}
+              {importResult.rules.length > 0 && (
+                <div
+                  className="rounded-xl border overflow-hidden"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  <div
+                    className="px-3 py-2 text-[11px] font-bold border-b"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    Contoh Data yang Akan Disimpan (menampilkan {Math.min(10, importResult.rules.length)} dari{' '}
+                    {importResult.rules.length.toLocaleString('id-ID')} aturan)
+                  </div>
+                  <div className="overflow-x-auto max-h-56">
+                    <table className="w-full text-left border-collapse text-[11px]">
+                      <thead>
+                        <tr
+                          className="border-b"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-surface)',
+                            color: 'var(--text-muted)',
+                          }}
+                        >
+                          <th className="px-3 py-2 font-semibold">Dai / Daiyah</th>
+                          <th className="px-3 py-2 font-semibold">Kategori</th>
+                          <th className="px-3 py-2 font-semibold">Periode Berlaku</th>
+                          <th className="px-3 py-2 font-semibold text-right">Nilai / Detail</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {importResult.rules.slice(0, 10).map((r) => {
+                          const meta = CATEGORY_META_MAP[r.kategori];
+                          return (
+                            <tr
+                              key={r.id}
+                              className="border-b last:border-b-0"
+                              style={{ borderColor: 'var(--border-subtle)' }}
+                            >
+                              <td className="px-3 py-2">
+                                <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                  {r.namaDai}
+                                </div>
+                                <div className="text-[10px] font-mono" style={{ color: 'var(--text-muted)' }}>
+                                  {r.daiId}
+                                </div>
+                              </td>
+                              <td className="px-3 py-2 font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                                {meta?.shortLabel || r.kategori}
+                              </td>
+                              <td className="px-3 py-2" style={{ color: 'var(--text-secondary)' }}>
+                                {formatRulePeriodLabel(r)}
+                              </td>
+                              <td className="px-3 py-2 text-right font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                                {r.kategori === 'termin'
+                                  ? r.terminTanggal
+                                  : `${formatRupiah(r.nominal)}${
+                                      r.pihakPenanggung
+                                        ? ` · ${r.pihakPenanggung}`
+                                        : r.persaudaraanNamaWilayah
+                                          ? ` · ${r.persaudaraanNamaWilayah}`
+                                          : ''
+                                    }`}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </AppModal>
     </div>

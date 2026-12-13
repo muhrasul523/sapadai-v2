@@ -1283,7 +1283,8 @@ export const apiService = {
 
   async upsertKafalahTanggungan(
     itemsInput: KafalahTanggunganRule | KafalahTanggunganRule[],
-    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+    actor?: { actorId?: string; actorName?: string; actorRole?: string },
+    options?: { dedupeByKey?: boolean; skipReturnItems?: boolean }
   ): Promise<{
     ok: boolean;
     items: KafalahTanggunganRule[];
@@ -1307,25 +1308,32 @@ export const apiService = {
 
     const res = await this.postToGasIfEnabled('upsertKafalahTanggungan', {
       items: batch,
+      dedupeByKey: Boolean(options?.dedupeByKey),
+      skipReturnItems: Boolean(options?.skipReturnItems),
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Super Admin',
       actorRole: actor?.actorRole || 'super_admin',
     });
 
-    if (res.ok && res.data && Array.isArray(res.data.items)) {
-      const synced = res.data.items.map((x: Partial<KafalahTanggunganRule>) => sanitizeRule(x));
-      const nextCfg = res.data.config
-        ? normalizeKafalahTanggunganConfig(res.data.config)
-        : undefined;
-      try {
-        localStorage.setItem('sapadai_kafalah_tanggungan_rules_v1', JSON.stringify(synced));
-        if (nextCfg) {
-          localStorage.setItem('sapadai_kafalah_tanggungan_config_v1', JSON.stringify(nextCfg));
+    if (res.ok && res.data) {
+      if (Array.isArray(res.data.items)) {
+        const synced = res.data.items.map((x: Partial<KafalahTanggunganRule>) => sanitizeRule(x));
+        const nextCfg = res.data.config
+          ? normalizeKafalahTanggunganConfig(res.data.config)
+          : undefined;
+        try {
+          localStorage.setItem('sapadai_kafalah_tanggungan_rules_v1', JSON.stringify(synced));
+          if (nextCfg) {
+            localStorage.setItem('sapadai_kafalah_tanggungan_config_v1', JSON.stringify(nextCfg));
+          }
+        } catch {
+          // ignore
         }
-      } catch {
-        // ignore
+        return { ok: true, items: synced, config: nextCfg };
       }
-      return { ok: true, items: synced, config: nextCfg };
+      if (options?.skipReturnItems) {
+        return { ok: true, items: localList };
+      }
     }
 
     return {

@@ -727,15 +727,22 @@ export default function App() {
   };
 
   const handleSaveKafalahTanggunganRules = async (
-    items: KafalahTanggunganRule | KafalahTanggunganRule[]
+    items: KafalahTanggunganRule | KafalahTanggunganRule[],
+    options?: { dedupeByKey?: boolean; skipReturnItems?: boolean }
   ): Promise<{ ok: boolean; error?: string }> => {
-    const res = await apiService.upsertKafalahTanggungan(items, {
-      actorId: currentUser.id,
-      actorName: currentUser.namaLengkap,
-      actorRole: session.role === 'public' ? undefined : session.role,
-    });
-    if (Array.isArray(res.items)) setKafalahTanggunganRules(res.items);
-    if (res.config) setKafalahTanggunganConfig(res.config);
+    const res = await apiService.upsertKafalahTanggungan(
+      items,
+      {
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+        actorRole: session.role === 'public' ? undefined : session.role,
+      },
+      options
+    );
+    if (!options?.skipReturnItems) {
+      if (Array.isArray(res.items)) setKafalahTanggunganRules(res.items);
+      if (res.config) setKafalahTanggunganConfig(res.config);
+    }
     return { ok: res.ok, error: res.error };
   };
 

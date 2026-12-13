@@ -4908,15 +4908,118 @@ function saveKafalahTanggunganConfig_(payload) {
 }
 
 function formatSheetYmValue_(val) {
-  if (!val) return '';
+  if (val === null || val === undefined || val === '') return '';
   if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
     return Utilities.formatDate(val, 'Asia/Makassar', 'yyyy-MM');
   }
   var s = String(val || '').replace(/^'+/, '').trim();
+  if (!s) return '';
   if (/^\d{4}-(0[1-9]|1[0-2])$/.test(s)) return s;
-  var m = s.match(/^(\d{4})[-/](\d{1,2})/);
-  if (m) return m[1] + '-' + ('0' + Number(m[2])).slice(-2);
+  var mIso = s.match(/^(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2})?/);
+  if (mIso) {
+    var yIso = Number(mIso[1]);
+    var moIso = Number(mIso[2]);
+    if (yIso >= 2000 && yIso <= 2100 && moIso >= 1 && moIso <= 12) {
+      return yIso + '-' + ('0' + moIso).slice(-2);
+    }
+  }
+  var mDmy = s.match(/^(\d{1,2})[-/](\d{4})$/);
+  if (mDmy) {
+    var moDmy = Number(mDmy[1]);
+    var yDmy = Number(mDmy[2]);
+    if (yDmy >= 2000 && yDmy <= 2100 && moDmy >= 1 && moDmy <= 12) {
+      return yDmy + '-' + ('0' + moDmy).slice(-2);
+    }
+  }
+  var monthNames = {
+    januari: 1, jan: 1, january: 1,
+    februari: 2, feb: 2, pebruari: 2, february: 2,
+    maret: 3, mar: 3, march: 3,
+    april: 4, apr: 4,
+    mei: 5, may: 5,
+    juni: 6, jun: 6, june: 6,
+    juli: 7, jul: 7, july: 7,
+    agustus: 8, agu: 8, agt: 8, agust: 8, aug: 8, august: 8,
+    september: 9, sep: 9, sept: 9,
+    oktober: 10, okt: 10, oct: 10, october: 10,
+    november: 11, nov: 11, nopember: 11, nop: 11,
+    desember: 12, des: 12, dec: 12, december: 12
+  };
+  var cleaned = s.toLowerCase().replace(/[.,]/g, ' ').replace(/\s+/g, ' ').trim();
+  var mText = cleaned.match(/^([a-z]+)\s+(\d{4})$/);
+  if (mText && monthNames[mText[1]]) {
+    return mText[2] + '-' + ('0' + monthNames[mText[1]]).slice(-2);
+  }
+  var mTextRev = cleaned.match(/^(\d{4})\s+([a-z]+)$/);
+  if (mTextRev && monthNames[mTextRev[2]]) {
+    return mTextRev[1] + '-' + ('0' + monthNames[mTextRev[2]]).slice(-2);
+  }
   return '';
+}
+
+function parseRupiahGas_(val) {
+  if (typeof val === 'number') {
+    return isFinite(val) ? Math.max(0, Math.round(val)) : 0;
+  }
+  var s = String(val || '').replace(/^'+/, '').trim();
+  if (!s) return 0;
+  var cleaned = s.replace(/rp\.?/gi, '').replace(/\s+/g, '').replace(/,\d{1,2}$/, '');
+  var digits = cleaned.replace(/[^0-9]/g, '');
+  if (!digits) return 0;
+  var num = Number(digits);
+  return isFinite(num) ? Math.max(0, Math.round(num)) : 0;
+}
+
+function formatTerminOptionLabelGas_(opt) {
+  var start = Math.min(31, Math.max(1, Math.round(Number(opt.tanggalMulai) || 1)));
+  var end = Math.min(31, Math.max(start, Math.round(Number(opt.tanggalSelesai) || start)));
+  return String(opt.nama || '').trim() + ' (Tgl ' + (start === end ? start : (start + '–' + end)) + ')';
+}
+
+function resolveTerminLabelGas_(rawVal, terminOptions) {
+  var s = String(rawVal === null || rawVal === undefined ? '' : rawVal).replace(/^'+/, '').trim();
+  if (!s) return '';
+  var list = Array.isArray(terminOptions) ? terminOptions : [];
+  var lower = s.toLowerCase();
+  for (var i = 0; i < list.length; i++) {
+    var opt = list[i];
+    var full = formatTerminOptionLabelGas_(opt);
+    var nameOnly = String(opt.nama || '').trim();
+    if (lower === full.toLowerCase() || lower === nameOnly.toLowerCase() || lower.indexOf(nameOnly.toLowerCase() + ' (') === 0) {
+      return full;
+    }
+  }
+  var numMatch = s.match(/^(?:termin\s*|t[-\s]*)?(\d+)$/i);
+  if (numMatch) {
+    var n = Number(numMatch[1]);
+    if (n >= 1) {
+      for (var j = 0; j < list.length; j++) {
+        var optN = list[j];
+        var mOpt = String(optN.nama || '').match(/(\d+)/);
+        if (mOpt && Number(mOpt[1]) === n) {
+          return formatTerminOptionLabelGas_(optN);
+        }
+      }
+      if (n <= list.length) {
+        return formatTerminOptionLabelGas_(list[n - 1]);
+      }
+      return 'Termin ' + n;
+    }
+  }
+  return s;
+}
+
+function makeTanggunganDedupeKey_(obj) {
+  var dai = String(obj.daiId || '').trim().toUpperCase();
+  var cat = String(obj.kategori || 'tanggungan').trim().toLowerCase();
+  var start = formatSheetYmValue_(obj.bulanMulai);
+  var end = formatSheetYmValue_(obj.bulanSelesai);
+  var pihak = String(obj.pihakPenanggung || '').trim().toUpperCase();
+  var wil = String(obj.persaudaraanKodeWilayah || obj.persaudaraanNamaWilayah || '').trim().toUpperCase();
+  if (cat === 'termin' || cat === 'khusus') {
+    return [dai, cat, start, end].join('|');
+  }
+  return [dai, cat, start, end, pihak, wil].join('|');
 }
 
 function listKafalahTanggungan_() {
@@ -4935,21 +5038,39 @@ function listKafalahTanggungan_() {
     headers.forEach(function(h, i) { if (h) idx[h] = i; });
 
     var items = [];
+    var missingIdUpdates = [];
+    var tsSeed = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyMMddHHmm');
     for (var r = 1; r < values.length; r++) {
       var row = values[r];
       var idVal = idx.id !== undefined ? String(row[idx.id] || '').replace(/^'+/, '').trim() : '';
       var daiIdVal = idx.daiId !== undefined ? String(row[idx.daiId] || '').replace(/^'+/, '').trim() : '';
       if (!idVal && !daiIdVal) continue;
+      var kategoriVal = idx.kategori !== undefined && String(row[idx.kategori] || '').trim()
+        ? String(row[idx.kategori]).trim().toLowerCase()
+        : 'tanggungan';
+      if (!idVal) {
+        var cleanSuffix = daiIdVal.replace(/[^A-Za-z0-9]/g, '').slice(-4) || 'DAI';
+        idVal = 'TKF-' + tsSeed + '-' + (r + 1) + '-' + cleanSuffix;
+        if (idx.id !== undefined) {
+          missingIdUpdates.push({ rowNum: r + 1, idVal: idVal });
+        }
+      }
+      var rawGender = idx.gender !== undefined ? String(row[idx.gender] || '').trim().toUpperCase() : '';
+      var genderVal = rawGender === 'P' ? 'P' : (rawGender === 'L' ? 'L' : (/^SDA/i.test(daiIdVal) ? 'P' : 'L'));
+      var rawTermin = idx.terminTanggal !== undefined ? row[idx.terminTanggal] : '';
+      var terminVal = kategoriVal === 'termin'
+        ? resolveTerminLabelGas_(rawTermin, cfg.terminOptions)
+        : String(rawTermin || '').replace(/^'+/, '').trim();
       items.push({
-        id: idVal || ('TKF-' + r),
+        id: idVal,
         daiId: daiIdVal,
         namaDai: idx.namaDai !== undefined ? String(row[idx.namaDai] || '').trim() : '',
-        gender: idx.gender !== undefined && String(row[idx.gender] || '').toUpperCase() === 'P' ? 'P' : 'L',
-        kategori: idx.kategori !== undefined ? String(row[idx.kategori] || 'tanggungan').trim().toLowerCase() : 'tanggungan',
+        gender: genderVal,
+        kategori: kategoriVal,
         bulanMulai: idx.bulanMulai !== undefined ? formatSheetYmValue_(row[idx.bulanMulai]) : '',
         bulanSelesai: idx.bulanSelesai !== undefined ? formatSheetYmValue_(row[idx.bulanSelesai]) : '',
-        nominal: idx.nominal !== undefined ? (Number(row[idx.nominal]) || 0) : 0,
-        terminTanggal: idx.terminTanggal !== undefined ? String(row[idx.terminTanggal] || '').replace(/^'+/, '').trim() : '',
+        nominal: kategoriVal === 'termin' ? 0 : (idx.nominal !== undefined ? parseRupiahGas_(row[idx.nominal]) : 0),
+        terminTanggal: terminVal,
         pihakPenanggung: idx.pihakPenanggung !== undefined ? String(row[idx.pihakPenanggung] || '').trim() : '',
         persaudaraanTingkat: idx.persaudaraanTingkat !== undefined ? String(row[idx.persaudaraanTingkat] || '').trim().toUpperCase() : '',
         persaudaraanKodeWilayah: idx.persaudaraanKodeWilayah !== undefined ? String(row[idx.persaudaraanKodeWilayah] || '').replace(/^'+/, '').trim() : '',
@@ -4957,27 +5078,52 @@ function listKafalahTanggungan_() {
         persaudaraanProvinsi: idx.persaudaraanProvinsi !== undefined ? String(row[idx.persaudaraanProvinsi] || '').trim() : '',
         persaudaraanKabupaten: idx.persaudaraanKabupaten !== undefined ? String(row[idx.persaudaraanKabupaten] || '').trim() : '',
         keterangan: idx.keterangan !== undefined ? String(row[idx.keterangan] || '').trim() : '',
-        status: idx.status !== undefined && String(row[idx.status] || '') === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
+        status: idx.status !== undefined && String(row[idx.status] || '').trim() === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
         createdAt: idx.createdAt !== undefined ? String(row[idx.createdAt] || '').trim() : '',
         createdBy: idx.createdBy !== undefined ? String(row[idx.createdBy] || '').trim() : '',
         updatedAt: idx.updatedAt !== undefined ? String(row[idx.updatedAt] || '').trim() : '',
         updatedBy: idx.updatedBy !== undefined ? String(row[idx.updatedBy] || '').trim() : ''
       });
     }
+
+    // Jika pengguna menempel (copas) langsung ke spreadsheet tanpa mengisi kolom id,
+    // otomatis isikan ID unik secara batch agar baris tersebut bisa diedit/dihapus kapan saja.
+    if (missingIdUpdates.length > 0 && idx.id !== undefined) {
+      var lock = LockService.getScriptLock();
+      if (lock.tryLock(2500)) {
+        try {
+          var idColNum = idx.id + 1;
+          var colRange = sheet.getRange(2, idColNum, lastRow - 1, 1);
+          colRange.setNumberFormat('@');
+          var colVals = colRange.getValues();
+          missingIdUpdates.forEach(function(u) {
+            var arrIdx = u.rowNum - 2;
+            if (arrIdx >= 0 && arrIdx < colVals.length && !String(colVals[arrIdx][0] || '').trim()) {
+              colVals[arrIdx][0] = "'" + u.idVal;
+            }
+          });
+          colRange.setValues(colVals);
+        } catch (eAutoId) {
+        } finally {
+          lock.releaseLock();
+        }
+      }
+    }
+
     return { ok: true, items: items, config: cfg, timestamp: nowWita_() };
   } catch (err) {
     return { ok: false, error: 'Gagal membaca data tanggungan kafalah: ' + err.message, items: [] };
   }
 }
 
-function ensureTanggunganTextColumns_(sheet, hm) {
+function ensureTanggunganTextColumns_(sheet, hm, extraRows) {
   var textCols = ['id', 'daiId', 'bulanMulai', 'bulanSelesai', 'terminTanggal', 'persaudaraanKodeWilayah'];
-  var maxRows = Math.max(sheet.getLastRow() + 5, 20);
+  var maxRows = Math.max(sheet.getLastRow() + (extraRows || 5), 20);
   textCols.forEach(function(colName) {
-    var colIdx = hm[colName];
-    if (colIdx) {
+    var colZero = hm && hm.map ? hm.map[colName] : undefined;
+    if (colZero !== undefined) {
       try {
-        sheet.getRange(2, colIdx, maxRows, 1).setNumberFormat('@');
+        sheet.getRange(2, colZero + 1, maxRows, 1).setNumberFormat('@');
       } catch (eFmt) {}
     }
   });
@@ -4990,7 +5136,7 @@ function upsertKafalahTanggungan_(payload) {
     var ss = getSpreadsheet_();
     var sheet = ensureSheetWithHeaders_(ss, 'TanggunganKafalah', SAPADAI_SHEETS.TanggunganKafalah);
     var hm = getHeaderMap_(sheet);
-    ensureTanggunganTextColumns_(sheet, hm);
+    var cfg = getKafalahTanggunganConfig_().config;
 
     var rawItems = Array.isArray(payload && payload.items)
       ? payload.items
@@ -5000,14 +5146,34 @@ function upsertKafalahTanggungan_(payload) {
       return { ok: false, error: 'Tidak ada data tanggungan kafalah yang dikirim.' };
     }
 
-    var idCol = hm.id || 1;
+    ensureTanggunganTextColumns_(sheet, hm, rawItems.length + 10);
+
+    var idColZero = hm.map.id !== undefined ? hm.map.id : 0;
+    var dedupeByKey = Boolean(payload && payload.dedupeByKey);
     var lastRow = sheet.getLastRow();
     var existingMap = {};
+    var existingCompositeMap = {};
+
     if (lastRow >= 2) {
-      var idVals = sheet.getRange(2, idCol, lastRow - 1, 1).getValues();
-      for (var i = 0; i < idVals.length; i++) {
-        var key = String(idVals[i][0] || '').replace(/^'+/, '').trim();
-        if (key) existingMap[key] = i + 2;
+      var allExisting = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getValues();
+      for (var i = 0; i < allExisting.length; i++) {
+        var rArr = allExisting[i];
+        var keyId = String(rArr[idColZero] || '').replace(/^'+/, '').trim();
+        if (keyId) existingMap[keyId] = i + 2;
+        if (dedupeByKey) {
+          var compKey = makeTanggunganDedupeKey_({
+            daiId: hm.map.daiId !== undefined ? String(rArr[hm.map.daiId] || '').replace(/^'+/, '').trim() : '',
+            kategori: hm.map.kategori !== undefined ? String(rArr[hm.map.kategori] || '').trim() : '',
+            bulanMulai: hm.map.bulanMulai !== undefined ? rArr[hm.map.bulanMulai] : '',
+            bulanSelesai: hm.map.bulanSelesai !== undefined ? rArr[hm.map.bulanSelesai] : '',
+            pihakPenanggung: hm.map.pihakPenanggung !== undefined ? String(rArr[hm.map.pihakPenanggung] || '').trim() : '',
+            persaudaraanKodeWilayah: hm.map.persaudaraanKodeWilayah !== undefined ? String(rArr[hm.map.persaudaraanKodeWilayah] || '').replace(/^'+/, '').trim() : '',
+            persaudaraanNamaWilayah: hm.map.persaudaraanNamaWilayah !== undefined ? String(rArr[hm.map.persaudaraanNamaWilayah] || '').trim() : ''
+          });
+          if (compKey && compKey.indexOf('|') > 0 && !existingCompositeMap[compKey]) {
+            existingCompositeMap[compKey] = { rowNum: i + 2, id: keyId };
+          }
+        }
       }
     }
 
@@ -5016,43 +5182,97 @@ function upsertKafalahTanggungan_(payload) {
     var actorName = String((payload && payload.actorName) || 'Super Admin');
     var actorRole = String((payload && payload.actorRole) || 'super_admin');
     var savedIds = [];
+    var rowsToAppend = [];
+    var appendIndexByKey = {};
 
-    rawItems.forEach(function(src) {
+    rawItems.forEach(function(src, idxItem) {
       if (!src || typeof src !== 'object') return;
-      var itemId = String(src.id || ('TKF-' + Date.now() + '-' + Math.floor(Math.random() * 1000))).trim();
-      var targetRow = existingMap[itemId] || -1;
-      var isNew = targetRow < 2;
+      var daiIdClean = String(src.daiId || '').replace(/^'+/, '').trim();
+      var kategoriClean = String(src.kategori || 'tanggungan').trim().toLowerCase();
+      var bmClean = formatSheetYmValue_(src.bulanMulai);
+      var bsClean = formatSheetYmValue_(src.bulanSelesai);
+      if (bsClean && bmClean && bsClean < bmClean) bsClean = bmClean;
+
+      var itemId = String(src.id || '').replace(/^'+/, '').trim();
+      var targetRow = itemId ? (existingMap[itemId] || -1) : -1;
+
+      var compKeyNew = dedupeByKey
+        ? makeTanggunganDedupeKey_({
+            daiId: daiIdClean,
+            kategori: kategoriClean,
+            bulanMulai: bmClean,
+            bulanSelesai: bsClean,
+            pihakPenanggung: src.pihakPenanggung,
+            persaudaraanKodeWilayah: src.persaudaraanKodeWilayah,
+            persaudaraanNamaWilayah: src.persaudaraanNamaWilayah
+          })
+        : '';
+
+      if (targetRow < 2 && dedupeByKey && compKeyNew && existingCompositeMap[compKeyNew]) {
+        targetRow = existingCompositeMap[compKeyNew].rowNum;
+        if (existingCompositeMap[compKeyNew].id) {
+          itemId = existingCompositeMap[compKeyNew].id;
+        }
+      }
+
+      if (!itemId) {
+        itemId = 'TKF-' + Date.now() + '-' + idxItem + '-' + Math.floor(Math.random() * 1000);
+      }
+
+      var rawGender = String(src.gender || '').trim().toUpperCase();
+      var genderClean = rawGender === 'P' ? 'P' : (rawGender === 'L' ? 'L' : (/^SDA/i.test(daiIdClean) ? 'P' : 'L'));
+      var terminClean = kategoriClean === 'termin'
+        ? resolveTerminLabelGas_(src.terminTanggal, cfg.terminOptions)
+        : String(src.terminTanggal || '').replace(/^'+/, '').trim();
 
       var record = {
         id: "'" + itemId,
-        daiId: "'" + String(src.daiId || '').trim(),
+        daiId: "'" + daiIdClean,
         namaDai: String(src.namaDai || '').trim(),
-        gender: String(src.gender || '').toUpperCase() === 'P' ? 'P' : 'L',
-        kategori: String(src.kategori || 'tanggungan').trim().toLowerCase(),
-        bulanMulai: src.bulanMulai ? ("'" + formatSheetYmValue_(src.bulanMulai)) : '',
-        bulanSelesai: src.bulanSelesai ? ("'" + formatSheetYmValue_(src.bulanSelesai)) : '',
-        nominal: String(src.kategori || '').toLowerCase() === 'termin' ? 0 : (Number(src.nominal) || 0),
-        terminTanggal: src.terminTanggal ? ("'" + String(src.terminTanggal).trim()) : '',
+        gender: genderClean,
+        kategori: kategoriClean,
+        bulanMulai: bmClean ? ("'" + bmClean) : '',
+        bulanSelesai: bsClean ? ("'" + bsClean) : '',
+        nominal: kategoriClean === 'termin' ? 0 : parseRupiahGas_(src.nominal),
+        terminTanggal: terminClean ? ("'" + terminClean) : '',
         pihakPenanggung: String(src.pihakPenanggung || '').trim(),
         persaudaraanTingkat: String(src.persaudaraanTingkat || '').trim().toUpperCase(),
-        persaudaraanKodeWilayah: src.persaudaraanKodeWilayah ? ("'" + String(src.persaudaraanKodeWilayah).trim()) : '',
+        persaudaraanKodeWilayah: src.persaudaraanKodeWilayah ? ("'" + String(src.persaudaraanKodeWilayah).replace(/^'+/, '').trim()) : '',
         persaudaraanNamaWilayah: String(src.persaudaraanNamaWilayah || '').trim(),
         persaudaraanProvinsi: String(src.persaudaraanProvinsi || '').trim(),
         persaudaraanKabupaten: String(src.persaudaraanKabupaten || '').trim(),
         keterangan: String(src.keterangan || '').trim(),
         status: String(src.status || 'Aktif') === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
-        createdAt: isNew ? (String(src.createdAt || '') || now) : (String(src.createdAt || '') || now),
-        createdBy: isNew ? (String(src.createdBy || '') || actorName) : (String(src.createdBy || '') || actorName),
+        createdAt: String(src.createdAt || '') || now,
+        createdBy: String(src.createdBy || '') || actorName,
         updatedAt: now,
         updatedBy: actorName
       };
 
-      writeRowByHeaderMap_(sheet, hm, targetRow, record);
-      if (isNew) {
-        existingMap[itemId] = sheet.getLastRow();
+      var rowValues = hm.headers.map(function(h) {
+        var k = String(h || '').trim();
+        var v = record[k];
+        return v === undefined || v === null ? '' : v;
+      });
+
+      if (targetRow >= 2) {
+        sheet.getRange(targetRow, 1, 1, rowValues.length).setValues([rowValues]);
+        existingMap[itemId] = targetRow;
+      } else if (dedupeByKey && compKeyNew && appendIndexByKey[compKeyNew] !== undefined) {
+        rowsToAppend[appendIndexByKey[compKeyNew]] = rowValues;
+      } else {
+        if (dedupeByKey && compKeyNew) {
+          appendIndexByKey[compKeyNew] = rowsToAppend.length;
+        }
+        rowsToAppend.push(rowValues);
       }
       savedIds.push(itemId);
     });
+
+    if (rowsToAppend.length > 0) {
+      var startRow = Math.max(2, sheet.getLastRow() + 1);
+      sheet.getRange(startRow, 1, rowsToAppend.length, hm.headers.length).setValues(rowsToAppend);
+    }
 
     var first = rawItems[0] || {};
     logActivity_({
@@ -5060,15 +5280,27 @@ function upsertKafalahTanggungan_(payload) {
       actorName: actorName,
       actorRole: actorRole,
       module: 'Tanggungan Kafalah',
-      action: 'EDIT',
+      action: rawItems.length > 5 ? 'IMPOR' : 'EDIT',
       targetId: String(first.daiId || savedIds[0] || ''),
-      summary: 'Simpan ' + savedIds.length + ' data Tanggungan Kafalah (' + String(first.kategori || '-') + ') untuk ' + String(first.namaDai || first.daiId || '-'),
+      summary: rawItems.length > 5
+        ? ('Simpan batch ' + savedIds.length + ' data Tanggungan Kafalah')
+        : ('Simpan ' + savedIds.length + ' data Tanggungan Kafalah (' + String(first.kategori || '-') + ') untuk ' + String(first.namaDai || first.daiId || '-')),
       status: 'BERHASIL'
     });
+
+    if (payload && payload.skipReturnItems) {
+      return {
+        ok: true,
+        savedCount: savedIds.length,
+        savedIds: savedIds,
+        timestamp: nowWita_()
+      };
+    }
 
     var fresh = listKafalahTanggungan_();
     return {
       ok: true,
+      savedCount: savedIds.length,
       savedIds: savedIds,
       items: fresh.items || [],
       config: fresh.config,
@@ -5085,7 +5317,7 @@ function deleteKafalahTanggungan_(payload) {
   var lock = LockService.getScriptLock();
   lock.waitLock(20000);
   try {
-    var targetId = String((payload && payload.id) || '').trim();
+    var targetId = String((payload && payload.id) || '').replace(/^'+/, '').trim();
     if (!targetId) return { ok: false, error: 'ID data tanggungan kafalah kosong.' };
     var ss = getSpreadsheet_();
     var sheet = resolveSheet_(ss, 'TanggunganKafalah');
@@ -5093,7 +5325,7 @@ function deleteKafalahTanggungan_(payload) {
       return { ok: true, items: [], timestamp: nowWita_() };
     }
     var hm = getHeaderMap_(sheet);
-    var idCol = hm.id || 1;
+    var idCol = hm.map.id !== undefined ? hm.map.id + 1 : 1;
     var vals = sheet.getRange(2, idCol, sheet.getLastRow() - 1, 1).getValues();
     var deleted = false;
     for (var i = vals.length - 1; i >= 0; i--) {
