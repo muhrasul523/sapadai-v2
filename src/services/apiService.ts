@@ -857,10 +857,51 @@ export const apiService = {
       }
     }
 
+    const prevProv = String(beforeUser?.provinsiPenempatan || '').trim();
+    const nextProv = String(normalized.provinsiPenempatan || '').trim();
+    const prevKab = String(beforeUser?.kabupatenPenempatan || '').trim();
+    const nextKab = String(normalized.kabupatenPenempatan || '').trim();
+    const prevUnit = String(beforeUser?.unitPenempatan || '').trim();
+    const nextUnit = String(normalized.unitPenempatan || '').trim();
+    const locationChanged = Boolean(
+      beforeUser &&
+        prevProv &&
+        (prevProv.toLowerCase() !== nextProv.toLowerCase() ||
+          prevKab.toLowerCase() !== nextKab.toLowerCase() ||
+          prevUnit.toLowerCase() !== nextUnit.toLowerCase())
+    );
+
+    if (locationChanged && beforeUser) {
+      const hasOldProvEntry = history.some(
+        (h) =>
+          h.idDai.trim().toUpperCase() === normalized.id.trim().toUpperCase() &&
+          String(h.provinsi || '').trim().toLowerCase() === prevProv.toLowerCase()
+      );
+      if (!hasOldProvEntry) {
+        history.push({
+          idRiwayat: `RWY-BASE-${Date.now()}`,
+          idDai: normalized.id,
+          nama: beforeUser.namaLengkap,
+          gender: beforeUser.gender,
+          status: beforeUser.statusKeaktifan,
+          idPenempatan: beforeUser.idPenempatan || '',
+          unit: prevUnit,
+          idWilayah: beforeUser.idWilayah || '',
+          pulau: beforeUser.pulauPenempatan || '',
+          provinsi: prevProv,
+          kabupaten: prevKab,
+          kecamatan: beforeUser.kecamatanPenempatan || '',
+          kelurahan: beforeUser.kelurahanPenempatan || '',
+          skPenempatan: beforeUser.skPenempatan || beforeUser.nomorSK || '',
+          tanggalMutasi: beforeUser.tanggalMutasi || beforeUser.tanggalSK || '2026-01-01',
+        });
+      }
+    }
+
     let newHistoryEntry: PlacementHistoryItem | null = null;
-    if (recordHistory) {
+    if (recordHistory || locationChanged) {
       newHistoryEntry = {
-        idRiwayat: `RWY-${Date.now()}`,
+        idRiwayat: `RWY-${Date.now() + 1}`,
         idDai: normalized.id,
         nama: normalized.namaLengkap,
         gender: normalized.gender,

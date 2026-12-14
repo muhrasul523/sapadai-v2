@@ -528,6 +528,7 @@ export interface KafalahTariffConfig {
   tunjanganIstriRp: number;
   tunjanganAnakRp: number;
   batasMaksimalKafalahRp: number;
+  showRincianKafalahToDai: boolean;
   tunjanganAmanah: Record<string, number>;
   tunjanganWilayah: Record<string, number>;
 }

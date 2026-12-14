@@ -1619,6 +1619,7 @@ function saveMutasi_(payload) {
     var penHm = getHeaderMap_(penSheet);
     var idColPen = penHm.map.ID_Dai;
     var foundPenRow = -1;
+    var prevPenSnapshot = null;
     var penLast = penSheet.getLastRow();
     if (penLast >= 2 && idColPen !== undefined) {
       var penIds = penSheet.getRange(2, idColPen + 1, penLast - 1, 1).getValues();
@@ -1626,6 +1627,11 @@ function saveMutasi_(payload) {
         var cur = String(penIds[r][0] || '').trim();
         if (cur === prevId || cur === newId) {
           foundPenRow = r + 2;
+          var oldRowVals = penSheet.getRange(foundPenRow, 1, 1, penSheet.getLastColumn()).getValues()[0];
+          prevPenSnapshot = {};
+          penHm.headers.forEach(function(hdr, hIdx) {
+            if (hdr) prevPenSnapshot[hdr] = oldRowVals[hIdx];
+          });
           break;
         }
       }
@@ -1681,10 +1687,54 @@ function saveMutasi_(payload) {
       if (changed) riwRange.setValues(riwVals);
     }
 
-    if (payload.recordHistory) {
+    var prevProv = prevPenSnapshot ? String(prevPenSnapshot.Provinsi || '').trim() : '';
+    var nextProv = String(user.provinsiPenempatan || '').trim();
+    var prevKab = prevPenSnapshot ? String(prevPenSnapshot.Kabupaten || '').trim() : '';
+    var nextKab = String(user.kabupatenPenempatan || '').trim();
+    var prevUnit = prevPenSnapshot ? String(prevPenSnapshot.Unit || '').trim() : '';
+    var nextUnit = String(user.unitPenempatan || '').trim();
+    var locationChanged = Boolean(
+      prevPenSnapshot &&
+      prevProv &&
+      (prevProv.toLowerCase() !== nextProv.toLowerCase() ||
+        prevKab.toLowerCase() !== nextKab.toLowerCase() ||
+        prevUnit.toLowerCase() !== nextUnit.toLowerCase())
+    );
+
+    // Jika wilayah berubah, pastikan penempatan lama juga tersimpan di Riwayat agar tunjangan wilayah bulan sebelumnya tidak berubah
+    if (locationChanged) {
+      var existingRiwayat = readSheetObjects_('Riwayat').filter(function(item) {
+        return String(item.ID_Dai || '').trim().toUpperCase() === newId.toUpperCase();
+      });
+      var hasOldProvEntry = existingRiwayat.some(function(item) {
+        return String(item.Provinsi || '').trim().toLowerCase() === prevProv.toLowerCase();
+      });
+      if (!hasOldProvEntry) {
+        var prevDate = formatDateIso_(prevPenSnapshot.TanggalMutasi || '') || '2026-01-01';
+        writeRowByHeaderMap_(riwSheet, riwHm, -1, {
+          ID_Riwayat: 'RWY-BASE-' + Date.now(),
+          ID_Dai: newId,
+          Nama: String(prevPenSnapshot.Nama || user.namaLengkap || '').trim(),
+          Gender: user.gender === 'P' ? 'P' : 'L',
+          Status: String(prevPenSnapshot.Status || 'Aktif').trim(),
+          ID_Penempatan: String(prevPenSnapshot.ID_Penempatan || '').trim(),
+          Unit: prevUnit,
+          ID_Wilayah: String(prevPenSnapshot.ID_Wilayah || '').trim(),
+          Pulau: String(prevPenSnapshot.Pulau || '').trim(),
+          Provinsi: prevProv,
+          Kabupaten: prevKab,
+          Kecamatan: String(prevPenSnapshot.Kecamatan || '').trim(),
+          Kelurahan: String(prevPenSnapshot.Kelurahan || '').trim(),
+          SK_Penempatan: String(prevPenSnapshot.SK_Penempatan || '').trim(),
+          TanggalMutasi: prevDate
+        });
+      }
+    }
+
+    if (payload.recordHistory || locationChanged) {
       var h = payload.historyEntry || {};
       writeRowByHeaderMap_(riwSheet, riwHm, -1, {
-        ID_Riwayat: String(h.idRiwayat || ('RWY-' + Date.now())),
+        ID_Riwayat: String(h.idRiwayat || ('RWY-' + (Date.now() + 1))),
         ID_Dai: newId,
         Nama: String(user.namaLengkap || '').trim(),
         Gender: user.gender === 'P' ? 'P' : 'L',
@@ -1693,8 +1743,8 @@ function saveMutasi_(payload) {
         Unit: String(user.unitPenempatan || '').trim(),
         ID_Wilayah: String(user.idWilayah || '').trim(),
         Pulau: String(user.pulauPenempatan || '').trim(),
-        Provinsi: String(user.provinsiPenempatan || '').trim(),
-        Kabupaten: String(user.kabupatenPenempatan || '').trim(),
+        Provinsi: nextProv,
+        Kabupaten: nextKab,
         Kecamatan: String(user.kecamatanPenempatan || '').trim(),
         Kelurahan: String(user.kelurahanPenempatan || '').trim(),
         SK_Penempatan: String(user.skPenempatan || user.nomorSK || '').trim(),
@@ -4557,6 +4607,7 @@ function getDefaultKafalahTariffConfig_() {
     tunjanganIstriRp: 100000,
     tunjanganAnakRp: 75000,
     batasMaksimalKafalahRp: 3500000,
+    showRincianKafalahToDai: false,
     tunjanganAmanah: {},
     tunjanganWilayah: {}
   };
@@ -4595,6 +4646,9 @@ function normalizeKafalahTariffConfig_(raw) {
     batasMaksimalKafalahRp: (raw.batasMaksimalKafalahRp !== undefined && isFinite(Number(raw.batasMaksimalKafalahRp)))
       ? Math.max(0, Math.round(Number(raw.batasMaksimalKafalahRp)))
       : def.batasMaksimalKafalahRp,
+    showRincianKafalahToDai: (typeof raw.showRincianKafalahToDai === 'boolean')
+      ? raw.showRincianKafalahToDai
+      : def.showRincianKafalahToDai,
     tunjanganAmanah: sanitizeNominalMap_(raw.tunjanganAmanah),
     tunjanganWilayah: sanitizeNominalMap_(raw.tunjanganWilayah)
   };

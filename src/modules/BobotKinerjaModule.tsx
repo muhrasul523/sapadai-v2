@@ -6,6 +6,8 @@ import {
   Calculator,
   CheckCircle2,
   Coins,
+  Eye,
+  EyeOff,
   HeartHandshake,
   Layers,
   Loader2,
@@ -1597,6 +1599,60 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                     <strong className="tabular-nums">Rp 3.500.000</strong>). Isi <strong>0</strong> jika ingin menonaktifkan batas maksimal.
                   </p>
                 </div>
+              </div>
+
+              {/* Visibilitas Rincian Kafalah untuk Akun Dai & Daiyah */}
+              <div
+                className="md:col-span-2 rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                style={{
+                  borderColor: draft.kafalahTariff.showRincianKafalahToDai
+                    ? 'rgba(13,148,136,0.45)'
+                    : 'var(--border-subtle)',
+                  backgroundColor: draft.kafalahTariff.showRincianKafalahToDai
+                    ? 'rgba(13,148,136,0.08)'
+                    : 'var(--bg-surface-muted)',
+                }}
+              >
+                <div className="space-y-1">
+                  <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                    {draft.kafalahTariff.showRincianKafalahToDai ? (
+                      <Eye className="h-4 w-4 text-teal-600 dark:text-teal-400 shrink-0" />
+                    ) : (
+                      <EyeOff className="h-4 w-4 opacity-70 shrink-0" />
+                    )}
+                    5. Tampilkan Rincian Komponen Kafalah ke Akun Dai &amp; Daiyah
+                  </div>
+                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    {draft.kafalahTariff.showRincianKafalahToDai
+                      ? 'Aktif: Akun Dai & Daiyah dapat melihat rincian Kafalah Pokok, Tunjangan Kinerja, Bonus KUD, Amanah, Wilayah, Keluarga, dan Potongan Izin.'
+                      : 'Disembunyikan: Akun Dai & Daiyah hanya melihat Total Kafalah, Tanggungan DPW/DPD, Tanggungan Persaudaraan, Tanggungan Lajnah Dai, serta status Disalurkan / Belum Tersalurkan.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateKafalahTariff({
+                      showRincianKafalahToDai: !draft.kafalahTariff.showRincianKafalahToDai,
+                    })
+                  }
+                  className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-extrabold border transition cursor-pointer shrink-0 whitespace-nowrap ${
+                    draft.kafalahTariff.showRincianKafalahToDai
+                      ? 'bg-teal-600 text-white border-teal-600'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5'
+                  }`}
+                >
+                  {draft.kafalahTariff.showRincianKafalahToDai ? (
+                    <>
+                      <Eye className="h-3.5 w-3.5" />
+                      Rincian Ditampilkan
+                    </>
+                  ) : (
+                    <>
+                      <EyeOff className="h-3.5 w-3.5" />
+                      Rincian Disembunyikan
+                    </>
+                  )}
+                </button>
               </div>
             </div>
           </section>

@@ -254,53 +254,6 @@ export const AppShell: React.FC<AppShellProps> = ({
     return () => document.removeEventListener('mousedown', close);
   }, []);
 
-  // Pastikan scroll di dalam tabel langsung berlanjut menggulir halaman/modal saat sudah mentok atas/bawah
-  useEffect(() => {
-    const isScrollableY = (node: HTMLElement): boolean => {
-      const style = window.getComputedStyle(node);
-      const oy = style.overflowY;
-      return (oy === 'auto' || oy === 'scroll') && node.scrollHeight > node.clientHeight + 1;
-    };
-
-    const handleWheel = (e: WheelEvent) => {
-      if (e.ctrlKey || e.deltaY === 0 || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
-      const startEl = e.target instanceof HTMLElement ? e.target : null;
-      if (!startEl) return;
-
-      const tableContainer = startEl.closest<HTMLElement>(
-        '.table-scroll-container, div.overflow-x-auto, div.overflow-auto'
-      );
-      if (!tableContainer || !tableContainer.querySelector(':scope > table')) return;
-      if (!isScrollableY(tableContainer)) return;
-
-      const atBottom =
-        tableContainer.scrollTop + tableContainer.clientHeight >= tableContainer.scrollHeight - 1.5;
-      const atTop = tableContainer.scrollTop <= 1.5;
-
-      if ((e.deltaY > 0 && atBottom) || (e.deltaY < 0 && atTop)) {
-        let parent: HTMLElement | null = tableContainer.parentElement;
-        while (parent && parent !== document.body && parent !== document.documentElement) {
-          if (isScrollableY(parent)) {
-            const parentAtBottom =
-              parent.scrollTop + parent.clientHeight >= parent.scrollHeight - 1.5;
-            const parentAtTop = parent.scrollTop <= 1.5;
-            if ((e.deltaY > 0 && !parentAtBottom) || (e.deltaY < 0 && !parentAtTop)) {
-              parent.scrollTop += e.deltaY;
-              e.preventDefault();
-              return;
-            }
-          }
-          parent = parent.parentElement;
-        }
-        window.scrollBy({ top: e.deltaY, left: 0, behavior: 'auto' });
-        e.preventDefault();
-      }
-    };
-
-    window.addEventListener('wheel', handleWheel, { passive: false });
-    return () => window.removeEventListener('wheel', handleWheel);
-  }, []);
-
   const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => item.roles.includes(role));
 
   const getRoleNavLabel = (item: NavItem): string => item.label;

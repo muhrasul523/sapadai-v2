@@ -1,10 +1,12 @@
 import type {
+  KafalahRecord,
   KafalahTanggunganRule,
   KinerjaReportRecord,
   KinerjaScoringConfig,
   KinerjaVerifikasiRecord,
   KinerjaVerifikasiStatus,
   LeaveRequest,
+  PlacementHistoryItem,
   UserAccount,
 } from '../types/sapadai';
 import { roundToRibuan } from './formatters';
@@ -76,6 +78,210 @@ export function yearMonthToBulanLaporan(ym?: string | null): string {
   return formatYearMonthId(norm);
 }
 
+const INDO_MONTH_MAP: Record<string, number> = {
+  jan: 1,
+  januari: 1,
+  feb: 2,
+  februari: 2,
+  mar: 3,
+  maret: 3,
+  apr: 4,
+  april: 4,
+  mei: 5,
+  may: 5,
+  jun: 6,
+  juni: 6,
+  jul: 7,
+  juli: 7,
+  agu: 8,
+  agt: 8,
+  agustus: 8,
+  aug: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  okt: 10,
+  oktober: 10,
+  oct: 10,
+  nov: 11,
+  november: 11,
+  des: 12,
+  desember: 12,
+  dec: 12,
+};
+
+export function parseFlexibleDateToIso(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  if (!s) return '';
+
+  // YYYY-MM-DD atau YYYY/MM/DD
+  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})/);
+  if (isoMatch) {
+    const y = Number(isoMatch[1]);
+    const m = Number(isoMatch[2]);
+    const d = Number(isoMatch[3]);
+    if (y >= 1990 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  // DD/MM/YYYY atau DD-MM-YYYY
+  const dmyMatch = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+  if (dmyMatch) {
+    const d = Number(dmyMatch[1]);
+    const m = Number(dmyMatch[2]);
+    const y = Number(dmyMatch[3]);
+    if (y >= 1990 && m >= 1 && m <= 12 && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  // "12 Oktober 2026" / "12 Okt 2026"
+  const indoMatch = s.toLowerCase().match(/^(\d{1,2})\s+([a-z]+)\s+(\d{4})/);
+  if (indoMatch) {
+    const d = Number(indoMatch[1]);
+    const m = INDO_MONTH_MAP[indoMatch[2]];
+    const y = Number(indoMatch[3]);
+    if (y >= 1990 && m && d >= 1 && d <= 31) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+
+  // YYYY-MM saja
+  const ymOnly = normalizeYearMonth(s);
+  if (ymOnly) return `${ymOnly}-01`;
+
+  const parsed = new Date(s);
+  if (!Number.isNaN(parsed.getTime())) {
+    const y = parsed.getFullYear();
+    const m = parsed.getMonth() + 1;
+    const d = parsed.getDate();
+    if (y >= 1990) {
+      return `${y}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    }
+  }
+  return '';
+}
+
+export interface ResolvedMonthlyPlacement {
+  provinsiPenempatan: string;
+  kabupatenPenempatan: string;
+  unitPenempatan: string;
+  penempatanEffectiveDate: string;
+  penempatanSource: 'riwayat_mutasi' | 'penempatan_aktif';
+}
+
+/**
+ * Menentukan lokasi penempatan Dai/Daiyah pada bulan tertentu (YYYY-MM)
+ * berdasarkan riwayat mutasi penempatan agar perpindahan wilayah di bulan
+ * berikutnya tidak menimpa tunjangan wilayah pada bulan-bulan sebelumnya.
+ */
+export function resolveDaiPlacementForMonth(
+  user: UserAccount,
+  monthYm: string,
+  placementHistory: PlacementHistoryItem[] = []
+): ResolvedMonthlyPlacement {
+  const normYm = normalizeYearMonth(monthYm) || '2026-10';
+  const daiKey = String(user.id || '').trim().toUpperCase();
+
+  const currentProv = String(user.provinsiPenempatan || '').trim();
+  const currentKab = String(user.kabupatenPenempatan || '').trim();
+  const currentUnit = String(user.unitPenempatan || '').trim();
+  const currentEffDate = parseFlexibleDateToIso(user.tanggalMutasi || user.tanggalSK);
+
+  type TimelineEntry = {
+    provinsi: string;
+    kabupaten: string;
+    unit: string;
+    effectiveDate: string;
+    effectiveYm: string;
+    source: 'riwayat_mutasi' | 'penempatan_aktif';
+    order: number;
+  };
+
+  const entries: TimelineEntry[] = [];
+
+  (placementHistory || []).forEach((h, idx) => {
+    const hid = String(h.idDai || '').trim().toUpperCase();
+    if (!hid || hid !== daiKey) return;
+    const prov = String(h.provinsi || '').trim();
+    const kab = String(h.kabupaten || '').trim();
+    const unit = String(h.unit || '').trim();
+    if (!prov && !kab && !unit) return;
+    const effDate = parseFlexibleDateToIso(h.tanggalMutasi);
+    const effYm = effDate ? effDate.slice(0, 7) : '';
+    entries.push({
+      provinsi: prov,
+      kabupaten: kab,
+      unit,
+      effectiveDate: effDate,
+      effectiveYm: effYm,
+      source: 'riwayat_mutasi',
+      order: idx,
+    });
+  });
+
+  if (currentProv || currentKab || currentUnit) {
+    const currentYm = currentEffDate ? currentEffDate.slice(0, 7) : '';
+    const hasSameEntry = entries.some(
+      (e) =>
+        normalizeLookupKey(e.provinsi) === normalizeLookupKey(currentProv) &&
+        normalizeLookupKey(e.kabupaten) === normalizeLookupKey(currentKab) &&
+        e.effectiveYm === currentYm
+    );
+    if (!hasSameEntry) {
+      entries.push({
+        provinsi: currentProv,
+        kabupaten: currentKab,
+        unit: currentUnit,
+        effectiveDate: currentEffDate,
+        effectiveYm: currentYm,
+        source: 'penempatan_aktif',
+        order: 999999,
+      });
+    }
+  }
+
+  if (entries.length === 0) {
+    return {
+      provinsiPenempatan: currentProv,
+      kabupatenPenempatan: currentKab,
+      unitPenempatan: currentUnit,
+      penempatanEffectiveDate: currentEffDate,
+      penempatanSource: 'penempatan_aktif',
+    };
+  }
+
+  // Urutkan kronologis dari tanggal paling awal ke paling baru
+  entries.sort((a, b) => {
+    const da = a.effectiveDate || '0000-00-00';
+    const db = b.effectiveDate || '0000-00-00';
+    if (da !== db) return da.localeCompare(db);
+    return a.order - b.order;
+  });
+
+  // Pilih entri terbaru yang sudah berlaku pada atau sebelum bulan target (effectiveYm <= normYm)
+  let chosen: TimelineEntry | null = null;
+  for (const entry of entries) {
+    if (!entry.effectiveYm || entry.effectiveYm <= normYm) {
+      chosen = entry;
+    }
+  }
+
+  // Jika semua tanggal mutasi berada di masa depan (> normYm), fallback ke entri paling awal yang tersedia
+  if (!chosen) {
+    chosen = entries[0];
+  }
+
+  return {
+    provinsiPenempatan: chosen.provinsi || currentProv,
+    kabupatenPenempatan: chosen.kabupaten || currentKab,
+    unitPenempatan: chosen.unit || currentUnit,
+    penempatanEffectiveDate: chosen.effectiveDate,
+    penempatanSource: chosen.source,
+  };
+}
+
 export interface DaiFamilyCounts {
   jumlahIstri: number;
   jumlahAnak: number;
@@ -120,13 +326,15 @@ export interface DaiKafalahCalculationRow {
   provinsiPenempatan: string;
   kabupatenPenempatan: string;
   unitPenempatan: string;
+  penempatanEffectiveDate: string;
+  penempatanSource: 'riwayat_mutasi' | 'penempatan_aktif';
 
   // Laporan & Verifikasi
   hasReport: boolean;
   report: KinerjaReportRecord | null;
   verifikasiStatus: KinerjaVerifikasiStatus;
   amanahLabel: string;
-  amanahSource: 'laporan_bulan_ini' | 'laporan_terakhir' | 'kosong';
+  amanahSource: 'laporan_bulan_ini' | 'kosong';
   nilaiKinerja: number;
   evaluation: KinerjaEvaluationResult | null;
 
@@ -175,6 +383,10 @@ export interface DaiKafalahCalculationRow {
   tanggunganDpp: number;
   tanggunganRulesList: KafalahTanggunganRule[];
   persaudaraanRulesList: KafalahTanggunganRule[];
+
+  // Status Penyaluran Kafalah
+  kafalahDisalurkan: number;
+  kafalahBelumTersalurkan: number;
 
   // Rincian Penambah/Pengurang & Termin dari Menu Tanggungan Kafalah
   penambahRules: KafalahTanggunganRule[];
@@ -227,6 +439,8 @@ export function computeDaiMonthlyKafalah(params: {
   latestAnyReport?: KinerjaReportRecord | null;
   leaves?: LeaveRequest[];
   quotaCutiSemester?: number;
+  placementHistory?: PlacementHistoryItem[];
+  kafalahRecords?: KafalahRecord[];
 }): DaiKafalahCalculationRow {
   const {
     user,
@@ -234,9 +448,10 @@ export function computeDaiMonthlyKafalah(params: {
     tanggunganRules,
     verifikasiList,
     reportForMonth,
-    latestAnyReport,
     leaves = [],
     quotaCutiSemester = DEFAULT_SEMESTER_CUTI_QUOTA,
+    placementHistory = [],
+    kafalahRecords = [],
   } = params;
 
   const normYm = normalizeYearMonth(params.monthYm) || '2026-10';
@@ -258,16 +473,17 @@ export function computeDaiMonthlyKafalah(params: {
     verifikasiList
   );
 
-  // Amanah: utamakan dari laporan bulan terpilih; jika belum lapor, fallback ke laporan terakhir
+  // Amanah diambil ketat dari Laporan Kinerja pada bulan tersebut
   let amanahLabel = '';
   let amanahSource: DaiKafalahCalculationRow['amanahSource'] = 'kosong';
   if (reportForMonth && String(reportForMonth.amanah || '').trim()) {
     amanahLabel = String(reportForMonth.amanah).trim();
     amanahSource = 'laporan_bulan_ini';
-  } else if (latestAnyReport && String(latestAnyReport.amanah || '').trim()) {
-    amanahLabel = String(latestAnyReport.amanah).trim();
-    amanahSource = 'laporan_terakhir';
   }
+
+  // Penempatan wilayah historis sesuai bulan (mengikuti tanggal mutasi pada Riwayat Penempatan)
+  const resolvedPlacement = resolveDaiPlacementForMonth(user, normYm, placementHistory);
+  const provinsiPenempatan = resolvedPlacement.provinsiPenempatan;
 
   // Ambil aturan bulan aktif dari Menu Tanggungan Kafalah
   const tanggunganSummary = resolveDaiMonthKafalahRules(user.id, tanggunganRules, normYm);
@@ -287,7 +503,6 @@ export function computeDaiMonthlyKafalah(params: {
 
   // Data Keluarga
   const { jumlahIstri, jumlahAnak } = extractDaiFamilyCounts(user);
-  const provinsiPenempatan = String(user.provinsiPenempatan || '').trim();
 
   // Jika Kafalah Khusus aktif: abaikan Pokok, Tunjangan Kinerja, Tunjangan Amanah, Wilayah, Keluarga, Penambah, Pengurang
   const kafalahPokok = isKafalahKhusus ? 0 : roundToRibuan(tariff.kafalahPokokRp);
@@ -369,6 +584,17 @@ export function computeDaiMonthlyKafalah(params: {
     Math.max(0, totalKafalah - tanggunganPihakLain - tanggunganPersaudaraan)
   );
 
+  // Penyaluran Kafalah (dari catatan penyaluran yang berstatus Tersalurkan pada bulan ini)
+  const daiIdUpper = String(user.id || '').trim().toUpperCase();
+  const rawDisalurkan = (kafalahRecords || []).reduce((sum, rec) => {
+    if (String(rec.userId || '').trim().toUpperCase() !== daiIdUpper) return sum;
+    if (normalizeYearMonth(rec.periodeBulan) !== normYm) return sum;
+    if (rec.statusPenyaluran !== 'Tersalurkan') return sum;
+    return sum + Math.max(0, Number(rec.totalDiterima) || 0);
+  }, 0);
+  const kafalahDisalurkan = roundToRibuan(rawDisalurkan);
+  const kafalahBelumTersalurkan = roundToRibuan(Math.max(0, totalKafalah - kafalahDisalurkan));
+
   return {
     daiId: user.id,
     namaDai: getCanonicalDaiName(user),
@@ -377,8 +603,10 @@ export function computeDaiMonthlyKafalah(params: {
     monthYm: normYm,
     monthLabel,
     provinsiPenempatan,
-    kabupatenPenempatan: String(user.kabupatenPenempatan || '').trim(),
-    unitPenempatan: String(user.unitPenempatan || '').trim(),
+    kabupatenPenempatan: resolvedPlacement.kabupatenPenempatan,
+    unitPenempatan: resolvedPlacement.unitPenempatan,
+    penempatanEffectiveDate: resolvedPlacement.penempatanEffectiveDate,
+    penempatanSource: resolvedPlacement.penempatanSource,
     hasReport,
     report: reportForMonth,
     verifikasiStatus: verSummary.status,
@@ -416,6 +644,8 @@ export function computeDaiMonthlyKafalah(params: {
     tanggunganDpp,
     tanggunganRulesList: tanggunganSummary.tanggunganList,
     persaudaraanRulesList: tanggunganSummary.persaudaraanList,
+    kafalahDisalurkan,
+    kafalahBelumTersalurkan,
     penambahRules: tanggunganSummary.penambahList,
     pengurangRules: tanggunganSummary.pengurangList,
     terminLabel,

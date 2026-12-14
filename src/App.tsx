@@ -1023,17 +1023,21 @@ export default function App() {
             scoringConfig={kinerjaScoringConfig}
             tanggunganRules={kafalahTanggunganRules}
             leaves={scopedLeaves}
+            placementHistory={snapshot.placementHistory || []}
+            kafalahRecords={scopedKafalah}
             quotaCutiSemester={leaveConfig.jatahCutiSemester}
             isLoading={isDataLoading}
             onRefresh={async () => {
-              const [initRes, repRes, verRes, cfgRes, tangRes, leaveCfgRes] = await Promise.all([
-                apiService.getKinerjaInit(),
-                apiService.listKinerjaReports(),
-                apiService.listKinerjaVerifikasi(),
-                apiService.getKinerjaScoringConfig(),
-                apiService.listKafalahTanggungan(),
-                apiService.getLeaveConfig(),
-              ]);
+              const [initRes, repRes, verRes, cfgRes, tangRes, leaveCfgRes, detailsSnap] =
+                await Promise.all([
+                  apiService.getKinerjaInit(),
+                  apiService.listKinerjaReports(),
+                  apiService.listKinerjaVerifikasi(),
+                  apiService.getKinerjaScoringConfig(),
+                  apiService.listKafalahTanggungan(),
+                  apiService.getLeaveConfig(),
+                  apiService.bootstrapDetails(snapshot),
+                ]);
               if (initRes.ok && initRes.data) setKinerjaInit(initRes.data);
               if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
               if (verRes.ok && Array.isArray(verRes.records)) setKinerjaVerifikasi(verRes.records);
@@ -1041,6 +1045,7 @@ export default function App() {
               if (Array.isArray(tangRes.items)) setKafalahTanggunganRules(tangRes.items);
               if (tangRes.config) setKafalahTanggunganConfig(tangRes.config);
               if (leaveCfgRes.config) setLeaveConfig(leaveCfgRes.config);
+              if (detailsSnap) setSnapshot(detailsSnap);
               showToast('Data perhitungan kafalah berhasil diperbarui.');
             }}
             onNavigateToBobot={
@@ -1063,6 +1068,37 @@ export default function App() {
                       kafalahTariff: {
                         ...kinerjaScoringConfig.kafalahTariff,
                         batasMaksimalKafalahRp: Math.max(0, Math.round(nextCapRp)),
+                      },
+                    };
+                    setSavingScoringConfig(true);
+                    try {
+                      const res = await apiService.saveKinerjaScoringConfig(nextCfg, {
+                        actorId: currentUser.id,
+                        actorName: currentUser.namaLengkap,
+                        actorRole: session.role,
+                      });
+                      setKinerjaScoringConfig(res.config);
+                      if (!res.ok && res.error) {
+                        showToast(res.error);
+                        return false;
+                      }
+                      return true;
+                    } finally {
+                      setSavingScoringConfig(false);
+                    }
+                  }
+                : undefined
+            }
+            onToggleShowRincianDai={
+              session.role === 'super_admin' ||
+              session.role === 'admin' ||
+              session.role === 'admin_muslimah'
+                ? async (nextShow: boolean) => {
+                    const nextCfg: KinerjaScoringConfig = {
+                      ...kinerjaScoringConfig,
+                      kafalahTariff: {
+                        ...kinerjaScoringConfig.kafalahTariff,
+                        showRincianKafalahToDai: nextShow,
                       },
                     };
                     setSavingScoringConfig(true);
