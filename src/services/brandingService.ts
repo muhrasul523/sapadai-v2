@@ -21,8 +21,6 @@ export const DEFAULT_BRANDING: AppBrandingSettings = {
   updatedAt: '',
 };
 
-let dynamicManifestBlobUrl: string | null = null;
-
 export function loadBranding(): AppBrandingSettings {
   try {
     const raw = localStorage.getItem(BRANDING_STORAGE_KEY);
@@ -132,43 +130,14 @@ export function applyBrandingToDom(branding: AppBrandingSettings): void {
   if (effectiveFavicon) {
     upsertLinkTag('icon', effectiveFavicon);
     upsertLinkTag('shortcut icon', effectiveFavicon);
-    upsertLinkTag('apple-touch-icon', effectiveFavicon);
-  }
-
-  // Update dynamic PWA Web App Manifest when user customized name or icon
-  try {
-    const manifestLink = document.querySelector('link[rel="manifest"]') as HTMLLinkElement | null;
-    if (manifestLink && (effectiveFavicon || branding.appName !== DEFAULT_BRANDING.appName)) {
-      const iconHref = effectiveFavicon
-        ? effectiveFavicon.startsWith('data:')
-          ? effectiveFavicon
-          : new URL(effectiveFavicon, window.location.href).href
-        : new URL('./pwa-512x512.png', window.location.href).href;
-      const manifestObj = {
-        id: '/',
-        name: title,
-        short_name: branding.appShortName || branding.appName || 'SAPADAI',
-        description: desc,
-        theme_color: branding.themeColor || '#016a5c',
-        background_color: '#f3f6f5',
-        display: 'standalone',
-        orientation: 'portrait-primary',
-        start_url: window.location.origin + window.location.pathname,
-        scope: window.location.origin + '/',
-        lang: 'id',
-        icons: [
-          { src: iconHref, sizes: '192x192', type: 'image/png', purpose: 'any' },
-          { src: iconHref, sizes: '512x512', type: 'image/png', purpose: 'any' },
-        ],
-      };
-      const blob = new Blob([JSON.stringify(manifestObj)], { type: 'application/manifest+json' });
-      if (dynamicManifestBlobUrl) URL.revokeObjectURL(dynamicManifestBlobUrl);
-      dynamicManifestBlobUrl = URL.createObjectURL(blob);
-      manifestLink.href = dynamicManifestBlobUrl;
+    // Hanya timpa apple-touch-icon (180x180) jika admin mengunggah gambar kustom baru;
+    // untuk aset bawaan tetap gunakan ./apple-touch-icon.png agar rasio 1:1 iOS terjaga.
+    if (effectiveFavicon.startsWith('data:')) {
+      upsertLinkTag('apple-touch-icon', effectiveFavicon);
     }
-  } catch {
-    // ignore blob manifest error
   }
+  // Penting: Jangan menimpa <link rel="manifest"> dengan blob: URL agar Chrome/Edge/Android
+  // tetap membaca manifest.webmanifest statis (ikon 192x192, 512x512, maskable) dan memicu native PWA install.
 }
 
 export async function resizeImageFileWithMeta(

@@ -993,14 +993,22 @@ export default function App() {
             }}
             onSaveConfig={async (nextCfg) => {
               setSavingScoringConfig(true);
+              setKinerjaScoringConfig(nextCfg);
               try {
                 const res = await apiService.saveKinerjaScoringConfig(nextCfg, {
                   actorId: currentUser.id,
                   actorName: currentUser.namaLengkap,
+                  actorRole: session.role,
                 });
                 setKinerjaScoringConfig(res.config);
                 if (!res.ok && res.error) {
                   showToast(res.error);
+                  return false;
+                }
+                if (res.backendNeedsRedeploy && session.role === 'super_admin') {
+                  showToast(
+                    'Pengaturan tersimpan di perangkat ini. Silakan perbarui deploy Code.gs (New Version) agar sinkron ke semua akun & perangkat.'
+                  );
                   return false;
                 }
                 return true;
@@ -1071,6 +1079,7 @@ export default function App() {
                       },
                     };
                     setSavingScoringConfig(true);
+                    setKinerjaScoringConfig(nextCfg);
                     try {
                       const res = await apiService.saveKinerjaScoringConfig(nextCfg, {
                         actorId: currentUser.id,
@@ -1102,6 +1111,7 @@ export default function App() {
                       },
                     };
                     setSavingScoringConfig(true);
+                    setKinerjaScoringConfig(nextCfg);
                     try {
                       const res = await apiService.saveKinerjaScoringConfig(nextCfg, {
                         actorId: currentUser.id,
@@ -1111,6 +1121,14 @@ export default function App() {
                       setKinerjaScoringConfig(res.config);
                       if (!res.ok && res.error) {
                         showToast(res.error);
+                        return false;
+                      }
+                      if (res.backendNeedsRedeploy && session.role === 'super_admin') {
+                        showToast(
+                          nextShow
+                            ? 'Rincian ditampilkan di perangkat ini. Perbarui deploy Code.gs (New Version) agar sinkron ke semua akun Dai/Daiyah.'
+                            : 'Rincian disembunyikan di perangkat ini. Perbarui deploy Code.gs (New Version) agar sinkron ke semua akun Dai/Daiyah.'
+                        );
                         return false;
                       }
                       return true;

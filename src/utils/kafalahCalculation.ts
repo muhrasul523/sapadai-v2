@@ -34,13 +34,68 @@ import {
   type DaiMonthKafalahLeaveDeduction,
 } from './leaveHelpers';
 
+const PROVINCE_ALIASES: Record<string, string> = {
+  'nad': 'aceh',
+  'nanggroe aceh darussalam': 'aceh',
+  'dki jakarta': 'dki jakarta',
+  'jakarta': 'dki jakarta',
+  'daerah khusus ibukota jakarta': 'dki jakarta',
+  'di yogyakarta': 'di yogyakarta',
+  'diy': 'di yogyakarta',
+  'yogyakarta': 'di yogyakarta',
+  'daerah istimewa yogyakarta': 'di yogyakarta',
+  'bangka belitung': 'kepulauan bangka belitung',
+  'babel': 'kepulauan bangka belitung',
+  'kep. bangka belitung': 'kepulauan bangka belitung',
+  'kep bangka belitung': 'kepulauan bangka belitung',
+  'kepulauan bangka belitung': 'kepulauan bangka belitung',
+  'kepri': 'kepulauan riau',
+  'kep. riau': 'kepulauan riau',
+  'kep riau': 'kepulauan riau',
+  'kepulauan riau': 'kepulauan riau',
+  'ntb': 'nusa tenggara barat',
+  'nusa tenggara barat': 'nusa tenggara barat',
+  'ntt': 'nusa tenggara timur',
+  'nusa tenggara timur': 'nusa tenggara timur',
+  'sumatra utara': 'sumatera utara',
+  'sumut': 'sumatera utara',
+  'sumatra barat': 'sumatera barat',
+  'sumbar': 'sumatera barat',
+  'sumatra selatan': 'sumatera selatan',
+  'sumsel': 'sumatera selatan',
+  'jabar': 'jawa barat',
+  'jateng': 'jawa tengah',
+  'jatim': 'jawa timur',
+  'kalbar': 'kalimantan barat',
+  'kalteng': 'kalimantan tengah',
+  'kalsel': 'kalimantan selatan',
+  'kaltim': 'kalimantan timur',
+  'kaltara': 'kalimantan utara',
+  'sulut': 'sulawesi utara',
+  'sulteng': 'sulawesi tengah',
+  'sulsel': 'sulawesi selatan',
+  'sultra': 'sulawesi tenggara',
+  'sulbar': 'sulawesi barat',
+  'malut': 'maluku utara',
+  'papua bar': 'papua barat',
+};
+
 export function normalizeLookupKey(raw?: string | null): string {
-  return String(raw || '')
+  const cleaned = String(raw || '')
     .trim()
     .toLowerCase()
     .replace(/^provinsi\s+/i, '')
     .replace(/^prov\.?\s+/i, '')
+    .replace(/\bsumatra\b/g, 'sumatera')
     .replace(/\s+/g, ' ');
+  return PROVINCE_ALIASES[cleaned] || cleaned;
+}
+
+function stripPunctuationNorm(raw: string): string {
+  return normalizeLookupKey(raw)
+    .replace(/[()[\]{}.,;:/\\_-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 export function lookupTariffMap(
@@ -58,11 +113,48 @@ export function lookupTariffMap(
   const targetNorm = normalizeLookupKey(trimmed);
   if (!targetNorm) return { matchedKey: '', nominal: 0 };
 
-  for (const key of Object.keys(map)) {
+  const keys = Object.keys(map);
+  // 1. Exact normalized match (termasuk alias provinsi)
+  for (const key of keys) {
     if (normalizeLookupKey(key) === targetNorm) {
       return { matchedKey: key, nominal: Math.max(0, Number(map[key]) || 0) };
     }
   }
+
+  // 2. Punctuation-tolerant match (misal beda tanda baca/spasi)
+  const targetClean = stripPunctuationNorm(trimmed);
+  if (targetClean) {
+    for (const key of keys) {
+      if (stripPunctuationNorm(key) === targetClean) {
+        return { matchedKey: key, nominal: Math.max(0, Number(map[key]) || 0) };
+      }
+    }
+  }
+
+  // 3. Multi-amanah separated by comma/semicolon/plus (ambil nominal tertinggi yang cocok)
+  if (/[,;+\n]/.test(trimmed)) {
+    const parts = trimmed
+      .split(/[,;+\n]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    let best: { matchedKey: string; nominal: number } = { matchedKey: '', nominal: 0 };
+    for (const part of parts) {
+      const partNorm = normalizeLookupKey(part);
+      const partClean = stripPunctuationNorm(part);
+      for (const key of keys) {
+        const keyNorm = normalizeLookupKey(key);
+        const keyClean = stripPunctuationNorm(key);
+        if ((partNorm && keyNorm === partNorm) || (partClean && keyClean === partClean)) {
+          const val = Math.max(0, Number(map[key]) || 0);
+          if (val > best.nominal) {
+            best = { matchedKey: key, nominal: val };
+          }
+        }
+      }
+    }
+    if (best.nominal > 0) return best;
+  }
+
   return { matchedKey: '', nominal: 0 };
 }
 

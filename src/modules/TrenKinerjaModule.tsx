@@ -202,24 +202,30 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
   const isSuperAdmin = role === 'super_admin';
   const isFemaleScope = role === 'admin_muslimah' || role === 'daiyah';
 
-  // Susun daftar bulan kronologis MULAI OKTOBER 2026
+  // Susun daftar bulan kronologis HANYA untuk bulan yang benar-benar sudah memiliki data laporan
   const allTrendMonths = useMemo(() => {
+    const byOrdinal = new Map<number, ReturnType<typeof parseBulanLaporan>>();
+    reports.forEach((r) => {
+      const parsed = parseBulanLaporan(r.bulan_laporan);
+      if (parsed && !byOrdinal.has(parsed.ordinal)) {
+        byOrdinal.set(parsed.ordinal, parsed);
+      }
+    });
+    const list = Array.from(byOrdinal.values())
+      .filter((m): m is NonNullable<typeof m> => Boolean(m))
+      .sort((a, b) => a.ordinal - b.ordinal);
+    if (list.length > 0) return list;
     const cfgMonths = (kinerjaInit?.allBulan || []).map((m) => m.nama_bulan);
-    return buildTrendMonthsFromOct2026(cfgMonths, reports);
+    return buildTrendMonthsFromOct2026(cfgMonths, reports).slice(0, 1);
   }, [kinerjaInit?.allBulan, reports]);
 
   // Bulan terakhir yang BENAR-BENAR memiliki laporan masuk (agar grafik tidak penuh bulan kosong)
   const latestReportedOrdinal = useMemo(() => {
-    let maxRepOrd = 0;
-    reports.forEach((r) => {
-      const p = parseBulanLaporan(r.bulan_laporan);
-      if (p && p.ordinal >= TREND_START_ORDINAL && p.ordinal > maxRepOrd) {
-        maxRepOrd = p.ordinal;
-      }
-    });
-    if (maxRepOrd >= TREND_START_ORDINAL) return maxRepOrd;
-    return allTrendMonths[allTrendMonths.length - 1]?.ordinal || TREND_START_ORDINAL;
-  }, [reports, allTrendMonths]);
+    if (allTrendMonths.length > 0) {
+      return allTrendMonths[allTrendMonths.length - 1].ordinal;
+    }
+    return TREND_START_ORDINAL;
+  }, [allTrendMonths]);
 
   const [metricId, setMetricId] = useState<string>('overall_score');
   const [startMonthOrd, setStartMonthOrd] = useState<number>(() =>

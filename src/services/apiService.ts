@@ -2813,6 +2813,7 @@ export const apiService = {
   async getKinerjaScoringConfig(): Promise<{
     ok: boolean;
     config: KinerjaScoringConfig;
+    backendNeedsRedeploy?: boolean;
     error?: string;
   }> {
     const cfg = this.getConfig();
@@ -2829,13 +2830,61 @@ export const apiService = {
       if (res.ok) {
         const json = await res.json();
         if (json?.ok && json.config) {
-          const normalized = normalizeKinerjaScoringConfig(json.config);
+          const rawServerTariff = json.config.kafalahTariff as Record<string, unknown> | undefined;
+          const serverHasTariff = Boolean(rawServerTariff && typeof rawServerTariff === 'object');
+          const serverHasRincianFlag = Boolean(
+            serverHasTariff && typeof rawServerTariff?.showRincianKafalahToDai === 'boolean'
+          );
+
+          let localOverride: Partial<KinerjaScoringConfig['kafalahTariff']> | null = null;
+          try {
+            const rawOv = localStorage.getItem('sapadai_kafalah_tariff_override_v1');
+            if (rawOv) localOverride = JSON.parse(rawOv);
+          } catch {
+            // ignore
+          }
+
+          let normalized = normalizeKinerjaScoringConfig(json.config);
+          if (serverHasTariff && serverHasRincianFlag) {
+            // Server sudah versi terbaru — bersihkan override lokal agar data pusat jadi sumber utama
+            try {
+              localStorage.removeItem('sapadai_kafalah_tariff_override_v1');
+            } catch {
+              // ignore
+            }
+          } else {
+            // Server belum menyimpan field terbaru — pertahankan nilai lokal agar tidak ter-reset
+            const fallbackTariff = localOverride || cached.kafalahTariff;
+            normalized = normalizeKinerjaScoringConfig({
+              ...normalized,
+              kafalahTariff: {
+                ...normalized.kafalahTariff,
+                ...(serverHasTariff ? {} : fallbackTariff),
+                showRincianKafalahToDai: serverHasRincianFlag
+                  ? normalized.kafalahTariff.showRincianKafalahToDai
+                  : Boolean(fallbackTariff.showRincianKafalahToDai),
+                tunjanganAmanah:
+                  serverHasTariff && Object.keys(normalized.kafalahTariff.tunjanganAmanah || {}).length > 0
+                    ? normalized.kafalahTariff.tunjanganAmanah
+                    : fallbackTariff.tunjanganAmanah || {},
+                tunjanganWilayah:
+                  serverHasTariff && Object.keys(normalized.kafalahTariff.tunjanganWilayah || {}).length > 0
+                    ? normalized.kafalahTariff.tunjanganWilayah
+                    : fallbackTariff.tunjanganWilayah || {},
+              },
+            });
+          }
+
           try {
             localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(normalized));
           } catch {
             // ignore
           }
-          return { ok: true, config: normalized };
+          return {
+            ok: true,
+            config: normalized,
+            backendNeedsRedeploy: !(serverHasTariff && serverHasRincianFlag),
+          };
         }
       }
     } catch {
@@ -2847,7 +2896,12 @@ export const apiService = {
   async saveKinerjaScoringConfig(
     config: KinerjaScoringConfig,
     actor?: { actorId?: string; actorName?: string; actorRole?: string }
-  ): Promise<{ ok: boolean; config: KinerjaScoringConfig; error?: string }> {
+  ): Promise<{
+    ok: boolean;
+    config: KinerjaScoringConfig;
+    backendNeedsRedeploy?: boolean;
+    error?: string;
+  }> {
     const normalizedLocal = normalizeKinerjaScoringConfig(config);
     try {
       localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(normalizedLocal));
@@ -2861,13 +2915,44 @@ export const apiService = {
       actorRole: actor?.actorRole || 'super_admin',
     });
     if (res.ok && res.data && res.data.config) {
-      const normalized = normalizeKinerjaScoringConfig(res.data.config as KinerjaScoringConfig);
+      const serverCfg = res.data.config as Partial<KinerjaScoringConfig>;
+      const rawServerTariff = serverCfg.kafalahTariff as Record<string, unknown> | undefined;
+      const serverHasTariff = Boolean(rawServerTariff && typeof rawServerTariff === 'object');
+      const serverHasRincianFlag = Boolean(
+        serverHasTariff && typeof rawServerTariff?.showRincianKafalahToDai === 'boolean'
+      );
+
+      if (serverHasTariff && serverHasRincianFlag) {
+        const normalized = normalizeKinerjaScoringConfig(serverCfg);
+        try {
+          localStorage.removeItem('sapadai_kafalah_tariff_override_v1');
+          localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(normalized));
+        } catch {
+          // ignore
+        }
+        return { ok: true, config: normalized, backendNeedsRedeploy: false };
+      }
+
+      // Server masih versi lama yang belum menyimpan showRincianKafalahToDai / kafalahTariff:
+      // Jangan timpa perubahan yang baru saja dipilih pengguna!
+      const mergedPreserved = normalizeKinerjaScoringConfig({
+        ...serverCfg,
+        kafalahTariff: normalizedLocal.kafalahTariff,
+      });
       try {
-        localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(normalized));
+        localStorage.setItem(
+          'sapadai_kafalah_tariff_override_v1',
+          JSON.stringify(normalizedLocal.kafalahTariff)
+        );
+        localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(mergedPreserved));
       } catch {
         // ignore
       }
-      return { ok: true, config: normalized };
+      return {
+        ok: true,
+        config: mergedPreserved,
+        backendNeedsRedeploy: true,
+      };
     }
     return {
       ok: false,

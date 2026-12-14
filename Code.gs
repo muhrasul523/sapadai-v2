@@ -4627,9 +4627,32 @@ function sanitizeNominalMap_(raw) {
   return result;
 }
 
-function normalizeKafalahTariffConfig_(raw) {
-  var def = getDefaultKafalahTariffConfig_();
-  if (!raw || typeof raw !== 'object') return def;
+function parseBooleanFlag_(val, fallback) {
+  if (typeof val === 'boolean') return val;
+  if (val === 1 || val === '1') return true;
+  if (val === 0 || val === '0') return false;
+  if (typeof val === 'string') {
+    var lower = val.trim().toLowerCase();
+    if (lower === 'true' || lower === 'ya' || lower === 'aktif') return true;
+    if (lower === 'false' || lower === 'tidak' || lower === 'nonaktif') return false;
+  }
+  return Boolean(fallback);
+}
+
+function normalizeKafalahTariffConfig_(raw, fallbackBase) {
+  var def = fallbackBase ? Object.assign({}, getDefaultKafalahTariffConfig_(), fallbackBase) : getDefaultKafalahTariffConfig_();
+  if (!raw || typeof raw !== 'object') {
+    return {
+      kafalahPokokRp: def.kafalahPokokRp,
+      tunjanganKinerjaPerPoinRp: def.tunjanganKinerjaPerPoinRp,
+      tunjanganIstriRp: def.tunjanganIstriRp,
+      tunjanganAnakRp: def.tunjanganAnakRp,
+      batasMaksimalKafalahRp: def.batasMaksimalKafalahRp,
+      showRincianKafalahToDai: Boolean(def.showRincianKafalahToDai),
+      tunjanganAmanah: sanitizeNominalMap_(def.tunjanganAmanah),
+      tunjanganWilayah: sanitizeNominalMap_(def.tunjanganWilayah)
+    };
+  }
   return {
     kafalahPokokRp: (raw.kafalahPokokRp !== undefined && isFinite(Number(raw.kafalahPokokRp)))
       ? Math.max(0, Math.round(Number(raw.kafalahPokokRp)))
@@ -4646,11 +4669,15 @@ function normalizeKafalahTariffConfig_(raw) {
     batasMaksimalKafalahRp: (raw.batasMaksimalKafalahRp !== undefined && isFinite(Number(raw.batasMaksimalKafalahRp)))
       ? Math.max(0, Math.round(Number(raw.batasMaksimalKafalahRp)))
       : def.batasMaksimalKafalahRp,
-    showRincianKafalahToDai: (typeof raw.showRincianKafalahToDai === 'boolean')
-      ? raw.showRincianKafalahToDai
-      : def.showRincianKafalahToDai,
-    tunjanganAmanah: sanitizeNominalMap_(raw.tunjanganAmanah),
-    tunjanganWilayah: sanitizeNominalMap_(raw.tunjanganWilayah)
+    showRincianKafalahToDai: (raw.showRincianKafalahToDai !== undefined)
+      ? parseBooleanFlag_(raw.showRincianKafalahToDai, def.showRincianKafalahToDai)
+      : Boolean(def.showRincianKafalahToDai),
+    tunjanganAmanah: (raw.tunjanganAmanah && typeof raw.tunjanganAmanah === 'object')
+      ? sanitizeNominalMap_(raw.tunjanganAmanah)
+      : sanitizeNominalMap_(def.tunjanganAmanah),
+    tunjanganWilayah: (raw.tunjanganWilayah && typeof raw.tunjanganWilayah === 'object')
+      ? sanitizeNominalMap_(raw.tunjanganWilayah)
+      : sanitizeNominalMap_(def.tunjanganWilayah)
   };
 }
 
@@ -4716,9 +4743,9 @@ function getKinerjaScoringConfig_() {
     if (!Array.isArray(merged.levels) || merged.levels.length !== 4) merged.levels = defaults.levels;
     if (!Array.isArray(merged.karyaUnggulan) || merged.karyaUnggulan.length === 0) merged.karyaUnggulan = defaults.karyaUnggulan;
     merged.kafalahTariff = normalizeKafalahTariffConfig_(parsedTariff);
-    return { ok: true, config: merged, timestamp: nowWita_() };
+    return { ok: true, config: merged, tariffSchemaVersion: 2, timestamp: nowWita_() };
   } catch (err) {
-    return { ok: true, config: defaults, timestamp: nowWita_() };
+    return { ok: true, config: defaults, tariffSchemaVersion: 2, timestamp: nowWita_() };
   }
 }
 
@@ -4731,6 +4758,21 @@ function saveKinerjaScoringConfig_(payload) {
       return { ok: false, error: 'Data konfigurasi bobot & level kinerja tidak valid.' };
     }
     var defaults = getDefaultKinerjaScoringConfig_();
+    var props = PropertiesService.getScriptProperties();
+
+    var existingTariff = null;
+    try {
+      var rawPrevTariff = props.getProperty('KAFALAH_TARIFF_CONFIG_JSON');
+      if (rawPrevTariff) {
+        var parsedPrevTariff = JSON.parse(rawPrevTariff);
+        if (parsedPrevTariff && typeof parsedPrevTariff === 'object') {
+          existingTariff = parsedPrevTariff;
+        }
+      }
+    } catch (ePrev) {
+      existingTariff = null;
+    }
+
     var cleanIndicators = Array.isArray(incoming.indicators) && incoming.indicators.length > 0
       ? incoming.indicators.map(function(item) {
           var prio = Math.max(0, Number(item.prioritas) || 0);
@@ -4775,7 +4817,7 @@ function saveKinerjaScoringConfig_(payload) {
         })
       : defaults.karyaUnggulan;
 
-    var cleanTariff = normalizeKafalahTariffConfig_(incoming.kafalahTariff);
+    var cleanTariff = normalizeKafalahTariffConfig_(incoming.kafalahTariff, existingTariff);
 
     var nowStr = nowWita_();
     var actorStr = String((payload && payload.actorName) || 'Super Admin');
@@ -4789,7 +4831,6 @@ function saveKinerjaScoringConfig_(payload) {
       updatedBy: actorStr
     };
 
-    var props = PropertiesService.getScriptProperties();
     props.setProperty('KINERJA_SCORING_CONFIG_JSON', JSON.stringify(toSaveCore));
     props.setProperty('KAFALAH_TARIFF_CONFIG_JSON', JSON.stringify(cleanTariff));
 
@@ -4806,7 +4847,7 @@ function saveKinerjaScoringConfig_(payload) {
       status: 'BERHASIL'
     });
 
-    return { ok: true, config: fullSaved, timestamp: nowStr };
+    return { ok: true, config: fullSaved, tariffSchemaVersion: 2, timestamp: nowStr };
   } catch (err) {
     return { ok: false, error: 'Gagal menyimpan konfigurasi bobot & tarif kafalah: ' + err.message };
   } finally {

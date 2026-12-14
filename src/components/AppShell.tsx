@@ -41,7 +41,7 @@ import type {
   UserRole,
 } from '../types/sapadai';
 import { BrandMark, SyariAvatar } from './BrandMark';
-import { PWAInstallControl } from './PWAInstallControl';
+import { MobileInstallBanner, PWAInstallControl } from './PWAInstallControl';
 import { ThemeControls } from './ThemeControls';
 import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
 
@@ -559,7 +559,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <PWAInstallControl variant="topbar" />
             <ThemeControls theme={theme} setTheme={setTheme} mode={mode} toggleMode={toggleMode} />
 
@@ -706,18 +706,22 @@ export const AppShell: React.FC<AppShellProps> = ({
           )}
         </AnimatePresence>
 
+        {/* Compact 1-Tap Mobile PWA Install Banner (Android Chrome & iOS Safari) */}
+        <MobileInstallBanner />
+
         {/* Active Module Viewport — Dimaksimalkan ~98% lebar layar dengan margin tipis proporsional */}
-        <main className="flex-1 px-2 sm:px-3 lg:px-4 py-3 pb-20 lg:pb-6 w-full max-w-[99%] mx-auto">
+        <main className="flex-1 px-2 sm:px-3 lg:px-4 py-3 pb-24 lg:pb-6 w-full max-w-[99%] mx-auto">
           {children}
         </main>
 
-        {/* Mobile Bottom Navigation Bar */}
+        {/* Mobile Bottom Navigation Bar (Safe-Area Aware & Touch Friendly) */}
         <nav
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t grid grid-cols-5 h-14 backdrop-blur-md"
+          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t grid grid-cols-5 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
-            paddingBottom: 'env(safe-area-inset-bottom)',
+            paddingTop: '0.35rem',
+            paddingBottom: 'max(0.45rem, env(safe-area-inset-bottom))',
           }}
           aria-label="Navigasi cepat mobile"
         >
@@ -731,24 +735,35 @@ export const AppShell: React.FC<AppShellProps> = ({
                 key={item.key}
                 type="button"
                 onClick={() => onSelectMenu(item.key)}
-                className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer px-1"
+                className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer px-1 py-0.5 transition-transform active:scale-95 min-h-[46px]"
                 style={{
                   color: active ? 'var(--accent-primary)' : 'var(--text-muted)',
                 }}
               >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span className="truncate max-w-full">{item.label.split(' ')[0]}</span>
+                <span
+                  className="inline-flex items-center justify-center rounded-full px-3 py-1 transition-colors"
+                  style={{
+                    backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                  }}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                </span>
+                <span className="truncate max-w-full leading-tight">
+                  {item.label.split(' ')[0]}
+                </span>
               </button>
             );
           })}
           <button
             type="button"
             onClick={() => setMobileOpen(true)}
-            className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer px-1"
+            className="flex flex-col items-center justify-center gap-0.5 text-[10px] font-semibold cursor-pointer px-1 py-0.5 transition-transform active:scale-95 min-h-[46px]"
             style={{ color: 'var(--text-muted)' }}
           >
-            <Menu className="h-4 w-4 shrink-0" />
-            <span>Menu</span>
+            <span className="inline-flex items-center justify-center rounded-full px-3 py-1">
+              <Menu className="h-4 w-4 shrink-0" />
+            </span>
+            <span className="leading-tight">Menu</span>
           </button>
         </nav>
       </div>

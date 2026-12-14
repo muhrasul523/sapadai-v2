@@ -70,7 +70,7 @@ const METRIC_OPTIONS: {
   { key: 'tunjanganKinerja', label: 'Tunjangan Kinerja', shortLabel: 'Tunj. Kinerja', color: '#10b981' },
   { key: 'bonusKud', label: 'Bonus KUD', shortLabel: 'Bonus KUD', color: '#d97706' },
   { key: 'tunjanganWilayah', label: 'Tunjangan Wilayah', shortLabel: 'Tunj. Wilayah', color: '#0ea5e9' },
-  { key: 'potonganIzin', label: 'Potongan Izin', shortLabel: 'Pot. Izin', color: '#e11d48' },
+  { key: 'potonganIzin', label: 'Izin', shortLabel: 'Izin', color: '#e11d48' },
 ];
 
 const SHORT_MONTHS_ID = [

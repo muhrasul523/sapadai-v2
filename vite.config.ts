@@ -39,10 +39,11 @@ export default defineConfig(() => {
           theme_color: '#016a5c',
           background_color: '#f3f6f5',
           display: 'standalone',
-          orientation: 'portrait-primary',
+          orientation: 'any',
           start_url: './',
           scope: './',
           lang: 'id',
+          categories: ['productivity', 'utilities'],
           icons: [
             {
               src: 'pwa-192x192.png',
@@ -142,7 +143,7 @@ export default defineConfig(() => {
           ],
         },
         devOptions: {
-          enabled: false,
+          enabled: true,
           type: 'module',
         },
       }),

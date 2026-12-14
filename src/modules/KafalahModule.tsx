@@ -81,13 +81,11 @@ import {
 import {
   formatRulePeriodLabel,
   formatYearMonthId,
-  getCurrentYearMonth,
   normalizeYearMonth,
-  shiftYearMonth,
+  resolveDaiMonthKafalahRules,
 } from '../utils/kafalahTanggunganHelpers';
 import { isActiveDaiStatus } from '../utils/kinerjaHelpers';
 import {
-  buildTrendMonthsFromOct2026,
   formatScoreId,
   getLevelColorClasses,
   normalizeKinerjaScoringConfig,
@@ -281,60 +279,96 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   const [personalChartType, setPersonalChartType] = useState<'area' | 'bar'>('area');
   const [togglingRincian, setTogglingRincian] = useState(false);
 
-  // Daftar bulan tersedia
+  const reportMaps = useMemo(() => buildLatestReportMaps(reports), [reports]);
+
+  // Daftar bulan tersedia HANYA untuk bulan yang benar-benar sudah memiliki data laporan / penyaluran
   const availableMonths = useMemo(() => {
     const ymSet = new Set<string>();
-    const configuredBulan =
-      kinerjaInit?.allBulan && kinerjaInit.allBulan.length > 0
-        ? kinerjaInit.allBulan.map((b) => b.nama_bulan)
-        : kinerjaInit?.bulan || [];
-    const trendMonths = buildTrendMonthsFromOct2026(configuredBulan, reports);
-    trendMonths.forEach((m) => {
-      const ym = bulanLaporanToYearMonth(m.label);
-      if (ym) ymSet.add(ym);
-    });
     reports.forEach((r) => {
       const ym = bulanLaporanToYearMonth(r.bulan_laporan);
       if (ym) ymSet.add(ym);
     });
-    tanggunganRules.forEach((rule) => {
-      const s = normalizeYearMonth(rule.bulanMulai);
-      if (s) ymSet.add(s);
+    kafalahRecords.forEach((rec) => {
+      if (Number(rec.totalDiterima) > 0) {
+        const ym = normalizeYearMonth(rec.periodeBulan);
+        if (ym) ymSet.add(ym);
+      }
     });
-    ymSet.add(getCurrentYearMonth());
-    if (ymSet.size === 0) ymSet.add('2026-10');
     return Array.from(ymSet).sort((a, b) => b.localeCompare(a));
-  }, [reports, kinerjaInit, tanggunganRules]);
+  }, [reports, kafalahRecords]);
 
   const availableMonthsAsc = useMemo(
     () => [...availableMonths].sort((a, b) => a.localeCompare(b)),
     [availableMonths]
   );
 
-  const defaultMonthYm = useMemo(() => {
-    const reportedYms = new Set<string>();
-    reports.forEach((r) => {
-      const ym = bulanLaporanToYearMonth(r.bulan_laporan);
-      if (ym) reportedYms.add(ym);
+  // Khusus akun pribadi Dai/Daiyah: hanya tampilkan bulan yang benar-benar memiliki data bagi akun ini
+  const personalAvailableMonths = useMemo(() => {
+    if (!isPersonalRole) return availableMonths;
+    const daiKey = String(currentUser.id || '').trim().toUpperCase();
+    return availableMonths.filter((ym) => {
+      if (reportMaps.byDaiAndYm.has(`${daiKey}::${ym}`)) return true;
+      const hasDisbursement = kafalahRecords.some(
+        (rec) =>
+          String(rec.userId || '').trim().toUpperCase() === daiKey &&
+          normalizeYearMonth(rec.periodeBulan) === ym &&
+          Number(rec.totalDiterima) > 0
+      );
+      if (hasDisbursement) return true;
+      const rulesForMonth = resolveDaiMonthKafalahRules(currentUser.id, tanggunganRules, ym);
+      if (rulesForMonth.khususRule && Number(rulesForMonth.khususRule.nominal) > 0) return true;
+      return false;
     });
-    const latestReported = availableMonths.find((ym) => reportedYms.has(ym));
-    return latestReported || availableMonths[0] || getCurrentYearMonth();
-  }, [availableMonths, reports]);
+  }, [isPersonalRole, availableMonths, currentUser.id, reportMaps, kafalahRecords, tanggunganRules]);
+
+  const personalAvailableMonthsAsc = useMemo(
+    () => [...personalAvailableMonths].sort((a, b) => a.localeCompare(b)),
+    [personalAvailableMonths]
+  );
+
+  const activeMonthListDesc = isPersonalRole ? personalAvailableMonths : availableMonths;
+  const activeMonthListAsc = isPersonalRole ? personalAvailableMonthsAsc : availableMonthsAsc;
+
+  const defaultMonthYm = useMemo(() => {
+    return activeMonthListDesc[0] || '';
+  }, [activeMonthListDesc]);
 
   const [selectedYm, setSelectedYm] = useState<string>(defaultMonthYm);
   const [hasUserChangedMonth, setHasUserChangedMonth] = useState(false);
 
   useEffect(() => {
+    if (activeMonthListDesc.length === 0) {
+      if (selectedYm !== '') setSelectedYm('');
+      return;
+    }
+    if (!activeMonthListDesc.includes(selectedYm)) {
+      setSelectedYm(activeMonthListDesc[0]);
+      setHasUserChangedMonth(false);
+      return;
+    }
     if (!hasUserChangedMonth && defaultMonthYm && selectedYm !== defaultMonthYm) {
       setSelectedYm(defaultMonthYm);
     }
-  }, [defaultMonthYm, hasUserChangedMonth, selectedYm]);
+  }, [activeMonthListDesc, defaultMonthYm, hasUserChangedMonth, selectedYm]);
 
   const handleChangeMonth = (nextYm: string) => {
     const norm = normalizeYearMonth(nextYm);
-    if (!norm) return;
+    if (!norm || !activeMonthListDesc.includes(norm)) return;
     setHasUserChangedMonth(true);
     setSelectedYm(norm);
+  };
+
+  const selectedMonthAscIndex = activeMonthListAsc.indexOf(selectedYm);
+  const canStepPrevMonth = selectedMonthAscIndex > 0;
+  const canStepNextMonth =
+    selectedMonthAscIndex >= 0 && selectedMonthAscIndex < activeMonthListAsc.length - 1;
+
+  const handleStepMonth = (delta: -1 | 1) => {
+    if (selectedMonthAscIndex < 0) return;
+    const nextIdx = selectedMonthAscIndex + delta;
+    if (nextIdx >= 0 && nextIdx < activeMonthListAsc.length) {
+      handleChangeMonth(activeMonthListAsc[nextIdx]);
+    }
   };
 
   // Filter admin
@@ -380,10 +414,9 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   // Peristilahan dinamis sesuai role & filter aktif
   const terms = useMemo(() => getGenderTerms(role, genderFilter), [role, genderFilter]);
 
-  const reportMaps = useMemo(() => buildLatestReportMaps(reports), [reports]);
-
-  // Hitung daftar baris kafalah bulan terpilih
+  // Hitung daftar baris kafalah bulan terpilih (kosong jika belum ada bulan berdata)
   const allMonthRows = useMemo<DaiKafalahCalculationRow[]>(() => {
+    if (!selectedYm) return [];
     if (isPersonalRole) {
       const daiKey = String(currentUser.id || '').trim().toUpperCase();
       const rep = reportMaps.byDaiAndYm.get(`${daiKey}::${selectedYm}`) || null;
@@ -617,11 +650,11 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     };
   }, [filteredRows]);
 
-  // Seluruh riwayat bulanan pribadi (urutan kronologis naik untuk grafik)
+  // Seluruh riwayat bulanan pribadi HANYA untuk bulan yang benar-benar memiliki data
   const personalAllMonthsAsc = useMemo(() => {
-    if (!isPersonalRole) return [];
+    if (!isPersonalRole || personalAvailableMonthsAsc.length === 0) return [];
     const daiKey = String(currentUser.id || '').trim().toUpperCase();
-    return availableMonthsAsc.map((ym) => {
+    return personalAvailableMonthsAsc.map((ym) => {
       const rep = reportMaps.byDaiAndYm.get(`${daiKey}::${ym}`) || null;
       return computeDaiMonthlyKafalah({
         user: currentUser,
@@ -639,7 +672,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   }, [
     isPersonalRole,
     currentUser,
-    availableMonthsAsc,
+    personalAvailableMonthsAsc,
     reportMaps,
     normalizedConfig,
     tanggunganRules,
@@ -1473,39 +1506,40 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            <div className="inline-flex h-9 items-center rounded-xl border px-1" style={{ borderColor: 'var(--border-subtle)' }}>
-              <button
-                type="button"
-                onClick={() => handleChangeMonth(shiftYearMonth(selectedYm, -1))}
-                className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-                aria-label="Bulan sebelumnya"
-              >
-                <ChevronLeft className="h-4 w-4" />
-              </button>
-              <select
-                value={selectedYm}
-                onChange={(e) => handleChangeMonth(e.target.value)}
-                className="bg-transparent px-2 py-1 text-xs font-extrabold focus:outline-none cursor-pointer"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                {!availableMonths.includes(selectedYm) && (
-                  <option value={selectedYm}>{formatYearMonthId(selectedYm)}</option>
-                )}
-                {availableMonths.map((ym) => (
-                  <option key={ym} value={ym}>
-                    {formatYearMonthId(ym)}
-                  </option>
-                ))}
-              </select>
-              <button
-                type="button"
-                onClick={() => handleChangeMonth(shiftYearMonth(selectedYm, 1))}
-                className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
-                aria-label="Bulan berikutnya"
-              >
-                <ChevronRight className="h-4 w-4" />
-              </button>
-            </div>
+            {personalAvailableMonths.length > 0 && (
+              <div className="inline-flex h-9 items-center rounded-xl border px-1" style={{ borderColor: 'var(--border-subtle)' }}>
+                <button
+                  type="button"
+                  disabled={!canStepPrevMonth}
+                  onClick={() => handleStepMonth(-1)}
+                  className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                  aria-label="Bulan sebelumnya"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </button>
+                <select
+                  value={selectedYm}
+                  onChange={(e) => handleChangeMonth(e.target.value)}
+                  className="bg-transparent px-2 py-1 text-xs font-extrabold focus:outline-none cursor-pointer"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {personalAvailableMonths.map((ym) => (
+                    <option key={ym} value={ym}>
+                      {formatYearMonthId(ym)}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={!canStepNextMonth}
+                  onClick={() => handleStepMonth(1)}
+                  className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                  aria-label="Bulan berikutnya"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </button>
+              </div>
+            )}
             {onRefresh && (
               <button
                 type="button"
@@ -1519,6 +1553,24 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
             )}
           </div>
         </div>
+
+        {/* Empty state jika belum ada data kafalah pada akun ini */}
+        {personalAvailableMonths.length === 0 && (
+          <div className="surface-card p-8 text-center space-y-2">
+            <div
+              className="mx-auto h-12 w-12 rounded-2xl flex items-center justify-center"
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+            >
+              <Wallet className="h-6 w-6" />
+            </div>
+            <h2 className="text-sm sm:text-base font-extrabold" style={{ color: 'var(--text-primary)' }}>
+              Belum Ada Data Kafalah
+            </h2>
+            <p className="text-xs max-w-md mx-auto leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              Data kafalah hanya ditampilkan untuk periode bulan yang sudah memiliki laporan kinerja atau pencairan pada akun Anda.
+            </p>
+          </div>
+        )}
 
         {/* Kartu Ringkasan Bulan Aktif (Total Kafalah, Tanggungan & Status Penyaluran) */}
         {myRow && (
@@ -1971,7 +2023,8 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           </section>
         )}
 
-        {/* Daftar Kafalah Bulanan */}
+        {/* Daftar Kafalah Bulanan — hanya tampil jika Dai/Daiyah memiliki bulan dengan data */}
+        {personalAvailableMonths.length > 0 && (
         <section className="surface-card p-4 sm:p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
             <h2 className="text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
@@ -1997,7 +2050,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   {([
                     { key: 'ALL', label: 'Semua' },
                     { key: 'SUDAH_LAPOR', label: 'Ada Laporan' },
-                    { key: 'ADA_IZIN', label: 'Pot. Izin' },
+                    { key: 'ADA_IZIN', label: 'Izin' },
                     { key: 'KENA_BATAS', label: 'Kena Batas' },
                   ] as const).map((opt) => (
                     <button
@@ -2036,7 +2089,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                       activeKey={personalSort.key}
                       direction={personalSort.dir}
                       onToggle={togglePersonalSort}
-                      className="py-2.5 px-3 min-w-[130px] sticky left-0 z-30 border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                      className="py-2.5 px-3 min-w-[120px] sm:min-w-[130px] sticky left-0 z-30 border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]"
                       style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}
                     />
                     {showRincianToDai && (
@@ -2046,7 +2099,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                         <SortableHeader label="Tunj. Kinerja" sortKey="tunjanganKinerja" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
                         <SortableHeader label="Bonus KUD" sortKey="bonusKud" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
                         <SortableHeader label="Tunj. Lain" sortKey="tunjanganLain" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
-                        <SortableHeader label="Pot. Izin" sortKey="potonganIzin" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
+                        <SortableHeader label="Izin" sortKey="potonganIzin" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
                       </>
                     )}
                     <SortableHeader label="Total Kafalah" sortKey="totalKafalah" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3 min-w-[120px]" />
@@ -2179,6 +2232,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
             />
           </div>
         </section>
+        )}
 
         {renderDetailModal()}
       </div>
@@ -2210,15 +2264,16 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {adminViewTab === 'rekap_bulanan' && (
+          {adminViewTab === 'rekap_bulanan' && availableMonths.length > 0 && (
             <div
               className="inline-flex h-9 items-center rounded-xl border px-1"
               style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
             >
               <button
                 type="button"
-                onClick={() => handleChangeMonth(shiftYearMonth(selectedYm, -1))}
-                className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                disabled={!canStepPrevMonth}
+                onClick={() => handleStepMonth(-1)}
+                className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                 aria-label="Bulan sebelumnya"
               >
                 <ChevronLeft className="h-4 w-4" />
@@ -2229,9 +2284,6 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                 className="bg-transparent px-2 py-1 text-xs font-extrabold focus:outline-none cursor-pointer"
                 style={{ color: 'var(--text-primary)' }}
               >
-                {!availableMonths.includes(selectedYm) && (
-                  <option value={selectedYm}>{formatYearMonthId(selectedYm)}</option>
-                )}
                 {availableMonths.map((ym) => (
                   <option key={ym} value={ym}>
                     {formatYearMonthId(ym)}
@@ -2240,8 +2292,9 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
               </select>
               <button
                 type="button"
-                onClick={() => handleChangeMonth(shiftYearMonth(selectedYm, 1))}
-                className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer"
+                disabled={!canStepNextMonth}
+                onClick={() => handleStepMonth(1)}
+                className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/5 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                 aria-label="Bulan berikutnya"
               >
                 <ChevronRight className="h-4 w-4" />
@@ -2440,10 +2493,10 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           </div>
         </div>
 
-        {/* Card 4: Potongan Izin, Khusus & Batas Maksimal */}
+        {/* Card 4: Izin, Khusus & Batas Maksimal */}
         <div className="surface-card p-4 space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            <span className="truncate">Potongan Izin &amp; Batas Maks</span>
+            <span className="truncate">Izin &amp; Batas Maks</span>
             <CalendarOff className="h-4 w-4 text-rose-600 shrink-0" />
           </div>
           <div className="flex items-baseline gap-2.5 flex-wrap">
@@ -2460,6 +2513,50 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Info cepat untuk Super Admin jika tarif Tunjangan Amanah atau Wilayah masih belum diisi */}
+      {isSuperAdmin &&
+        onNavigateToBobot &&
+        (Object.keys(normalizedConfig.kafalahTariff.tunjanganAmanah || {}).length === 0 ||
+          Object.keys(normalizedConfig.kafalahTariff.tunjanganWilayah || {}).length === 0) && (
+          <div
+            className="rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 text-xs"
+            style={{
+              borderColor: 'rgba(14,165,233,0.4)',
+              backgroundColor: 'rgba(14,165,233,0.08)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div className="flex items-start gap-2 min-w-0">
+              <Info className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0 mt-0.5" />
+              <span className="leading-relaxed">
+                Tarif{' '}
+                <strong>
+                  {[
+                    Object.keys(normalizedConfig.kafalahTariff.tunjanganAmanah || {}).length === 0
+                      ? 'Tunjangan Amanah'
+                      : '',
+                    Object.keys(normalizedConfig.kafalahTariff.tunjanganWilayah || {}).length === 0
+                      ? 'Tunjangan Wilayah'
+                      : '',
+                  ]
+                    .filter(Boolean)
+                    .join(' dan ')}
+                </strong>{' '}
+                saat ini masih kosong (Rp 0), sehingga kolomnya tampil &ldquo;—&rdquo;. Isi nominal per Amanah &amp; Provinsi di menu{' '}
+                <strong>Bobot &amp; Level Kinerja</strong> agar otomatis terhitung.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={onNavigateToBobot}
+              className="btn-primary h-8 px-3 text-xs whitespace-nowrap shrink-0 self-start sm:self-auto"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Atur Tarif Sekarang
+            </button>
+          </div>
+        )}
 
       {/* Filter Bar Lengkap (Search, Gender, Status, Provinsi, Termin) + Tabel Berhalaman */}
       <section className="surface-card p-4 sm:p-5 space-y-3.5">
@@ -2561,7 +2658,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                 { key: 'BELUM_LAPOR', label: 'Belum' },
                 { key: 'DITERIMA', label: 'Diterima' },
                 { key: 'KHUSUS', label: 'Khusus' },
-                { key: 'ADA_IZIN', label: 'Pot. Izin' },
+                { key: 'ADA_IZIN', label: 'Izin' },
                 { key: 'KENA_BATAS', label: 'Kena Batas' },
                 { key: 'ADA_TANGGUNGAN', label: 'Ada Tanggungan' },
               ] as const).map((st) => (
@@ -2605,7 +2702,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   }}
                 >
                   <th
-                    className="py-2.5 px-2 text-center w-11 min-w-[44px] sticky left-0 z-30"
+                    className="py-2.5 px-1.5 sm:px-2 text-center w-9 sm:w-11 min-w-[36px] sm:min-w-[44px] sm:sticky sm:left-0 z-30"
                     style={{ backgroundColor: 'var(--bg-surface-muted)' }}
                   >
                     No.
@@ -2616,7 +2713,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                     activeKey={sortState.key}
                     direction={sortState.dir}
                     onToggle={toggleSort}
-                    className="py-2.5 px-3 min-w-[215px] max-w-[250px] sticky left-11 z-30 border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                    className="py-2.5 px-2.5 sm:px-3 min-w-[155px] max-w-[180px] sm:min-w-[215px] sm:max-w-[250px] sticky left-0 sm:left-11 z-30 border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]"
                     style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}
                   />
                   <SortableHeader
@@ -2701,13 +2798,13 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                     className="py-2.5 px-2.5 min-w-[100px]"
                   />
                   <SortableHeader
-                    label="Pot. Izin"
+                    label="Izin"
                     sortKey="potonganIzin"
                     activeKey={sortState.key}
                     direction={sortState.dir}
                     onToggle={toggleSort}
                     align="right"
-                    className="py-2.5 px-2.5 min-w-[106px]"
+                    className="py-2.5 px-2.5 min-w-[100px]"
                   />
                   <SortableHeader
                     label="Total Kafalah"
@@ -2762,13 +2859,13 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                       className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
                     >
                       <td
-                        className="py-2.5 px-2 text-center tabular-nums sticky left-0 z-10 sticky-cell-zebra"
+                        className="py-2.5 px-1.5 sm:px-2 text-center tabular-nums sm:sticky sm:left-0 z-10 sticky-cell-zebra"
                         style={{ color: 'var(--text-muted)' }}
                       >
                         {formatNumberId(adminPagination.startIndex + idx + 1)}
                       </td>
                       <td
-                        className="py-2.5 px-3 sticky left-11 z-10 sticky-cell-zebra border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                        className="py-2.5 px-2.5 sm:px-3 sticky left-0 sm:left-11 z-10 sticky-cell-zebra border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]"
                         style={{ borderColor: 'var(--border-subtle)' }}
                       >
                         <div className="flex items-center gap-1.5 flex-wrap">

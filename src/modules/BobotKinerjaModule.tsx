@@ -465,6 +465,8 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
         ? kinerjaInit.amanah
         : ['Pengurus DPW / DPD', 'Pengurus MWC / MWRa', 'Guru / Pengajar', 'Lainnya'];
     masterAmanah.forEach(addLabel);
+    reports.forEach((r) => addLabel(r.amanah));
+    Object.keys(draft.kafalahTariff.tunjanganAmanah || {}).forEach(addLabel);
 
     const allMasterRows = Array.from(uniqueByNorm.entries()).map(([norm, nama]) => {
       const lookup = lookupTariffMap(draft.kafalahTariff.tunjanganAmanah, nama);
