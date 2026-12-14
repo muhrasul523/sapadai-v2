@@ -14,12 +14,18 @@ import {
   RotateCcw,
   Save,
   Search,
+  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Wallet,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
-import { SortableHeader, type SortDirection } from '../components/DataTableControls';
+import {
+  SortableHeader,
+  TablePagination,
+  useTablePagination,
+  type SortDirection,
+} from '../components/DataTableControls';
 import { wilayahService, type WilayahProvinsi } from '../services/wilayahService';
 import type {
   KafalahTariffConfig,
@@ -591,6 +597,22 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
     wilayahOnlyRelevant,
     wilayahSort,
   ]);
+
+  const amanahPagination = useTablePagination(amanahRows, {
+    defaultPageSize: 20,
+    resetDeps: [amanahSearch, amanahOnlyNonZero, amanahSort?.key, amanahSort?.dir],
+  });
+
+  const wilayahPagination = useTablePagination(wilayahRows, {
+    defaultPageSize: 20,
+    resetDeps: [
+      wilayahSearch,
+      wilayahPulauFilter,
+      wilayahOnlyRelevant,
+      wilayahSort?.key,
+      wilayahSort?.dir,
+    ],
+  });
 
   const toggleAmanahSort = (key: AmanahSortKey) => {
     setAmanahSort((prev) => {
@@ -1533,6 +1555,49 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   .
                 </p>
               </div>
+
+              {/* Batasan Maksimal Kafalah */}
+              <div
+                className="md:col-span-2 rounded-xl border-2 p-4 space-y-2"
+                style={{
+                  borderColor: 'rgba(245,158,11,0.45)',
+                  backgroundColor: 'rgba(245,158,11,0.06)',
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <label className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                    <ShieldAlert className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+                    4. Batasan Maksimal Kafalah Bulanan
+                  </label>
+                  <span className="text-xs font-extrabold tabular-nums text-amber-700 dark:text-amber-300 shrink-0">
+                    {draft.kafalahTariff.batasMaksimalKafalahRp > 0
+                      ? `Maksimal ${formatCurrencyId(draft.kafalahTariff.batasMaksimalKafalahRp)}`
+                      : 'Tanpa Batas'}
+                  </span>
+                </div>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                  <div className="flex items-center gap-2 sm:w-72 shrink-0">
+                    <span className="text-xs font-bold shrink-0" style={{ color: 'var(--text-muted)' }}>
+                      Rp
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={formatNumericInputDisplay(draft.kafalahTariff.batasMaksimalKafalahRp)}
+                      onChange={(e) =>
+                        updateKafalahTariff({
+                          batasMaksimalKafalahRp: parseNumericInputValue(e.target.value),
+                        })
+                      }
+                      className="input-field w-full py-2 px-3 text-sm font-extrabold tabular-nums text-right"
+                    />
+                  </div>
+                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    Tidak boleh ada penerima yang kafalah bulanannya melebihi batas ini (standar{' '}
+                    <strong className="tabular-nums">Rp 3.500.000</strong>). Isi <strong>0</strong> jika ingin menonaktifkan batas maksimal.
+                  </p>
+                </div>
+              </div>
             </div>
           </section>
 
@@ -1633,17 +1698,17 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                  {amanahRows.length === 0 ? (
+                  {amanahPagination.paginatedItems.length === 0 ? (
                     <tr>
                       <td colSpan={4} className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                         Tidak ada jenis amanah yang cocok dengan filter.
                       </td>
                     </tr>
                   ) : (
-                    amanahRows.map((row, i) => (
+                    amanahPagination.paginatedItems.map((row, i) => (
                       <tr key={row.nama}>
                         <td className="py-2 px-3 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                          {formatNumberId(i + 1)}
+                          {formatNumberId(amanahPagination.startIndex + i + 1)}
                         </td>
                         <td className="py-2 px-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
                           {row.nama}
@@ -1672,6 +1737,19 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   )}
                 </tbody>
               </table>
+            </div>
+            <div className="rounded-xl overflow-hidden border" style={{ borderColor: 'var(--border-subtle)' }}>
+              <TablePagination
+                page={amanahPagination.page}
+                totalPages={amanahPagination.totalPages}
+                pageSize={amanahPagination.pageSize}
+                totalItems={amanahPagination.totalItems}
+                startIndex={amanahPagination.startIndex}
+                endIndex={amanahPagination.endIndex}
+                onPageChange={amanahPagination.setPage}
+                onPageSizeChange={amanahPagination.setPageSize}
+                itemLabel="jenis amanah"
+              />
             </div>
           </section>
 
@@ -1788,17 +1866,17 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                     </tr>
                   </thead>
                   <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {wilayahRows.length === 0 ? (
+                    {wilayahPagination.paginatedItems.length === 0 ? (
                       <tr>
                         <td colSpan={5} className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                           Tidak ada provinsi yang cocok dengan filter.
                         </td>
                       </tr>
                     ) : (
-                      wilayahRows.map((row, i) => (
+                      wilayahPagination.paginatedItems.map((row, i) => (
                         <tr key={row.nama}>
                           <td className="py-2 px-3 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                            {formatNumberId(i + 1)}
+                            {formatNumberId(wilayahPagination.startIndex + i + 1)}
                           </td>
                           <td className="py-2 px-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
                             {row.nama}
@@ -1836,6 +1914,21 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                     )}
                   </tbody>
                 </table>
+              </div>
+            )}
+            {!loadingProvinces && (
+              <div className="rounded-xl overflow-hidden border" style={{ borderColor: 'var(--border-subtle)' }}>
+                <TablePagination
+                  page={wilayahPagination.page}
+                  totalPages={wilayahPagination.totalPages}
+                  pageSize={wilayahPagination.pageSize}
+                  totalItems={wilayahPagination.totalItems}
+                  startIndex={wilayahPagination.startIndex}
+                  endIndex={wilayahPagination.endIndex}
+                  onPageChange={wilayahPagination.setPage}
+                  onPageSizeChange={wilayahPagination.setPageSize}
+                  itemLabel="provinsi"
+                />
               </div>
             )}
           </section>

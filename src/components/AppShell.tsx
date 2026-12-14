@@ -44,7 +44,6 @@ import { BrandMark, SyariAvatar } from './BrandMark';
 import { PWAInstallControl } from './PWAInstallControl';
 import { ThemeControls } from './ThemeControls';
 import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
-import { getGenderTerms } from '../utils/genderLabels';
 
 interface NavItem {
   key: MenuKey;
@@ -85,25 +84,25 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
   },
   {
     key: 'penempatan',
-    label: 'Penempatan Dai',
+    label: 'Penempatan',
     icon: MapPin,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
     key: 'akun',
-    label: 'Akun Dai',
+    label: 'Akun',
     icon: UserCog,
     roles: ['super_admin', 'dai', 'daiyah'],
   },
   {
     key: 'profil',
-    label: 'Profil Dai',
+    label: 'Profil',
     icon: UserPen,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
     key: 'laporan',
-    label: 'Laporan Kinerja Dai',
+    label: 'Laporan Kinerja',
     icon: FileSpreadsheet,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
     dividerBefore: true,
@@ -123,19 +122,19 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
   },
   {
     key: 'tanggungan_kafalah',
-    label: 'Tanggungan Kafalah Dai',
+    label: 'Tanggungan Kafalah',
     icon: HeartHandshake,
     roles: ['super_admin', 'admin', 'admin_muslimah'],
   },
   {
     key: 'kinerja_kafalah',
-    label: 'Kinerja dan Kafalah Dai',
+    label: 'Kafalah',
     icon: Wallet,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
     key: 'perizinan',
-    label: 'Perizinan Dai',
+    label: 'Perizinan',
     icon: CalendarClock,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
@@ -255,39 +254,56 @@ export const AppShell: React.FC<AppShellProps> = ({
     return () => document.removeEventListener('mousedown', close);
   }, []);
 
+  // Pastikan scroll di dalam tabel langsung berlanjut menggulir halaman/modal saat sudah mentok atas/bawah
+  useEffect(() => {
+    const isScrollableY = (node: HTMLElement): boolean => {
+      const style = window.getComputedStyle(node);
+      const oy = style.overflowY;
+      return (oy === 'auto' || oy === 'scroll') && node.scrollHeight > node.clientHeight + 1;
+    };
+
+    const handleWheel = (e: WheelEvent) => {
+      if (e.ctrlKey || e.deltaY === 0 || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return;
+      const startEl = e.target instanceof HTMLElement ? e.target : null;
+      if (!startEl) return;
+
+      const tableContainer = startEl.closest<HTMLElement>(
+        '.table-scroll-container, div.overflow-x-auto, div.overflow-auto'
+      );
+      if (!tableContainer || !tableContainer.querySelector(':scope > table')) return;
+      if (!isScrollableY(tableContainer)) return;
+
+      const atBottom =
+        tableContainer.scrollTop + tableContainer.clientHeight >= tableContainer.scrollHeight - 1.5;
+      const atTop = tableContainer.scrollTop <= 1.5;
+
+      if ((e.deltaY > 0 && atBottom) || (e.deltaY < 0 && atTop)) {
+        let parent: HTMLElement | null = tableContainer.parentElement;
+        while (parent && parent !== document.body && parent !== document.documentElement) {
+          if (isScrollableY(parent)) {
+            const parentAtBottom =
+              parent.scrollTop + parent.clientHeight >= parent.scrollHeight - 1.5;
+            const parentAtTop = parent.scrollTop <= 1.5;
+            if ((e.deltaY > 0 && !parentAtBottom) || (e.deltaY < 0 && !parentAtTop)) {
+              parent.scrollTop += e.deltaY;
+              e.preventDefault();
+              return;
+            }
+          }
+          parent = parent.parentElement;
+        }
+        window.scrollBy({ top: e.deltaY, left: 0, behavior: 'auto' });
+        e.preventDefault();
+      }
+    };
+
+    window.addEventListener('wheel', handleWheel, { passive: false });
+    return () => window.removeEventListener('wheel', handleWheel);
+  }, []);
+
   const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => item.roles.includes(role));
 
-  const getRoleNavLabel = (item: NavItem): string => {
-    const terms = getGenderTerms(role);
-    const isPersonal = role === 'dai' || role === 'daiyah';
-    if (item.key === 'penempatan') {
-      if (isPersonal) return 'Penempatan Saya';
-      return `Penempatan ${terms.dai}`;
-    }
-    if (item.key === 'akun') {
-      return isPersonal ? 'Akun Saya' : `Akun ${terms.dai}`;
-    }
-    if (item.key === 'profil') {
-      return isPersonal ? 'Profil Saya' : `Profil ${terms.dai}`;
-    }
-    if (item.key === 'laporan') {
-      return `Laporan Kinerja ${terms.dai}`;
-    }
-    if (item.key === 'tren_kinerja') {
-      if (isPersonal) return 'Tren & Nilai Kinerja Saya';
-      return `Tren & Nilai Kinerja`;
-    }
-    if (item.key === 'kinerja_kafalah') {
-      return `Kinerja & Kafalah ${terms.dai}`;
-    }
-    if (item.key === 'tanggungan_kafalah') {
-      return `Tanggungan Kafalah`;
-    }
-    if (item.key === 'perizinan') {
-      return `Perizinan ${terms.dai}`;
-    }
-    return item.label;
-  };
+  const getRoleNavLabel = (item: NavItem): string => item.label;
 
   const activeNav = visibleItems.find((i) => i.key === activeMenu) || visibleItems[0];
   const isPrimarySuperAdmin =

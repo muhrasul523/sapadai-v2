@@ -4556,6 +4556,7 @@ function getDefaultKafalahTariffConfig_() {
     tunjanganKinerjaPerPoinRp: 10000,
     tunjanganIstriRp: 100000,
     tunjanganAnakRp: 75000,
+    batasMaksimalKafalahRp: 3500000,
     tunjanganAmanah: {},
     tunjanganWilayah: {}
   };
@@ -4591,6 +4592,9 @@ function normalizeKafalahTariffConfig_(raw) {
     tunjanganAnakRp: (raw.tunjanganAnakRp !== undefined && isFinite(Number(raw.tunjanganAnakRp)))
       ? Math.max(0, Math.round(Number(raw.tunjanganAnakRp)))
       : def.tunjanganAnakRp,
+    batasMaksimalKafalahRp: (raw.batasMaksimalKafalahRp !== undefined && isFinite(Number(raw.batasMaksimalKafalahRp)))
+      ? Math.max(0, Math.round(Number(raw.batasMaksimalKafalahRp)))
+      : def.batasMaksimalKafalahRp,
     tunjanganAmanah: sanitizeNominalMap_(raw.tunjanganAmanah),
     tunjanganWilayah: sanitizeNominalMap_(raw.tunjanganWilayah)
   };
@@ -4740,7 +4744,7 @@ function saveKinerjaScoringConfig_(payload) {
     logActivity_({
       actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
       actorName: actorStr,
-      actorRole: 'super_admin',
+      actorRole: String((payload && payload.actorRole) || 'super_admin'),
       module: 'Bobot & Level Kinerja',
       action: 'EDIT',
       targetId: 'KINERJA_SCORING_CONFIG',

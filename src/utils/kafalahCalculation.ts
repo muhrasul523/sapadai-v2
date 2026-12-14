@@ -155,7 +155,11 @@ export interface DaiKafalahCalculationRow {
   pengurang: number;
   totalPengurang: number;
 
-  // Subtotal Sebelum Potongan Izin
+  // Batasan Maksimal Kafalah & Subtotal Sebelum Potongan Izin
+  kafalahSebelumBatas: number;
+  batasMaksimalKafalahRp: number;
+  isTerkenaBatasMaksimal: boolean;
+  selisihBatasMaksimal: number;
   kafalahSebelumIzin: number;
 
   // Izin & Cuti Semesteran
@@ -322,7 +326,20 @@ export function computeDaiMonthlyKafalah(params: {
       );
 
   const totalPengurang = pengurang;
-  const kafalahSebelumIzin = roundToRibuan(Math.max(0, totalPenambah - totalPengurang));
+  const kafalahSebelumBatas = roundToRibuan(Math.max(0, totalPenambah - totalPengurang));
+
+  // Batasan Maksimal Kafalah (default Rp 3.500.000; 0 = tanpa batas)
+  const batasMaksimalKafalahRp = roundToRibuan(
+    Math.max(0, Number(tariff.batasMaksimalKafalahRp ?? 3500000))
+  );
+  const isTerkenaBatasMaksimal =
+    batasMaksimalKafalahRp > 0 && kafalahSebelumBatas > batasMaksimalKafalahRp;
+  const kafalahSebelumIzin = isTerkenaBatasMaksimal
+    ? batasMaksimalKafalahRp
+    : kafalahSebelumBatas;
+  const selisihBatasMaksimal = roundToRibuan(
+    Math.max(0, kafalahSebelumBatas - kafalahSebelumIzin)
+  );
 
   // Potongan Izin berdasarkan sisa jatah cuti semesteran & jumlah hari kalender bulan (28/29/30/31)
   const leaveDeduction = getDaiMonthKafalahLeaveDeduction(
@@ -340,6 +357,9 @@ export function computeDaiMonthlyKafalah(params: {
       (kafalahSebelumIzin / leaveDeduction.daysInMonth) * leaveDeduction.hariKinerjaEfektif;
     totalKafalah = roundToRibuan(prorated);
     potonganIzin = roundToRibuan(Math.max(0, kafalahSebelumIzin - totalKafalah));
+  }
+  if (batasMaksimalKafalahRp > 0 && totalKafalah > batasMaksimalKafalahRp) {
+    totalKafalah = batasMaksimalKafalahRp;
   }
 
   // Pembagian Beban Tanggungan: Tanggungan DPW/DPD + DPW/DPD Persaudaraan -> Sisanya Ditanggung Lajnah Dai DPP
@@ -383,6 +403,10 @@ export function computeDaiMonthlyKafalah(params: {
     totalPenambah,
     pengurang,
     totalPengurang,
+    kafalahSebelumBatas,
+    batasMaksimalKafalahRp,
+    isTerkenaBatasMaksimal,
+    selisihBatasMaksimal,
     kafalahSebelumIzin,
     leaveDeduction,
     potonganIzin,

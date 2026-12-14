@@ -20,14 +20,22 @@ import {
   MinusCircle,
   PlusCircle,
   RefreshCw,
+  RotateCcw,
+  Save,
   Search,
+  ShieldAlert,
   SlidersHorizontal,
   Sparkles,
   Users,
   Wallet,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
-import { SortableHeader, type SortDirection } from '../components/DataTableControls';
+import {
+  SortableHeader,
+  TablePagination,
+  useTablePagination,
+  type SortDirection,
+} from '../components/DataTableControls';
 import type {
   AuthRole,
   KafalahTanggunganRule,
@@ -38,7 +46,14 @@ import type {
   LeaveRequest,
   UserAccount,
 } from '../types/sapadai';
-import { formatDateId, formatNumberId, formatRupiah } from '../utils/formatters';
+import {
+  formatDateId,
+  formatNumberId,
+  formatNumericInputDisplay,
+  formatRupiah,
+  parseNumericInputValue,
+  roundToRibuan,
+} from '../utils/formatters';
 import { getGenderTerms } from '../utils/genderLabels';
 import {
   buildLatestReportMaps,
@@ -77,6 +92,7 @@ interface KafalahModuleProps {
   onRefresh?: () => Promise<void>;
   onNavigateToBobot?: () => void;
   onNavigateToTanggungan?: () => void;
+  onSaveKafalahCap?: (nextCapRp: number) => Promise<boolean>;
   onToast: (msg: string) => void;
 }
 
@@ -152,6 +168,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   onRefresh,
   onNavigateToBobot,
   onNavigateToTanggungan,
+  onSaveKafalahCap,
   onToast,
 }) => {
   const isPersonalRole = role === 'dai' || role === 'daiyah';
@@ -159,6 +176,9 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   const normalizedConfig = useMemo(
     () => normalizeKinerjaScoringConfig(scoringConfig),
     [scoringConfig]
+  );
+  const activeCapRp = roundToRibuan(
+    Math.max(0, Number(normalizedConfig.kafalahTariff.batasMaksimalKafalahRp ?? 3500000))
   );
 
   // Daftar bulan tersedia
@@ -216,13 +236,25 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [provinsiFilter, setProvinsiFilter] = useState<string>('ALL');
+  const [terminFilter, setTerminFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<
-    'ALL' | 'SUDAH_LAPOR' | 'BELUM_LAPOR' | 'DITERIMA' | 'KHUSUS' | 'ADA_IZIN'
+    | 'ALL'
+    | 'SUDAH_LAPOR'
+    | 'BELUM_LAPOR'
+    | 'DITERIMA'
+    | 'KHUSUS'
+    | 'ADA_IZIN'
+    | 'KENA_BATAS'
+    | 'ADA_TANGGUNGAN'
   >('ALL');
   const [sortState, setSortState] = useState<{ key: KafalahSortKey; dir: SortDirection }>({
     key: 'totalKafalah',
     dir: 'desc',
   });
+  const [personalSearch, setPersonalSearch] = useState('');
+  const [personalStatusFilter, setPersonalStatusFilter] = useState<
+    'ALL' | 'SUDAH_LAPOR' | 'ADA_IZIN' | 'KENA_BATAS'
+  >('ALL');
   const [personalSort, setPersonalSort] = useState<{
     key: PersonalHistorySortKey;
     dir: SortDirection;
@@ -230,6 +262,15 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
 
   const [detailRow, setDetailRow] = useState<DaiKafalahCalculationRow | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+
+  // Modal Pengaturan Batasan Maksimal Kafalah (untuk Admin & Super Admin)
+  const [capModalOpen, setCapModalOpen] = useState(false);
+  const [capDraftRp, setCapDraftRp] = useState<number>(activeCapRp);
+  const [savingCap, setSavingCap] = useState(false);
+
+  useEffect(() => {
+    setCapDraftRp(activeCapRp);
+  }, [activeCapRp]);
 
   // Peristilahan dinamis sesuai role & filter aktif
   const terms = useMemo(() => getGenderTerms(role, genderFilter), [role, genderFilter]);
@@ -302,19 +343,39 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
   }, [allMonthRows]);
 
+  const terminOptions = useMemo(() => {
+    const set = new Set<string>();
+    allMonthRows.forEach((r) => {
+      if (r.terminLabel) set.add(r.terminLabel);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id', { numeric: true }));
+  }, [allMonthRows]);
+
   // Terapkan filter & sort
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = allMonthRows.filter((row) => {
       if (isSuperAdmin && genderFilter !== 'ALL' && row.gender !== genderFilter) return false;
       if (provinsiFilter !== 'ALL' && row.provinsiPenempatan !== provinsiFilter) return false;
+      if (terminFilter === 'TANPA_TERMIN' && row.terminLabel) return false;
+      if (terminFilter !== 'ALL' && terminFilter !== 'TANPA_TERMIN' && row.terminLabel !== terminFilter) {
+        return false;
+      }
       if (statusFilter === 'SUDAH_LAPOR' && !row.hasReport) return false;
       if (statusFilter === 'BELUM_LAPOR' && row.hasReport) return false;
       if (statusFilter === 'DITERIMA' && row.verifikasiStatus !== 'Diterima') return false;
       if (statusFilter === 'KHUSUS' && !row.isKafalahKhusus) return false;
       if (statusFilter === 'ADA_IZIN' && row.potonganIzin <= 0) return false;
+      if (statusFilter === 'KENA_BATAS' && !row.isTerkenaBatasMaksimal) return false;
+      if (
+        statusFilter === 'ADA_TANGGUNGAN' &&
+        row.tanggunganPihakLain <= 0 &&
+        row.tanggunganPersaudaraan <= 0
+      ) {
+        return false;
+      }
       if (q) {
-        const hay = `${row.namaDai} ${row.daiId} ${row.provinsiPenempatan} ${row.kabupatenPenempatan} ${row.amanahLabel}`.toLowerCase();
+        const hay = `${row.namaDai} ${row.daiId} ${row.provinsiPenempatan} ${row.kabupatenPenempatan} ${row.amanahLabel} ${row.terminLabel}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -333,7 +394,45 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     });
 
     return list;
-  }, [allMonthRows, isSuperAdmin, genderFilter, provinsiFilter, statusFilter, searchQuery, sortState]);
+  }, [
+    allMonthRows,
+    isSuperAdmin,
+    genderFilter,
+    provinsiFilter,
+    terminFilter,
+    statusFilter,
+    searchQuery,
+    sortState,
+  ]);
+
+  const adminPagination = useTablePagination(filteredRows, {
+    defaultPageSize: 20,
+    resetDeps: [
+      selectedYm,
+      searchQuery,
+      genderFilter,
+      provinsiFilter,
+      terminFilter,
+      statusFilter,
+      sortState.key,
+      sortState.dir,
+    ],
+  });
+
+  const hasActiveAdminFilters =
+    Boolean(searchQuery.trim()) ||
+    genderFilter !== 'ALL' ||
+    provinsiFilter !== 'ALL' ||
+    terminFilter !== 'ALL' ||
+    statusFilter !== 'ALL';
+
+  const resetAdminFilters = () => {
+    setSearchQuery('');
+    setGenderFilter('ALL');
+    setProvinsiFilter('ALL');
+    setTerminFilter('ALL');
+    setStatusFilter('ALL');
+  };
 
   // Rekap total seluruh baris terfilter
   const totals = useMemo(() => {
@@ -353,6 +452,8 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     let reportedCount = 0;
     let khususCount = 0;
     let izinPotongCount = 0;
+    let kenaBatasCount = 0;
+    let selisihBatasTotal = 0;
     let sumNilai = 0;
 
     filteredRows.forEach((r) => {
@@ -375,6 +476,10 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
       }
       if (r.isKafalahKhusus) khususCount += 1;
       if (r.potonganIzin > 0) izinPotongCount += 1;
+      if (r.isTerkenaBatasMaksimal) {
+        kenaBatasCount += 1;
+        selisihBatasTotal += r.selisihBatasMaksimal;
+      }
     });
 
     const avgNilai = reportedCount > 0 ? sumNilai / reportedCount : 0;
@@ -385,6 +490,8 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
       reportedCount,
       khususCount,
       izinPotongCount,
+      kenaBatasCount,
+      selisihBatasTotal,
       avgNilai,
       kafalahPokok,
       tunjanganKinerja,
@@ -408,20 +515,31 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     if (!isPersonalRole) return [];
     const daiKey = String(currentUser.id || '').trim().toUpperCase();
     const latestAny = reportMaps.latestAnyByDai.get(daiKey) || null;
-    const rows = availableMonths.map((ym) => {
-      const rep = reportMaps.byDaiAndYm.get(`${daiKey}::${ym}`) || null;
-      return computeDaiMonthlyKafalah({
-        user: currentUser,
-        monthYm: ym,
-        scoringConfig: normalizedConfig,
-        tanggunganRules,
-        verifikasiList,
-        reportForMonth: rep,
-        latestAnyReport: latestAny,
-        leaves,
-        quotaCutiSemester,
+    const q = personalSearch.trim().toLowerCase();
+    const rows = availableMonths
+      .map((ym) => {
+        const rep = reportMaps.byDaiAndYm.get(`${daiKey}::${ym}`) || null;
+        return computeDaiMonthlyKafalah({
+          user: currentUser,
+          monthYm: ym,
+          scoringConfig: normalizedConfig,
+          tanggunganRules,
+          verifikasiList,
+          reportForMonth: rep,
+          latestAnyReport: latestAny,
+          leaves,
+          quotaCutiSemester,
+        });
+      })
+      .filter((row) => {
+        if (personalStatusFilter === 'SUDAH_LAPOR' && !row.hasReport) return false;
+        if (personalStatusFilter === 'ADA_IZIN' && row.potonganIzin <= 0) return false;
+        if (personalStatusFilter === 'KENA_BATAS' && !row.isTerkenaBatasMaksimal) return false;
+        if (q && !row.monthLabel.toLowerCase().includes(q) && !row.monthYm.includes(q)) {
+          return false;
+        }
+        return true;
       });
-    });
 
     const factor = personalSort.dir === 'asc' ? 1 : -1;
     rows.sort((a, b) => {
@@ -450,8 +568,15 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     verifikasiList,
     leaves,
     quotaCutiSemester,
+    personalSearch,
+    personalStatusFilter,
     personalSort,
   ]);
+
+  const personalPagination = useTablePagination(personalHistoryRows, {
+    defaultPageSize: 12,
+    resetDeps: [personalSearch, personalStatusFilter, personalSort.key, personalSort.dir],
+  });
 
   const toggleSort = (key: KafalahSortKey) => {
     setSortState((prev) => {
@@ -513,6 +638,9 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
       'Tunjangan Keluarga (Rp)': row.tunjanganKeluarga,
       'Penambah (Rp)': row.penambah,
       'Pengurang (Rp)': row.pengurang,
+      'Subtotal Sebelum Batas (Rp)': row.kafalahSebelumBatas,
+      'Batas Maksimal (Rp)': row.batasMaksimalKafalahRp > 0 ? row.batasMaksimalKafalahRp : 'Tanpa Batas',
+      'Potongan Batas Maksimal (Rp)': row.selisihBatasMaksimal,
       'Subtotal Sebelum Izin (Rp)': row.kafalahSebelumIzin,
       'Izin Bulan Ini (Hari)': row.leaveDeduction.izinHariBulanIni,
       'Izin Memotong (Hari)': row.leaveDeduction.izinPotongHari,
@@ -530,6 +658,113 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     XLSX.utils.book_append_sheet(wb, ws, 'Kafalah');
     XLSX.writeFile(wb, `Kafalah_${selectedYm}.xlsx`);
     onToast(`Rekap Kafalah ${formatYearMonthId(selectedYm)} berhasil diunduh.`);
+  };
+
+  const handleSaveCapModal = async () => {
+    if (!onSaveKafalahCap || savingCap) return;
+    setSavingCap(true);
+    try {
+      const cleanCap = roundToRibuan(Math.max(0, capDraftRp));
+      const ok = await onSaveKafalahCap(cleanCap);
+      if (ok) {
+        setCapModalOpen(false);
+        onToast(
+          cleanCap > 0
+            ? `Batasan maksimal kafalah berhasil diatur menjadi ${formatRupiah(cleanCap)}.`
+            : 'Batasan maksimal kafalah dinonaktifkan (tanpa batas).'
+        );
+      }
+    } finally {
+      setSavingCap(false);
+    }
+  };
+
+  // ============================================================================
+  // RENDER MODAL PENGATURAN BATAS MAKSIMAL KAFALAH
+  // ============================================================================
+  const renderCapModal = () => {
+    if (!onSaveKafalahCap) return null;
+    const previewCap = roundToRibuan(Math.max(0, capDraftRp));
+    return (
+      <AppModal
+        open={capModalOpen}
+        onClose={() => !savingCap && setCapModalOpen(false)}
+        title="Atur Batasan Maksimal Kafalah"
+        subtitle="Batas tertinggi nominal kafalah bulanan yang dapat diterima"
+        maxWidthClass="max-w-md"
+        footer={
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              disabled={savingCap}
+              onClick={() => setCapModalOpen(false)}
+              className="btn-secondary text-xs"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={savingCap}
+              onClick={handleSaveCapModal}
+              className="btn-primary text-xs"
+            >
+              {savingCap ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Save className="h-3.5 w-3.5" />
+              )}
+              {savingCap ? 'Menyimpan...' : 'Simpan Batas'}
+            </button>
+          </div>
+        }
+      >
+        <div className="space-y-4">
+          <div
+            className="rounded-xl border p-3.5 text-xs leading-relaxed"
+            style={{
+              borderColor: 'rgba(245,158,11,0.45)',
+              backgroundColor: 'rgba(245,158,11,0.08)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            Jika hasil perhitungan kafalah melebihi batas ini, nominal otomatis disesuaikan agar tidak melebihi batas maksimal.
+          </div>
+
+          <div className="space-y-1.5">
+            <label className="text-xs font-extrabold block" style={{ color: 'var(--text-primary)' }}>
+              Nominal Batas Maksimal (Rp)
+            </label>
+            <div className="flex items-center gap-2">
+              <span className="text-sm font-extrabold" style={{ color: 'var(--text-muted)' }}>
+                Rp
+              </span>
+              <input
+                type="text"
+                inputMode="numeric"
+                value={formatNumericInputDisplay(capDraftRp)}
+                onChange={(e) => setCapDraftRp(parseNumericInputValue(e.target.value))}
+                placeholder="3.500.000"
+                className="input-field w-full py-2.5 px-3 text-base font-extrabold tabular-nums text-right"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-[11px]">
+              <span style={{ color: 'var(--text-muted)' }}>
+                {previewCap > 0
+                  ? `Aktif: Maks ${formatRupiah(previewCap)} (bulat ribuan)`
+                  : 'Isi 0 untuk menonaktifkan batas maksimal'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setCapDraftRp(3500000)}
+                className="font-bold text-teal-700 dark:text-teal-400 hover:underline cursor-pointer"
+              >
+                Gunakan Standar Rp 3.500.000
+              </button>
+            </div>
+          </div>
+        </div>
+      </AppModal>
+    );
   };
 
   // ============================================================================
@@ -714,11 +949,31 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   </div>
                 )}
 
+                {detailRow.isTerkenaBatasMaksimal && (
+                  <>
+                    <div
+                      className="pt-1.5 border-t flex justify-between font-bold"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <span>Subtotal Sebelum Batas</span>
+                      <span className="tabular-nums">{formatRupiah(detailRow.kafalahSebelumBatas)}</span>
+                    </div>
+                    <div className="flex justify-between text-amber-700 dark:text-amber-300 font-bold">
+                      <span>
+                        Batas Maksimal ({formatRupiah(detailRow.batasMaksimalKafalahRp)})
+                      </span>
+                      <span className="tabular-nums">-{formatRupiah(detailRow.selisihBatasMaksimal)}</span>
+                    </div>
+                  </>
+                )}
+
                 <div
                   className="pt-1.5 border-t flex justify-between font-extrabold"
                   style={{ borderColor: 'var(--border-subtle)' }}
                 >
-                  <span>Subtotal Sebelum Izin</span>
+                  <span>
+                    {detailRow.isTerkenaBatasMaksimal ? 'Subtotal Setelah Batas' : 'Subtotal Sebelum Izin'}
+                  </span>
                   <span className="tabular-nums">{formatRupiah(detailRow.kafalahSebelumIzin)}</span>
                 </div>
 
@@ -1047,10 +1302,10 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
             </span>
             <div className="min-w-0">
               <h1 className="text-lg sm:text-xl font-extrabold tracking-tight truncate" style={{ color: 'var(--text-primary)' }}>
-                Rincian Kafalah Saya
+                Kafalah
               </h1>
               <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                Perhitungan kafalah bulanan Anda berdasarkan laporan kinerja, Bonus KUD, tunjangan, dan perizinan.
+                Perhitungan kafalah bulanan Anda berdasarkan laporan kinerja, Bonus KUD, tunjangan, batas maksimal, dan perizinan.
               </p>
             </div>
           </div>
@@ -1234,6 +1489,12 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   className="rounded-xl p-3 space-y-1 text-[11px]"
                   style={{ backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-secondary)' }}
                 >
+                  {myRow.isTerkenaBatasMaksimal && (
+                    <div className="flex justify-between text-amber-700 dark:text-amber-300">
+                      <span>Penyesuaian Batas Maks ({formatRupiah(myRow.batasMaksimalKafalahRp)})</span>
+                      <strong className="tabular-nums">-{formatRupiah(myRow.selisihBatasMaksimal)}</strong>
+                    </div>
+                  )}
                   <div className="flex justify-between">
                     <span>Subtotal Sebelum Izin</span>
                     <strong className="tabular-nums">{formatRupiah(myRow.kafalahSebelumIzin)}</strong>
@@ -1258,74 +1519,139 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
 
         {/* Riwayat Kafalah Bulanan */}
         <section className="surface-card p-4 sm:p-5 space-y-3">
-          <h2 className="text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
-            <Calendar className="h-4 w-4 text-teal-600 shrink-0" />
-            Riwayat Perhitungan Kafalah Bulanan
-          </h2>
-          <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
-            <table className="w-full text-xs border-collapse">
-              <thead>
-                <tr
-                  className="border-b text-[11px] font-extrabold uppercase"
-                  style={{
-                    backgroundColor: 'var(--bg-surface-muted)',
-                    borderColor: 'var(--border-subtle)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  <SortableHeader label="Periode" sortKey="monthYm" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} className="py-2.5 px-3" />
-                  <SortableHeader label="Nilai" sortKey="nilaiKinerja" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
-                  <SortableHeader label="Pokok / Khusus" sortKey="kafalahPokok" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
-                  <SortableHeader label="Tunj. Kinerja" sortKey="tunjanganKinerja" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
-                  <SortableHeader label="Bonus KUD" sortKey="bonusKud" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
-                  <SortableHeader label="Tunj. Lain" sortKey="tunjanganLain" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
-                  <SortableHeader label="Pot. Izin" sortKey="potonganIzin" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
-                  <SortableHeader label="Total Kafalah" sortKey="totalKafalah" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
-                  <th className="py-2.5 px-3 text-center">Rincian</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {personalHistoryRows.map((row) => {
-                  const tunjLain = row.tunjanganAmanah + row.tunjanganWilayah + row.tunjanganKeluarga;
-                  return (
-                    <tr key={row.monthYm} className={row.monthYm === selectedYm ? 'bg-teal-500/5' : ''}>
-                      <td className="py-2.5 px-3 font-bold whitespace-nowrap">{row.monthLabel}</td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-bold">
-                        {row.isKafalahKhusus ? 'Khusus' : row.hasReport ? formatScoreId(row.nilaiKinerja) : '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {formatRupiah(row.isKafalahKhusus ? row.kafalahKhususNominal : row.kafalahPokok)}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {row.tunjanganKinerja > 0 ? formatRupiah(row.tunjanganKinerja) : '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-amber-700 dark:text-amber-300 font-semibold">
-                        {row.bonusKud > 0 ? formatRupiah(row.bonusKud) : '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums">
-                        {tunjLain > 0 ? formatRupiah(tunjLain) : '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums text-rose-600 dark:text-rose-400">
-                        {row.potonganIzin > 0 ? `-${formatRupiah(row.potonganIzin)}` : '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right tabular-nums font-extrabold text-teal-700 dark:text-teal-400">
-                        {formatRupiah(row.totalKafalah)}
-                      </td>
-                      <td className="py-2.5 px-3 text-center">
-                        <button
-                          type="button"
-                          onClick={() => setDetailRow(row)}
-                          className="btn-secondary text-[11px] py-1 px-2"
-                        >
-                          <Eye className="h-3.5 w-3.5" />
-                          Detail
-                        </button>
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+            <h2 className="text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+              <Calendar className="h-4 w-4 text-teal-600 shrink-0" />
+              Riwayat Perhitungan Kafalah Bulanan
+            </h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[170px] flex-1 sm:flex-initial">
+                <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
+                <input
+                  type="text"
+                  value={personalSearch}
+                  onChange={(e) => setPersonalSearch(e.target.value)}
+                  placeholder="Cari bulan / tahun..."
+                  className="input-field !min-h-0 h-8 pl-8 pr-2.5 text-xs w-full"
+                />
+              </div>
+              <div
+                className="inline-flex h-8 items-center rounded-lg border p-0.5 text-[11px] font-bold"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+              >
+                {([
+                  { key: 'ALL', label: 'Semua' },
+                  { key: 'SUDAH_LAPOR', label: 'Ada Laporan' },
+                  { key: 'ADA_IZIN', label: 'Pot. Izin' },
+                  { key: 'KENA_BATAS', label: 'Kena Batas' },
+                ] as const).map((opt) => (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    onClick={() => setPersonalStatusFilter(opt.key)}
+                    className={`h-full px-2 rounded-md transition cursor-pointer whitespace-nowrap ${
+                      personalStatusFilter === opt.key
+                        ? 'bg-teal-600 text-white'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
+                <thead>
+                  <tr
+                    className="border-b text-[11px] font-extrabold uppercase"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <SortableHeader label="Periode" sortKey="monthYm" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} className="py-2.5 px-3" />
+                    <SortableHeader label="Nilai" sortKey="nilaiKinerja" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
+                    <SortableHeader label="Pokok / Khusus" sortKey="kafalahPokok" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
+                    <SortableHeader label="Tunj. Kinerja" sortKey="tunjanganKinerja" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
+                    <SortableHeader label="Bonus KUD" sortKey="bonusKud" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
+                    <SortableHeader label="Tunj. Lain" sortKey="tunjanganLain" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
+                    <SortableHeader label="Pot. Izin" sortKey="potonganIzin" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
+                    <SortableHeader label="Total Kafalah" sortKey="totalKafalah" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3" />
+                    <th className="py-2.5 px-3 text-center">Rincian</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                  {personalPagination.paginatedItems.length === 0 ? (
+                    <tr>
+                      <td colSpan={9} className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                        Tidak ada riwayat kafalah yang cocok dengan filter.
                       </td>
                     </tr>
-                  );
-                })}
-              </tbody>
-            </table>
+                  ) : (
+                    personalPagination.paginatedItems.map((row) => {
+                      const tunjLain = row.tunjanganAmanah + row.tunjanganWilayah + row.tunjanganKeluarga;
+                      return (
+                        <tr key={row.monthYm} className={row.monthYm === selectedYm ? 'bg-teal-500/5' : ''}>
+                          <td className="py-2.5 px-3 font-bold whitespace-nowrap">{row.monthLabel}</td>
+                          <td className="py-2.5 px-3 text-right tabular-nums font-bold">
+                            {row.isKafalahKhusus ? 'Khusus' : row.hasReport ? formatScoreId(row.nilaiKinerja) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {formatRupiah(row.isKafalahKhusus ? row.kafalahKhususNominal : row.kafalahPokok)}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {row.tunjanganKinerja > 0 ? formatRupiah(row.tunjanganKinerja) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums text-amber-700 dark:text-amber-300 font-semibold">
+                            {row.bonusKud > 0 ? formatRupiah(row.bonusKud) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums">
+                            {tunjLain > 0 ? formatRupiah(tunjLain) : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums text-rose-600 dark:text-rose-400">
+                            {row.potonganIzin > 0 ? `-${formatRupiah(row.potonganIzin)}` : '—'}
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums font-extrabold text-teal-700 dark:text-teal-400">
+                            <div>{formatRupiah(row.totalKafalah)}</div>
+                            {row.isTerkenaBatasMaksimal && (
+                              <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                                Kena Batas
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-3 text-center">
+                            <button
+                              type="button"
+                              onClick={() => setDetailRow(row)}
+                              className="btn-secondary text-[11px] py-1 px-2"
+                            >
+                              <Eye className="h-3.5 w-3.5" />
+                              Detail
+                            </button>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+            <TablePagination
+              page={personalPagination.page}
+              totalPages={personalPagination.totalPages}
+              pageSize={personalPagination.pageSize}
+              totalItems={personalPagination.totalItems}
+              startIndex={personalPagination.startIndex}
+              endIndex={personalPagination.endIndex}
+              onPageChange={personalPagination.setPage}
+              onPageSizeChange={personalPagination.setPageSize}
+              itemLabel="periode"
+            />
           </div>
         </section>
 
@@ -1350,10 +1676,10 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           </span>
           <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-extrabold tracking-tight truncate" style={{ color: 'var(--text-primary)' }}>
-              Perhitungan Kafalah {terms.dai}
+              Kafalah
             </h1>
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              Kalkulasi otomatis bulanan (bulat ribuan) dari Nilai Kinerja, Bonus KUD, Tunjangan, Kafalah Khusus, Izin/Cuti, hingga beban Lajnah Dai DPP.
+              Kalkulasi otomatis bulanan (bulat ribuan) dari Nilai Kinerja, Bonus KUD, Tunjangan, Batas Maksimal, Izin/Cuti, hingga beban Lajnah Dai DPP.
             </p>
           </div>
         </div>
@@ -1395,6 +1721,28 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
               <ChevronRight className="h-4 w-4" />
             </button>
           </div>
+
+          {onSaveKafalahCap && (
+            <button
+              type="button"
+              onClick={() => {
+                setCapDraftRp(activeCapRp);
+                setCapModalOpen(true);
+              }}
+              className="inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold cursor-pointer transition hover:opacity-90 whitespace-nowrap"
+              style={{
+                borderColor: 'rgba(245,158,11,0.45)',
+                backgroundColor: 'rgba(245,158,11,0.10)',
+                color: '#b45309',
+              }}
+              title="Ubah batasan maksimal kafalah bulanan"
+            >
+              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
+              <span className="tabular-nums">
+                Batas Maks: {activeCapRp > 0 ? formatRupiah(activeCapRp) : 'Tanpa Batas'}
+              </span>
+            </button>
+          )}
 
           {onRefresh && (
             <button
@@ -1479,10 +1827,10 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           </div>
         </div>
 
-        {/* Card 4: Potongan Izin, Khusus & Penyesuaian */}
+        {/* Card 4: Potongan Izin, Khusus & Batas Maksimal */}
         <div className="surface-card p-4 space-y-1.5">
           <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-            <span className="truncate">Potongan Izin &amp; Khusus</span>
+            <span className="truncate">Potongan Izin &amp; Batas Maks</span>
             <CalendarOff className="h-4 w-4 text-rose-600 shrink-0" />
           </div>
           <div className="flex items-baseline gap-2.5 flex-wrap">
@@ -1490,7 +1838,8 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
               -{formatRupiah(totals.potonganIzin)}
             </span>
             <span className="text-xs font-bold tabular-nums text-amber-700 dark:text-amber-300">
-              ({formatNumberId(totals.khususCount)} Khusus)
+              ({formatNumberId(totals.khususCount)} Khusus
+              {totals.kenaBatasCount > 0 ? ` · ${formatNumberId(totals.kenaBatasCount)} Kena Batas` : ''})
             </span>
           </div>
           <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
@@ -1499,102 +1848,140 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
         </div>
       </div>
 
-      {/* Filter Bar (Rata, Sejajar, Maksimalkan Ruang) + Tabel Scroll Terpisah */}
+      {/* Filter Bar Lengkap (Search, Gender, Status, Provinsi, Termin) + Tabel Berhalaman */}
       <section className="surface-card p-4 sm:p-5 space-y-3.5">
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(220px,1fr)_auto_auto_minmax(175px,220px)] gap-2.5 items-center">
-          {/* Search */}
-          <div className="relative min-w-0">
-            <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={`Cari nama ${terms.dai}, ID, provinsi, amanah...`}
-              className="input-field h-9 pl-8 pr-3 py-1.5 text-xs w-full"
-            />
+        <div className="flex flex-col gap-2.5">
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[minmax(220px,1.4fr)_auto_minmax(170px,1fr)_minmax(150px,0.9fr)_auto] gap-2.5 items-center">
+            {/* Search */}
+            <div className="relative min-w-0">
+              <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
+              <input
+                type="text"
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                placeholder={`Cari nama ${terms.dai}, ID, provinsi, amanah, termin...`}
+                className="input-field !min-h-0 h-9 pl-8 pr-3 py-1.5 text-xs w-full"
+              />
+            </div>
+
+            {/* Gender Switcher (Super Admin) */}
+            {isSuperAdmin ? (
+              <div
+                className="inline-flex h-9 items-center rounded-lg border p-0.5 text-xs font-bold shrink-0"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+              >
+                {([
+                  { key: 'ALL', label: 'Semua' },
+                  { key: 'L', label: 'Dai' },
+                  { key: 'P', label: 'Daiyah' },
+                ] as const).map((g) => (
+                  <button
+                    key={g.key}
+                    type="button"
+                    onClick={() => setGenderFilter(g.key)}
+                    className={`h-full px-2.5 rounded-md transition cursor-pointer whitespace-nowrap ${
+                      genderFilter === g.key
+                        ? 'bg-teal-600 text-white shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {g.label}
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <div className="hidden xl:block" />
+            )}
+
+            {/* Filter Provinsi */}
+            <select
+              value={provinsiFilter}
+              onChange={(e) => setProvinsiFilter(e.target.value)}
+              className="input-field !min-h-0 h-9 py-1.5 px-2.5 text-xs font-semibold w-full"
+            >
+              <option value="ALL">Semua Provinsi ({formatNumberId(provinsiOptions.length)})</option>
+              {provinsiOptions.map((prov) => (
+                <option key={prov} value={prov}>
+                  {prov}
+                </option>
+              ))}
+            </select>
+
+            {/* Filter Termin */}
+            <select
+              value={terminFilter}
+              onChange={(e) => setTerminFilter(e.target.value)}
+              className="input-field !min-h-0 h-9 py-1.5 px-2.5 text-xs font-semibold w-full"
+            >
+              <option value="ALL">Semua Termin</option>
+              {terminOptions.map((t) => (
+                <option key={t} value={t}>
+                  {t}
+                </option>
+              ))}
+              <option value="TANPA_TERMIN">Belum Ada Termin</option>
+            </select>
+
+            {hasActiveAdminFilters ? (
+              <button
+                type="button"
+                onClick={resetAdminFilters}
+                className="btn-secondary !min-h-0 h-9 px-3 text-xs whitespace-nowrap justify-center"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                Reset
+              </button>
+            ) : (
+              <div className="hidden xl:block" />
+            )}
           </div>
 
-          {/* Gender Switcher (Super Admin) */}
-          {isSuperAdmin ? (
+          {/* Status & Kategori Switcher */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div
-              className="inline-flex h-9 items-center rounded-lg border p-0.5 text-xs font-bold shrink-0"
+              className="inline-flex h-9 items-center rounded-lg border p-0.5 text-xs font-bold overflow-x-auto max-w-full"
               style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
             >
               {([
                 { key: 'ALL', label: 'Semua' },
-                { key: 'L', label: 'Dai' },
-                { key: 'P', label: 'Daiyah' },
-              ] as const).map((g) => (
+                { key: 'SUDAH_LAPOR', label: 'Lapor' },
+                { key: 'BELUM_LAPOR', label: 'Belum' },
+                { key: 'DITERIMA', label: 'Diterima' },
+                { key: 'KHUSUS', label: 'Khusus' },
+                { key: 'ADA_IZIN', label: 'Pot. Izin' },
+                { key: 'KENA_BATAS', label: 'Kena Batas' },
+                { key: 'ADA_TANGGUNGAN', label: 'Ada Tanggungan' },
+              ] as const).map((st) => (
                 <button
-                  key={g.key}
+                  key={st.key}
                   type="button"
-                  onClick={() => setGenderFilter(g.key)}
+                  onClick={() => setStatusFilter(st.key)}
                   className={`h-full px-2.5 rounded-md transition cursor-pointer whitespace-nowrap ${
-                    genderFilter === g.key
+                    statusFilter === st.key
                       ? 'bg-teal-600 text-white shadow-xs'
                       : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                   }`}
                 >
-                  {g.label}
+                  {st.label}
                 </button>
               ))}
             </div>
-          ) : (
-            <div className="hidden lg:block" />
-          )}
-
-          {/* Status & Kategori Switcher */}
-          <div
-            className="inline-flex h-9 items-center rounded-lg border p-0.5 text-xs font-bold overflow-x-auto max-w-full"
-            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
-          >
-            {([
-              { key: 'ALL', label: 'Semua' },
-              { key: 'SUDAH_LAPOR', label: 'Lapor' },
-              { key: 'BELUM_LAPOR', label: 'Belum' },
-              { key: 'DITERIMA', label: 'Diterima' },
-              { key: 'KHUSUS', label: 'Khusus' },
-              { key: 'ADA_IZIN', label: 'Pot. Izin' },
-            ] as const).map((st) => (
-              <button
-                key={st.key}
-                type="button"
-                onClick={() => setStatusFilter(st.key)}
-                className={`h-full px-2.5 rounded-md transition cursor-pointer whitespace-nowrap ${
-                  statusFilter === st.key
-                    ? 'bg-teal-600 text-white shadow-xs'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {st.label}
-              </button>
-            ))}
+            <div className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              Menampilkan {formatNumberId(filteredRows.length)} dari {formatNumberId(allMonthRows.length)} {terms.dai}
+            </div>
           </div>
-
-          {/* Filter Provinsi */}
-          <select
-            value={provinsiFilter}
-            onChange={(e) => setProvinsiFilter(e.target.value)}
-            className="input-field h-9 py-1.5 px-2.5 text-xs font-semibold w-full"
-          >
-            <option value="ALL">Semua Provinsi ({formatNumberId(provinsiOptions.length)})</option>
-            {provinsiOptions.map((prov) => (
-              <option key={prov} value={prov}>
-                {prov}
-              </option>
-            ))}
-          </select>
         </div>
 
-        {/* Tabel Scroll Mandiri dengan Header Sticky & Sortable */}
+        {/* Tabel Scroll Mandiri dengan Header Sticky, Sortable & Pagination */}
         {isLoading && filteredRows.length === 0 ? (
           <div className="py-12 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
             <Loader2 className="h-4 w-4 animate-spin" />
             Menghitung data kafalah bulanan...
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
-            <table className="w-full text-xs border-collapse">
+          <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs border-collapse">
               <thead>
                 <tr
                   className="border-b text-[11px] font-extrabold uppercase tracking-wider"
@@ -1743,20 +2130,20 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {filteredRows.length === 0 ? (
+                {adminPagination.paginatedItems.length === 0 ? (
                   <tr>
                     <td colSpan={17} className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                       Tidak ada data {terms.dai} yang sesuai dengan filter saat ini.
                     </td>
                   </tr>
                 ) : (
-                  filteredRows.map((row, idx) => (
+                  adminPagination.paginatedItems.map((row, idx) => (
                     <tr
                       key={row.daiId}
                       className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02] transition-colors"
                     >
                       <td className="py-2.5 px-2.5 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                        {formatNumberId(idx + 1)}
+                        {formatNumberId(adminPagination.startIndex + idx + 1)}
                       </td>
                       <td className="py-2.5 px-3">
                         <div className="flex items-center gap-1.5 flex-wrap">
@@ -1842,8 +2229,21 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                           '—'
                         )}
                       </td>
-                      <td className="py-2.5 px-2.5 text-right tabular-nums font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                        {formatRupiah(row.totalKafalah)}
+                      <td
+                        className="py-2.5 px-2.5 text-right tabular-nums font-extrabold"
+                        style={{ color: 'var(--text-primary)' }}
+                        title={
+                          row.isTerkenaBatasMaksimal
+                            ? `Sebelum batas maksimal: ${formatRupiah(row.kafalahSebelumBatas)}`
+                            : undefined
+                        }
+                      >
+                        <div>{formatRupiah(row.totalKafalah)}</div>
+                        {row.isTerkenaBatasMaksimal && (
+                          <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-extrabold bg-amber-500/20 text-amber-800 dark:text-amber-300 mt-0.5">
+                            Kena Batas
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-2.5 text-right tabular-nums text-indigo-700 dark:text-indigo-300 font-semibold">
                         {row.tanggunganPihakLain > 0 ? formatRupiah(row.tanggunganPihakLain) : '—'}
@@ -1919,12 +2319,25 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   </tr>
                 </tfoot>
               )}
-            </table>
+              </table>
+            </div>
+            <TablePagination
+              page={adminPagination.page}
+              totalPages={adminPagination.totalPages}
+              pageSize={adminPagination.pageSize}
+              totalItems={adminPagination.totalItems}
+              startIndex={adminPagination.startIndex}
+              endIndex={adminPagination.endIndex}
+              onPageChange={adminPagination.setPage}
+              onPageSizeChange={adminPagination.setPageSize}
+              itemLabel={terms.dai}
+            />
           </div>
         )}
       </section>
 
       {renderDetailModal()}
+      {renderCapModal()}
     </div>
   );
 };

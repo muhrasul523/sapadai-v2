@@ -404,7 +404,8 @@ div.overflow-x-auto:has(> table),
 div.overflow-auto:has(> table) {
   overflow-x: auto;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior-y: auto;
+  overscroll-behavior-x: contain;
   -webkit-overflow-scrolling: touch;
 }
 

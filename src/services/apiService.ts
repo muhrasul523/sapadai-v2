@@ -2805,7 +2805,7 @@ export const apiService = {
 
   async saveKinerjaScoringConfig(
     config: KinerjaScoringConfig,
-    actor?: { actorId?: string; actorName?: string }
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
   ): Promise<{ ok: boolean; config: KinerjaScoringConfig; error?: string }> {
     const normalizedLocal = normalizeKinerjaScoringConfig(config);
     try {
@@ -2817,6 +2817,7 @@ export const apiService = {
       config: normalizedLocal,
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
     });
     if (res.ok && res.data && res.data.config) {
       const normalized = normalizeKinerjaScoringConfig(res.data.config as KinerjaScoringConfig);

@@ -214,6 +214,7 @@ export const DEFAULT_KAFALAH_TARIFF_CONFIG: KafalahTariffConfig = {
   tunjanganKinerjaPerPoinRp: 10000,
   tunjanganIstriRp: 100000,
   tunjanganAnakRp: 75000,
+  batasMaksimalKafalahRp: 3500000,
   tunjanganAmanah: {},
   tunjanganWilayah: {},
 };
@@ -260,6 +261,11 @@ export function normalizeKafalahTariffConfig(
       raw.tunjanganAnakRp !== undefined && Number.isFinite(Number(raw.tunjanganAnakRp))
         ? Math.max(0, Math.round(Number(raw.tunjanganAnakRp)))
         : DEFAULT_KAFALAH_TARIFF_CONFIG.tunjanganAnakRp,
+    batasMaksimalKafalahRp:
+      raw.batasMaksimalKafalahRp !== undefined &&
+      Number.isFinite(Number(raw.batasMaksimalKafalahRp))
+        ? Math.max(0, Math.round(Number(raw.batasMaksimalKafalahRp)))
+        : DEFAULT_KAFALAH_TARIFF_CONFIG.batasMaksimalKafalahRp,
     tunjanganAmanah: sanitizeNominalMap(raw.tunjanganAmanah),
     tunjanganWilayah: sanitizeNominalMap(raw.tunjanganWilayah),
   };

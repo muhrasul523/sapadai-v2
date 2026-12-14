@@ -1053,6 +1053,37 @@ export default function App() {
                 ? () => handleSelectMenu('tanggungan_kafalah')
                 : undefined
             }
+            onSaveKafalahCap={
+              session.role === 'super_admin' ||
+              session.role === 'admin' ||
+              session.role === 'admin_muslimah'
+                ? async (nextCapRp: number) => {
+                    const nextCfg: KinerjaScoringConfig = {
+                      ...kinerjaScoringConfig,
+                      kafalahTariff: {
+                        ...kinerjaScoringConfig.kafalahTariff,
+                        batasMaksimalKafalahRp: Math.max(0, Math.round(nextCapRp)),
+                      },
+                    };
+                    setSavingScoringConfig(true);
+                    try {
+                      const res = await apiService.saveKinerjaScoringConfig(nextCfg, {
+                        actorId: currentUser.id,
+                        actorName: currentUser.namaLengkap,
+                        actorRole: session.role,
+                      });
+                      setKinerjaScoringConfig(res.config);
+                      if (!res.ok && res.error) {
+                        showToast(res.error);
+                        return false;
+                      }
+                      return true;
+                    } finally {
+                      setSavingScoringConfig(false);
+                    }
+                  }
+                : undefined
+            }
             onToast={showToast}
           />
         );

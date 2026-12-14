@@ -2922,6 +2922,7 @@ export const RekapVerifikatorPanel: React.FC<RekapVerifikatorPanelProps> = ({
   }, [assignments, latestReportByDai, selectedBulan, verifikasiList, activeDais]);
 
   type RekapVerifSortKey = 'name' | 'assignedCount' | 'laporanMasuk' | 'diterima' | 'ditolak' | 'totalDiverifikasi' | 'pct';
+  const [rekapSearch, setRekapSearch] = useState('');
   const [rekapSortKey, setRekapSortKey] = useState<RekapVerifSortKey>('totalDiverifikasi');
   const [rekapSortDir, setRekapSortDir] = useState<SortDirection>('desc');
   const toggleRekapSort = (key: RekapVerifSortKey) => {
@@ -2933,14 +2934,28 @@ export const RekapVerifikatorPanel: React.FC<RekapVerifikatorPanelProps> = ({
   };
 
   const sortedRekapRows = useMemo(() => {
-    return [...rekapRows.rows].sort((a, b) => {
+    const q = rekapSearch.trim().toLowerCase();
+    const filtered = q
+      ? rekapRows.rows.filter(
+          (r) =>
+            r.name.toLowerCase().includes(q) ||
+            r.roleLabel.toLowerCase().includes(q) ||
+            (r.code || '').toLowerCase().includes(q)
+        )
+      : rekapRows.rows;
+    return [...filtered].sort((a, b) => {
       const valOf = (r: (typeof rekapRows.rows)[number]): string | number => {
         if (rekapSortKey === 'pct') return r.laporanMasuk > 0 ? Math.round((r.totalDiverifikasi / r.laporanMasuk) * 100) : 0;
         return r[rekapSortKey];
       };
       return compareSortValues(valOf(a), valOf(b), rekapSortDir);
     });
-  }, [rekapRows.rows, rekapSortKey, rekapSortDir]);
+  }, [rekapRows.rows, rekapSearch, rekapSortKey, rekapSortDir]);
+
+  const rekapPagination = useTablePagination(sortedRekapRows, {
+    defaultPageSize: 20,
+    resetDeps: [selectedBulan, rekapSearch, rekapSortKey, rekapSortDir],
+  });
 
   const totals = useMemo(() => {
     const sum = rekapRows.rows.reduce(
@@ -2971,17 +2986,29 @@ export const RekapVerifikatorPanel: React.FC<RekapVerifikatorPanelProps> = ({
             Pantau jumlah verifikator, distribusi Dai/Daiyah, laporan masuk, dan persentase penyelesaian verifikasi.
           </p>
         </div>
-        <select
-          value={selectedBulan}
-          onChange={(e) => setSelectedBulan(e.target.value)}
-          className="input-field text-xs py-2 min-w-[175px]"
-        >
-          {availableMonths.map((m) => (
-            <option key={m} value={m}>
-              Periode: {m}
-            </option>
-          ))}
-        </select>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-[200px]">
+            <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
+            <input
+              type="text"
+              value={rekapSearch}
+              onChange={(e) => setRekapSearch(e.target.value)}
+              placeholder="Cari nama / kode verifikator..."
+              className="input-field !min-h-0 h-9 pl-8 pr-3 text-xs w-full"
+            />
+          </div>
+          <select
+            value={selectedBulan}
+            onChange={(e) => setSelectedBulan(e.target.value)}
+            className="input-field !min-h-0 h-9 text-xs py-1.5 min-w-[175px]"
+          >
+            {availableMonths.map((m) => (
+              <option key={m} value={m}>
+                Periode: {m}
+              </option>
+            ))}
+          </select>
+        </div>
       </div>
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
@@ -3042,17 +3069,17 @@ export const RekapVerifikatorPanel: React.FC<RekapVerifikatorPanelProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-              {sortedRekapRows.length === 0 ? (
+              {rekapPagination.paginatedItems.length === 0 ? (
                 <tr>
                   <td colSpan={8} className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                     Belum ada pembagian verifikator maupun riwayat verifikasi pada periode {selectedBulan || '-'}.
                   </td>
                 </tr>
               ) : (
-                sortedRekapRows.map((r, idx) => (
+                rekapPagination.paginatedItems.map((r, idx) => (
                   <tr key={`${r.id}-${idx}`}>
                     <td className="py-3 px-3 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                      {idx + 1}
+                      {rekapPagination.startIndex + idx + 1}
                     </td>
                     <td className="py-3 px-3">
                       <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
@@ -3133,6 +3160,17 @@ export const RekapVerifikatorPanel: React.FC<RekapVerifikatorPanelProps> = ({
             </tbody>
           </table>
         </div>
+        <TablePagination
+          page={rekapPagination.page}
+          totalPages={rekapPagination.totalPages}
+          pageSize={rekapPagination.pageSize}
+          totalItems={rekapPagination.totalItems}
+          startIndex={rekapPagination.startIndex}
+          endIndex={rekapPagination.endIndex}
+          onPageChange={rekapPagination.setPage}
+          onPageSizeChange={rekapPagination.setPageSize}
+          itemLabel="verifikator"
+        />
       </div>
     </div>
   );
