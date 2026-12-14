@@ -2814,6 +2814,7 @@ export const apiService = {
     ok: boolean;
     config: KinerjaScoringConfig;
     backendNeedsRedeploy?: boolean;
+    savedToSheet?: string;
     error?: string;
   }> {
     const cfg = this.getConfig();
@@ -2835,6 +2836,13 @@ export const apiService = {
           const serverHasRincianFlag = Boolean(
             serverHasTariff && typeof rawServerTariff?.showRincianKafalahToDai === 'boolean'
           );
+          const serverSchemaVersion = Number(json.tariffSchemaVersion || 0);
+          const serverSavedToSheet =
+            typeof json.savedToSheet === 'string' && json.savedToSheet.trim()
+              ? json.savedToSheet.trim()
+              : undefined;
+          const serverSupportsFullTariff =
+            serverSchemaVersion >= 2 || (serverHasTariff && serverHasRincianFlag);
 
           let localOverride: Partial<KinerjaScoringConfig['kafalahTariff']> | null = null;
           try {
@@ -2845,8 +2853,8 @@ export const apiService = {
           }
 
           let normalized = normalizeKinerjaScoringConfig(json.config);
-          if (serverHasTariff && serverHasRincianFlag) {
-            // Server sudah versi terbaru — bersihkan override lokal agar data pusat jadi sumber utama
+          if (serverSupportsFullTariff) {
+            // Server sudah versi terbaru — bersihkan override lokal agar data di Sheet 17_Pengaturan_Sistem jadi sumber utama
             try {
               localStorage.removeItem('sapadai_kafalah_tariff_override_v1');
             } catch {
@@ -2883,7 +2891,8 @@ export const apiService = {
           return {
             ok: true,
             config: normalized,
-            backendNeedsRedeploy: !(serverHasTariff && serverHasRincianFlag),
+            backendNeedsRedeploy: !serverSupportsFullTariff,
+            savedToSheet: serverSavedToSheet,
           };
         }
       }
@@ -2900,6 +2909,7 @@ export const apiService = {
     ok: boolean;
     config: KinerjaScoringConfig;
     backendNeedsRedeploy?: boolean;
+    savedToSheet?: string;
     error?: string;
   }> {
     const normalizedLocal = normalizeKinerjaScoringConfig(config);
@@ -2921,19 +2931,35 @@ export const apiService = {
       const serverHasRincianFlag = Boolean(
         serverHasTariff && typeof rawServerTariff?.showRincianKafalahToDai === 'boolean'
       );
+      const normalizedServer = normalizeKinerjaScoringConfig(serverCfg);
+      const localAmanahCount = Object.keys(normalizedLocal.kafalahTariff.tunjanganAmanah || {}).length;
+      const localWilayahCount = Object.keys(normalizedLocal.kafalahTariff.tunjanganWilayah || {}).length;
+      const serverAmanahCount = Object.keys(normalizedServer.kafalahTariff.tunjanganAmanah || {}).length;
+      const serverWilayahCount = Object.keys(normalizedServer.kafalahTariff.tunjanganWilayah || {}).length;
+      const tariffMapsPreserved =
+        (localAmanahCount === 0 || serverAmanahCount > 0) &&
+        (localWilayahCount === 0 || serverWilayahCount > 0);
+      const serverSavedToSheet =
+        typeof res.data.savedToSheet === 'string' && res.data.savedToSheet.trim()
+          ? res.data.savedToSheet.trim()
+          : undefined;
 
-      if (serverHasTariff && serverHasRincianFlag) {
-        const normalized = normalizeKinerjaScoringConfig(serverCfg);
+      if (serverHasTariff && serverHasRincianFlag && tariffMapsPreserved) {
         try {
           localStorage.removeItem('sapadai_kafalah_tariff_override_v1');
-          localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(normalized));
+          localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(normalizedServer));
         } catch {
           // ignore
         }
-        return { ok: true, config: normalized, backendNeedsRedeploy: false };
+        return {
+          ok: true,
+          config: normalizedServer,
+          backendNeedsRedeploy: false,
+          savedToSheet: serverSavedToSheet,
+        };
       }
 
-      // Server masih versi lama yang belum menyimpan showRincianKafalahToDai / kafalahTariff:
+      // Server masih versi lama yang belum menyimpan showRincianKafalahToDai / Tunjangan Amanah & Wilayah:
       // Jangan timpa perubahan yang baru saja dipilih pengguna!
       const mergedPreserved = normalizeKinerjaScoringConfig({
         ...serverCfg,

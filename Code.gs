@@ -19,13 +19,15 @@
  * 13_Admin                : Data Akun Admin (Ikhwan) & Admin Muslimah (Akhwat) — TERPISAH dari SDM
  * 14_Riwayat_Aktivitas    : Log Audit Lintas Modul
  * 15_Riwayat_Login        : Log Aktivitas Login Portal (tanpa menyimpan sandi polos)
+ * 16_Tanggungan_Kafalah   : Pengaturan Termin, Penambah, Pengurang, Khusus, Tanggungan & Persaudaraan
+ * 17_Pengaturan_Sistem    : Pusat Penyimpanan Seluruh Pengaturan Semua Menu (Bobot, Level, Bonus KUD, Tarif Kafalah, Amanah, Wilayah, Tanggungan, Perizinan, Laporan, Verifikator, Drive & Gateway)
  *
  * Cara Deploy / Pembaruan:
  * 1. Buka Google Spreadsheet SAPADAI -> Extensions -> Apps Script.
  * 2. Tempel seluruh isi Code.gs ini lalu klik Save.
  * 3. Pilih fungsi `setupSheets` lalu klik Run (otomatis menamai ulang sheet lama
- *    ke format bernomor 01_.. s.d. 15_.. TANPA menghapus data, membuat sheet baru
- *    seperti 13_Admin & 09_Riwayat_Verifikasi, serta mengurutkan tab sheet 1 s.d. 15).
+ *    ke format bernomor 01_.. s.d. 17_.. TANPA menghapus data, membuat sheet baru
+ *    termasuk 17_Pengaturan_Sistem, serta memigrasikan semua pengaturan ke sheet).
  * 4. Deploy -> Manage deployments -> Edit -> New version -> Deploy (Execute as: Me,
  *    Who has access: Anyone).
  */
@@ -46,7 +48,8 @@ var SAPADAI_SHEET_ORDER = [
   'Admin',
   'Aktivitas',
   'Riwayat_Login',
-  'TanggunganKafalah'
+  'TanggunganKafalah',
+  'PengaturanSistem'
 ];
 
 var SAPADAI_SHEET_CONFIG = {
@@ -66,6 +69,7 @@ var SAPADAI_SHEET_CONFIG = {
   Aktivitas:          { name: '14_Riwayat_Aktivitas',   aliases: ['Aktivitas'] },
   Riwayat_Login:      { name: '15_Riwayat_Login',       aliases: ['Riwayat_Login'] },
   TanggunganKafalah:  { name: '16_Tanggungan_Kafalah',  aliases: ['TanggunganKafalah', 'Tanggungan_Kafalah'] },
+  PengaturanSistem:   { name: '17_Pengaturan_Sistem',   aliases: ['PengaturanSistem', 'Pengaturan_Sistem'] },
   LaporanKinerja:     { name: 'LaporanKinerja',         aliases: ['LaporanKinerja'] }
 };
 
@@ -186,6 +190,9 @@ var SAPADAI_SHEETS = {
     'pihakPenanggung', 'persaudaraanTingkat', 'persaudaraanKodeWilayah',
     'persaudaraanNamaWilayah', 'persaudaraanProvinsi', 'persaudaraanKabupaten',
     'keterangan', 'status', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
+  ],
+  PengaturanSistem: [
+    'kode', 'menu', 'nama_pengaturan', 'ringkasan_nilai', 'nilai_json', 'diperbarui_pada', 'diperbarui_oleh'
   ]
 };
 
@@ -309,12 +316,20 @@ function getDefaultDriveFolders_() {
 
 function getDriveFoldersConfig_() {
   var defaults = getDefaultDriveFolders_();
-  var props = PropertiesService.getScriptProperties();
-  var raw = props.getProperty('DRIVE_FOLDERS_JSON');
-  if (!raw) return defaults;
+  var parsed = readSettingJsonFromSheet_('DRIVE_FOLDERS');
+  if (!Array.isArray(parsed) || parsed.length === 0) {
+    var props = PropertiesService.getScriptProperties();
+    var raw = props.getProperty('DRIVE_FOLDERS_JSON');
+    if (raw) {
+      try {
+        parsed = JSON.parse(raw);
+      } catch (eRaw) {
+        parsed = null;
+      }
+    }
+  }
+  if (!Array.isArray(parsed) || parsed.length === 0) return defaults;
   try {
-    var parsed = JSON.parse(raw);
-    if (!Array.isArray(parsed) || parsed.length === 0) return defaults;
     var byKey = {};
     parsed.forEach(function(item) {
       if (!item || !item.key) return;
@@ -393,7 +408,7 @@ function saveDriveFoldersConfig_(payload) {
     });
 
     var props = PropertiesService.getScriptProperties();
-    props.setProperty('DRIVE_FOLDERS_JSON', JSON.stringify(cleaned));
+    try { props.setProperty('DRIVE_FOLDERS_JSON', JSON.stringify(cleaned)); } catch (ePropDrv) {}
 
     // Sinkronkan juga ScriptProperties lama agar semua fungsi lama tetap konsisten
     cleaned.forEach(function(f) {
@@ -402,6 +417,17 @@ function saveDriveFoldersConfig_(payload) {
       if (f.key === 'persetujuan_pimpinan' && f.folderId) props.setProperty('PERSETUJUAN_FOLDER_ID', f.folderId);
       if (f.key === 'perizinan_pimpinan' && f.folderId) props.setProperty('PERIZINAN_FOLDER_ID', f.folderId);
     });
+
+    // Simpan ke Sheet 17_Pengaturan_Sistem agar terlihat & terverifikasi langsung di Spreadsheet
+    upsertSettingRowsToSheet_([{
+      kode: 'DRIVE_FOLDERS',
+      menu: 'Pengaturan',
+      nama_pengaturan: 'Folder Penyimpanan Google Drive',
+      ringkasan_nilai: cleaned.map(function(f) { return f.label + ' (' + (f.folderId || '-') + ')'; }).join(' | '),
+      nilai_json: JSON.stringify(cleaned),
+      diperbarui_pada: nowWita_(),
+      diperbarui_oleh: String((payload && payload.actorName) || 'Super Admin')
+    }]);
 
     logActivity_({
       actorId: String((payload && payload.actorId) || 'SUPER_ADMIN'),
@@ -679,9 +705,16 @@ function setupSheets() {
     }
   }
 
+  // Sinkronkan seluruh pengaturan semua menu ke Sheet 17_Pengaturan_Sistem
+  var syncedSettingsCount = 0;
+  try {
+    syncedSettingsCount = syncAllSettingsToSheet_('Sistem (setupSheets)');
+  } catch (eSyncSet) {}
+
   return {
     ok: true,
     sheets: Object.keys(SAPADAI_SHEETS).length,
+    syncedSettingsRows: syncedSettingsCount,
     gmailAliases: gmailAliases,
     driveReady: driveReady,
     photoFolderId: getPhotoTargetFolderId_(),
@@ -815,6 +848,339 @@ function upsertById_(sheetName, idKey, payload) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ============================================================================
+   PUSAT PENGATURAN SISTEM (Sheet 17_Pengaturan_Sistem — Semua Pengaturan Menu)
+   ============================================================================ */
+
+function formatRupiahGas_(val) {
+  var n = Math.max(0, Math.round(Number(val) || 0));
+  var s = String(n).replace(/\B(?=(\d{3})+(?!\d))/g, '.');
+  return 'Rp ' + s;
+}
+
+function summarizeNominalMapGas_(mapObj, unitLabel) {
+  if (!mapObj || typeof mapObj !== 'object') {
+    return 'Belum ada nominal diatur (0 ' + unitLabel + ')';
+  }
+  var keys = Object.keys(mapObj).filter(function(k) {
+    return (Number(mapObj[k]) || 0) > 0;
+  }).sort();
+  if (keys.length === 0) {
+    return 'Belum ada nominal diatur (0 ' + unitLabel + ')';
+  }
+  var parts = keys.map(function(k) {
+    return k + ': ' + formatRupiahGas_(mapObj[k]);
+  });
+  return keys.length + ' ' + unitLabel + ' — ' + parts.join(' | ');
+}
+
+function readAllSettingsSheetMap_() {
+  var result = {};
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = resolveSheet_(ss, 'PengaturanSistem');
+    if (!sheet || sheet.getLastRow() < 2) return result;
+    var hm = getHeaderMap_(sheet);
+    var lastRow = sheet.getLastRow();
+    var rows = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getDisplayValues();
+    var idxKode = hm.map['kode'] !== undefined ? hm.map['kode'] : 0;
+    var idxMenu = hm.map['menu'] !== undefined ? hm.map['menu'] : 1;
+    var idxNama = hm.map['nama_pengaturan'] !== undefined ? hm.map['nama_pengaturan'] : 2;
+    var idxRingkasan = hm.map['ringkasan_nilai'] !== undefined ? hm.map['ringkasan_nilai'] : 3;
+    var idxJson = hm.map['nilai_json'] !== undefined ? hm.map['nilai_json'] : 4;
+    var idxUpdAt = hm.map['diperbarui_pada'] !== undefined ? hm.map['diperbarui_pada'] : 5;
+    var idxUpdBy = hm.map['diperbarui_oleh'] !== undefined ? hm.map['diperbarui_oleh'] : 6;
+    for (var i = 0; i < rows.length; i++) {
+      var kode = cleanSheetText_(rows[i][idxKode]).toUpperCase();
+      if (!kode) continue;
+      result[kode] = {
+        rowNum: i + 2,
+        kode: kode,
+        menu: cleanSheetText_(rows[i][idxMenu]),
+        nama_pengaturan: cleanSheetText_(rows[i][idxNama]),
+        ringkasan_nilai: cleanSheetText_(rows[i][idxRingkasan]),
+        nilai_json: cleanSheetText_(rows[i][idxJson]),
+        diperbarui_pada: cleanSheetText_(rows[i][idxUpdAt]),
+        diperbarui_oleh: cleanSheetText_(rows[i][idxUpdBy])
+      };
+    }
+  } catch (e) {}
+  return result;
+}
+
+function readSettingJsonFromSheet_(kode, preloadedMap) {
+  var key = String(kode || '').trim().toUpperCase();
+  if (!key) return null;
+  var map = preloadedMap || readAllSettingsSheetMap_();
+  var rec = map[key];
+  if (!rec || !rec.nilai_json) return null;
+  try {
+    return JSON.parse(rec.nilai_json);
+  } catch (e) {
+    return null;
+  }
+}
+
+function upsertSettingRowsToSheet_(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return 0;
+  var ss = getSpreadsheet_();
+  var sheet = ensureSheetWithHeaders_(ss, 'PengaturanSistem', SAPADAI_SHEETS.PengaturanSistem);
+  var hm = getHeaderMap_(sheet);
+  var idxKode = hm.map['kode'] !== undefined ? hm.map['kode'] : 0;
+  var existingRowByKode = {};
+  var lastRow = sheet.getLastRow();
+  if (lastRow >= 2) {
+    var kodeColVals = sheet.getRange(2, idxKode + 1, lastRow - 1, 1).getDisplayValues();
+    for (var r = 0; r < kodeColVals.length; r++) {
+      var k = cleanSheetText_(kodeColVals[r][0]).toUpperCase();
+      if (k && !existingRowByKode[k]) {
+        existingRowByKode[k] = r + 2;
+      }
+    }
+  }
+
+  var written = 0;
+  entries.forEach(function(item) {
+    if (!item || !item.kode) return;
+    var k = String(item.kode).trim().toUpperCase();
+    var jsonStr = typeof item.nilai_json === 'string' ? item.nilai_json : JSON.stringify(item.nilai_json || {});
+    var rowObj = {
+      kode: "'" + k,
+      menu: String(item.menu || ''),
+      nama_pengaturan: String(item.nama_pengaturan || k),
+      ringkasan_nilai: String(item.ringkasan_nilai || ''),
+      nilai_json: "'" + jsonStr,
+      diperbarui_pada: String(item.diperbarui_pada || nowWita_()),
+      diperbarui_oleh: String(item.diperbarui_oleh || 'Super Admin')
+    };
+    var targetRow = existingRowByKode[k] || -1;
+    writeRowByHeaderMap_(sheet, hm, targetRow, rowObj);
+    if (targetRow === -1) {
+      existingRowByKode[k] = sheet.getLastRow();
+    }
+    written++;
+  });
+  return written;
+}
+
+function buildScoringSettingsRows_(coreObj, tariffObj, nowStr, actorStr) {
+  var activeInds = (coreObj.indicators || []).filter(function(i) { return i.aktif && (Number(i.prioritas) || 0) > 0; });
+  var totalPrio = activeInds.reduce(function(s, i) { return s + (Number(i.prioritas) || 0); }, 0);
+  var activeKu = (coreObj.karyaUnggulan || []).filter(function(k) { return k.aktif !== false; });
+  var tariffMain = {
+    kafalahPokokRp: tariffObj.kafalahPokokRp,
+    tunjanganKinerjaPerPoinRp: tariffObj.tunjanganKinerjaPerPoinRp,
+    tunjanganIstriRp: tariffObj.tunjanganIstriRp,
+    tunjanganAnakRp: tariffObj.tunjanganAnakRp,
+    batasMaksimalKafalahRp: tariffObj.batasMaksimalKafalahRp,
+    showRincianKafalahToDai: Boolean(tariffObj.showRincianKafalahToDai)
+  };
+  return [
+    {
+      kode: 'BOBOT_INDIKATOR',
+      menu: 'Bobot & Level Kinerja',
+      nama_pengaturan: 'Bobot & Target Indikator Kinerja (0-100)',
+      ringkasan_nilai: activeInds.length + ' indikator aktif (Total Prioritas: ' + totalPrio + ', Batasi 100%: ' + (coreObj.capIndicatorAt100 !== false ? 'Ya' : 'Tidak') + ')',
+      nilai_json: JSON.stringify({
+        indicators: coreObj.indicators || [],
+        capIndicatorAt100: coreObj.capIndicatorAt100 !== false
+      }),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorStr
+    },
+    {
+      kode: 'LEVEL_KINERJA',
+      menu: 'Bobot & Level Kinerja',
+      nama_pengaturan: 'Rentang 4 Level Kinerja',
+      ringkasan_nilai: (coreObj.levels || []).map(function(l) {
+        return l.nama + ' (' + l.minScore + '–' + l.maxScore + ')';
+      }).join(' | '),
+      nilai_json: JSON.stringify(coreObj.levels || []),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorStr
+    },
+    {
+      kode: 'BONUS_KUD',
+      menu: 'Bobot & Level Kinerja',
+      nama_pengaturan: 'Nominal Bonus KUD (Karya Unggulan Dai)',
+      ringkasan_nilai: activeKu.map(function(k) {
+        return k.kode + ': ' + formatRupiahGas_(k.nominalRp);
+      }).join(' | '),
+      nilai_json: JSON.stringify(coreObj.karyaUnggulan || []),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorStr
+    },
+    {
+      kode: 'TARIF_KAFALAH_UTAMA',
+      menu: 'Kafalah & Bobot Kinerja',
+      nama_pengaturan: 'Tarif Pokok, Pengali Kinerja, Keluarga, Batas Maks & Rincian Dai',
+      ringkasan_nilai: 'Pokok: ' + formatRupiahGas_(tariffMain.kafalahPokokRp) +
+        ' | Kinerja/Poin: ' + formatRupiahGas_(tariffMain.tunjanganKinerjaPerPoinRp) +
+        ' | Istri: ' + formatRupiahGas_(tariffMain.tunjanganIstriRp) +
+        ' | Anak: ' + formatRupiahGas_(tariffMain.tunjanganAnakRp) +
+        ' | Batas Maks: ' + (tariffMain.batasMaksimalKafalahRp > 0 ? formatRupiahGas_(tariffMain.batasMaksimalKafalahRp) : 'Tanpa Batas') +
+        ' | Rincian Dai: ' + (tariffMain.showRincianKafalahToDai ? 'Tampil' : 'Sembunyi'),
+      nilai_json: JSON.stringify(tariffMain),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorStr
+    },
+    {
+      kode: 'TUNJANGAN_AMANAH',
+      menu: 'Bobot & Level Kinerja',
+      nama_pengaturan: 'Nominal Tunjangan Amanah',
+      ringkasan_nilai: summarizeNominalMapGas_(tariffObj.tunjanganAmanah, 'amanah'),
+      nilai_json: JSON.stringify(tariffObj.tunjanganAmanah || {}),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorStr
+    },
+    {
+      kode: 'TUNJANGAN_WILAYAH',
+      menu: 'Bobot & Level Kinerja',
+      nama_pengaturan: 'Nominal Tunjangan Wilayah per Provinsi',
+      ringkasan_nilai: summarizeNominalMapGas_(tariffObj.tunjanganWilayah, 'provinsi'),
+      nilai_json: JSON.stringify(tariffObj.tunjanganWilayah || {}),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorStr
+    }
+  ];
+}
+
+function syncAllSettingsToSheet_(actorName) {
+  var nowStr = nowWita_();
+  var actor = String(actorName || 'Super Admin');
+  var rows = [];
+
+  // 1. Bobot, Level, Bonus KUD, Tarif Kafalah, Amanah & Wilayah
+  var scoringRes = getKinerjaScoringConfig_();
+  var sc = (scoringRes && scoringRes.config) ? scoringRes.config : getDefaultKinerjaScoringConfig_();
+  rows = rows.concat(buildScoringSettingsRows_(sc, sc.kafalahTariff || getDefaultKafalahTariffConfig_(), sc.updatedAt || nowStr, sc.updatedBy || actor));
+
+  // 2. Pengaturan Tanggungan Kafalah (Izin Edit Admin, Pihak Penanggung, Termin)
+  var tangRes = getKafalahTanggunganConfig_();
+  var tc = (tangRes && tangRes.config) ? tangRes.config : getDefaultKafalahTanggunganConfig_();
+  rows.push({
+    kode: 'TANGGUNGAN_KAFALAH_CONFIG',
+    menu: 'Tanggungan Kafalah',
+    nama_pengaturan: 'Izin Edit Admin, Pihak Penanggung & Daftar Termin',
+    ringkasan_nilai: 'Edit Admin: ' + (tc.allowAdminEdit ? 'Diizinkan' : 'Terkunci') +
+      ' | Edit Admin Muslimah: ' + (tc.allowAdminMuslimahEdit ? 'Diizinkan' : 'Terkunci') +
+      ' | ' + (tc.pihakPenanggungOptions || []).length + ' Pihak Penanggung | ' +
+      (tc.terminOptions || []).length + ' Termin',
+    nilai_json: JSON.stringify(tc),
+    diperbarui_pada: tc.updatedAt || nowStr,
+    diperbarui_oleh: tc.updatedBy || actor
+  });
+
+  // 3. Pengaturan Perizinan & Jatah Cuti
+  var leaveRes = getLeaveConfig_();
+  var lc = (leaveRes && leaveRes.config) ? leaveRes.config : getDefaultLeaveConfig_();
+  rows.push({
+    kode: 'PERIZINAN_CONFIG',
+    menu: 'Perizinan',
+    nama_pengaturan: 'Jenis Perizinan & Jatah Cuti Semesteran',
+    ringkasan_nilai: 'Jatah Cuti: ' + lc.jatahCutiSemester + ' hari/semester | Jenis: ' + (lc.jenisPerizinan || []).join(', '),
+    nilai_json: JSON.stringify(lc),
+    diperbarui_pada: lc.updatedAt || nowStr,
+    diperbarui_oleh: lc.updatedBy || actor
+  });
+
+  // 4. Pengaturan Laporan Kinerja (Bulan, Amanah, Jadwal & Insidentil)
+  var kinInit = getKinerjaInitData_();
+  var allBulan = Array.isArray(kinInit.allBulan) ? kinInit.allBulan : [];
+  var amanahList = Array.isArray(kinInit.amanah) ? kinInit.amanah : [];
+  var kinCfg = kinInit.config || {};
+  var insIds = Array.isArray(kinCfg.insidentilUserIds) ? kinCfg.insidentilUserIds : [];
+  var kinCfgNoIds = Object.assign({}, kinCfg);
+  delete kinCfgNoIds.insidentilUserIds;
+
+  rows.push({
+    kode: 'KINERJA_BULAN',
+    menu: 'Laporan Kinerja',
+    nama_pengaturan: 'Daftar Bulan Laporan & Status Aktif',
+    ringkasan_nilai: allBulan.length + ' bulan (' + allBulan.filter(function(b) { return String(b.status || '').toLowerCase() === 'aktif'; }).map(function(b) { return b.nama_bulan; }).join(', ') + ')',
+    nilai_json: JSON.stringify(allBulan),
+    diperbarui_pada: nowStr,
+    diperbarui_oleh: actor
+  });
+  rows.push({
+    kode: 'KINERJA_AMANAH',
+    menu: 'Laporan Kinerja',
+    nama_pengaturan: 'Daftar Pilihan Amanah Laporan Kinerja',
+    ringkasan_nilai: amanahList.length + ' amanah — ' + amanahList.slice(0, 8).join(', ') + (amanahList.length > 8 ? ', ...' : ''),
+    nilai_json: JSON.stringify(amanahList),
+    diperbarui_pada: nowStr,
+    diperbarui_oleh: actor
+  });
+  rows.push({
+    kode: 'KINERJA_JADWAL_CONFIG',
+    menu: 'Laporan Kinerja',
+    nama_pengaturan: 'Jadwal Rutin, Jadwal Insidentil & Tombol Konfirmasi',
+    ringkasan_nilai: 'Rutin: ' + (kinCfgNoIds.rutinAktif !== false ? ('Aktif tgl ' + (kinCfgNoIds.rutinTanggalMulai || 1) + '–' + (kinCfgNoIds.rutinTanggalSelesai || 5)) : 'Nonaktif') +
+      ' | Insidentil: ' + (kinCfgNoIds.insidentilAktif ? 'Dibuka' : 'Ditutup'),
+    nilai_json: JSON.stringify(kinCfgNoIds),
+    diperbarui_pada: nowStr,
+    diperbarui_oleh: actor
+  });
+  rows.push({
+    kode: 'KINERJA_INSIDENTIL_IDS',
+    menu: 'Laporan Kinerja',
+    nama_pengaturan: 'Daftar ID Dai/Daiyah Jadwal Insidentil',
+    ringkasan_nilai: insIds.length + ' Dai/Daiyah terdaftar di jadwal insidentil',
+    nilai_json: JSON.stringify(insIds),
+    diperbarui_pada: nowStr,
+    diperbarui_oleh: actor
+  });
+
+  // 5. Pembagian Verifikator
+  var verRes = getVerifikatorAssignments_();
+  var verList = Array.isArray(verRes.assignments) ? verRes.assignments : [];
+  rows.push({
+    kode: 'VERIFIKATOR_ASSIGNMENTS',
+    menu: 'Verifikasi Laporan',
+    nama_pengaturan: 'Pembagian Cakupan Verifikator',
+    ringkasan_nilai: verList.length + ' verifikator terkonfigurasi',
+    nilai_json: JSON.stringify(verList),
+    diperbarui_pada: nowStr,
+    diperbarui_oleh: actor
+  });
+
+  // 6. Folder Google Drive
+  var drvList = getDriveFoldersConfig_();
+  rows.push({
+    kode: 'DRIVE_FOLDERS',
+    menu: 'Pengaturan',
+    nama_pengaturan: 'Folder Penyimpanan Google Drive',
+    ringkasan_nilai: drvList.map(function(f) { return f.label + ' (' + (f.folderId || '-') + ')'; }).join(' | '),
+    nilai_json: JSON.stringify(drvList),
+    diperbarui_pada: nowStr,
+    diperbarui_oleh: actor
+  });
+
+  // 7. Gateway WA & Email (tanpa mengekspos secret key ke sheet)
+  var props = PropertiesService.getScriptProperties();
+  var gwSummaryObj = {
+    wapisenderBaseUrl: props.getProperty('WAPISENDER_BASE_URL') || '',
+    wapisenderApiKeyConfigured: Boolean(props.getProperty('WAPISENDER_API_KEY')),
+    wapisenderDeviceKeyConfigured: Boolean(props.getProperty('WAPISENDER_DEVICE_KEY')),
+    emailSenderAlias: props.getProperty('EMAIL_SENDER_ALIAS') || '',
+    emailSenderName: props.getProperty('EMAIL_SENDER_NAME') || '',
+    driveFolderId: props.getProperty('DRIVE_FOLDER_ID') || DEFAULT_PHOTO_FOLDER_ID,
+    driveArchiveId: props.getProperty('DRIVE_ARCHIVE_ID') || DEFAULT_DRAF_FOLDER_ID
+  };
+  rows.push({
+    kode: 'GATEWAY_CONFIG',
+    menu: 'Pengaturan',
+    nama_pengaturan: 'Konfigurasi Gateway WhatsApp & Email',
+    ringkasan_nilai: 'WA API: ' + (gwSummaryObj.wapisenderApiKeyConfigured ? 'Terkonfigurasi' : 'Belum diatur') +
+      ' | Email: ' + (gwSummaryObj.emailSenderAlias || 'Default akun'),
+    nilai_json: JSON.stringify(gwSummaryObj),
+    diperbarui_pada: nowStr,
+    diperbarui_oleh: actor
+  });
+
+  return upsertSettingRowsToSheet_(rows);
 }
 
 /* ============================================================================
@@ -1866,7 +2232,28 @@ function saveGatewayConfig_(payload) {
   if (Object.keys(updates).length > 0) {
     props.setProperties(updates, false);
   }
-  return { ok: true, savedKeys: Object.keys(updates), timestamp: nowWita_() };
+  try {
+    var gwSummaryObj = {
+      wapisenderBaseUrl: props.getProperty('WAPISENDER_BASE_URL') || '',
+      wapisenderApiKeyConfigured: Boolean(props.getProperty('WAPISENDER_API_KEY')),
+      wapisenderDeviceKeyConfigured: Boolean(props.getProperty('WAPISENDER_DEVICE_KEY')),
+      emailSenderAlias: props.getProperty('EMAIL_SENDER_ALIAS') || '',
+      emailSenderName: props.getProperty('EMAIL_SENDER_NAME') || '',
+      driveFolderId: props.getProperty('DRIVE_FOLDER_ID') || DEFAULT_PHOTO_FOLDER_ID,
+      driveArchiveId: props.getProperty('DRIVE_ARCHIVE_ID') || DEFAULT_DRAF_FOLDER_ID
+    };
+    upsertSettingRowsToSheet_([{
+      kode: 'GATEWAY_CONFIG',
+      menu: 'Pengaturan',
+      nama_pengaturan: 'Konfigurasi Gateway WhatsApp & Email',
+      ringkasan_nilai: 'WA API: ' + (gwSummaryObj.wapisenderApiKeyConfigured ? 'Terkonfigurasi' : 'Belum diatur') +
+        ' | Email: ' + (gwSummaryObj.emailSenderAlias || 'Default akun'),
+      nilai_json: JSON.stringify(gwSummaryObj),
+      diperbarui_pada: nowWita_(),
+      diperbarui_oleh: String((payload && payload.actorName) || 'Super Admin')
+    }]);
+  } catch (eGwSheet) {}
+  return { ok: true, savedKeys: Object.keys(updates), savedToSheet: '17_Pengaturan_Sistem', timestamp: nowWita_() };
 }
 
 /* ============================================================================
@@ -4020,24 +4407,31 @@ function getKinerjaInitData_() {
   var serverTimeIsoWita = Utilities.formatDate(new Date(), 'Asia/Makassar', "yyyy-MM-dd'T'HH:mm:ss'+08:00'");
 
   try {
-    // 1. Baca Daftar Bulan dari ScriptProperties (ringan tanpa sheet tambahan), fallback ke Sheet Bulan jika pernah ada
-    var rawBulanProp = props.getProperty('KINERJA_BULAN_JSON');
-    if (rawBulanProp) {
-      try {
-        var parsedB = JSON.parse(rawBulanProp);
-        if (Array.isArray(parsedB)) allBulan = parsedB;
-      } catch (eB) {}
+    var settingsSheetMap = readAllSettingsSheetMap_();
+
+    // 1. Baca Daftar Bulan dari Sheet 17_Pengaturan_Sistem -> fallback ScriptProperties -> fallback Sheet Bulan
+    var sheetBulanJson = readSettingJsonFromSheet_('KINERJA_BULAN', settingsSheetMap);
+    if (Array.isArray(sheetBulanJson) && sheetBulanJson.length > 0) {
+      allBulan = sheetBulanJson;
     } else {
-      var sheetBulan = ss.getSheetByName('Bulan');
-      if (sheetBulan && sheetBulan.getLastRow() >= 2) {
-        var hmB = getHeaderMap_(sheetBulan);
-        var rowsB = sheetBulan.getRange(2, 1, sheetBulan.getLastRow() - 1, hmB.headers.length).getDisplayValues();
-        var idxNama = hmB.map['nama_bulan'] !== undefined ? hmB.map['nama_bulan'] : 0;
-        var idxStatus = hmB.map['status'] !== undefined ? hmB.map['status'] : 1;
-        for (var i = 0; i < rowsB.length; i++) {
-          var nb = String(rowsB[i][idxNama] || '').trim();
-          var st = String(rowsB[i][idxStatus] || '').trim();
-          if (nb) allBulan.push({ nama_bulan: nb, status: st || 'Tidak Aktif' });
+      var rawBulanProp = props.getProperty('KINERJA_BULAN_JSON');
+      if (rawBulanProp) {
+        try {
+          var parsedB = JSON.parse(rawBulanProp);
+          if (Array.isArray(parsedB)) allBulan = parsedB;
+        } catch (eB) {}
+      } else {
+        var sheetBulan = ss.getSheetByName('Bulan');
+        if (sheetBulan && sheetBulan.getLastRow() >= 2) {
+          var hmB = getHeaderMap_(sheetBulan);
+          var rowsB = sheetBulan.getRange(2, 1, sheetBulan.getLastRow() - 1, hmB.headers.length).getDisplayValues();
+          var idxNama = hmB.map['nama_bulan'] !== undefined ? hmB.map['nama_bulan'] : 0;
+          var idxStatus = hmB.map['status'] !== undefined ? hmB.map['status'] : 1;
+          for (var i = 0; i < rowsB.length; i++) {
+            var nb = String(rowsB[i][idxNama] || '').trim();
+            var st = String(rowsB[i][idxStatus] || '').trim();
+            if (nb) allBulan.push({ nama_bulan: nb, status: st || 'Tidak Aktif' });
+          }
         }
       }
     }
@@ -4050,22 +4444,27 @@ function getKinerjaInitData_() {
       }
     });
 
-    // 2. Baca Daftar Amanah dari ScriptProperties (ringan tanpa sheet tambahan), fallback ke Sheet Amanah jika pernah ada
-    var rawAmanahProp = props.getProperty('KINERJA_AMANAH_JSON');
-    if (rawAmanahProp) {
-      try {
-        var parsedA = JSON.parse(rawAmanahProp);
-        if (Array.isArray(parsedA)) amanahList = parsedA;
-      } catch (eA) {}
+    // 2. Baca Daftar Amanah dari Sheet 17_Pengaturan_Sistem -> fallback ScriptProperties -> fallback Sheet Amanah
+    var sheetAmanahJson = readSettingJsonFromSheet_('KINERJA_AMANAH', settingsSheetMap);
+    if (Array.isArray(sheetAmanahJson) && sheetAmanahJson.length > 0) {
+      amanahList = sheetAmanahJson;
     } else {
-      var sheetAmanah = ss.getSheetByName('Amanah');
-      if (sheetAmanah && sheetAmanah.getLastRow() >= 2) {
-        var hmA = getHeaderMap_(sheetAmanah);
-        var rowsA = sheetAmanah.getRange(2, 1, sheetAmanah.getLastRow() - 1, hmA.headers.length).getDisplayValues();
-        var idxAm = hmA.map['nama_amanah'] !== undefined ? hmA.map['nama_amanah'] : 0;
-        for (var a = 0; a < rowsA.length; a++) {
-          var am = String(rowsA[a][idxAm] || '').trim();
-          if (am) amanahList.push(am);
+      var rawAmanahProp = props.getProperty('KINERJA_AMANAH_JSON');
+      if (rawAmanahProp) {
+        try {
+          var parsedA = JSON.parse(rawAmanahProp);
+          if (Array.isArray(parsedA)) amanahList = parsedA;
+        } catch (eA) {}
+      } else {
+        var sheetAmanah = ss.getSheetByName('Amanah');
+        if (sheetAmanah && sheetAmanah.getLastRow() >= 2) {
+          var hmA = getHeaderMap_(sheetAmanah);
+          var rowsA = sheetAmanah.getRange(2, 1, sheetAmanah.getLastRow() - 1, hmA.headers.length).getDisplayValues();
+          var idxAm = hmA.map['nama_amanah'] !== undefined ? hmA.map['nama_amanah'] : 0;
+          for (var a = 0; a < rowsA.length; a++) {
+            var am = String(rowsA[a][idxAm] || '').trim();
+            if (am) amanahList.push(am);
+          }
         }
       }
     }
@@ -4073,17 +4472,27 @@ function getKinerjaInitData_() {
       amanahList = ['Pengurus DPW / DPD', 'Pengurus MWC / MWRa', 'Guru / Pengajar', 'Lainnya'];
     }
 
-    // 3. Baca Pengaturan Jadwal 1 (Rutin tgl 1-5), Jadwal 2 (Insidentil + Daftar Dai), & Tombol Konfirmasi dari ScriptProperties
-    var rawCfgProp = props.getProperty('KINERJA_CONFIG_JSON');
-    if (rawCfgProp) {
-      try {
-        var parsedC = JSON.parse(rawCfgProp);
-        if (parsedC && typeof parsedC === 'object') {
-          config = Object.assign(config, parsedC);
-        }
-      } catch (eC) {}
-      config.insidentilUserIds = readChunkedPropIds_(props, 'KINERJA_INSIDENTIL_IDS');
+    // 3. Baca Pengaturan Jadwal 1 & 2 dari Sheet 17_Pengaturan_Sistem -> fallback ScriptProperties
+    var sheetCfgJson = readSettingJsonFromSheet_('KINERJA_JADWAL_CONFIG', settingsSheetMap);
+    var sheetInsIdsJson = readSettingJsonFromSheet_('KINERJA_INSIDENTIL_IDS', settingsSheetMap);
+    if (sheetCfgJson && typeof sheetCfgJson === 'object') {
+      config = Object.assign(config, sheetCfgJson);
+      config.insidentilUserIds = Array.isArray(sheetInsIdsJson)
+        ? sheetInsIdsJson
+        : readChunkedPropIds_(props, 'KINERJA_INSIDENTIL_IDS');
     } else {
+      var rawCfgProp = props.getProperty('KINERJA_CONFIG_JSON');
+      if (rawCfgProp) {
+        try {
+          var parsedC = JSON.parse(rawCfgProp);
+          if (parsedC && typeof parsedC === 'object') {
+            config = Object.assign(config, parsedC);
+          }
+        } catch (eC) {}
+        config.insidentilUserIds = Array.isArray(sheetInsIdsJson)
+          ? sheetInsIdsJson
+          : readChunkedPropIds_(props, 'KINERJA_INSIDENTIL_IDS');
+      } else {
       var sheetPengaturan = ss.getSheetByName('Pengaturan');
       if (sheetPengaturan && sheetPengaturan.getLastRow() >= 2) {
         var hmP = getHeaderMap_(sheetPengaturan);
@@ -4124,6 +4533,7 @@ function getKinerjaInitData_() {
             .map(function(s) { return s.trim().toUpperCase(); })
             .filter(Boolean);
         }
+      }
       }
     }
   } catch (err) {
@@ -4525,11 +4935,35 @@ function saveKinerjaConfig_(payload) {
         }
       }
       delete cfgToKeep.insidentilUserIds;
-      props.setProperty('KINERJA_CONFIG_JSON', JSON.stringify(cfgToKeep));
+      try { props.setProperty('KINERJA_CONFIG_JSON', JSON.stringify(cfgToKeep)); } catch (eKp) {}
+
+      var nowAdm = nowWita_();
+      var actorAdm = String(payload.actorName || 'Admin');
+      upsertSettingRowsToSheet_([
+        {
+          kode: 'KINERJA_JADWAL_CONFIG',
+          menu: 'Laporan Kinerja',
+          nama_pengaturan: 'Jadwal Rutin, Jadwal Insidentil & Tombol Konfirmasi',
+          ringkasan_nilai: 'Rutin: ' + (cfgToKeep.rutinAktif !== false ? ('Aktif tgl ' + (cfgToKeep.rutinTanggalMulai || 1) + '–' + (cfgToKeep.rutinTanggalSelesai || 5)) : 'Nonaktif') +
+            ' | Insidentil: ' + (cfgToKeep.insidentilAktif ? 'Dibuka' : 'Ditutup'),
+          nilai_json: JSON.stringify(cfgToKeep),
+          diperbarui_pada: nowAdm,
+          diperbarui_oleh: actorAdm
+        },
+        {
+          kode: 'KINERJA_INSIDENTIL_IDS',
+          menu: 'Laporan Kinerja',
+          nama_pengaturan: 'Daftar ID Dai/Daiyah Jadwal Insidentil',
+          ringkasan_nilai: mergedIds.length + ' Dai/Daiyah terdaftar di jadwal insidentil',
+          nilai_json: JSON.stringify(mergedIds),
+          diperbarui_pada: nowAdm,
+          diperbarui_oleh: actorAdm
+        }
+      ]);
 
       logActivity_({
         actorId: String(payload.actorId || 'ADMIN'),
-        actorName: String(payload.actorName || 'Admin'),
+        actorName: actorAdm,
         actorRole: scopeGender === 'P' ? 'admin_muslimah' : 'admin',
         module: 'Laporan Kinerja',
         action: 'EDIT',
@@ -4541,7 +4975,11 @@ function saveKinerjaConfig_(payload) {
       return getKinerjaInitData_();
     }
 
-    // Mode Super Admin: simpan Bulan, Amanah, dan seluruh Config Jadwal 1 & 2 di ScriptProperties (tanpa perlu sheet tambahan)
+    // Mode Super Admin: simpan Bulan, Amanah, dan seluruh Config Jadwal 1 & 2 ke Sheet 17_Pengaturan_Sistem + ScriptProperties
+    var nowSa = nowWita_();
+    var actorSa = String(payload.actorName || 'Super Admin');
+    var sheetEntries = [];
+
     if (Array.isArray(payload.allBulan)) {
       var cleanBulan = [];
       payload.allBulan.forEach(function(item) {
@@ -4553,7 +4991,16 @@ function saveKinerjaConfig_(payload) {
           });
         }
       });
-      props.setProperty('KINERJA_BULAN_JSON', JSON.stringify(cleanBulan));
+      try { props.setProperty('KINERJA_BULAN_JSON', JSON.stringify(cleanBulan)); } catch (eB1) {}
+      sheetEntries.push({
+        kode: 'KINERJA_BULAN',
+        menu: 'Laporan Kinerja',
+        nama_pengaturan: 'Daftar Bulan Laporan & Status Aktif',
+        ringkasan_nilai: cleanBulan.length + ' bulan (' + cleanBulan.filter(function(b) { return String(b.status || '').toLowerCase() === 'aktif'; }).map(function(b) { return b.nama_bulan; }).join(', ') + ')',
+        nilai_json: JSON.stringify(cleanBulan),
+        diperbarui_pada: nowSa,
+        diperbarui_oleh: actorSa
+      });
     }
 
     if (Array.isArray(payload.amanah)) {
@@ -4562,7 +5009,16 @@ function saveKinerjaConfig_(payload) {
         var s = String(am || '').trim();
         if (s && cleanAmanah.indexOf(s) === -1) cleanAmanah.push(s);
       });
-      props.setProperty('KINERJA_AMANAH_JSON', JSON.stringify(cleanAmanah));
+      try { props.setProperty('KINERJA_AMANAH_JSON', JSON.stringify(cleanAmanah)); } catch (eA1) {}
+      sheetEntries.push({
+        kode: 'KINERJA_AMANAH',
+        menu: 'Laporan Kinerja',
+        nama_pengaturan: 'Daftar Pilihan Amanah Laporan Kinerja',
+        ringkasan_nilai: cleanAmanah.length + ' amanah — ' + cleanAmanah.slice(0, 8).join(', ') + (cleanAmanah.length > 8 ? ', ...' : ''),
+        nilai_json: JSON.stringify(cleanAmanah),
+        diperbarui_pada: nowSa,
+        diperbarui_oleh: actorSa
+      });
     }
 
     if (payload.config && typeof payload.config === 'object') {
@@ -4570,16 +5026,40 @@ function saveKinerjaConfig_(payload) {
       var idsToSave = Array.isArray(cfg.insidentilUserIds)
         ? cfg.insidentilUserIds
         : (currentInit.config && currentInit.config.insidentilUserIds) || [];
-      writeChunkedPropIds_(props, 'KINERJA_INSIDENTIL_IDS', idsToSave);
+      try { writeChunkedPropIds_(props, 'KINERJA_INSIDENTIL_IDS', idsToSave); } catch (eId1) {}
 
       var cfgWithoutIds = Object.assign({}, cfg);
       delete cfgWithoutIds.insidentilUserIds;
-      props.setProperty('KINERJA_CONFIG_JSON', JSON.stringify(cfgWithoutIds));
+      try { props.setProperty('KINERJA_CONFIG_JSON', JSON.stringify(cfgWithoutIds)); } catch (eC1) {}
+
+      sheetEntries.push({
+        kode: 'KINERJA_JADWAL_CONFIG',
+        menu: 'Laporan Kinerja',
+        nama_pengaturan: 'Jadwal Rutin, Jadwal Insidentil & Tombol Konfirmasi',
+        ringkasan_nilai: 'Rutin: ' + (cfgWithoutIds.rutinAktif !== false ? ('Aktif tgl ' + (cfgWithoutIds.rutinTanggalMulai || 1) + '–' + (cfgWithoutIds.rutinTanggalSelesai || 5)) : 'Nonaktif') +
+          ' | Insidentil: ' + (cfgWithoutIds.insidentilAktif ? 'Dibuka' : 'Ditutup'),
+        nilai_json: JSON.stringify(cfgWithoutIds),
+        diperbarui_pada: nowSa,
+        diperbarui_oleh: actorSa
+      });
+      sheetEntries.push({
+        kode: 'KINERJA_INSIDENTIL_IDS',
+        menu: 'Laporan Kinerja',
+        nama_pengaturan: 'Daftar ID Dai/Daiyah Jadwal Insidentil',
+        ringkasan_nilai: idsToSave.length + ' Dai/Daiyah terdaftar di jadwal insidentil',
+        nilai_json: JSON.stringify(idsToSave),
+        diperbarui_pada: nowSa,
+        diperbarui_oleh: actorSa
+      });
+    }
+
+    if (sheetEntries.length > 0) {
+      upsertSettingRowsToSheet_(sheetEntries);
     }
 
     logActivity_({
       actorId: String(payload.actorId || 'SUPER_ADMIN'),
-      actorName: String(payload.actorName || 'Super Admin'),
+      actorName: actorSa,
       actorRole: 'super_admin',
       module: 'Laporan Kinerja',
       action: 'EDIT',
@@ -4720,32 +5200,86 @@ function getDefaultKinerjaScoringConfig_() {
 function getKinerjaScoringConfig_() {
   var defaults = getDefaultKinerjaScoringConfig_();
   try {
+    var sheetMap = readAllSettingsSheetMap_();
     var props = PropertiesService.getScriptProperties();
+
+    // 1. Baca fallback dari ScriptProperties terlebih dahulu
+    var propCore = {};
     var raw = props.getProperty('KINERJA_SCORING_CONFIG_JSON');
-    var rawTariff = props.getProperty('KAFALAH_TARIFF_CONFIG_JSON');
-
-    var parsed = {};
     if (raw) {
-      var tmp = JSON.parse(raw);
-      if (tmp && typeof tmp === 'object') parsed = tmp;
+      try {
+        var tmp = JSON.parse(raw);
+        if (tmp && typeof tmp === 'object') propCore = tmp;
+      } catch (e1) {}
     }
 
-    var parsedTariff = null;
+    var propTariff = null;
+    var rawTariff = props.getProperty('KAFALAH_TARIFF_CONFIG_JSON');
     if (rawTariff) {
-      var tmpT = JSON.parse(rawTariff);
-      if (tmpT && typeof tmpT === 'object') parsedTariff = tmpT;
-    } else if (parsed.kafalahTariff && typeof parsed.kafalahTariff === 'object') {
-      parsedTariff = parsed.kafalahTariff;
+      try {
+        var tmpT = JSON.parse(rawTariff);
+        if (tmpT && typeof tmpT === 'object') propTariff = tmpT;
+      } catch (e2) {}
+    } else if (propCore.kafalahTariff && typeof propCore.kafalahTariff === 'object') {
+      propTariff = propCore.kafalahTariff;
     }
 
-    var merged = Object.assign({}, defaults, parsed);
+    // 2. Prioritaskan data dari Sheet 17_Pengaturan_Sistem bila sudah tersimpan di Sheet
+    var merged = Object.assign({}, defaults, propCore);
+    var shBobot = readSettingJsonFromSheet_('BOBOT_INDIKATOR', sheetMap);
+    if (shBobot && typeof shBobot === 'object') {
+      if (Array.isArray(shBobot.indicators) && shBobot.indicators.length > 0) {
+        merged.indicators = shBobot.indicators;
+      }
+      if (shBobot.capIndicatorAt100 !== undefined) {
+        merged.capIndicatorAt100 = Boolean(shBobot.capIndicatorAt100);
+      }
+    }
+    var shLevels = readSettingJsonFromSheet_('LEVEL_KINERJA', sheetMap);
+    if (Array.isArray(shLevels) && shLevels.length === 4) {
+      merged.levels = shLevels;
+    }
+    var shKud = readSettingJsonFromSheet_('BONUS_KUD', sheetMap);
+    if (Array.isArray(shKud) && shKud.length > 0) {
+      merged.karyaUnggulan = shKud;
+    }
+
+    var shTariffMain = readSettingJsonFromSheet_('TARIF_KAFALAH_UTAMA', sheetMap);
+    var shAmanahMap = readSettingJsonFromSheet_('TUNJANGAN_AMANAH', sheetMap);
+    var shWilayahMap = readSettingJsonFromSheet_('TUNJANGAN_WILAYAH', sheetMap);
+
+    var combinedTariff = normalizeKafalahTariffConfig_(propTariff);
+    if (shTariffMain && typeof shTariffMain === 'object') {
+      combinedTariff = normalizeKafalahTariffConfig_(shTariffMain, combinedTariff);
+    }
+    if (shAmanahMap && typeof shAmanahMap === 'object') {
+      combinedTariff.tunjanganAmanah = sanitizeNominalMap_(shAmanahMap);
+    }
+    if (shWilayahMap && typeof shWilayahMap === 'object') {
+      combinedTariff.tunjanganWilayah = sanitizeNominalMap_(shWilayahMap);
+    }
+
+    // Ambil metadata pembaruan terbaru dari Sheet bila tersedia
+    var metaRow = sheetMap['TARIF_KAFALAH_UTAMA'] || sheetMap['TUNJANGAN_AMANAH'] || sheetMap['TUNJANGAN_WILAYAH'] || sheetMap['BOBOT_INDIKATOR'];
+    if (metaRow) {
+      if (metaRow.diperbarui_pada) merged.updatedAt = metaRow.diperbarui_pada;
+      if (metaRow.diperbarui_oleh) merged.updatedBy = metaRow.diperbarui_oleh;
+    }
+
     if (!Array.isArray(merged.indicators) || merged.indicators.length === 0) merged.indicators = defaults.indicators;
     if (!Array.isArray(merged.levels) || merged.levels.length !== 4) merged.levels = defaults.levels;
     if (!Array.isArray(merged.karyaUnggulan) || merged.karyaUnggulan.length === 0) merged.karyaUnggulan = defaults.karyaUnggulan;
-    merged.kafalahTariff = normalizeKafalahTariffConfig_(parsedTariff);
-    return { ok: true, config: merged, tariffSchemaVersion: 2, timestamp: nowWita_() };
+    merged.kafalahTariff = combinedTariff;
+
+    return {
+      ok: true,
+      config: merged,
+      tariffSchemaVersion: 2,
+      savedToSheet: '17_Pengaturan_Sistem',
+      timestamp: nowWita_()
+    };
   } catch (err) {
-    return { ok: true, config: defaults, tariffSchemaVersion: 2, timestamp: nowWita_() };
+    return { ok: true, config: defaults, tariffSchemaVersion: 2, savedToSheet: '17_Pengaturan_Sistem', timestamp: nowWita_() };
   }
 }
 
@@ -4760,18 +5294,11 @@ function saveKinerjaScoringConfig_(payload) {
     var defaults = getDefaultKinerjaScoringConfig_();
     var props = PropertiesService.getScriptProperties();
 
-    var existingTariff = null;
-    try {
-      var rawPrevTariff = props.getProperty('KAFALAH_TARIFF_CONFIG_JSON');
-      if (rawPrevTariff) {
-        var parsedPrevTariff = JSON.parse(rawPrevTariff);
-        if (parsedPrevTariff && typeof parsedPrevTariff === 'object') {
-          existingTariff = parsedPrevTariff;
-        }
-      }
-    } catch (ePrev) {
-      existingTariff = null;
-    }
+    // Ambil konfigurasi tarif yang sudah ada (dari Sheet 17_Pengaturan_Sistem atau ScriptProperties)
+    var existingRes = getKinerjaScoringConfig_();
+    var existingTariff = (existingRes && existingRes.config && existingRes.config.kafalahTariff)
+      ? existingRes.config.kafalahTariff
+      : null;
 
     var cleanIndicators = Array.isArray(incoming.indicators) && incoming.indicators.length > 0
       ? incoming.indicators.map(function(item) {
@@ -4831,8 +5358,13 @@ function saveKinerjaScoringConfig_(payload) {
       updatedBy: actorStr
     };
 
-    props.setProperty('KINERJA_SCORING_CONFIG_JSON', JSON.stringify(toSaveCore));
-    props.setProperty('KAFALAH_TARIFF_CONFIG_JSON', JSON.stringify(cleanTariff));
+    // 1. WAJIB simpan ke Sheet 17_Pengaturan_Sistem (sumber utama yang transparan & bisa dicek langsung di Spreadsheet)
+    var sheetRows = buildScoringSettingsRows_(toSaveCore, cleanTariff, nowStr, actorStr);
+    upsertSettingRowsToSheet_(sheetRows);
+
+    // 2. Cerminkan juga ke ScriptProperties sebagai cache cadangan (aman terhadap batas 9KB)
+    try { props.setProperty('KINERJA_SCORING_CONFIG_JSON', JSON.stringify(toSaveCore)); } catch (eP1) {}
+    try { props.setProperty('KAFALAH_TARIFF_CONFIG_JSON', JSON.stringify(cleanTariff)); } catch (eP2) {}
 
     var fullSaved = Object.assign({}, toSaveCore, { kafalahTariff: cleanTariff });
 
@@ -4843,11 +5375,20 @@ function saveKinerjaScoringConfig_(payload) {
       module: 'Bobot & Level Kinerja',
       action: 'EDIT',
       targetId: 'KINERJA_SCORING_CONFIG',
-      summary: 'Memperbarui bobot indikator kinerja, 4 level, nominal Karya Unggulan & tarif komponen Kafalah',
+      summary: 'Simpan Bobot, Level, Bonus KUD & Tarif Kafalah (' +
+        Object.keys(cleanTariff.tunjanganAmanah).length + ' amanah, ' +
+        Object.keys(cleanTariff.tunjanganWilayah).length + ' provinsi, Rincian Dai=' +
+        (cleanTariff.showRincianKafalahToDai ? 'Tampil' : 'Sembunyi') + ')',
       status: 'BERHASIL'
     });
 
-    return { ok: true, config: fullSaved, tariffSchemaVersion: 2, timestamp: nowStr };
+    return {
+      ok: true,
+      config: fullSaved,
+      tariffSchemaVersion: 2,
+      savedToSheet: '17_Pengaturan_Sistem',
+      timestamp: nowStr
+    };
   } catch (err) {
     return { ok: false, error: 'Gagal menyimpan konfigurasi bobot & tarif kafalah: ' + err.message };
   } finally {
@@ -4883,9 +5424,11 @@ function getDefaultLeaveConfig_() {
 function getLeaveConfig_() {
   var defaults = getDefaultLeaveConfig_();
   try {
-    var raw = PropertiesService.getScriptProperties().getProperty('PERIZINAN_CONFIG_JSON');
-    if (!raw) return { ok: true, config: defaults, timestamp: nowWita_() };
-    var parsed = JSON.parse(raw);
+    var parsed = readSettingJsonFromSheet_('PERIZINAN_CONFIG');
+    if (!parsed || typeof parsed !== 'object') {
+      var raw = PropertiesService.getScriptProperties().getProperty('PERIZINAN_CONFIG_JSON');
+      if (raw) parsed = JSON.parse(raw);
+    }
     if (!parsed || typeof parsed !== 'object') return { ok: true, config: defaults, timestamp: nowWita_() };
     var list = Array.isArray(parsed.jenisPerizinan)
       ? parsed.jenisPerizinan.map(function(s) { return String(s || '').trim(); }).filter(Boolean)
@@ -4919,16 +5462,27 @@ function saveLeaveConfig_(payload) {
     if (cleanList.length === 0) {
       return { ok: false, error: 'Minimal harus ada 1 jenis perizinan.' };
     }
+    var nowStr = nowWita_();
+    var actorStr = String((payload && payload.actorName) || 'Super Admin');
     var toSave = {
       jenisPerizinan: cleanList,
       jatahCutiSemester: Math.max(1, Number(incoming && incoming.jatahCutiSemester) || 14),
-      updatedAt: nowWita_(),
-      updatedBy: String((payload && payload.actorName) || 'Super Admin')
+      updatedAt: nowStr,
+      updatedBy: actorStr
     };
-    PropertiesService.getScriptProperties().setProperty('PERIZINAN_CONFIG_JSON', JSON.stringify(toSave));
+    upsertSettingRowsToSheet_([{
+      kode: 'PERIZINAN_CONFIG',
+      menu: 'Perizinan',
+      nama_pengaturan: 'Jenis Perizinan & Jatah Cuti Semesteran',
+      ringkasan_nilai: 'Jatah Cuti: ' + toSave.jatahCutiSemester + ' hari/semester | Jenis: ' + cleanList.join(', '),
+      nilai_json: JSON.stringify(toSave),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorStr
+    }]);
+    try { PropertiesService.getScriptProperties().setProperty('PERIZINAN_CONFIG_JSON', JSON.stringify(toSave)); } catch (eLp) {}
     logActivity_({
       actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
-      actorName: String((payload && payload.actorName) || 'Super Admin'),
+      actorName: actorStr,
       actorRole: 'super_admin',
       module: 'Perizinan',
       action: 'EDIT',
@@ -4936,7 +5490,7 @@ function saveLeaveConfig_(payload) {
       summary: 'Memperbarui ' + cleanList.length + ' jenis perizinan & jatah cuti ' + toSave.jatahCutiSemester + ' hari/semester',
       status: 'BERHASIL'
     });
-    return { ok: true, config: toSave, timestamp: nowWita_() };
+    return { ok: true, config: toSave, savedToSheet: '17_Pengaturan_Sistem', timestamp: nowStr };
   } catch (err) {
     return { ok: false, error: 'Gagal menyimpan pengaturan perizinan: ' + err.message };
   } finally {
@@ -4993,9 +5547,11 @@ function sanitizeTerminOptionsGas_(rawList, fallbackList) {
 function getKafalahTanggunganConfig_() {
   var defaults = getDefaultKafalahTanggunganConfig_();
   try {
-    var raw = PropertiesService.getScriptProperties().getProperty('KAFALAH_TANGGUNGAN_CONFIG_JSON');
-    if (!raw) return { ok: true, config: defaults, timestamp: nowWita_() };
-    var parsed = JSON.parse(raw);
+    var parsed = readSettingJsonFromSheet_('TANGGUNGAN_KAFALAH_CONFIG');
+    if (!parsed || typeof parsed !== 'object') {
+      var raw = PropertiesService.getScriptProperties().getProperty('KAFALAH_TANGGUNGAN_CONFIG_JSON');
+      if (raw) parsed = JSON.parse(raw);
+    }
     if (!parsed || typeof parsed !== 'object') return { ok: true, config: defaults, timestamp: nowWita_() };
     var pihak = Array.isArray(parsed.pihakPenanggungOptions)
       ? parsed.pihakPenanggungOptions.map(function(s) { return String(s || '').trim(); }).filter(Boolean)
@@ -5042,20 +5598,33 @@ function saveKafalahTanggunganConfig_(payload) {
       return t.nama + ' (Tgl ' + (t.tanggalMulai === t.tanggalSelesai ? t.tanggalMulai : (t.tanggalMulai + '–' + t.tanggalSelesai)) + ')';
     });
 
+    var nowStr = nowWita_();
+    var actorStr = String((payload && payload.actorName) || 'Super Admin');
     var toSave = {
       allowAdminEdit: Boolean(incoming && incoming.allowAdminEdit),
       allowAdminMuslimahEdit: Boolean(incoming && incoming.allowAdminMuslimahEdit),
       pihakPenanggungOptions: cleanPihak,
       terminOptions: cleanTerminOptions,
       terminPresets: cleanTerminPresets,
-      updatedAt: nowWita_(),
-      updatedBy: String((payload && payload.actorName) || 'Super Admin')
+      updatedAt: nowStr,
+      updatedBy: actorStr
     };
 
-    PropertiesService.getScriptProperties().setProperty('KAFALAH_TANGGUNGAN_CONFIG_JSON', JSON.stringify(toSave));
+    upsertSettingRowsToSheet_([{
+      kode: 'TANGGUNGAN_KAFALAH_CONFIG',
+      menu: 'Tanggungan Kafalah',
+      nama_pengaturan: 'Izin Edit Admin, Pihak Penanggung & Daftar Termin',
+      ringkasan_nilai: 'Edit Admin: ' + (toSave.allowAdminEdit ? 'Diizinkan' : 'Terkunci') +
+        ' | Edit Admin Muslimah: ' + (toSave.allowAdminMuslimahEdit ? 'Diizinkan' : 'Terkunci') +
+        ' | ' + cleanPihak.length + ' Pihak Penanggung | ' + cleanTerminOptions.length + ' Termin',
+      nilai_json: JSON.stringify(toSave),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorStr
+    }]);
+    try { PropertiesService.getScriptProperties().setProperty('KAFALAH_TANGGUNGAN_CONFIG_JSON', JSON.stringify(toSave)); } catch (eTp) {}
     logActivity_({
       actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
-      actorName: String((payload && payload.actorName) || 'Super Admin'),
+      actorName: actorStr,
       actorRole: 'super_admin',
       module: 'Tanggungan Kafalah',
       action: 'EDIT',
@@ -5065,7 +5634,7 @@ function saveKafalahTanggunganConfig_(payload) {
         ', ' + cleanPihak.length + ' pihak penanggung, ' + cleanTerminOptions.length + ' termin',
       status: 'BERHASIL'
     });
-    return { ok: true, config: toSave, timestamp: nowWita_() };
+    return { ok: true, config: toSave, savedToSheet: '17_Pengaturan_Sistem', timestamp: nowStr };
   } catch (err) {
     return { ok: false, error: 'Gagal menyimpan pengaturan tanggungan kafalah: ' + err.message };
   } finally {
@@ -5769,6 +6338,14 @@ function saveKinerjaVerifikasi_(payload) {
 
 function getVerifikatorAssignments_() {
   try {
+    var fromSheet = readSettingJsonFromSheet_('VERIFIKATOR_ASSIGNMENTS');
+    if (Array.isArray(fromSheet)) {
+      return {
+        ok: true,
+        assignments: fromSheet,
+        timestamp: nowWita_()
+      };
+    }
     var props = PropertiesService.getScriptProperties();
     var data = readChunkedJsonProp_(props, 'VERIFIKATOR_ASSIGNMENTS_JSON', []);
     return {
@@ -5811,12 +6388,24 @@ function saveVerifikatorAssignments_(payload) {
       });
     });
 
+    var nowStr = nowWita_();
+    var actorStr = String((payload && payload.actorName) || 'Super Admin');
+    upsertSettingRowsToSheet_([{
+      kode: 'VERIFIKATOR_ASSIGNMENTS',
+      menu: 'Verifikasi Laporan',
+      nama_pengaturan: 'Pembagian Cakupan Verifikator',
+      ringkasan_nilai: cleaned.length + ' verifikator terkonfigurasi',
+      nilai_json: JSON.stringify(cleaned),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorStr
+    }]);
+
     var props = PropertiesService.getScriptProperties();
-    writeChunkedJsonProp_(props, 'VERIFIKATOR_ASSIGNMENTS_JSON', cleaned);
+    try { writeChunkedJsonProp_(props, 'VERIFIKATOR_ASSIGNMENTS_JSON', cleaned); } catch (eVp) {}
 
     logActivity_({
       actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
-      actorName: String((payload && payload.actorName) || 'Super Admin'),
+      actorName: actorStr,
       actorRole: 'super_admin',
       module: 'Pembagian Verifikator',
       action: 'EDIT',
@@ -5825,7 +6414,7 @@ function saveVerifikatorAssignments_(payload) {
       status: 'BERHASIL'
     });
 
-    return { ok: true, assignments: cleaned, timestamp: nowWita_() };
+    return { ok: true, assignments: cleaned, savedToSheet: '17_Pengaturan_Sistem', timestamp: nowStr };
   } catch (err) {
     return { ok: false, error: 'Gagal menyimpan pembagian verifikator: ' + err.message };
   } finally {

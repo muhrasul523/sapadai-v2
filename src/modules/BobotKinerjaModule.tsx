@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Award,
@@ -122,9 +122,31 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
     a5_jml: 0,
   });
 
+  const lastSyncedConfigKeyRef = useRef<string>('');
+
+  const serializeComparableConfig = (cfg: KinerjaScoringConfig): string => {
+    const norm = normalizeKinerjaScoringConfig(cfg);
+    return JSON.stringify({
+      indicators: norm.indicators,
+      levels: norm.levels,
+      karyaUnggulan: norm.karyaUnggulan,
+      kafalahTariff: norm.kafalahTariff,
+    });
+  };
+
   useEffect(() => {
-    setDraft(normalizeKinerjaScoringConfig(config));
+    const normalized = normalizeKinerjaScoringConfig(config);
+    const key = serializeComparableConfig(normalized);
+    if (lastSyncedConfigKeyRef.current !== key) {
+      lastSyncedConfigKeyRef.current = key;
+      setDraft(normalized);
+    }
   }, [config]);
+
+  const hasUnsavedChanges = useMemo(
+    () => serializeComparableConfig(draft) !== serializeComparableConfig(config),
+    [draft, config]
+  );
 
   useEffect(() => {
     let mounted = true;
@@ -651,11 +673,11 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
 
   const handleSave = async () => {
     if (weightSummary.totalPrioritas <= 0) {
-      onToast('Minimal satu indikator penilaian kinerja harus aktif dengan prioritas > 0.', 'error');
+      onToast('Minimal satu indikator penilaian kinerja harus aktif dengan prioritas > 0 (cek Tab 1).', 'error');
       return;
     }
     if (levelValidation.length > 0) {
-      onToast(levelValidation[0], 'error');
+      onToast(`Periksa Tab 1 (Bobot & 4 Level): ${levelValidation[0]}`, 'error');
       return;
     }
     const ok = await onSaveConfig(draft);
@@ -697,6 +719,12 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">
+          {hasUnsavedChanges && (
+            <span className="inline-flex items-center gap-1.5 rounded-xl px-2.5 py-1.5 text-[11px] font-extrabold bg-amber-500/15 text-amber-700 dark:text-amber-300 border border-amber-500/30">
+              <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+              Perubahan belum disimpan
+            </span>
+          )}
           <button
             type="button"
             onClick={() => setResetModalOpen(true)}
@@ -717,6 +745,24 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
           </button>
         </div>
       </div>
+
+      {levelValidation.length > 0 && activeTab !== 'nilai_kinerja' && (
+        <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 flex flex-wrap items-center justify-between gap-2 text-xs text-rose-700 dark:text-rose-300">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>
+              Pengaturan belum dapat disimpan karena ada kendala di Tab 1 (4 Level Kinerja): {levelValidation[0]}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveTab('nilai_kinerja')}
+            className="rounded-lg bg-rose-600 px-3 py-1.5 text-[11px] font-extrabold text-white cursor-pointer"
+          >
+            Perbaiki di Tab 1
+          </button>
+        </div>
+      )}
 
       {/* 3 Bagian Terpisah — Tab Switcher */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
@@ -1680,7 +1726,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full xl:w-[540px] shrink-0">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 w-full xl:w-[680px] shrink-0">
                 <div className="relative w-full">
                   <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
                   <input
@@ -1710,7 +1756,17 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   title="Ambil ulang daftar Amanah terbaru dari Menu Laporan Kinerja"
                 >
                   <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${syncingAmanah ? 'animate-spin' : ''}`} />
-                  <span className="truncate">{syncingAmanah ? 'Menyinkronkan...' : 'Sinkronkan Amanah'}</span>
+                  <span className="truncate">{syncingAmanah ? 'Menyinkronkan...' : 'Sinkronkan'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={isSaving}
+                  className="btn-primary !min-h-0 h-9 w-full justify-center text-xs whitespace-nowrap"
+                  title="Simpan nominal Tunjangan Amanah ke Sheet 17_Pengaturan_Sistem"
+                >
+                  {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" /> : <Save className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="truncate">{isSaving ? 'Menyimpan...' : 'Simpan Amanah'}</span>
                 </button>
               </div>
             </div>
@@ -1832,7 +1888,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                 </div>
               </div>
 
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full xl:w-[540px] shrink-0">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2 w-full xl:w-[680px] shrink-0">
                 <div className="relative w-full">
                   <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
                   <input
@@ -1865,6 +1921,16 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   }`}
                 >
                   {wilayahOnlyRelevant ? 'Ada SDM / Tarif' : 'Semua Provinsi'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={isSaving}
+                  className="btn-primary !min-h-0 h-9 w-full justify-center text-xs whitespace-nowrap"
+                  title="Simpan nominal Tunjangan Wilayah ke Sheet 17_Pengaturan_Sistem"
+                >
+                  {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" /> : <Save className="h-3.5 w-3.5 shrink-0" />}
+                  <span className="truncate">{isSaving ? 'Menyimpan...' : 'Simpan Wilayah'}</span>
                 </button>
               </div>
             </div>

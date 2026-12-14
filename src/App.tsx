@@ -1007,7 +1007,13 @@ export default function App() {
                 }
                 if (res.backendNeedsRedeploy && session.role === 'super_admin') {
                   showToast(
-                    'Pengaturan tersimpan di perangkat ini. Silakan perbarui deploy Code.gs (New Version) agar sinkron ke semua akun & perangkat.'
+                    'Tersimpan sementara di perangkat ini, namun server Apps Script masih versi lama. Salin Code.gs terbaru, jalankan setupSheets, lalu Deploy -> New Version agar tersimpan permanen di Sheet 17_Pengaturan_Sistem.'
+                  );
+                  return false;
+                }
+                if (res.savedToSheet && session.role === 'super_admin') {
+                  showToast(
+                    `Pengaturan Bobot, Level, Bonus KUD & Tarif Kafalah berhasil tersimpan di Sheet ${res.savedToSheet}.`
                   );
                   return false;
                 }
