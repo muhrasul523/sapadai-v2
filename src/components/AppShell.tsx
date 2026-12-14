@@ -44,6 +44,7 @@ import { BrandMark, SyariAvatar } from './BrandMark';
 import { PWAInstallControl } from './PWAInstallControl';
 import { ThemeControls } from './ThemeControls';
 import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
+import { getGenderTerms } from '../utils/genderLabels';
 
 interface NavItem {
   key: MenuKey;
@@ -257,33 +258,33 @@ export const AppShell: React.FC<AppShellProps> = ({
   const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => item.roles.includes(role));
 
   const getRoleNavLabel = (item: NavItem): string => {
-    const isFemaleRole = role === 'admin_muslimah' || role === 'daiyah';
+    const terms = getGenderTerms(role);
     const isPersonal = role === 'dai' || role === 'daiyah';
     if (item.key === 'penempatan') {
       if (isPersonal) return 'Penempatan Saya';
-      return isFemaleRole ? 'Penempatan Daiyah' : 'Penempatan Dai';
+      return `Penempatan ${terms.dai}`;
     }
     if (item.key === 'akun') {
-      return isPersonal ? 'Akun Saya' : isFemaleRole ? 'Akun Daiyah' : 'Akun Dai';
+      return isPersonal ? 'Akun Saya' : `Akun ${terms.dai}`;
     }
     if (item.key === 'profil') {
-      return isPersonal ? 'Profil Saya' : isFemaleRole ? 'Profil Daiyah' : 'Profil Dai';
+      return isPersonal ? 'Profil Saya' : `Profil ${terms.dai}`;
     }
     if (item.key === 'laporan') {
-      return isFemaleRole ? 'Laporan Kinerja Daiyah' : 'Laporan Kinerja Dai';
+      return `Laporan Kinerja ${terms.dai}`;
     }
     if (item.key === 'tren_kinerja') {
       if (isPersonal) return 'Tren & Nilai Kinerja Saya';
-      return isFemaleRole ? 'Tren & Nilai Kinerja Daiyah' : 'Tren & Nilai Kinerja';
+      return `Tren & Nilai Kinerja`;
     }
     if (item.key === 'kinerja_kafalah') {
-      return isFemaleRole ? 'Kinerja & Kafalah Daiyah' : 'Kinerja dan Kafalah Dai';
+      return `Kinerja & Kafalah ${terms.dai}`;
     }
     if (item.key === 'tanggungan_kafalah') {
-      return isFemaleRole ? 'Tanggungan Kafalah' : 'Tanggungan Kafalah Dai';
+      return `Tanggungan Kafalah`;
     }
     if (item.key === 'perizinan') {
-      return isFemaleRole ? 'Perizinan Daiyah' : 'Perizinan Dai';
+      return `Perizinan ${terms.dai}`;
     }
     return item.label;
   };
@@ -308,7 +309,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   const renderSidebarBody = (isMobile = false) => {
     const isMini = collapsed && !isMobile;
     return (
-      <div className="flex h-full flex-col">
+      <div className="flex h-full min-h-0 flex-col overflow-hidden">
         {/* Brand Header — Tombol ciutkan/perluas selalu di atas, tidak pernah pindah ke bawah */}
         <div
           className={`flex items-center justify-between gap-2 h-16 border-b shrink-0 ${
@@ -415,8 +416,8 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         )}
 
-        {/* Navigation Links (Exact Linear Top-to-Bottom Order) */}
-        <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-1">
+        {/* Navigation Links (Exact Linear Top-to-Bottom Order — Independent Scroll) */}
+        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-1">
           {visibleItems.map((item) => {
             const Icon = item.icon;
             const active = activeMenu === item.key;
@@ -492,7 +493,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Desktop Collapsible & Hideable Left Sidebar */}
       {!sidebarHidden && (
         <aside
-          className={`hidden lg:flex flex-col surface-sidebar sticky top-0 h-screen shrink-0 transition-[width] duration-200 ${
+          className={`hidden lg:flex flex-col surface-sidebar sticky top-0 h-screen max-h-screen overflow-hidden shrink-0 transition-[width] duration-200 ${
             collapsed ? 'w-[76px]' : 'w-[258px]'
           }`}
         >
@@ -518,7 +519,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               animate={{ x: 0 }}
               exit={{ x: -290 }}
               transition={{ duration: 0.28, ease: SMOOTH_EASE }}
-              className="relative z-10 w-[280px] max-w-[85vw] h-full surface-sidebar shadow-2xl"
+              className="relative z-10 w-[280px] max-w-[85vw] h-full max-h-screen flex flex-col overflow-hidden surface-sidebar shadow-2xl"
             >
               {renderSidebarBody(true)}
             </motion.aside>

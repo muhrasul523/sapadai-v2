@@ -980,7 +980,17 @@ export default function App() {
           <BobotKinerjaModule
             currentUser={currentUser}
             config={kinerjaScoringConfig}
+            kinerjaInit={kinerjaInit}
+            reports={kinerjaReports}
+            allUsers={snapshot.users}
             isSaving={savingScoringConfig}
+            onRefreshAmanah={async () => {
+              const initRes = await apiService.getKinerjaInit();
+              if (initRes.ok && initRes.data) {
+                setKinerjaInit(initRes.data);
+                showToast('Daftar Amanah berhasil disinkronkan dari menu Laporan Kinerja.');
+              }
+            }}
             onSaveConfig={async (nextCfg) => {
               setSavingScoringConfig(true);
               try {
@@ -1005,10 +1015,44 @@ export default function App() {
         return (
           <KafalahModule
             role={session.role}
+            currentUser={currentUser}
             scopedUsers={scopedUsers}
-            records={scopedKafalah}
+            kinerjaInit={kinerjaInit}
+            reports={kinerjaReports}
+            verifikasiList={kinerjaVerifikasi}
+            scoringConfig={kinerjaScoringConfig}
+            tanggunganRules={kafalahTanggunganRules}
+            leaves={scopedLeaves}
+            quotaCutiSemester={leaveConfig.jatahCutiSemester}
             isLoading={isDataLoading}
-            onSaveRecord={handleSaveKafalah}
+            onRefresh={async () => {
+              const [initRes, repRes, verRes, cfgRes, tangRes, leaveCfgRes] = await Promise.all([
+                apiService.getKinerjaInit(),
+                apiService.listKinerjaReports(),
+                apiService.listKinerjaVerifikasi(),
+                apiService.getKinerjaScoringConfig(),
+                apiService.listKafalahTanggungan(),
+                apiService.getLeaveConfig(),
+              ]);
+              if (initRes.ok && initRes.data) setKinerjaInit(initRes.data);
+              if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
+              if (verRes.ok && Array.isArray(verRes.records)) setKinerjaVerifikasi(verRes.records);
+              if (cfgRes.config) setKinerjaScoringConfig(cfgRes.config);
+              if (Array.isArray(tangRes.items)) setKafalahTanggunganRules(tangRes.items);
+              if (tangRes.config) setKafalahTanggunganConfig(tangRes.config);
+              if (leaveCfgRes.config) setLeaveConfig(leaveCfgRes.config);
+              showToast('Data perhitungan kafalah berhasil diperbarui.');
+            }}
+            onNavigateToBobot={
+              session.role === 'super_admin' ? () => handleSelectMenu('bobot_kinerja') : undefined
+            }
+            onNavigateToTanggungan={
+              session.role === 'super_admin' ||
+              session.role === 'admin' ||
+              session.role === 'admin_muslimah'
+                ? () => handleSelectMenu('tanggungan_kafalah')
+                : undefined
+            }
             onToast={showToast}
           />
         );

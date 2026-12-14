@@ -28,13 +28,52 @@ export function getWhatsAppUrl(wa: string, message?: string): string {
   return `${base}?text=${encodeURIComponent(message)}`;
 }
 
+/**
+ * Membulatkan nominal kafalah ke kelipatan ribuan terdekat (contoh: 1.756.324 -> 1.756.000, 1.411.290 -> 1.411.000).
+ */
+export function roundToRibuan(amount: number): number {
+  const n = Number(amount);
+  if (!Number.isFinite(n) || n <= 0) return 0;
+  return Math.round(n / 1000) * 1000;
+}
+
+/**
+ * Format angka dengan pemisah ribuan titik (#.###) agar mudah dibaca di semua menu.
+ */
+export function formatNumberId(value: number | string | null | undefined, maxDecimals = 0): string {
+  const n = typeof value === 'number' ? value : Number(String(value ?? '').replace(/,/g, '.'));
+  if (!Number.isFinite(n)) return '0';
+  return new Intl.NumberFormat('id-ID', {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: maxDecimals,
+  }).format(n);
+}
+
+/**
+ * Format tampilan input nominal (#.###) saat diketik di form input teks numerik.
+ */
+export function formatNumericInputDisplay(amount: number): string {
+  const n = Math.max(0, Math.round(Number(amount) || 0));
+  return n.toLocaleString('id-ID');
+}
+
+/**
+ * Parsing string input angka bertitik (#.###) menjadi number bersih.
+ */
+export function parseNumericInputValue(raw: string): number {
+  const digits = String(raw || '').replace(/[^0-9]/g, '');
+  if (!digits) return 0;
+  const n = Number(digits);
+  return Number.isFinite(n) ? Math.max(0, n) : 0;
+}
+
 export function formatRupiah(amount: number): string {
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',
     currency: 'IDR',
     minimumFractionDigits: 0,
     maximumFractionDigits: 0,
-  }).format(amount || 0);
+  }).format(Math.round(amount || 0));
 }
 
 export function formatPeriodLabel(period: string): string {

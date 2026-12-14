@@ -57,7 +57,8 @@ import type {
   UserAccount,
   VerifikatorAssignment,
 } from '../types/sapadai';
-import { formatDateId } from '../utils/formatters';
+import { formatDateId, formatNumberId } from '../utils/formatters';
+import { getGenderTerms } from '../utils/genderLabels';
 import {
   formatIndoDateShort,
   formatIndoDateTimeShort,
@@ -728,6 +729,9 @@ const VerifikasiDetailPanel: React.FC<VerifikasiDetailPanelProps> = ({
     [report]
   );
 
+  const isFemaleReport = row.user.gender === 'P';
+  const reportMurabbiLabel = isFemaleReport ? 'Murabbiyah' : 'Murabbi';
+
   // Parsed sub-modal lists
   const karyaCards = useMemo(() => {
     if (!report) return [];
@@ -738,7 +742,7 @@ const VerifikasiDetailPanel: React.FC<VerifikasiDetailPanelProps> = ({
         items: parseKaryaRincian(report.a1_rincian),
       },
       {
-        label: 'Murabbi / Pra Murabbi',
+        label: `${reportMurabbiLabel} / Pra ${reportMurabbiLabel}`,
         count: toNum(report.a2_jml),
         items: parseKaryaRincian(report.a2_rincian),
       },
@@ -1456,7 +1460,7 @@ const VerifikasiDetailPanel: React.FC<VerifikasiDetailPanelProps> = ({
                     </div>
                     <div className="col-span-2">
                       <span className="text-[10px] uppercase font-semibold block" style={{ color: 'var(--text-muted)' }}>
-                        Nama Murabbi
+                        Nama {reportMurabbiLabel}
                       </span>
                       <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
                         {report.nama_murabbi || '-'}
@@ -1477,7 +1481,7 @@ const VerifikasiDetailPanel: React.FC<VerifikasiDetailPanelProps> = ({
                         </a>
                       ) : (
                         <span className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                          No. WA Murabbi: {report.wa_murabbi || '-'}
+                          No. WA {reportMurabbiLabel}: {report.wa_murabbi || '-'}
                         </span>
                       )}
                     </div>
@@ -1884,6 +1888,7 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
   onToast,
 }) => {
   const isSuperAdmin = role === 'super_admin';
+  const gTerms = useMemo(() => getGenderTerms(role), [role]);
   const [selectedBulan, setSelectedBulan] = useState<string>(
     activeMonthPrimary || availableMonths[0] || ''
   );
@@ -2200,13 +2205,13 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
             {myAssignment && myAssignment.assignedDaiIds.length > 0 ? (
               <span>
                 Cakupan Verifikasi Anda:{' '}
-                <strong className="tabular-nums">{eligibleDaiUsers.length} Dai/Daiyah</strong> sesuai pembagian tugas
+                <strong className="tabular-nums">{formatNumberId(eligibleDaiUsers.length)} {gTerms.dai}</strong> sesuai pembagian tugas
                 {myAssignment.verifikatorCode ? ` (${myAssignment.verifikatorCode})` : ''}.
               </span>
             ) : (
               <span>
-                Menampilkan seluruh Dai/Daiyah aktif sesuai wilayah peran Anda (
-                <strong className="tabular-nums">{eligibleDaiUsers.length} orang</strong>).
+                Menampilkan seluruh {gTerms.dai} aktif sesuai wilayah peran Anda (
+                <strong className="tabular-nums">{formatNumberId(eligibleDaiUsers.length)} orang</strong>).
               </span>
             )}
           </div>
@@ -2221,7 +2226,7 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
         {[
           {
             key: 'all' as const,
-            label: 'Total Dai Keseluruhan',
+            label: `Total ${gTerms.dai} Keseluruhan`,
             value: kpiCounts.total,
             accent: 'var(--accent-primary)',
             bg: 'var(--accent-soft)',
@@ -2414,8 +2419,8 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
           <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
             <Filter className="h-3.5 w-3.5" />
             <span>
-              Menampilkan <strong className="tabular-nums" style={{ color: 'var(--text-primary)' }}>{filteredRows.length}</strong> dari{' '}
-              <strong className="tabular-nums">{kpiBaseRows.length}</strong> Dai/Daiyah
+              Menampilkan <strong className="tabular-nums" style={{ color: 'var(--text-primary)' }}>{formatNumberId(filteredRows.length)}</strong> dari{' '}
+              <strong className="tabular-nums">{formatNumberId(kpiBaseRows.length)}</strong> {gTerms.dai}
             </span>
           </div>
 
@@ -2585,9 +2590,9 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
       ) : (
         /* ================= MODE 2: DAFTAR TABEL + TOMBOL VERIFIKASI POP-UP ================= */
         <div className="surface-card overflow-hidden">
-          <div className="overflow-x-auto">
+          <div className="max-h-[65vh] overflow-auto">
             <table className="w-full text-left border-collapse text-xs">
-              <thead>
+              <thead className="sticky top-0 z-10">
                 <tr
                   className="border-b text-[11px] font-bold uppercase tracking-wider"
                   style={{
@@ -2597,7 +2602,7 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
                   }}
                 >
                   <th className="py-3 px-3 w-11 text-center">No.</th>
-                  <SortableHeader label="Nama Dai / Daiyah" sortKey="nama" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.key === 'nama' ? tableHeaderSort.dir : 'asc'} onToggle={toggleVerifHeaderSort} className="py-3 px-3 min-w-[200px]" />
+                  <SortableHeader label={`Nama ${gTerms.dai}`} sortKey="nama" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.key === 'nama' ? tableHeaderSort.dir : 'asc'} onToggle={toggleVerifHeaderSort} className="py-3 px-3 min-w-[200px]" />
                   <SortableHeader label="Wilayah Penempatan" sortKey="wilayah" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.dir || 'asc'} onToggle={toggleVerifHeaderSort} className="py-3 px-3 min-w-[165px]" />
                   <SortableHeader label="Waktu Masuk" sortKey="waktu_masuk" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.dir || 'desc'} onToggle={toggleVerifHeaderSort} className="py-3 px-3 whitespace-nowrap" />
                   <SortableHeader label="Waktu Diverifikasi" sortKey="waktu_verif" activeKey={tableHeaderSort?.key || ('' as VerifTableSortKey)} direction={tableHeaderSort?.dir || 'desc'} onToggle={toggleVerifHeaderSort} className="py-3 px-3 whitespace-nowrap" />

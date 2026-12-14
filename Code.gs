@@ -4550,6 +4550,52 @@ function saveKinerjaConfig_(payload) {
    PENGATURAN BOBOT INDIKATOR KINERJA (0-100), 4 LEVEL & NOMINAL KARYA UNGGULAN
    ============================================================================ */
 
+function getDefaultKafalahTariffConfig_() {
+  return {
+    kafalahPokokRp: 1000000,
+    tunjanganKinerjaPerPoinRp: 10000,
+    tunjanganIstriRp: 100000,
+    tunjanganAnakRp: 75000,
+    tunjanganAmanah: {},
+    tunjanganWilayah: {}
+  };
+}
+
+function sanitizeNominalMap_(raw) {
+  var result = {};
+  if (!raw || typeof raw !== 'object') return result;
+  Object.keys(raw).forEach(function(k) {
+    var cleanKey = String(k || '').trim();
+    if (!cleanKey) return;
+    var val = Math.max(0, Math.round(Number(raw[k]) || 0));
+    if (val > 0) {
+      result[cleanKey] = val;
+    }
+  });
+  return result;
+}
+
+function normalizeKafalahTariffConfig_(raw) {
+  var def = getDefaultKafalahTariffConfig_();
+  if (!raw || typeof raw !== 'object') return def;
+  return {
+    kafalahPokokRp: (raw.kafalahPokokRp !== undefined && isFinite(Number(raw.kafalahPokokRp)))
+      ? Math.max(0, Math.round(Number(raw.kafalahPokokRp)))
+      : def.kafalahPokokRp,
+    tunjanganKinerjaPerPoinRp: (raw.tunjanganKinerjaPerPoinRp !== undefined && isFinite(Number(raw.tunjanganKinerjaPerPoinRp)))
+      ? Math.max(0, Math.round(Number(raw.tunjanganKinerjaPerPoinRp)))
+      : def.tunjanganKinerjaPerPoinRp,
+    tunjanganIstriRp: (raw.tunjanganIstriRp !== undefined && isFinite(Number(raw.tunjanganIstriRp)))
+      ? Math.max(0, Math.round(Number(raw.tunjanganIstriRp)))
+      : def.tunjanganIstriRp,
+    tunjanganAnakRp: (raw.tunjanganAnakRp !== undefined && isFinite(Number(raw.tunjanganAnakRp)))
+      ? Math.max(0, Math.round(Number(raw.tunjanganAnakRp)))
+      : def.tunjanganAnakRp,
+    tunjanganAmanah: sanitizeNominalMap_(raw.tunjanganAmanah),
+    tunjanganWilayah: sanitizeNominalMap_(raw.tunjanganWilayah)
+  };
+}
+
 function getDefaultKinerjaScoringConfig_() {
   return {
     indicators: [
@@ -4580,6 +4626,7 @@ function getDefaultKinerjaScoringConfig_() {
       { key: 'a5_jml', kode: 'A5', label: 'Merekrut Camaba STIBA / Sekolah Dai', satuan: 'Orang', nominalRp: 100000, aktif: true }
     ],
     capIndicatorAt100: true,
+    kafalahTariff: getDefaultKafalahTariffConfig_(),
     updatedAt: '',
     updatedBy: ''
   };
@@ -4588,18 +4635,29 @@ function getDefaultKinerjaScoringConfig_() {
 function getKinerjaScoringConfig_() {
   var defaults = getDefaultKinerjaScoringConfig_();
   try {
-    var raw = PropertiesService.getScriptProperties().getProperty('KINERJA_SCORING_CONFIG_JSON');
-    if (!raw) {
-      return { ok: true, config: defaults, timestamp: nowWita_() };
+    var props = PropertiesService.getScriptProperties();
+    var raw = props.getProperty('KINERJA_SCORING_CONFIG_JSON');
+    var rawTariff = props.getProperty('KAFALAH_TARIFF_CONFIG_JSON');
+
+    var parsed = {};
+    if (raw) {
+      var tmp = JSON.parse(raw);
+      if (tmp && typeof tmp === 'object') parsed = tmp;
     }
-    var parsed = JSON.parse(raw);
-    if (!parsed || typeof parsed !== 'object') {
-      return { ok: true, config: defaults, timestamp: nowWita_() };
+
+    var parsedTariff = null;
+    if (rawTariff) {
+      var tmpT = JSON.parse(rawTariff);
+      if (tmpT && typeof tmpT === 'object') parsedTariff = tmpT;
+    } else if (parsed.kafalahTariff && typeof parsed.kafalahTariff === 'object') {
+      parsedTariff = parsed.kafalahTariff;
     }
+
     var merged = Object.assign({}, defaults, parsed);
     if (!Array.isArray(merged.indicators) || merged.indicators.length === 0) merged.indicators = defaults.indicators;
     if (!Array.isArray(merged.levels) || merged.levels.length !== 4) merged.levels = defaults.levels;
     if (!Array.isArray(merged.karyaUnggulan) || merged.karyaUnggulan.length === 0) merged.karyaUnggulan = defaults.karyaUnggulan;
+    merged.kafalahTariff = normalizeKafalahTariffConfig_(parsedTariff);
     return { ok: true, config: merged, timestamp: nowWita_() };
   } catch (err) {
     return { ok: true, config: defaults, timestamp: nowWita_() };
@@ -4659,31 +4717,40 @@ function saveKinerjaScoringConfig_(payload) {
         })
       : defaults.karyaUnggulan;
 
-    var toSave = {
+    var cleanTariff = normalizeKafalahTariffConfig_(incoming.kafalahTariff);
+
+    var nowStr = nowWita_();
+    var actorStr = String((payload && payload.actorName) || 'Super Admin');
+
+    var toSaveCore = {
       indicators: cleanIndicators,
       levels: cleanLevels,
       karyaUnggulan: cleanKarya,
       capIndicatorAt100: incoming.capIndicatorAt100 !== false,
-      updatedAt: nowWita_(),
-      updatedBy: String((payload && payload.actorName) || 'Super Admin')
+      updatedAt: nowStr,
+      updatedBy: actorStr
     };
 
-    PropertiesService.getScriptProperties().setProperty('KINERJA_SCORING_CONFIG_JSON', JSON.stringify(toSave));
+    var props = PropertiesService.getScriptProperties();
+    props.setProperty('KINERJA_SCORING_CONFIG_JSON', JSON.stringify(toSaveCore));
+    props.setProperty('KAFALAH_TARIFF_CONFIG_JSON', JSON.stringify(cleanTariff));
+
+    var fullSaved = Object.assign({}, toSaveCore, { kafalahTariff: cleanTariff });
 
     logActivity_({
       actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
-      actorName: String((payload && payload.actorName) || 'Super Admin'),
+      actorName: actorStr,
       actorRole: 'super_admin',
       module: 'Bobot & Level Kinerja',
       action: 'EDIT',
       targetId: 'KINERJA_SCORING_CONFIG',
-      summary: 'Memperbarui bobot indikator kinerja, 4 level penilaian, dan nominal Karya Unggulan',
+      summary: 'Memperbarui bobot indikator kinerja, 4 level, nominal Karya Unggulan & tarif komponen Kafalah',
       status: 'BERHASIL'
     });
 
-    return { ok: true, config: toSave, timestamp: nowWita_() };
+    return { ok: true, config: fullSaved, timestamp: nowStr };
   } catch (err) {
-    return { ok: false, error: 'Gagal menyimpan konfigurasi bobot & level kinerja: ' + err.message };
+    return { ok: false, error: 'Gagal menyimpan konfigurasi bobot & tarif kafalah: ' + err.message };
   } finally {
     lock.releaseLock();
   }

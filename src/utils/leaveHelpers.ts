@@ -301,6 +301,92 @@ export function getDaiMonthLeaveSummary(
   };
 }
 
+export interface DaiMonthKafalahLeaveDeduction {
+  semester: SemesterInfo;
+  daysInMonth: number; // 28, 29, 30, atau 31 sesuai kalender bulan tersebut
+  quotaCutiSemester: number; // default 14 hari
+  cutiTerpakaiSebelumBulan: number; // hari disetujui di semester yang sama sebelum bulan ini
+  sisaCutiAwalBulan: number; // hak cuti tersisa saat memasuki bulan ini
+  izinHariBulanIni: number; // total hari izin disetujui di bulan ini
+  izinTertutupCuti: number; // bagian hari izin bulan ini yang ditanggung hak cuti (diabaikan dari potongan)
+  izinPotongHari: number; // kelebihan hari izin yang memotong kafalah
+  hariKinerjaEfektif: number; // daysInMonth - izinPotongHari
+  approvedLeavesInMonth: { leave: LeaveRequest; daysInMonth: number }[];
+}
+
+/**
+ * Menghitung hari izin yang berpengaruh pada potongan kafalah untuk bulan tertentu (year, month 1..12):
+ * - Hak cuti semesteran (default 14 hari/semester) dihabiskan terlebih dahulu secara kronologis.
+ * - Sisa hari izin di atas hak cuti pada bulan tersebut memotong kafalah secara proporsional terhadap jumlah hari kalender bulan (28/29/30/31).
+ */
+export function getDaiMonthKafalahLeaveDeduction(
+  userId: string,
+  year: number,
+  month1Based: number,
+  leaves: LeaveRequest[],
+  quotaCuti = DEFAULT_SEMESTER_CUTI_QUOTA
+): DaiMonthKafalahLeaveDeduction {
+  const uid = String(userId || '').trim().toUpperCase();
+  const safeQuota = Math.max(0, Number(quotaCuti) || 0);
+  const daysInMonth = new Date(Date.UTC(year, month1Based, 0)).getUTCDate();
+  const semester = getSemesterInfoForYearMonth(year, month1Based - 1);
+
+  const semStart = parseIsoParts(semester.startDateIso);
+  const semStartMs = semStart ? toUtcDate(semStart.y, semStart.m, semStart.d).getTime() : 0;
+  const monthStartMs = Date.UTC(year, month1Based - 1, 1);
+  const beforeMonthEndMs = monthStartMs - 86400000;
+
+  let cutiTerpakaiSebelumBulan = 0;
+  let izinHariBulanIni = 0;
+  const approvedLeavesInMonth: { leave: LeaveRequest; daysInMonth: number }[] = [];
+
+  (leaves || []).forEach((l) => {
+    if (String(l.userId || '').trim().toUpperCase() !== uid) return;
+    if (l.status !== 'Disetujui') return;
+
+    const s = parseIsoParts(l.tanggalMulai);
+    const e = parseIsoParts(l.tanggalSelesai);
+    if (!s || !e) return;
+    const startMs = toUtcDate(s.y, s.m, s.d).getTime();
+    const endMs = toUtcDate(e.y, e.m, e.d).getTime();
+    if (endMs < startMs) return;
+
+    // 1. Hitung hari izin disetujui di semester yang sama SEBELUM bulan ini
+    if (beforeMonthEndMs >= semStartMs) {
+      const prevOverlapStart = Math.max(startMs, semStartMs);
+      const prevOverlapEnd = Math.min(endMs, beforeMonthEndMs);
+      if (prevOverlapEnd >= prevOverlapStart) {
+        cutiTerpakaiSebelumBulan += Math.floor((prevOverlapEnd - prevOverlapStart) / 86400000) + 1;
+      }
+    }
+
+    // 2. Hitung hari izin disetujui PADA bulan ini
+    const daysInThisMonth = countLeaveDaysInMonth(l, year, month1Based - 1);
+    if (daysInThisMonth > 0) {
+      izinHariBulanIni += daysInThisMonth;
+      approvedLeavesInMonth.push({ leave: l, daysInMonth: daysInThisMonth });
+    }
+  });
+
+  const sisaCutiAwalBulan = Math.max(0, safeQuota - cutiTerpakaiSebelumBulan);
+  const izinTertutupCuti = Math.min(izinHariBulanIni, sisaCutiAwalBulan);
+  const izinPotongHari = Math.min(daysInMonth, Math.max(0, izinHariBulanIni - izinTertutupCuti));
+  const hariKinerjaEfektif = Math.max(0, daysInMonth - izinPotongHari);
+
+  return {
+    semester,
+    daysInMonth,
+    quotaCutiSemester: safeQuota,
+    cutiTerpakaiSebelumBulan,
+    sisaCutiAwalBulan,
+    izinHariBulanIni,
+    izinTertutupCuti,
+    izinPotongHari,
+    hariKinerjaEfektif,
+    approvedLeavesInMonth,
+  };
+}
+
 /**
  * Memisahkan URL lampiran foto (bisa dipisah koma/baris/pipe) menjadi array maksimal 2 URL bersih.
  */

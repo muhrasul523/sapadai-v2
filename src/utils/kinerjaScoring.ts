@@ -1,5 +1,6 @@
 import type {
   GenderCode,
+  KafalahTariffConfig,
   KaryaUnggulanTariffItem,
   KinerjaIndicatorWeightItem,
   KinerjaLevelColor,
@@ -208,11 +209,68 @@ export const DEFAULT_KARYA_UNGGULAN_TARIFFS: KaryaUnggulanTariffItem[] = [
   },
 ];
 
+export const DEFAULT_KAFALAH_TARIFF_CONFIG: KafalahTariffConfig = {
+  kafalahPokokRp: 1000000,
+  tunjanganKinerjaPerPoinRp: 10000,
+  tunjanganIstriRp: 100000,
+  tunjanganAnakRp: 75000,
+  tunjanganAmanah: {},
+  tunjanganWilayah: {},
+};
+
+function sanitizeNominalMap(raw?: Record<string, unknown> | null): Record<string, number> {
+  const result: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object') return result;
+  Object.keys(raw).forEach((k) => {
+    const cleanKey = String(k || '').trim();
+    if (!cleanKey) return;
+    const val = Math.max(0, Math.round(Number(raw[k]) || 0));
+    if (val > 0) {
+      result[cleanKey] = val;
+    }
+  });
+  return result;
+}
+
+export function normalizeKafalahTariffConfig(
+  raw?: Partial<KafalahTariffConfig> | null
+): KafalahTariffConfig {
+  if (!raw || typeof raw !== 'object') {
+    return {
+      ...DEFAULT_KAFALAH_TARIFF_CONFIG,
+      tunjanganAmanah: {},
+      tunjanganWilayah: {},
+    };
+  }
+  return {
+    kafalahPokokRp:
+      raw.kafalahPokokRp !== undefined && Number.isFinite(Number(raw.kafalahPokokRp))
+        ? Math.max(0, Math.round(Number(raw.kafalahPokokRp)))
+        : DEFAULT_KAFALAH_TARIFF_CONFIG.kafalahPokokRp,
+    tunjanganKinerjaPerPoinRp:
+      raw.tunjanganKinerjaPerPoinRp !== undefined &&
+      Number.isFinite(Number(raw.tunjanganKinerjaPerPoinRp))
+        ? Math.max(0, Math.round(Number(raw.tunjanganKinerjaPerPoinRp)))
+        : DEFAULT_KAFALAH_TARIFF_CONFIG.tunjanganKinerjaPerPoinRp,
+    tunjanganIstriRp:
+      raw.tunjanganIstriRp !== undefined && Number.isFinite(Number(raw.tunjanganIstriRp))
+        ? Math.max(0, Math.round(Number(raw.tunjanganIstriRp)))
+        : DEFAULT_KAFALAH_TARIFF_CONFIG.tunjanganIstriRp,
+    tunjanganAnakRp:
+      raw.tunjanganAnakRp !== undefined && Number.isFinite(Number(raw.tunjanganAnakRp))
+        ? Math.max(0, Math.round(Number(raw.tunjanganAnakRp)))
+        : DEFAULT_KAFALAH_TARIFF_CONFIG.tunjanganAnakRp,
+    tunjanganAmanah: sanitizeNominalMap(raw.tunjanganAmanah),
+    tunjanganWilayah: sanitizeNominalMap(raw.tunjanganWilayah),
+  };
+}
+
 export const DEFAULT_KINERJA_SCORING_CONFIG: KinerjaScoringConfig = {
   indicators: DEFAULT_KINERJA_INDICATORS,
   levels: DEFAULT_KINERJA_LEVELS,
   karyaUnggulan: DEFAULT_KARYA_UNGGULAN_TARIFFS,
   capIndicatorAt100: true,
+  kafalahTariff: DEFAULT_KAFALAH_TARIFF_CONFIG,
 };
 
 export function normalizeKinerjaScoringConfig(raw?: Partial<KinerjaScoringConfig> | null): KinerjaScoringConfig {
@@ -222,6 +280,7 @@ export function normalizeKinerjaScoringConfig(raw?: Partial<KinerjaScoringConfig
       levels: DEFAULT_KINERJA_LEVELS.map((l) => ({ ...l })),
       karyaUnggulan: DEFAULT_KARYA_UNGGULAN_TARIFFS.map((k) => ({ ...k })),
       capIndicatorAt100: true,
+      kafalahTariff: normalizeKafalahTariffConfig(null),
     };
   }
 
@@ -305,6 +364,7 @@ export function normalizeKinerjaScoringConfig(raw?: Partial<KinerjaScoringConfig
     levels: mergedLevels,
     karyaUnggulan: mergedKu,
     capIndicatorAt100: raw.capIndicatorAt100 !== false,
+    kafalahTariff: normalizeKafalahTariffConfig(raw.kafalahTariff),
     updatedAt: raw.updatedAt,
     updatedBy: raw.updatedBy,
   };
@@ -356,6 +416,8 @@ export interface IndicatorScoreBreakdown {
   label: string;
   satuan: string;
   aktual: number;
+  aktualDihitung: number;
+  isCapped: boolean;
   target: number;
   prioritas: number;
   bobot: number;
@@ -415,20 +477,31 @@ export function resolveLevelForScore(score: number, levels: KinerjaLevelTier[]):
 export function evaluateKinerjaReport(
   report: KinerjaReportRecord | null | undefined,
   config: KinerjaScoringConfig,
-  gender?: GenderCode
+  gender?: GenderCode,
+  options?: { forceCapAt100?: boolean }
 ): KinerjaEvaluationResult {
   const { items } = computeIndicatorWeights(config.indicators, gender);
+  const shouldCap = options?.forceCapAt100 === true ? true : config.capIndicatorAt100;
 
   const indicatorBreakdown: IndicatorScoreBreakdown[] = items.map((ind) => {
     const aktual = report ? Math.max(0, toSafeNumber(report[ind.key])) : 0;
+    const isCapped = shouldCap && ind.target > 0 && aktual > ind.target;
+    const aktualDihitung = isCapped ? ind.target : aktual;
     const rawRatio = ind.target > 0 ? aktual / ind.target : 0;
-    const effectiveRatio = config.capIndicatorAt100 ? Math.min(1, Math.max(0, rawRatio)) : Math.max(0, rawRatio);
+    const effectiveRatio =
+      ind.target > 0
+        ? shouldCap
+          ? Math.min(1, Math.max(0, aktualDihitung / ind.target))
+          : Math.max(0, rawRatio)
+        : 0;
     const skor = ind.bobot > 0 ? effectiveRatio * ind.nilaiMaks : 0;
     return {
       key: ind.key,
       label: ind.label,
       satuan: ind.satuan,
       aktual,
+      aktualDihitung,
+      isCapped,
       target: ind.target,
       prioritas: ind.prioritas,
       bobot: ind.bobot,

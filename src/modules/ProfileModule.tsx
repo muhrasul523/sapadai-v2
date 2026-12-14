@@ -51,7 +51,8 @@ import type {
   SpouseProfileItem,
   UserAccount,
 } from '../types/sapadai';
-import { normalizeWhatsApp } from '../utils/formatters';
+import { formatNumberId, normalizeWhatsApp } from '../utils/formatters';
+import { getGenderTerms } from '../utils/genderLabels';
 import {
   ALUMNI_OPTIONS,
   BANK_OPTIONS,
@@ -443,6 +444,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [saveState, setSaveState] = useState<SaveVisualState>('idle');
   const [confirmOpen, setConfirmOpen] = useState(false);
+  const murabbiLabel = user.gender === 'P' ? 'Murabbiyah' : 'Murabbi';
 
   // Pending cropped base64 images
   const [pendingKtpBase64, setPendingKtpBase64] = useState('');
@@ -691,11 +693,11 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
       mark('lainnya', 'marhalah', 'Pilih marhalah tarbiyah.');
     }
     if (!draft.namaMurabbi.trim()) {
-      mark('lainnya', 'namaMurabbi', 'Nama murabbi wajib diisi.');
+      mark('lainnya', 'namaMurabbi', `Nama ${murabbiLabel.toLowerCase()} wajib diisi.`);
     }
     const normWaMurabbi = normalizeWhatsApp(draft.waMurabbi);
     if (!normWaMurabbi || !normWaMurabbi.startsWith('628') || normWaMurabbi.length < 10) {
-      mark('lainnya', 'waMurabbi', 'Nomor WA murabbi wajib diisi (format 628...).');
+      mark('lainnya', 'waMurabbi', `Nomor WA ${murabbiLabel.toLowerCase()} wajib diisi (format 628...).`);
     }
     if (!draft.namaPimpinan.trim()) {
       mark('lainnya', 'namaPimpinan', 'Nama pimpinan langsung wajib diisi.');
@@ -1549,7 +1551,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
           <div className="space-y-3">
             <h4 className="text-xs font-bold uppercase tracking-wider flex items-center gap-1.5" style={{ color: 'var(--accent-primary)' }}>
               <BookOpen className="h-3.5 w-3.5" />
-              <span>Data Tarbiyah &amp; Murabbi</span>
+              <span>Data Tarbiyah &amp; {murabbiLabel}</span>
             </h4>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
               <div>
@@ -1578,7 +1580,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Nama Murabbi <span className="text-red-500">*</span>
+                  Nama {murabbiLabel} <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -1587,7 +1589,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                     setDraft({ ...draft, namaMurabbi: e.target.value.toUpperCase() });
                     clearError('namaMurabbi');
                   }}
-                  placeholder="Nama lengkap murabbi"
+                  placeholder={`Nama lengkap ${murabbiLabel.toLowerCase()}`}
                   className={`input-field w-full px-3.5 py-2.5 text-sm uppercase ${inputBorderClass('namaMurabbi')}`}
                 />
                 {errors.namaMurabbi && (
@@ -1597,7 +1599,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
 
               <div>
                 <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                  Nomor WA Murabbi (628...) <span className="text-red-500">*</span>
+                  Nomor WA {murabbiLabel} (628...) <span className="text-red-500">*</span>
                 </label>
                 <input
                   type="text"
@@ -2048,7 +2050,7 @@ const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({
             <h4 className="text-xs font-bold uppercase tracking-wider mb-2" style={{ color: 'var(--accent-primary)' }}>
               1. Identitas &amp; Pendidikan
             </h4>
-            <Row label="ID Dai/Daiyah" value={user.id} mono />
+            <Row label={isFemale ? 'ID Daiyah' : 'ID Dai'} value={user.id} mono />
             <Row label="Nama Lengkap & Gelar" value={fullName} />
             <Row label="Nama Tanpa Gelar" value={p.namaLengkapTanpaGelar || user.namaLengkap} />
             <Row label="Nama Sesuai KTP" value={p.namaSesuaiKtp} />
@@ -2114,8 +2116,8 @@ const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({
               4. Tarbiyah, Pimpinan &amp; Rekening
             </h4>
             <Row label="Marhalah Tarbiyah" value={p.marhalah} />
-            <Row label="Nama Murabbi" value={p.namaMurabbi} />
-            <Row label="WA Murabbi" value={p.waMurabbi} mono />
+            <Row label={isFemale ? 'Nama Murabbiyah' : 'Nama Murabbi'} value={p.namaMurabbi} />
+            <Row label={isFemale ? 'WA Murabbiyah' : 'WA Murabbi'} value={p.waMurabbi} mono />
             <Row label="Nama Pimpinan" value={p.namaPimpinan} />
             <Row label="Jabatan Pimpinan" value={p.jabatanPimpinan} />
             <Row label="WA Pimpinan" value={p.waPimpinan} mono />
@@ -2189,6 +2191,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [completenessFilter, setCompletenessFilter] = useState<'ALL' | 'Lengkap' | 'Sebagian' | 'Belum Diisi'>('ALL');
   const [statusNikahFilter, setStatusNikahFilter] = useState<string>('ALL');
+  const gTerms = useMemo(() => getGenderTerms(role, genderFilter), [role, genderFilter]);
 
   // Modals
   const [detailUser, setDetailUser] = useState<UserAccount | null>(null);
@@ -2544,11 +2547,11 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
           <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
             <div className="surface-card p-4">
               <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
-                <span>Total {role === 'admin_muslimah' ? 'Daiyah' : role === 'admin' ? 'Dai' : 'Dai & Daiyah'}</span>
+                <span>Total {gTerms.daiLong}</span>
                 <Users className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
               </div>
               <p className="mt-1.5 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {stats.total}
+                {formatNumberId(stats.total)}
               </p>
             </div>
             <div className="surface-card p-4">
@@ -2557,7 +2560,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                 <CheckCircle2 className="h-4 w-4 text-emerald-600" />
               </div>
               <p className="mt-1.5 text-2xl font-extrabold tabular-nums text-emerald-600">
-                {stats.lengkap}
+                {formatNumberId(stats.lengkap)}
               </p>
             </div>
             <div className="surface-card p-4">
@@ -2566,7 +2569,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                 <IdCard className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
               </div>
               <p className="mt-1.5 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {stats.punyaFoto}
+                {formatNumberId(stats.punyaFoto)}
               </p>
             </div>
             <div className="surface-card p-4">
@@ -2575,7 +2578,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                 <AlertCircle className="h-4 w-4 text-amber-500" />
               </div>
               <p className="mt-1.5 text-2xl font-extrabold tabular-nums text-amber-600">
-                {stats.sebagian + stats.belum}
+                {formatNumberId(stats.sebagian + stats.belum)}
               </p>
             </div>
           </div>
@@ -2682,7 +2685,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                   >
                     <th className="py-3 pl-4 pr-2 font-bold w-12">No</th>
                     <SortableHeader
-                      label="Dai / Daiyah & NIK"
+                      label={`${gTerms.dai} & NIK`}
                       sortKey="nama"
                       activeKey={table.sortKey}
                       direction={table.sortDir}
@@ -2880,7 +2883,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
         onClose={() => setEditingUser(null)}
         maxWidthClass="max-w-4xl"
         title={`Edit Profil — ${editingUser?.namaLengkap || ''}`}
-        subtitle="Super Admin dapat mengedit seluruh biodata profil Dai/Daiyah. Rekening Berkah Mobile dikelola khusus di menu Rekening Berkah."
+        subtitle={`Super Admin dapat mengedit seluruh biodata profil ${editingUser?.gender === 'P' ? 'Daiyah' : 'Dai'}. Rekening Berkah Mobile dikelola khusus di menu Rekening Berkah.`}
         headerLeft={
           editingUser ? (
             <SyariAvatar name={editingUser.namaLengkap} gender={editingUser.gender} size="sm" />

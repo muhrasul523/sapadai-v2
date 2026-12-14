@@ -44,6 +44,8 @@ import {
   splitPhotoUrls,
 } from '../utils/kinerjaHelpers';
 import { renderVerifikasiStatusBadge } from './KinerjaVerifikasiModule';
+import { formatNumberId } from '../utils/formatters';
+import { getGenderTerms } from '../utils/genderLabels';
 
 export type AdminMonitorTab = 'keseluruhan' | 'per_orang';
 
@@ -561,7 +563,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                 className="input-field text-xs py-2.5"
                 aria-label="Filter Status Lapor"
               >
-                <option value="all">Semua Dai/Daiyah</option>
+                <option value="all">Semua {getGenderTerms(role).dai}</option>
                 <option value="reported">Sudah Melapor</option>
                 <option value="unreported">Belum Melapor</option>
               </select>
@@ -576,7 +578,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
           <div className="text-[11px] font-medium" style={{ color: 'var(--text-secondary)' }}>
             Laporan Masuk
           </div>
-          <div className="text-xl font-bold tabular-nums mt-1">{kpi.totalReports}</div>
+          <div className="text-xl font-bold tabular-nums mt-1">{formatNumberId(kpi.totalReports)}</div>
           <div className="text-[10px] mt-0.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
             {kpi.uniqueReporters} / {kpi.totalScopedDai} Dai unik
           </div>
@@ -692,7 +694,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                       }}
                     >
                       <span className="inline-flex items-center gap-1.5">
-                        Nama Dai (Terkunci)
+                        Nama {getGenderTerms(role).dai} (Terkunci)
                         <SortIndicatorIcon active={tableSort?.key === 'nama'} direction={tableSort?.dir || 'asc'} />
                       </span>
                     </th>
@@ -702,12 +704,18 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                       { key: 'amanah', label: 'Amanah', align: 'left', defDir: 'asc' as SortDirection },
                       { key: 'persetujuan', label: 'Persetujuan', align: 'center', defDir: 'desc' as SortDirection },
                       { key: 'a1', label: 'A1 Quran', align: 'right', defDir: 'desc' as SortDirection, title: 'A1: Pengajar Al-Quran' },
-                      { key: 'a2', label: 'A2 Murabbi', align: 'right', defDir: 'desc' as SortDirection, title: 'A2: Murabbi / Pra Murabbi' },
+                      {
+                        key: 'a2',
+                        label: `A2 ${getGenderTerms(role).murabbi}`,
+                        align: 'right',
+                        defDir: 'desc' as SortDirection,
+                        title: `A2: ${getGenderTerms(role).murabbi} / Pra ${getGenderTerms(role).murabbi}`,
+                      },
                       { key: 'a3', label: 'A3 Pengurus', align: 'right', defDir: 'desc' as SortDirection, title: 'A3: Pengurus / Pra Pengurus' },
                       { key: 'a4', label: 'A4 STIBA', align: 'right', defDir: 'desc' as SortDirection, title: 'A4: Camaba STIBA' },
                       { key: 'a5', label: 'A5 Sek.Dai', align: 'right', defDir: 'desc' as SortDirection, title: 'A5: Camaba Sekolah Dai' },
                       { key: 'jam', label: 'Jam Kantor', align: 'right', defDir: 'desc' as SortDirection },
-                      { key: 'sharing', label: 'Sharing Dai', align: 'right', defDir: 'desc' as SortDirection },
+                      { key: 'sharing', label: `Sharing ${getGenderTerms(role).dai}`, align: 'right', defDir: 'desc' as SortDirection },
                       { key: 'ht', label: 'HT (HQ/Pst/Akt)', align: 'right', defDir: 'desc' as SortDirection },
                       { key: 'dirosa', label: 'Dirosa (HQ/Pst/Akt)', align: 'right', defDir: 'desc' as SortDirection },
                       { key: 'tahsin', label: 'Tahsin (HQ/Pst/Akt)', align: 'right', defDir: 'desc' as SortDirection },
@@ -717,7 +725,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                       { key: 'sila_int', label: 'Sila. Int', align: 'right', defDir: 'desc' as SortDirection },
                       { key: 'sila_eks', label: 'Sila. Eks', align: 'right', defDir: 'desc' as SortDirection },
                       { key: 'absen', label: 'Absen HT', align: 'right', defDir: 'desc' as SortDirection },
-                      { key: 'marhalah', label: 'Marhalah & Murabbi', align: 'left', defDir: 'asc' as SortDirection },
+                      { key: 'marhalah', label: `Marhalah & ${getGenderTerms(role).murabbi}`, align: 'left', defDir: 'asc' as SortDirection },
                       { key: 'pimpinan', label: 'Pimpinan Tempat Tugas', align: 'left', defDir: 'asc' as SortDirection },
                       { key: 'waktu_masuk', label: 'Waktu Masuk', align: 'left', defDir: 'desc' as SortDirection },
                       { key: 'waktu_verif', label: 'Waktu Diverifikasi', align: 'left', defDir: 'desc' as SortDirection },
@@ -1061,14 +1069,14 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
           <div className="lg:col-span-4 surface-card p-3 sm:p-4 space-y-2.5">
             <div className="flex items-center justify-between">
               <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
-                Daftar Dai / Daiyah ({personDirectory.length})
+                Daftar {getGenderTerms(role).dai} ({formatNumberId(personDirectory.length)})
               </h3>
             </div>
 
             <div className="space-y-1.5 max-h-[65vh] overflow-y-auto pr-1">
               {personDirectory.length === 0 ? (
                 <div className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                  Tidak ada Dai/Daiyah yang cocok dengan pencarian.
+                  Tidak ada {getGenderTerms(role).dai} yang cocok dengan pencarian.
                 </div>
               ) : (
                 personDirectory.slice(0, 150).map((person) => {
@@ -1403,12 +1411,16 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                     <div className="surface-card p-4 space-y-3">
                       <div className="flex items-center gap-2 font-bold text-sm">
                         <Star className="w-4 h-4 text-amber-500" />
-                        <span>A. Karya Unggulan (A1–A5)</span>
+                        <span>A. Karya Unggulan Dai / KUD (A1–A5)</span>
                       </div>
                       <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
                         {[
                           { label: '1. Pengajar Al-Quran', jml: activeRecord.a1_jml, rincian: activeRecord.a1_rincian },
-                          { label: '2. Murabbi / Pra Murabbi', jml: activeRecord.a2_jml, rincian: activeRecord.a2_rincian },
+                          {
+                            label: activePerson?.user?.gender === 'P' ? '2. Murabbiyah / Pra Murabbiyah' : '2. Murabbi / Pra Murabbi',
+                            jml: activeRecord.a2_jml,
+                            rincian: activeRecord.a2_rincian,
+                          },
                           { label: '3. Pengurus / Pra Pengurus', jml: activeRecord.a3_jml, rincian: activeRecord.a3_rincian },
                           { label: '4. Camaba STIBA', jml: activeRecord.a4_jml, rincian: activeRecord.a4_rincian },
                           { label: '5. Camaba Sekolah Dai', jml: activeRecord.a5_jml, rincian: activeRecord.a5_rincian },
@@ -1644,7 +1656,9 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                           </div>
                         </div>
                         <div className="p-3 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
-                          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Murabbi</div>
+                          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            {activePerson?.user?.gender === 'P' ? 'Murabbiyah' : 'Murabbi'}
+                          </div>
                           <div className="font-bold mt-0.5">{activeRecord.nama_murabbi || '-'}</div>
                           <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--text-secondary)' }}>
                             {activeRecord.wa_murabbi || '-'}

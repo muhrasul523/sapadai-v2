@@ -522,11 +522,21 @@ export interface KaryaUnggulanTariffItem {
   aktif: boolean;
 }
 
+export interface KafalahTariffConfig {
+  kafalahPokokRp: number;
+  tunjanganKinerjaPerPoinRp: number;
+  tunjanganIstriRp: number;
+  tunjanganAnakRp: number;
+  tunjanganAmanah: Record<string, number>;
+  tunjanganWilayah: Record<string, number>;
+}
+
 export interface KinerjaScoringConfig {
   indicators: KinerjaIndicatorWeightItem[];
   levels: KinerjaLevelTier[];
   karyaUnggulan: KaryaUnggulanTariffItem[];
   capIndicatorAt100: boolean;
+  kafalahTariff: KafalahTariffConfig;
   updatedAt?: string;
   updatedBy?: string;
 }

@@ -2,24 +2,41 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Award,
+  Briefcase,
   Calculator,
   CheckCircle2,
   Coins,
+  HeartHandshake,
   Layers,
   Loader2,
+  MapPin,
+  RefreshCw,
   RotateCcw,
   Save,
+  Search,
   SlidersHorizontal,
   Sparkles,
+  Wallet,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
 import { SortableHeader, type SortDirection } from '../components/DataTableControls';
+import { wilayahService, type WilayahProvinsi } from '../services/wilayahService';
 import type {
+  KafalahTariffConfig,
+  KinerjaInitData,
   KinerjaLevelColor,
+  KinerjaReportRecord,
   KinerjaScoringConfig,
   UserAccount,
 } from '../types/sapadai';
-import { formatRupiah as formatCurrencyId } from '../utils/formatters';
+import {
+  formatNumberId,
+  formatNumericInputDisplay,
+  formatRupiah as formatCurrencyId,
+  parseNumericInputValue,
+  roundToRibuan,
+} from '../utils/formatters';
+import { lookupTariffMap, normalizeLookupKey } from '../utils/kafalahCalculation';
 import {
   computeIndicatorWeights,
   DEFAULT_KINERJA_SCORING_CONFIG,
@@ -29,12 +46,17 @@ import {
   normalizeKinerjaScoringConfig,
   resolveLevelForScore,
 } from '../utils/kinerjaScoring';
+import { isActiveDaiStatus } from '../utils/kinerjaHelpers';
 
 interface BobotKinerjaModuleProps {
   currentUser: UserAccount;
   config: KinerjaScoringConfig;
+  kinerjaInit?: KinerjaInitData | null;
+  reports?: KinerjaReportRecord[];
+  allUsers?: UserAccount[];
   isSaving?: boolean;
   onSaveConfig: (next: KinerjaScoringConfig) => Promise<boolean>;
+  onRefreshAmanah?: () => Promise<void>;
   onToast: (msg: string, tone?: 'success' | 'error' | 'info') => void;
 }
 
@@ -48,15 +70,39 @@ const COLOR_OPTIONS: { value: KinerjaLevelColor; label: string; dot: string }[] 
 
 export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
   config,
+  kinerjaInit,
+  reports = [],
+  allUsers = [],
   isSaving = false,
   onSaveConfig,
+  onRefreshAmanah,
   onToast,
 }) => {
-  const [activeTab, setActiveTab] = useState<'nilai_kinerja' | 'karya_unggulan'>('nilai_kinerja');
+  const [activeTab, setActiveTab] = useState<'nilai_kinerja' | 'karya_unggulan' | 'tarif_kafalah'>(
+    'nilai_kinerja'
+  );
   const [draft, setDraft] = useState<KinerjaScoringConfig>(() =>
     normalizeKinerjaScoringConfig(config)
   );
   const [resetModalOpen, setResetModalOpen] = useState(false);
+
+  // Master provinsi Indonesia untuk Tunjangan Wilayah
+  const [provinces, setProvinces] = useState<WilayahProvinsi[]>([]);
+  const [loadingProvinces, setLoadingProvinces] = useState(false);
+
+  // Filter & sinkronisasi untuk Bagian 3 (Tarif Kafalah)
+  const [amanahSearch, setAmanahSearch] = useState('');
+  const [amanahOnlyNonZero, setAmanahOnlyNonZero] = useState(false);
+  const [syncingAmanah, setSyncingAmanah] = useState(false);
+
+  const [wilayahSearch, setWilayahSearch] = useState('');
+  const [wilayahPulauFilter, setWilayahPulauFilter] = useState('ALL');
+  const [wilayahOnlyRelevant, setWilayahOnlyRelevant] = useState(false);
+
+  type AmanahSortKey = 'nama' | 'jmlLaporan' | 'nominal';
+  type WilayahSortKey = 'nama' | 'pulau' | 'jmlSdm' | 'nominal';
+  const [amanahSort, setAmanahSort] = useState<{ key: AmanahSortKey; dir: SortDirection } | null>(null);
+  const [wilayahSort, setWilayahSort] = useState<{ key: WilayahSortKey; dir: SortDirection } | null>(null);
 
   // Simulasi cepat
   const [simValues, setSimValues] = useState<Record<string, number>>({});
@@ -71,6 +117,27 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
   useEffect(() => {
     setDraft(normalizeKinerjaScoringConfig(config));
   }, [config]);
+
+  useEffect(() => {
+    let mounted = true;
+    setLoadingProvinces(true);
+    wilayahService
+      .loadMaster()
+      .then((master) => {
+        if (mounted && Array.isArray(master?.provinsi)) {
+          setProvinces(master.provinsi);
+        }
+      })
+      .catch(() => {
+        // Fallback diam-diam jika file lokal wilayah gagal dimuat
+      })
+      .finally(() => {
+        if (mounted) setLoadingProvinces(false);
+      });
+    return () => {
+      mounted = false;
+    };
+  }, []);
 
   const weightSummary = useMemo(
     () => computeIndicatorWeights(draft.indicators),
@@ -300,6 +367,262 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
     });
   };
 
+  const updateKafalahTariff = (patch: Partial<KafalahTariffConfig>) => {
+    setDraft((prev) => ({
+      ...prev,
+      kafalahTariff: {
+        ...prev.kafalahTariff,
+        ...patch,
+      },
+    }));
+  };
+
+  const updateAmanahNominal = (amanahName: string, nominalRp: number) => {
+    const cleanName = amanahName.trim();
+    if (!cleanName) return;
+    const safeVal = Math.max(0, Math.round(nominalRp || 0));
+    setDraft((prev) => {
+      const nextMap = { ...prev.kafalahTariff.tunjanganAmanah };
+      // Hapus key duplikat beda kapitalisasi agar tidak ganda
+      const normTarget = normalizeLookupKey(cleanName);
+      Object.keys(nextMap).forEach((k) => {
+        if (k !== cleanName && normalizeLookupKey(k) === normTarget) {
+          delete nextMap[k];
+        }
+      });
+      if (safeVal > 0) {
+        nextMap[cleanName] = safeVal;
+      } else {
+        delete nextMap[cleanName];
+      }
+      return {
+        ...prev,
+        kafalahTariff: {
+          ...prev.kafalahTariff,
+          tunjanganAmanah: nextMap,
+        },
+      };
+    });
+  };
+
+  const updateWilayahNominal = (provName: string, nominalRp: number) => {
+    const cleanName = provName.trim();
+    if (!cleanName) return;
+    const safeVal = Math.max(0, Math.round(nominalRp || 0));
+    setDraft((prev) => {
+      const nextMap = { ...prev.kafalahTariff.tunjanganWilayah };
+      const normTarget = normalizeLookupKey(cleanName);
+      Object.keys(nextMap).forEach((k) => {
+        if (k !== cleanName && normalizeLookupKey(k) === normTarget) {
+          delete nextMap[k];
+        }
+      });
+      if (safeVal > 0) {
+        nextMap[cleanName] = safeVal;
+      } else {
+        delete nextMap[cleanName];
+      }
+      return {
+        ...prev,
+        kafalahTariff: {
+          ...prev.kafalahTariff,
+          tunjanganWilayah: nextMap,
+        },
+      };
+    });
+  };
+
+  // Sinkron 1:1 dengan daftar Amanah resmi dari Menu Laporan Kinerja
+  const { amanahRows, totalMasterAmanah, totalConfiguredAmanah } = useMemo(() => {
+    const countMap = new Map<string, number>();
+    reports.forEach((r) => {
+      const raw = String(r.amanah || '').trim();
+      if (!raw) return;
+      const norm = normalizeLookupKey(raw);
+      countMap.set(norm, (countMap.get(norm) || 0) + 1);
+    });
+
+    const uniqueByNorm = new Map<string, string>();
+    const addLabel = (raw?: string) => {
+      const clean = String(raw || '').trim();
+      if (!clean) return;
+      const norm = normalizeLookupKey(clean);
+      if (!uniqueByNorm.has(norm)) {
+        uniqueByNorm.set(norm, clean);
+      }
+    };
+
+    const masterAmanah =
+      kinerjaInit?.amanah && kinerjaInit.amanah.length > 0
+        ? kinerjaInit.amanah
+        : ['Pengurus DPW / DPD', 'Pengurus MWC / MWRa', 'Guru / Pengajar', 'Lainnya'];
+    masterAmanah.forEach(addLabel);
+
+    const allMasterRows = Array.from(uniqueByNorm.entries()).map(([norm, nama]) => {
+      const lookup = lookupTariffMap(draft.kafalahTariff.tunjanganAmanah, nama);
+      return {
+        nama,
+        jmlLaporan: countMap.get(norm) || 0,
+        nominal: lookup.nominal,
+      };
+    });
+
+    const configuredCount = allMasterRows.filter((row) => row.nominal > 0).length;
+
+    const q = amanahSearch.trim().toLowerCase();
+    const filtered = allMasterRows.filter((row) => {
+      if (amanahOnlyNonZero && row.nominal <= 0) return false;
+      if (q && !row.nama.toLowerCase().includes(q)) return false;
+      return true;
+    });
+
+    if (amanahSort) {
+      const factor = amanahSort.dir === 'asc' ? 1 : -1;
+      filtered.sort((a, b) => {
+        let cmp = 0;
+        if (amanahSort.key === 'nama') cmp = a.nama.localeCompare(b.nama, 'id', { sensitivity: 'base' });
+        else if (amanahSort.key === 'jmlLaporan') cmp = a.jmlLaporan - b.jmlLaporan;
+        else if (amanahSort.key === 'nominal') cmp = a.nominal - b.nominal;
+        return cmp !== 0 ? cmp * factor : a.nama.localeCompare(b.nama, 'id');
+      });
+    }
+    return {
+      amanahRows: filtered,
+      totalMasterAmanah: allMasterRows.length,
+      totalConfiguredAmanah: configuredCount,
+    };
+  }, [
+    kinerjaInit?.amanah,
+    reports,
+    draft.kafalahTariff.tunjanganAmanah,
+    amanahSearch,
+    amanahOnlyNonZero,
+    amanahSort,
+  ]);
+
+  // Gabungkan semua Provinsi Indonesia + Provinsi Penempatan SDM + Saved Tariff
+  const { wilayahRows, pulauOptions, totalConfiguredWilayah } = useMemo(() => {
+    const sdmCountMap = new Map<string, number>();
+    allUsers.forEach((u) => {
+      if (u.role !== 'dai' && u.role !== 'daiyah') return;
+      if (!isActiveDaiStatus(u.statusKeaktifan)) return;
+      const prov = String(u.provinsiPenempatan || '').trim();
+      if (!prov) return;
+      const norm = normalizeLookupKey(prov);
+      sdmCountMap.set(norm, (sdmCountMap.get(norm) || 0) + 1);
+    });
+
+    const provMap = new Map<string, { nama: string; pulau: string }>();
+    provinces.forEach((p) => {
+      const norm = normalizeLookupKey(p.nama);
+      if (norm && !provMap.has(norm)) {
+        provMap.set(norm, { nama: p.nama.trim(), pulau: p.pulau || 'Lainnya' });
+      }
+    });
+    allUsers.forEach((u) => {
+      const pName = String(u.provinsiPenempatan || '').trim();
+      if (!pName) return;
+      const norm = normalizeLookupKey(pName);
+      if (norm && !provMap.has(norm)) {
+        provMap.set(norm, { nama: pName, pulau: u.pulauPenempatan || 'Lainnya' });
+      }
+    });
+    Object.keys(draft.kafalahTariff.tunjanganWilayah || {}).forEach((k) => {
+      const norm = normalizeLookupKey(k);
+      if (norm && !provMap.has(norm)) {
+        provMap.set(norm, { nama: k.trim(), pulau: 'Lainnya' });
+      }
+    });
+
+    const allList = Array.from(provMap.entries()).map(([norm, info]) => {
+      const lookup = lookupTariffMap(draft.kafalahTariff.tunjanganWilayah, info.nama);
+      return {
+        nama: info.nama,
+        pulau: info.pulau,
+        jmlSdm: sdmCountMap.get(norm) || 0,
+        nominal: lookup.nominal,
+      };
+    });
+
+    const configuredCount = allList.filter((r) => r.nominal > 0).length;
+    const uniquePulau = Array.from(new Set(allList.map((r) => r.pulau).filter(Boolean))).sort((a, b) =>
+      a.localeCompare(b, 'id')
+    );
+
+    const q = wilayahSearch.trim().toLowerCase();
+    const filtered = allList.filter((row) => {
+      if (wilayahPulauFilter !== 'ALL' && row.pulau !== wilayahPulauFilter) return false;
+      if (wilayahOnlyRelevant && row.jmlSdm === 0 && row.nominal <= 0) return false;
+      if (
+        q &&
+        !row.nama.toLowerCase().includes(q) &&
+        !row.pulau.toLowerCase().includes(q)
+      ) {
+        return false;
+      }
+      return true;
+    });
+
+    if (wilayahSort) {
+      const factor = wilayahSort.dir === 'asc' ? 1 : -1;
+      filtered.sort((a, b) => {
+        let cmp = 0;
+        if (wilayahSort.key === 'nama') cmp = a.nama.localeCompare(b.nama, 'id', { sensitivity: 'base' });
+        else if (wilayahSort.key === 'pulau') cmp = a.pulau.localeCompare(b.pulau, 'id', { sensitivity: 'base' });
+        else if (wilayahSort.key === 'jmlSdm') cmp = a.jmlSdm - b.jmlSdm;
+        else if (wilayahSort.key === 'nominal') cmp = a.nominal - b.nominal;
+        return cmp !== 0 ? cmp * factor : a.nama.localeCompare(b.nama, 'id');
+      });
+    } else {
+      filtered.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+    }
+
+    return {
+      wilayahRows: filtered,
+      pulauOptions: uniquePulau,
+      totalConfiguredWilayah: configuredCount,
+    };
+  }, [
+    provinces,
+    allUsers,
+    draft.kafalahTariff.tunjanganWilayah,
+    wilayahSearch,
+    wilayahPulauFilter,
+    wilayahOnlyRelevant,
+    wilayahSort,
+  ]);
+
+  const toggleAmanahSort = (key: AmanahSortKey) => {
+    setAmanahSort((prev) => {
+      if (prev && prev.key === key) {
+        return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      }
+      return { key, dir: key === 'nama' ? 'asc' : 'desc' };
+    });
+  };
+
+  const toggleWilayahSort = (key: WilayahSortKey) => {
+    setWilayahSort((prev) => {
+      if (prev && prev.key === key) {
+        return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
+      }
+      return { key, dir: key === 'nama' || key === 'pulau' ? 'asc' : 'desc' };
+    });
+  };
+
+  const handleSyncAmanah = async () => {
+    if (!onRefreshAmanah) return;
+    setSyncingAmanah(true);
+    try {
+      await onRefreshAmanah();
+      onToast('Daftar Amanah berhasil disinkronkan dari Menu Laporan Kinerja.', 'success');
+    } catch {
+      onToast('Gagal menyinkronkan daftar Amanah. Silakan coba lagi.', 'error');
+    } finally {
+      setSyncingAmanah(false);
+    }
+  };
+
   const handleSave = async () => {
     if (weightSummary.totalPrioritas <= 0) {
       onToast('Minimal satu indikator penilaian kinerja harus aktif dengan prioritas > 0.', 'error');
@@ -311,7 +634,10 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
     }
     const ok = await onSaveConfig(draft);
     if (ok) {
-      onToast('Pengaturan Bobot Indikator, 4 Level & Nominal Karya Unggulan berhasil disimpan.', 'success');
+      onToast(
+        'Pengaturan Bobot Indikator, 4 Level, Bonus KUD & Tarif Kafalah berhasil disimpan.',
+        'success'
+      );
     }
   };
 
@@ -338,18 +664,18 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                 Pengaturan Bobot &amp; Level Kinerja
               </h1>
               <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                Atur bobot indikator penilaian kinerja (skala 0–100), batas 4 level dai, dan nominal Karya Unggulan secara terpisah.
+                Atur bobot indikator penilaian kinerja (skala 0–100), batas 4 level, nominal Bonus KUD (Karya Unggulan Dai), dan seluruh tarif komponen Kafalah.
               </p>
             </div>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             type="button"
             onClick={() => setResetModalOpen(true)}
             disabled={isSaving}
-            className="btn-secondary text-xs"
+            className="btn-secondary text-xs whitespace-nowrap"
           >
             <RotateCcw className="h-3.5 w-3.5" />
             Reset Standar
@@ -358,7 +684,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
             type="button"
             onClick={handleSave}
             disabled={isSaving}
-            className="btn-primary text-xs"
+            className="btn-primary text-xs whitespace-nowrap"
           >
             {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
             {isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
@@ -366,8 +692,8 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
         </div>
       </div>
 
-      {/* 2 Bagian Terpisah — Tab Switcher */}
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+      {/* 3 Bagian Terpisah — Tab Switcher */}
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
         <button
           type="button"
           onClick={() => setActiveTab('nilai_kinerja')}
@@ -380,7 +706,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
           }}
         >
           <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
               <span
                 className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0"
                 style={{
@@ -390,24 +716,24 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
               >
                 <Award className="h-4.5 w-4.5" />
               </span>
-              <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--accent-primary)' }}>
-                  Bagian 1 · Penilaian Kinerja (0–100)
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold uppercase tracking-wider truncate" style={{ color: 'var(--accent-primary)' }}>
+                  Bagian 1 · Nilai Kinerja (0–100)
                 </div>
-                <div className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                  Bobot Indikator &amp; 4 Level Kinerja
+                <div className="text-sm font-extrabold truncate" style={{ color: 'var(--text-primary)' }}>
+                  Bobot Indikator &amp; 4 Level
                 </div>
               </div>
             </div>
             <span
-              className="rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums"
+              className="rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums shrink-0"
               style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--accent-primary)' }}
             >
-              Total {weightSummary.totalPrioritas} · 100,00
+              {formatNumberId(weightSummary.totalPrioritas)} · 100
             </span>
           </div>
           <p className="text-[11px] mt-2 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            Seluruh indikator angka laporan kinerja (Berkantor, Halakah, Khotbah, Dakwah Umum, Silaturahmi) kecuali Karya Unggulan.
+            Seluruh indikator angka laporan kinerja (Berkantor, Halakah, Khotbah, Dakwah Umum, Silaturahmi).
           </p>
         </button>
 
@@ -423,7 +749,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
           }}
         >
           <div className="flex items-start justify-between gap-2">
-            <div className="flex items-center gap-2.5">
+            <div className="flex items-center gap-2.5 min-w-0">
               <span
                 className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0"
                 style={{
@@ -433,24 +759,67 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
               >
                 <Coins className="h-4.5 w-4.5" />
               </span>
-              <div>
-                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
-                  Bagian 2 · Terpisah untuk Kafalah
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400 truncate">
+                  Bagian 2 · Bonus KUD
                 </div>
-                <div className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                  Nominal Karya Unggulan (5 Poin)
+                <div className="text-sm font-extrabold truncate" style={{ color: 'var(--text-primary)' }}>
+                  Bonus KUD — Karya Unggulan Dai
                 </div>
               </div>
             </div>
             <span
-              className="rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums"
+              className="rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums shrink-0"
               style={{ backgroundColor: 'var(--bg-surface)', color: '#b45309' }}
             >
-              {draft.karyaUnggulan.filter((k) => k.aktif).length} / 5 Aktif
+              {formatNumberId(draft.karyaUnggulan.filter((k) => k.aktif).length)} / 5 Aktif
             </span>
           </div>
           <p className="text-[11px] mt-2 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-            Langsung dikalikan nominal rupiah per capaian untuk perhitungan kafalah — tidak masuk dalam Nilai Kinerja (0–100).
+            Dikalikan langsung dengan nominal rupiah per capaian untuk Bonus KUD (Karya Unggulan Dai).
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('tarif_kafalah')}
+          className={`surface-card p-4 text-left transition-all cursor-pointer border-2 ${
+            activeTab === 'tarif_kafalah' ? 'shadow-md' : 'opacity-80 hover:opacity-100'
+          }`}
+          style={{
+            borderColor: activeTab === 'tarif_kafalah' ? '#0f766e' : 'var(--border-subtle)',
+            backgroundColor: activeTab === 'tarif_kafalah' ? 'rgba(13,148,136,0.10)' : 'var(--bg-surface)',
+          }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: activeTab === 'tarif_kafalah' ? '#0f766e' : 'var(--bg-surface-muted)',
+                  color: activeTab === 'tarif_kafalah' ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                <Wallet className="h-4.5 w-4.5" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-teal-700 dark:text-teal-400 truncate">
+                  Bagian 3 · Pengali Kafalah
+                </div>
+                <div className="text-sm font-extrabold truncate" style={{ color: 'var(--text-primary)' }}>
+                  Tarif &amp; Tunjangan Kafalah
+                </div>
+              </div>
+            </div>
+            <span
+              className="rounded-full px-2.5 py-0.5 text-[11px] font-extrabold tabular-nums shrink-0"
+              style={{ backgroundColor: 'var(--bg-surface)', color: '#0f766e' }}
+            >
+              {formatNumberId(totalConfiguredAmanah + totalConfiguredWilayah)} Tarif
+            </span>
+          </div>
+          <p className="text-[11px] mt-2 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Atur Kafalah Pokok, Pengali Tunjangan Kinerja, Tunjangan Keluarga (Istri/Anak), Amanah, dan Wilayah.
           </p>
         </button>
       </div>
@@ -487,9 +856,9 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
               </label>
             </div>
 
-            <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="max-h-[58vh] overflow-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
               <table className="w-full text-xs border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-10">
                   <tr
                     className="border-b text-[11px] font-extrabold uppercase tracking-wider"
                     style={{
@@ -505,7 +874,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                     <SortableHeader label="Prioritas" sortKey="prioritas" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'desc'} onToggle={toggleIndSort} align="center" className="py-2.5 px-3 w-28" />
                     <SortableHeader label="Bobot" sortKey="bobot" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'desc'} onToggle={toggleIndSort} align="right" className="py-2.5 px-3 w-24" />
                     <SortableHeader label="Nilai" sortKey="nilaiMaks" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'desc'} onToggle={toggleIndSort} align="right" className="py-2.5 px-3 w-24" />
-                    <SortableHeader label="Berlaku Untuk" sortKey="berlakuUntuk" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'asc'} onToggle={toggleIndSort} align="center" className="py-2.5 px-3 w-36" />
+                    <SortableHeader label="Berlaku Untuk" sortKey="berlakuUntuk" activeKey={indSort?.key || ('' as IndicatorSortKey)} direction={indSort?.dir || 'asc'} onToggle={toggleIndSort} align="center" className="py-2.5 px-3 w-40" />
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -538,14 +907,13 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           <input
-                            type="number"
-                            min={0}
-                            step={1}
-                            value={item.target}
+                            type="text"
+                            inputMode="numeric"
+                            value={formatNumericInputDisplay(item.target)}
                             onChange={(e) =>
-                              updateIndicator(idx, { target: Math.max(0, Number(e.target.value) || 0) })
+                              updateIndicator(idx, { target: parseNumericInputValue(e.target.value) })
                             }
-                            className="input-field w-22 text-center py-1.5 px-2 text-xs font-bold tabular-nums"
+                            className="input-field !w-22 text-center py-1.5 px-2 text-xs font-bold tabular-nums mx-auto"
                           />
                         </td>
                         <td className="py-2.5 px-3 text-center">
@@ -555,16 +923,15 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                         </td>
                         <td className="py-2.5 px-3 text-center">
                           <input
-                            type="number"
-                            min={0}
-                            step={1}
-                            value={item.prioritas}
+                            type="text"
+                            inputMode="numeric"
+                            value={formatNumericInputDisplay(item.prioritas)}
                             onChange={(e) =>
                               updateIndicator(idx, {
-                                prioritas: Math.max(0, Number(e.target.value) || 0),
+                                prioritas: parseNumericInputValue(e.target.value),
                               })
                             }
-                            className="input-field w-20 text-center py-1.5 px-2 text-xs font-extrabold tabular-nums"
+                            className="input-field !w-20 text-center py-1.5 px-2 text-xs font-extrabold tabular-nums mx-auto"
                           />
                         </td>
                         <td className="py-2.5 px-3 text-right font-bold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
@@ -605,10 +972,10 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                     }}
                   >
                     <td className="py-3 px-3" colSpan={4}>
-                      TOTAL PENILAIAN KINERJA (DI LUAR KARYA UNGGULAN)
+                      TOTAL PENILAIAN KINERJA (DI LUAR BONUS KUD)
                     </td>
                     <td className="py-3 px-3 text-center text-sm tabular-nums">
-                      {weightSummary.totalPrioritas}
+                      {formatNumberId(weightSummary.totalPrioritas)}
                     </td>
                     <td className="py-3 px-3 text-right text-sm tabular-nums">
                       {formatWeightId(weightSummary.totalBobot)}
@@ -836,19 +1203,19 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   </div>
                   <div className="flex items-center gap-1.5">
                     <input
-                      type="number"
-                      min={0}
-                      value={r.aktual}
+                      type="text"
+                      inputMode="numeric"
+                      value={formatNumericInputDisplay(r.aktual)}
                       onChange={(e) =>
                         setSimValues((prev) => ({
                           ...prev,
-                          [String(r.key)]: Math.max(0, Number(e.target.value) || 0),
+                          [String(r.key)]: parseNumericInputValue(e.target.value),
                         }))
                       }
                       className="input-field w-full py-1 px-2 text-xs font-bold tabular-nums"
                     />
                     <span className="text-[11px] shrink-0 tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                      / {r.target} {r.satuan}
+                      / {formatNumberId(r.target)} {r.satuan}
                     </span>
                   </div>
                 </div>
@@ -859,17 +1226,17 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
       )}
 
       {/* =====================================================================
-          BAGIAN 2: NOMINAL KARYA UNGGULAN (TERPISAH — LANGSUNG UNTUK KAFALAH)
+          BAGIAN 2: BONUS KUD (KARYA UNGGULAN DAI — TERPISAH UNTUK KAFALAH)
          ===================================================================== */}
       {activeTab === 'karya_unggulan' && (
         <section className="surface-card p-4 sm:p-5 space-y-4">
           <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3.5 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
-            <strong>Terpisah dari Nilai Kinerja (0–100):</strong> Kelima poin Karya Unggulan di bawah ini tidak memengaruhi skor maupun level kinerja bulanan. Setiap capaian yang dilaporkan Dai/Daiyah langsung dikalikan dengan nominal rupiah yang Anda atur untuk perhitungan Kafalah.
+            <strong>Terpisah dari Nilai Kinerja (0–100):</strong> Kelima poin <strong>Bonus KUD (Karya Unggulan Dai)</strong> di bawah ini tidak memengaruhi skor maupun level kinerja bulanan. Setiap capaian yang dilaporkan langsung dikalikan dengan nominal rupiah yang Anda atur untuk perhitungan Kafalah (berlaku juga bagi penerima Kafalah Khusus).
           </div>
 
-          <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div className="max-h-[58vh] overflow-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
             <table className="w-full text-xs border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-10">
                 <tr
                   className="border-b text-[11px] font-extrabold uppercase tracking-wider"
                   style={{
@@ -880,11 +1247,11 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                 >
                   <SortableHeader label="Aktif" sortKey="aktif" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'desc'} onToggle={toggleKaryaSort} align="center" className="py-2.5 px-3 w-14" />
                   <SortableHeader label="Kode" sortKey="kode" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'asc'} onToggle={toggleKaryaSort} align="center" className="py-2.5 px-3 w-16" />
-                  <SortableHeader label="Poin Karya Unggulan" sortKey="label" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'asc'} onToggle={toggleKaryaSort} className="py-2.5 px-3 min-w-[230px]" />
+                  <SortableHeader label="Poin Karya Unggulan Dai (KUD)" sortKey="label" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'asc'} onToggle={toggleKaryaSort} className="py-2.5 px-3 min-w-[230px]" />
                   <SortableHeader label="Satuan" sortKey="satuan" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'asc'} onToggle={toggleKaryaSort} align="center" className="py-2.5 px-3 w-24" />
-                  <SortableHeader label="Nominal per Capaian (Rp)" sortKey="nominalRp" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'desc'} onToggle={toggleKaryaSort} align="right" className="py-2.5 px-3 w-44" />
+                  <SortableHeader label="Nominal per Capaian (Rp)" sortKey="nominalRp" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'desc'} onToggle={toggleKaryaSort} align="right" className="py-2.5 px-3 w-48" />
                   <SortableHeader label="Simulasi Jml" sortKey="simQty" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'desc'} onToggle={toggleKaryaSort} align="center" className="py-2.5 px-3 w-28" />
-                  <SortableHeader label="Subtotal Simulasi" sortKey="simSub" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'desc'} onToggle={toggleKaryaSort} align="right" className="py-2.5 px-3 w-36" />
+                  <SortableHeader label="Subtotal Simulasi" sortKey="simSub" activeKey={karyaSort?.key || ('' as KaryaSortKey)} direction={karyaSort?.dir || 'desc'} onToggle={toggleKaryaSort} align="right" className="py-2.5 px-3 w-40" />
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -924,7 +1291,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                           type="text"
                           value={ku.satuan}
                           onChange={(e) => updateKarya(idx, { satuan: e.target.value })}
-                          className="input-field w-20 text-center py-1.5 px-2 text-xs"
+                          className="input-field !w-20 text-center py-1.5 px-2 text-xs mx-auto"
                         />
                       </td>
                       <td className="py-2.5 px-3 text-right">
@@ -933,36 +1300,34 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                             Rp
                           </span>
                           <input
-                            type="number"
-                            min={0}
-                            step={5000}
-                            value={ku.nominalRp}
+                            type="text"
+                            inputMode="numeric"
+                            value={formatNumericInputDisplay(ku.nominalRp)}
                             onChange={(e) =>
                               updateKarya(idx, {
-                                nominalRp: Math.max(0, Number(e.target.value) || 0),
+                                nominalRp: parseNumericInputValue(e.target.value),
                               })
                             }
-                            className="input-field w-32 text-right py-1.5 px-2.5 text-xs font-extrabold tabular-nums"
+                            className="input-field !w-34 text-right py-1.5 px-2.5 text-xs font-extrabold tabular-nums"
                           />
                         </div>
                       </td>
                       <td className="py-2.5 px-3 text-center">
                         <input
-                          type="number"
-                          min={0}
-                          step={1}
-                          value={qty}
+                          type="text"
+                          inputMode="numeric"
+                          value={formatNumericInputDisplay(qty)}
                           onChange={(e) =>
                             setSimKarya((prev) => ({
                               ...prev,
-                              [ku.key]: Math.max(0, Number(e.target.value) || 0),
+                              [ku.key]: parseNumericInputValue(e.target.value),
                             }))
                           }
-                          className="input-field w-18 text-center py-1.5 px-2 text-xs font-bold tabular-nums"
+                          className="input-field !w-18 text-center py-1.5 px-2 text-xs font-bold tabular-nums mx-auto"
                         />
                       </td>
                       <td className="py-2.5 px-3 text-right font-extrabold tabular-nums text-amber-700 dark:text-amber-300">
-                        {formatCurrencyId(sub)}
+                        {formatCurrencyId(roundToRibuan(sub))}
                       </td>
                     </tr>
                   );
@@ -978,19 +1343,503 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   }}
                 >
                   <td className="py-3 px-3" colSpan={5}>
-                    TOTAL SIMULASI TUNJANGAN KARYA UNGGULAN (UNTUK KAFALAH)
+                    TOTAL SIMULASI BONUS KUD — KARYA UNGGULAN DAI (UNTUK KAFALAH)
                   </td>
                   <td className="py-3 px-3 text-center tabular-nums">
-                    {Object.values(simKarya).reduce((a, b) => a + (Number(b) || 0), 0)} item
+                    {formatNumberId(Object.values(simKarya).reduce((a, b) => a + (Number(b) || 0), 0))} item
                   </td>
                   <td className="py-3 px-3 text-right text-sm tabular-nums text-amber-700 dark:text-amber-300">
-                    {formatCurrencyId(simKaryaTotalRp)}
+                    {formatCurrencyId(roundToRibuan(simKaryaTotalRp))}
                   </td>
                 </tr>
               </tfoot>
             </table>
           </div>
         </section>
+      )}
+
+      {/* =====================================================================
+          BAGIAN 3: TARIF & KOMPONEN KAFALAH
+         ===================================================================== */}
+      {activeTab === 'tarif_kafalah' && (
+        <div className="space-y-4">
+          {/* Card 1: Kafalah Pokok, Pengali Tunjangan Kinerja & Tunjangan Keluarga */}
+          <section className="surface-card p-4 sm:p-5 space-y-4">
+            <div className="flex items-center gap-2.5">
+              <span
+                className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0"
+                style={{ backgroundColor: 'rgba(13,148,136,0.12)', color: '#0f766e' }}
+              >
+                <HeartHandshake className="h-4.5 w-4.5" />
+              </span>
+              <div>
+                <h2 className="text-sm sm:text-base font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                  Kafalah Pokok, Pengali Tunjangan Kinerja &amp; Tunjangan Keluarga
+                </h2>
+                <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Nominal pengali dasar yang otomatis digunakan di Menu Kafalah untuk seluruh Dai dan Daiyah.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+              {/* Kafalah Pokok */}
+              <div
+                className="rounded-xl border p-4 space-y-2"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                    1. Kafalah Pokok (Rata Semua Dai/Daiyah)
+                  </label>
+                  <span className="text-[11px] font-bold tabular-nums text-teal-700 dark:text-teal-400 shrink-0">
+                    {formatCurrencyId(draft.kafalahTariff.kafalahPokokRp)}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold shrink-0" style={{ color: 'var(--text-muted)' }}>
+                    Rp
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={formatNumericInputDisplay(draft.kafalahTariff.kafalahPokokRp)}
+                    onChange={(e) =>
+                      updateKafalahTariff({
+                        kafalahPokokRp: parseNumericInputValue(e.target.value),
+                      })
+                    }
+                    className="input-field w-full py-2 px-3 text-sm font-extrabold tabular-nums text-right"
+                  />
+                </div>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Standar awal Rp 1.000.000 per bulan untuk setiap Dai/Daiyah.
+                </p>
+              </div>
+
+              {/* Pengali Tunjangan Kinerja */}
+              <div
+                className="rounded-xl border p-4 space-y-2"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                    2. Pengali Tunjangan Kinerja (per 1 Poin Nilai)
+                  </label>
+                  <span className="text-[11px] font-bold tabular-nums text-teal-700 dark:text-teal-400 shrink-0">
+                    {formatCurrencyId(draft.kafalahTariff.tunjanganKinerjaPerPoinRp)} / poin
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold shrink-0" style={{ color: 'var(--text-muted)' }}>
+                    Rp
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={formatNumericInputDisplay(draft.kafalahTariff.tunjanganKinerjaPerPoinRp)}
+                    onChange={(e) =>
+                      updateKafalahTariff({
+                        tunjanganKinerjaPerPoinRp: parseNumericInputValue(e.target.value),
+                      })
+                    }
+                    className="input-field w-full py-2 px-3 text-sm font-extrabold tabular-nums text-right"
+                  />
+                </div>
+                <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                  Contoh: Nilai Kinerja <strong>75,20</strong> ×{' '}
+                  {formatCurrencyId(draft.kafalahTariff.tunjanganKinerjaPerPoinRp)} ={' '}
+                  <strong className="tabular-nums text-teal-700 dark:text-teal-400">
+                    {formatCurrencyId(
+                      roundToRibuan(75.2 * draft.kafalahTariff.tunjanganKinerjaPerPoinRp)
+                    )}
+                  </strong>{' '}
+                  (dibulatkan ribuan). Khusus perhitungan Kafalah, setiap indikator dibatasi maksimal 100% dari target.
+                </p>
+              </div>
+
+              {/* Tunjangan Keluarga: Istri */}
+              <div
+                className="rounded-xl border p-4 space-y-2"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                    3a. Tunjangan Keluarga — per Istri
+                  </label>
+                  <span className="text-[11px] font-bold tabular-nums text-teal-700 dark:text-teal-400 shrink-0">
+                    {formatCurrencyId(draft.kafalahTariff.tunjanganIstriRp)} / istri
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold shrink-0" style={{ color: 'var(--text-muted)' }}>
+                    Rp
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={formatNumericInputDisplay(draft.kafalahTariff.tunjanganIstriRp)}
+                    onChange={(e) =>
+                      updateKafalahTariff({
+                        tunjanganIstriRp: parseNumericInputValue(e.target.value),
+                      })
+                    }
+                    className="input-field w-full py-2 px-3 text-sm font-extrabold tabular-nums text-right"
+                  />
+                </div>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Dikalikan otomatis dengan jumlah istri yang tercatat pada profil Dai.
+                </p>
+              </div>
+
+              {/* Tunjangan Keluarga: Anak */}
+              <div
+                className="rounded-xl border p-4 space-y-2"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                    3b. Tunjangan Keluarga — per Anak
+                  </label>
+                  <span className="text-[11px] font-bold tabular-nums text-teal-700 dark:text-teal-400 shrink-0">
+                    {formatCurrencyId(draft.kafalahTariff.tunjanganAnakRp)} / anak
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold shrink-0" style={{ color: 'var(--text-muted)' }}>
+                    Rp
+                  </span>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    value={formatNumericInputDisplay(draft.kafalahTariff.tunjanganAnakRp)}
+                    onChange={(e) =>
+                      updateKafalahTariff({
+                        tunjanganAnakRp: parseNumericInputValue(e.target.value),
+                      })
+                    }
+                    className="input-field w-full py-2 px-3 text-sm font-extrabold tabular-nums text-right"
+                  />
+                </div>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Contoh 1 Istri + 2 Anak ={' '}
+                  <strong className="tabular-nums text-teal-700 dark:text-teal-400">
+                    {formatCurrencyId(
+                      roundToRibuan(
+                        draft.kafalahTariff.tunjanganIstriRp + 2 * draft.kafalahTariff.tunjanganAnakRp
+                      )
+                    )}
+                  </strong>
+                  .
+                </p>
+              </div>
+            </div>
+          </section>
+
+          {/* Card 2: Tunjangan Amanah (Sinkron 1:1 dengan Menu Laporan Kinerja) */}
+          <section className="surface-card p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: 'rgba(79,70,229,0.12)', color: '#4f46e5' }}
+                >
+                  <Briefcase className="h-4.5 w-4.5" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                    Tunjangan Amanah ({formatNumberId(totalMasterAmanah)} Jenis Amanah)
+                  </h2>
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Sinkron otomatis dengan daftar Amanah pada <strong>Menu Laporan Kinerja</strong>. Saat ini{' '}
+                    <strong className="tabular-nums">{formatNumberId(totalConfiguredAmanah)}</strong> amanah sudah memiliki nominal &gt; Rp 0.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full xl:w-[540px] shrink-0">
+                <div className="relative w-full">
+                  <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={amanahSearch}
+                    onChange={(e) => setAmanahSearch(e.target.value)}
+                    placeholder="Cari nama amanah..."
+                    className="input-field !min-h-0 h-9 w-full pl-8 pr-3 text-xs"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAmanahOnlyNonZero((v) => !v)}
+                  className={`h-9 w-full px-3 rounded-lg text-xs font-bold border transition cursor-pointer whitespace-nowrap truncate ${
+                    amanahOnlyNonZero
+                      ? 'bg-indigo-600 text-white border-indigo-600'
+                      : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/5'
+                  }`}
+                >
+                  {amanahOnlyNonZero ? 'Tampil Bernominal' : 'Semua Amanah'}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSyncAmanah}
+                  disabled={!onRefreshAmanah || syncingAmanah}
+                  className="btn-secondary !min-h-0 h-9 w-full justify-center text-xs whitespace-nowrap"
+                  title="Ambil ulang daftar Amanah terbaru dari Menu Laporan Kinerja"
+                >
+                  <RefreshCw className={`h-3.5 w-3.5 shrink-0 ${syncingAmanah ? 'animate-spin' : ''}`} />
+                  <span className="truncate">{syncingAmanah ? 'Menyinkronkan...' : 'Sinkronkan Amanah'}</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="max-h-[54vh] overflow-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
+              <table className="w-full text-xs border-collapse">
+                <thead className="sticky top-0 z-10">
+                  <tr
+                    className="border-b text-[11px] font-extrabold uppercase tracking-wider"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <th className="py-2.5 px-3 text-center w-12">No.</th>
+                    <SortableHeader
+                      label="Jenis Amanah (dari Laporan Kinerja)"
+                      sortKey="nama"
+                      activeKey={amanahSort?.key || ('' as AmanahSortKey)}
+                      direction={amanahSort?.dir || 'asc'}
+                      onToggle={toggleAmanahSort}
+                      className="py-2.5 px-3 min-w-[240px]"
+                    />
+                    <SortableHeader
+                      label="Terpakai di Laporan"
+                      sortKey="jmlLaporan"
+                      activeKey={amanahSort?.key || ('' as AmanahSortKey)}
+                      direction={amanahSort?.dir || 'desc'}
+                      onToggle={toggleAmanahSort}
+                      align="center"
+                      className="py-2.5 px-3 w-40"
+                    />
+                    <SortableHeader
+                      label="Nominal Tunjangan (Rp)"
+                      sortKey="nominal"
+                      activeKey={amanahSort?.key || ('' as AmanahSortKey)}
+                      direction={amanahSort?.dir || 'desc'}
+                      onToggle={toggleAmanahSort}
+                      align="right"
+                      className="py-2.5 px-3 w-52"
+                    />
+                  </tr>
+                </thead>
+                <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                  {amanahRows.length === 0 ? (
+                    <tr>
+                      <td colSpan={4} className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                        Tidak ada jenis amanah yang cocok dengan filter.
+                      </td>
+                    </tr>
+                  ) : (
+                    amanahRows.map((row, i) => (
+                      <tr key={row.nama}>
+                        <td className="py-2 px-3 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {formatNumberId(i + 1)}
+                        </td>
+                        <td className="py-2 px-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {row.nama}
+                        </td>
+                        <td className="py-2 px-3 text-center tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                          {row.jmlLaporan > 0 ? `${formatNumberId(row.jmlLaporan)} laporan` : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-right">
+                          <div className="inline-flex items-center gap-1.5">
+                            <span className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
+                              Rp
+                            </span>
+                            <input
+                              type="text"
+                              inputMode="numeric"
+                              value={formatNumericInputDisplay(row.nominal)}
+                              onChange={(e) =>
+                                updateAmanahNominal(row.nama, parseNumericInputValue(e.target.value))
+                              }
+                              className="input-field !w-36 text-right py-1.5 px-2.5 text-xs font-extrabold tabular-nums"
+                            />
+                          </div>
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </section>
+
+          {/* Card 3: Tunjangan Wilayah (Seluruh Provinsi) */}
+          <section className="surface-card p-4 sm:p-5 space-y-3.5">
+            <div className="flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span
+                  className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0"
+                  style={{ backgroundColor: 'rgba(14,165,233,0.12)', color: '#0284c7' }}
+                >
+                  <MapPin className="h-4.5 w-4.5" />
+                </span>
+                <div className="min-w-0">
+                  <h2 className="text-sm sm:text-base font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                    Tunjangan Wilayah per Provinsi ({formatNumberId(wilayahRows.length)} Provinsi)
+                  </h2>
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Menampilkan seluruh provinsi di Indonesia. Saat ini{' '}
+                    <strong className="tabular-nums">{formatNumberId(totalConfiguredWilayah)}</strong> provinsi sudah diatur nominal &gt; Rp 0.
+                  </p>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 w-full xl:w-[540px] shrink-0">
+                <div className="relative w-full">
+                  <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
+                  <input
+                    type="text"
+                    value={wilayahSearch}
+                    onChange={(e) => setWilayahSearch(e.target.value)}
+                    placeholder="Cari nama provinsi..."
+                    className="input-field !min-h-0 h-9 w-full pl-8 pr-3 text-xs"
+                  />
+                </div>
+                <select
+                  value={wilayahPulauFilter}
+                  onChange={(e) => setWilayahPulauFilter(e.target.value)}
+                  className="input-field !min-h-0 h-9 w-full px-2.5 text-xs font-semibold"
+                >
+                  <option value="ALL">Semua Pulau</option>
+                  {pulauOptions.map((pl) => (
+                    <option key={pl} value={pl}>
+                      {pl}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  onClick={() => setWilayahOnlyRelevant((v) => !v)}
+                  className={`h-9 w-full px-3 rounded-lg text-xs font-bold border transition cursor-pointer whitespace-nowrap truncate ${
+                    wilayahOnlyRelevant
+                      ? 'bg-sky-600 text-white border-sky-600'
+                      : 'border-[var(--border-subtle)] text-[var(--text-secondary)] hover:bg-black/5 dark:hover:bg-white/5'
+                  }`}
+                >
+                  {wilayahOnlyRelevant ? 'Ada SDM / Tarif' : 'Semua Provinsi'}
+                </button>
+              </div>
+            </div>
+
+            {loadingProvinces ? (
+              <div className="py-8 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Memuat daftar seluruh provinsi...
+              </div>
+            ) : (
+              <div className="max-h-[54vh] overflow-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
+                <table className="w-full text-xs border-collapse">
+                  <thead className="sticky top-0 z-10">
+                    <tr
+                      className="border-b text-[11px] font-extrabold uppercase tracking-wider"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-muted)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      <th className="py-2.5 px-3 text-center w-12">No.</th>
+                      <SortableHeader
+                        label="Provinsi"
+                        sortKey="nama"
+                        activeKey={wilayahSort?.key || ('' as WilayahSortKey)}
+                        direction={wilayahSort?.dir || 'asc'}
+                        onToggle={toggleWilayahSort}
+                        className="py-2.5 px-3 min-w-[220px]"
+                      />
+                      <SortableHeader
+                        label="Pulau"
+                        sortKey="pulau"
+                        activeKey={wilayahSort?.key || ('' as WilayahSortKey)}
+                        direction={wilayahSort?.dir || 'asc'}
+                        onToggle={toggleWilayahSort}
+                        className="py-2.5 px-3 w-40"
+                      />
+                      <SortableHeader
+                        label="Dai/Daiyah Aktif"
+                        sortKey="jmlSdm"
+                        activeKey={wilayahSort?.key || ('' as WilayahSortKey)}
+                        direction={wilayahSort?.dir || 'desc'}
+                        onToggle={toggleWilayahSort}
+                        align="center"
+                        className="py-2.5 px-3 w-36"
+                      />
+                      <SortableHeader
+                        label="Nominal Tunjangan (Rp)"
+                        sortKey="nominal"
+                        activeKey={wilayahSort?.key || ('' as WilayahSortKey)}
+                        direction={wilayahSort?.dir || 'desc'}
+                        onToggle={toggleWilayahSort}
+                        align="right"
+                        className="py-2.5 px-3 w-52"
+                      />
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                    {wilayahRows.length === 0 ? (
+                      <tr>
+                        <td colSpan={5} className="py-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                          Tidak ada provinsi yang cocok dengan filter.
+                        </td>
+                      </tr>
+                    ) : (
+                      wilayahRows.map((row, i) => (
+                        <tr key={row.nama}>
+                          <td className="py-2 px-3 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                            {formatNumberId(i + 1)}
+                          </td>
+                          <td className="py-2 px-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                            {row.nama}
+                          </td>
+                          <td className="py-2 px-3" style={{ color: 'var(--text-secondary)' }}>
+                            {row.pulau}
+                          </td>
+                          <td className="py-2 px-3 text-center tabular-nums">
+                            {row.jmlSdm > 0 ? (
+                              <span className="inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                                {formatNumberId(row.jmlSdm)} orang
+                              </span>
+                            ) : (
+                              <span style={{ color: 'var(--text-muted)' }}>0</span>
+                            )}
+                          </td>
+                          <td className="py-2 px-3 text-right">
+                            <div className="inline-flex items-center gap-1.5">
+                              <span className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
+                                Rp
+                              </span>
+                              <input
+                                type="text"
+                                inputMode="numeric"
+                                value={formatNumericInputDisplay(row.nominal)}
+                                onChange={(e) =>
+                                  updateWilayahNominal(row.nama, parseNumericInputValue(e.target.value))
+                                }
+                                className="input-field !w-36 text-right py-1.5 px-2.5 text-xs font-extrabold tabular-nums"
+                              />
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        </div>
       )}
 
       {/* Footer Info + Save */}
@@ -1021,7 +1870,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
         open={resetModalOpen}
         onClose={() => setResetModalOpen(false)}
         title="Reset ke Standar Awal?"
-        subtitle="Kembalikan target, prioritas (total 35), 4 level, dan nominal Karya Unggulan bawaan"
+        subtitle="Kembalikan target, prioritas (total 35), 4 level, dan nominal Bonus KUD bawaan"
         maxWidthClass="max-w-md"
         footer={
           <>

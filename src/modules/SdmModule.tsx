@@ -29,6 +29,7 @@ import {
   normalizeWhatsApp,
 } from '../utils/formatters';
 import { StatusText } from './DashboardModule';
+import { getGenderTerms } from '../utils/genderLabels';
 
 interface SdmModuleProps {
   role: AuthRole;
@@ -197,6 +198,8 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
   const [importSaveState, setImportSaveState] = useState<SaveVisualState>('idle');
   const [isDraggingFile, setIsDraggingFile] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const gTerms = useMemo(() => getGenderTerms(role, filterGender), [role, filterGender]);
 
   const sdmList = useMemo(() => {
     const base = isSuperAdmin ? allUsers : scopedUsers;
@@ -699,7 +702,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-            SDM Dai &amp; Daiyah
+            SDM {gTerms.daiLong}
           </h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
             {isSuperAdmin
@@ -874,7 +877,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
               >
                 <th className="py-3 px-4 font-semibold w-12 text-center">No</th>
                 <SortableHeader
-                  label="ID Dai / Daiyah"
+                  label={`ID ${gTerms.dai}`}
                   sortKey="id"
                   activeKey={sdmTable.sortKey}
                   direction={sdmTable.sortDir}

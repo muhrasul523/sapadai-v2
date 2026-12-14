@@ -1140,7 +1140,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
                 aria-label="Filter Wilayah"
                 value={selectedProvinsi}
                 onChange={(e) => setSelectedProvinsi(e.target.value)}
-                className="input-field py-1.5 px-2.5 text-xs font-semibold max-w-[175px]"
+                className="input-field !min-h-0 h-9 !w-full sm:!w-44 px-2.5 text-xs font-semibold"
               >
                 <option value="ALL">Semua Wilayah</option>
                 {provinceOptions.map((p) => (
@@ -1154,9 +1154,17 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
                 aria-label="Fokus Dai Tertentu"
                 value={selectedDaiId}
                 onChange={(e) => setSelectedDaiId(e.target.value)}
-                className="input-field py-1.5 px-2.5 text-xs font-semibold max-w-[205px]"
+                className="input-field !min-h-0 h-9 !w-full sm:!w-52 px-2.5 text-xs font-semibold"
               >
-                <option value="ALL">Semua {isFemaleScope ? 'Daiyah' : 'Dai'} ({targetUsers.length})</option>
+                <option value="ALL">
+                  Semua{' '}
+                  {isFemaleScope || (isSuperAdmin && selectedGender === 'P')
+                    ? 'Daiyah'
+                    : isSuperAdmin && selectedGender === 'ALL'
+                      ? 'Dai/Daiyah'
+                      : 'Dai'}{' '}
+                  ({targetUsers.length})
+                </option>
                 {allDaiTrendRows
                   .slice()
                   .sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
@@ -1805,13 +1813,13 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
           </div>
 
           {!isPersonal && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
               {tableTab === 'rincian_bulan' && (
                 <select
                   aria-label="Pilih Bulan Rincian"
                   value={activeRincianMonth}
                   onChange={(e) => setRincianMonthLabel(e.target.value)}
-                  className="input-field py-1.5 px-2.5 text-xs font-bold"
+                  className="input-field !min-h-0 h-9 !w-full sm:!w-40 px-2.5 text-xs font-bold"
                 >
                   {visibleMonths.map((m) => (
                     <option key={m.ordinal} value={m.label}>
@@ -1821,14 +1829,14 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
                 </select>
               )}
 
-              <div className="relative">
-                <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50" />
+              <div className="relative w-full sm:w-52">
+                <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Cari nama, ID, wilayah..."
-                  className="input-field py-1.5 pl-8 pr-2.5 text-xs w-44 sm:w-52"
+                  className="input-field !min-h-0 h-9 w-full pl-8 pr-2.5 text-xs"
                 />
               </div>
 
@@ -1839,7 +1847,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
                   setHeaderSort(null);
                   setSortBy(e.target.value as SortKey);
                 }}
-                className="input-field py-1.5 px-2.5 text-xs font-semibold"
+                className="input-field !min-h-0 h-9 !w-full sm:!w-48 px-2.5 text-xs font-semibold"
               >
                 <option value="latest_desc">Tertinggi ({lastActiveMonthShort})</option>
                 <option value="latest_asc">Terendah ({lastActiveMonthShort})</option>

@@ -201,6 +201,9 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
   onToast,
 }) => {
   const canonicalNamaDai = getCanonicalDaiName(currentUser);
+  const isFemaleUser = currentUser.gender === 'P' || role === 'daiyah';
+  const daiLabel = isFemaleUser ? 'Daiyah' : 'Dai';
+  const murabbiLabel = isFemaleUser ? 'Murabbiyah' : 'Murabbi';
   const [step, setStep] = useState<FormStep>('month');
   const [selectedBulan, setSelectedBulan] = useState('');
   const [checkingHistory, setCheckingHistory] = useState(false);
@@ -695,7 +698,11 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     };
 
     const dQuran = validateKaryaGroup(karyaQuran, 'a1', 'Pengajar Al-Quran');
-    const dMurabbi = validateKaryaGroup(karyaMurabbi, 'a2', 'Murabbi / Pra Murabbi');
+    const dMurabbi = validateKaryaGroup(
+      karyaMurabbi,
+      'a2',
+      `${murabbiLabel} / Pra ${murabbiLabel}`
+    );
     const dPengurus = validateKaryaGroup(karyaPengurus, 'a3', 'Pengurus / Pra Pengurus');
     const dStiba = validateKaryaGroup(karyaStiba, 'a4', 'Camaba STIBA');
     const dDai = validateKaryaGroup(karyaDai, 'a5', 'Camaba Sekolah Dai');
@@ -1861,7 +1868,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           <SectionHeading
             stepNo="03"
             icon={<Star className="h-4 w-4" />}
-            title="Karya Unggulan"
+            title="Karya Unggulan Dai (KUD)"
             subtitle="Catat kader, pengajar, pengurus, atau calon mahasiswa binaan Anda pada 5 kategori berikut."
           />
 
@@ -1869,7 +1876,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
             {(
               [
                 { prefix: 'a1', title: '1. Pengajar Al-Quran', list: karyaQuran, setter: setKaryaQuran },
-                { prefix: 'a2', title: '2. Murabbi / Pra Murabbi', list: karyaMurabbi, setter: setKaryaMurabbi },
+                { prefix: 'a2', title: `2. ${murabbiLabel} / Pra ${murabbiLabel}`, list: karyaMurabbi, setter: setKaryaMurabbi },
                 { prefix: 'a3', title: '3. Pengurus / Pra Pengurus', list: karyaPengurus, setter: setKaryaPengurus },
                 { prefix: 'a4', title: '4. Camaba STIBA', list: karyaStiba, setter: setKaryaStiba },
                 { prefix: 'a5', title: '5. Camaba Sekolah Dai', list: karyaDai, setter: setKaryaDai },
@@ -2747,7 +2754,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
             stepNo="08"
             icon={<ListChecks className="h-4 w-4" />}
             title="Kegiatan Lainnya, Pembinaan & Pimpinan"
-            subtitle="Isi ketidakhadiran tarbiyah serta periksa data Murabbi dan Pimpinan yang terhubung dari profil."
+            subtitle={`Isi ketidakhadiran tarbiyah serta periksa data ${murabbiLabel} dan Pimpinan yang terhubung dari profil.`}
           />
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4 items-start">
@@ -2795,7 +2802,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
               }}
             >
               <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                Data Pembinaan (dari Profil Dai)
+                Data Pembinaan (dari Profil {daiLabel})
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
                 <div>
@@ -2808,7 +2815,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 </div>
                 <div>
                   <div className="text-[10px] font-semibold uppercase" style={{ color: 'var(--text-muted)' }}>
-                    Nama Murabbi
+                    Nama {murabbiLabel}
                   </div>
                   <div className="text-xs font-bold mt-0.5 truncate" style={{ color: 'var(--text-primary)' }}>
                     {namaMurabbiVal || '-'}
@@ -2816,7 +2823,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 </div>
                 <div>
                   <div className="text-[10px] font-semibold uppercase" style={{ color: 'var(--text-muted)' }}>
-                    WA Murabbi
+                    WA {murabbiLabel}
                   </div>
                   <div className="text-xs font-mono-code font-semibold mt-0.5 truncate" style={{ color: 'var(--text-primary)' }}>
                     {waMurabbiVal || '-'}

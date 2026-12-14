@@ -1675,7 +1675,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                 value={wilayahFilter}
                 onChange={(e) => setWilayahFilter(e.target.value)}
                 aria-label="Filter Provinsi Wilayah"
-                className="input-field px-2.5 py-1.5 text-xs font-semibold max-w-[190px]"
+                className="input-field !min-h-0 h-9 !w-full sm:!w-48 px-2.5 text-xs font-semibold"
               >
                 <option value="ALL">Semua Wilayah</option>
                 {wilayahOptions.map((w) => (
