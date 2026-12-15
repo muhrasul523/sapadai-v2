@@ -50,6 +50,7 @@ import {
   useTablePagination,
   type SortDirection,
 } from '../components/DataTableControls';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { KafalahTrendView } from './KafalahTrendView';
 import type {
   AuthRole,
@@ -2569,129 +2570,97 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           </div>
         )}
 
-      {/* Filter Bar Lengkap (Search, Gender, Status, Provinsi, Termin) + Tabel Berhalaman */}
+      {/* Baris Filter & Urutan Terpadu (1 Baris) + Tabel Berhalaman */}
       <section className="surface-card p-4 sm:p-5 space-y-3.5">
-        <div className="flex flex-col gap-2.5">
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[minmax(220px,1.4fr)_auto_minmax(170px,1fr)_minmax(150px,0.9fr)_auto] gap-2.5 items-center">
-            {/* Search */}
-            <div className="relative min-w-0">
-              <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
-              <input
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder={`Cari nama ${terms.dai}, ID, provinsi, amanah, termin...`}
-                className="input-field !min-h-0 h-9 pl-8 pr-3 py-1.5 text-xs w-full"
-              />
-            </div>
-
-            {/* Gender Switcher (Super Admin) */}
-            {isSuperAdmin ? (
-              <div
-                className="inline-flex h-9 items-center rounded-lg border p-0.5 text-xs font-bold shrink-0"
-                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
-              >
-                {([
-                  { key: 'ALL', label: 'Semua' },
-                  { key: 'L', label: 'Dai' },
-                  { key: 'P', label: 'Daiyah' },
-                ] as const).map((g) => (
-                  <button
-                    key={g.key}
-                    type="button"
-                    onClick={() => setGenderFilter(g.key)}
-                    className={`h-full px-2.5 rounded-md transition cursor-pointer whitespace-nowrap ${
-                      genderFilter === g.key
-                        ? 'bg-teal-600 text-white shadow-xs'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {g.label}
-                  </button>
-                ))}
-              </div>
-            ) : (
-              <div className="hidden xl:block" />
-            )}
-
-            {/* Filter Provinsi */}
-            <select
-              value={provinsiFilter}
-              onChange={(e) => setProvinsiFilter(e.target.value)}
-              className="input-field !min-h-0 h-9 py-1.5 px-2.5 text-xs font-semibold w-full"
-            >
-              <option value="ALL">Semua Provinsi ({formatNumberId(provinsiOptions.length)})</option>
-              {provinsiOptions.map((prov) => (
-                <option key={prov} value={prov}>
-                  {prov}
-                </option>
-              ))}
-            </select>
-
-            {/* Filter Termin */}
-            <select
-              value={terminFilter}
-              onChange={(e) => setTerminFilter(e.target.value)}
-              className="input-field !min-h-0 h-9 py-1.5 px-2.5 text-xs font-semibold w-full"
-            >
-              <option value="ALL">Semua Termin</option>
-              {terminOptions.map((t) => (
-                <option key={t} value={t}>
-                  {t}
-                </option>
-              ))}
-              <option value="TANPA_TERMIN">Belum Ada Termin</option>
-            </select>
-
-            {hasActiveAdminFilters ? (
-              <button
-                type="button"
-                onClick={resetAdminFilters}
-                className="btn-secondary !min-h-0 h-9 px-3 text-xs whitespace-nowrap justify-center"
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset
-              </button>
-            ) : (
-              <div className="hidden xl:block" />
-            )}
-          </div>
-
-          {/* Status & Kategori Switcher */}
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div
-              className="inline-flex h-9 items-center rounded-lg border p-0.5 text-xs font-bold overflow-x-auto max-w-full"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
-            >
-              {([
-                { key: 'ALL', label: 'Semua' },
-                { key: 'SUDAH_LAPOR', label: 'Lapor' },
-                { key: 'BELUM_LAPOR', label: 'Belum' },
-                { key: 'DITERIMA', label: 'Diterima' },
-                { key: 'KHUSUS', label: 'Khusus' },
-                { key: 'ADA_IZIN', label: 'Izin' },
-                { key: 'KENA_BATAS', label: 'Kena Batas' },
-                { key: 'ADA_TANGGUNGAN', label: 'Ada Tanggungan' },
-              ] as const).map((st) => (
-                <button
-                  key={st.key}
-                  type="button"
-                  onClick={() => setStatusFilter(st.key)}
-                  className={`h-full px-2.5 rounded-md transition cursor-pointer whitespace-nowrap ${
-                    statusFilter === st.key
-                      ? 'bg-teal-600 text-white shadow-xs'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {st.label}
-                </button>
-              ))}
-            </div>
-            <div className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
-              Menampilkan {formatNumberId(filteredRows.length)} dari {formatNumberId(allMonthRows.length)} {terms.dai}
-            </div>
-          </div>
-        </div>
+        <UnifiedFilterBar
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder={`Cari nama ${terms.dai}, ID, provinsi, amanah, termin...`}
+          enableKelompokFilter
+          fields={[
+            {
+              type: 'segmented',
+              id: 'kaf-gender',
+              label: 'Kategori',
+              value: genderFilter,
+              defaultValue: 'ALL',
+              placement: 'inline',
+              hidden: !isSuperAdmin,
+              options: [
+                { value: 'ALL', label: 'Semua' },
+                { value: 'L', label: 'Dai' },
+                { value: 'P', label: 'Daiyah' },
+              ],
+              onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
+            },
+            {
+              type: 'segmented',
+              id: 'kaf-status',
+              label: 'Status & Kondisi Kafalah',
+              value: statusFilter,
+              defaultValue: 'ALL',
+              placement: 'popover',
+              options: [
+                { value: 'ALL', label: 'Semua' },
+                { value: 'SUDAH_LAPOR', label: 'Lapor' },
+                { value: 'BELUM_LAPOR', label: 'Belum' },
+                { value: 'DITERIMA', label: 'Diterima' },
+                { value: 'KHUSUS', label: 'Khusus' },
+                { value: 'ADA_IZIN', label: 'Izin' },
+                { value: 'KENA_BATAS', label: 'Kena Batas' },
+                { value: 'ADA_TANGGUNGAN', label: 'Ada Tanggungan' },
+              ],
+              onChange: (v) => setStatusFilter(v as typeof statusFilter),
+            },
+            {
+              type: 'select',
+              id: 'kaf-provinsi',
+              label: 'Provinsi Penempatan',
+              value: provinsiFilter,
+              defaultValue: 'ALL',
+              placement: 'popover',
+              options: [
+                { value: 'ALL', label: `Semua Provinsi (${formatNumberId(provinsiOptions.length)})` },
+                ...provinsiOptions.map((prov) => ({ value: prov, label: prov })),
+              ],
+              onChange: setProvinsiFilter,
+            },
+            {
+              type: 'select',
+              id: 'kaf-termin',
+              label: 'Termin Pencairan',
+              value: terminFilter,
+              defaultValue: 'ALL',
+              placement: 'popover',
+              options: [
+                { value: 'ALL', label: 'Semua Termin' },
+                ...terminOptions.map((t) => ({ value: t, label: t })),
+                { value: 'TANPA_TERMIN', label: 'Belum Ada Termin' },
+              ],
+              onChange: setTerminFilter,
+            },
+          ]}
+          sort={{
+            sortKey: sortState.key,
+            sortDir: sortState.dir,
+            options: [
+              { value: 'namaDai', label: 'Urut: Nama' },
+              { value: 'daiId', label: 'Urut: ID Dai' },
+              { value: 'totalKafalah', label: 'Urut: Total Kafalah' },
+              { value: 'tanggunganDpp', label: 'Urut: Tangg. Lajnah Dai' },
+              { value: 'nilaiKinerja', label: 'Urut: Nilai Kinerja' },
+              { value: 'tanggunganPihakLain', label: 'Urut: Tangg. DPW/DPD' },
+              { value: 'tanggunganPersaudaraan', label: 'Urut: Persaudaraan' },
+            ],
+            onChangeKey: (k) => toggleSort(k as KafalahSortKey),
+            onToggleDir: () => toggleSort(sortState.key),
+          }}
+          resultCount={filteredRows.length}
+          totalCount={allMonthRows.length}
+          resultLabel={terms.dai}
+          onResetAll={resetAdminFilters}
+          resetKelompokOnReset
+        />
 
         {/* Tabel Scroll Mandiri dengan Header Sticky, Sortable & Pagination */}
         {isLoading && filteredRows.length === 0 ? (

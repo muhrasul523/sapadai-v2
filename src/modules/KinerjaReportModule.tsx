@@ -344,7 +344,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
 
   // Eligible Dai/Daiyah list for Jadwal 2 Insidentil picker: HANYA Dai/Daiyah berstatus AKTIF
   const pickerPool = useMemo(() => {
-    const source = isSuperAdmin ? allUsers : scopedUsers;
+    const source = scopedUsers;
     return source
       .filter((u) => {
         if (!u.id || !u.namaLengkap) return false;
@@ -360,7 +360,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
         return true;
       })
       .sort((a, b) => a.namaLengkap.localeCompare(b.namaLengkap, 'id'));
-  }, [allUsers, scopedUsers, isSuperAdmin, role]);
+  }, [scopedUsers, role]);
 
   const selectedIncidentalSet = useMemo(() => {
     return new Set(
@@ -819,9 +819,9 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
 
         {verifMenuTab === 'rekap_verifikator' && (
           <RekapVerifikatorPanel
-            allUsers={allUsers}
+            allUsers={scopedUsers}
             admins={admins}
-            reports={reports}
+            reports={scopedKinerjaReports}
             verifikasiList={verifikasiList}
             assignments={assignments}
             availableMonths={availableMonths}

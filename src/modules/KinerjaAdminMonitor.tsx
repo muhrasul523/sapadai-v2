@@ -14,7 +14,6 @@ import {
   Megaphone,
   MessageCircle,
   RefreshCw,
-  Search,
   Star,
   Table2,
   User,
@@ -27,6 +26,7 @@ import {
   useTablePagination,
   type SortDirection,
 } from '../components/DataTableControls';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import type {
   AuthRole,
   KinerjaReportRecord,
@@ -160,6 +160,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
         const verif = resolveDaiMonthVerificationStatus(rec.id_pengguna, rec.bulan_laporan, rec, verifikasiList);
         switch (key) {
           case 'nama': return getCanonicalDaiName(u, rec.nama_dai);
+          case 'id': return rec.id_pengguna || null;
           case 'bulan': return rec.bulan_laporan || null;
           case 'status': return verif.status || null;
           case 'amanah': return rec.amanah || null;
@@ -523,53 +524,82 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
           </div>
         )}
 
-        {/* Filter Bar */}
-        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
-          <div className="sm:col-span-5 relative">
-            <Search
-              className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-              style={{ color: 'var(--text-muted)' }}
-            />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama dai, ID, amanah, wilayah, pimpinan..."
-              className="input-field pl-9 text-xs py-2.5"
-            />
-          </div>
-
-          <div className={activeTab === 'per_orang' ? 'sm:col-span-4' : 'sm:col-span-7'}>
+        {/* Baris Filter Terpadu */}
+        <UnifiedFilterBar
+          className="!p-2.5 !shadow-none"
+          searchValue={searchQuery}
+          onSearchChange={setSearchQuery}
+          searchPlaceholder="Cari nama dai, ID, amanah, wilayah, pimpinan..."
+          enableKelompokFilter
+          leadingSlot={
             <select
               value={selectedMonth}
               onChange={(e) => setSelectedMonth(e.target.value)}
-              className="input-field text-xs py-2.5"
+              className="input-field !min-h-0 h-9 py-1 px-2.5 text-xs font-bold"
               aria-label="Filter Bulan Laporan"
             >
-              <option value="ALL">Semua Bulan Laporan ({reports.length})</option>
+              <option value="ALL">Semua Bulan ({reports.length})</option>
               {availableMonths.map((m) => (
                 <option key={m} value={m}>
                   {m} ({reports.filter((r) => r.bulan_laporan === m).length})
                 </option>
               ))}
             </select>
-          </div>
-
-          {activeTab === 'per_orang' && (
-            <div className="sm:col-span-3">
-              <select
-                value={personFilter}
-                onChange={(e) => setPersonFilter(e.target.value as 'all' | 'reported' | 'unreported')}
-                className="input-field text-xs py-2.5"
-                aria-label="Filter Status Lapor"
-              >
-                <option value="all">Semua {getGenderTerms(role).dai}</option>
-                <option value="reported">Sudah Melapor</option>
-                <option value="unreported">Belum Melapor</option>
-              </select>
-            </div>
-          )}
-        </div>
+          }
+          fields={[
+            {
+              type: 'segmented',
+              id: 'kinerja-mon-person',
+              label: 'Status Lapor',
+              value: personFilter,
+              defaultValue: 'all',
+              placement: 'inline',
+              hidden: activeTab !== 'per_orang',
+              options: [
+                { value: 'all', label: 'Semua' },
+                { value: 'reported', label: 'Sudah Lapor' },
+                { value: 'unreported', label: 'Belum' },
+              ],
+              onChange: (v) => setPersonFilter(v as 'all' | 'reported' | 'unreported'),
+            },
+          ]}
+          sort={
+            activeTab === 'keseluruhan'
+              ? {
+                  options: [
+                    { value: 'waktu_masuk', label: 'Waktu Masuk' },
+                    { value: 'nama', label: `Nama ${getGenderTerms(role).dai}` },
+                    { value: 'id', label: `ID ${getGenderTerms(role).dai}` },
+                    { value: 'bulan', label: 'Bulan Laporan' },
+                    { value: 'status', label: 'Status Verifikasi' },
+                    { value: 'jam', label: 'Jam Berkantor' },
+                  ],
+                  sortKey: tableSort?.key || 'waktu_masuk',
+                  sortDir: tableSort?.dir || 'desc',
+                  onChangeKey: (k) =>
+                    setTableSort({
+                      key: k,
+                      dir: k === 'nama' || k === 'id' ? 'asc' : 'desc',
+                    }),
+                  onToggleDir: () =>
+                    setTableSort((prev) =>
+                      prev
+                        ? { key: prev.key, dir: prev.dir === 'asc' ? 'desc' : 'asc' }
+                        : { key: 'waktu_masuk', dir: 'asc' }
+                    ),
+                }
+              : undefined
+          }
+          resultCount={activeTab === 'keseluruhan' ? filteredReports.length : personDirectory.length}
+          totalCount={activeTab === 'keseluruhan' ? reports.length : undefined}
+          resultLabel={activeTab === 'keseluruhan' ? 'laporan' : getGenderTerms(role).dai}
+          onResetAll={() => {
+            setSearchQuery('');
+            setSelectedMonth('ALL');
+            setPersonFilter('all');
+          }}
+          resetKelompokOnReset
+        />
       </div>
 
       {/* KPI Strip */}

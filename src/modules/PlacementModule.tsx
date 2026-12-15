@@ -27,6 +27,7 @@ import {
   useDataTable,
 } from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { SearchableSelect, WilayahPicker } from '../components/WilayahPicker';
 import {
   computePlacementIds,
@@ -284,8 +285,8 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
   const [filterGender, setFilterGender] = useState<'ALL' | GenderCode>('ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Tidak Aktif'>('ALL');
   const [filterPulau, setFilterPulau] = useState('');
-  const [filterProvinsi, setFilterProvinsi] = useState('');
-  const [filterUnit, setFilterUnit] = useState('');
+  const [filterProvinsiList, setFilterProvinsiList] = useState<string[]>([]);
+  const [filterUnitList, setFilterUnitList] = useState<string[]>([]);
 
   // Modals
   const [modalOpen, setModalOpen] = useState(false);
@@ -334,14 +335,21 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
   const [isDraggingImportFile, setIsDraggingImportFile] = useState(false);
 
   const visibleList = useMemo(() => {
-    const base = isSuperAdmin ? allUsers : scopedUsers;
+    const base = scopedUsers;
     return base.filter((u) => {
       if (isSuperAdmin && filterGender !== 'ALL' && u.gender !== filterGender) return false;
       if (filterStatus === 'Aktif' && !isStatusAktif(u.statusKeaktifan)) return false;
       if (filterStatus === 'Tidak Aktif' && isStatusAktif(u.statusKeaktifan)) return false;
       if (filterPulau && (u.pulauPenempatan || '') !== filterPulau) return false;
-      if (filterProvinsi && (u.provinsiPenempatan || '') !== filterProvinsi) return false;
-      if (filterUnit && (u.unitPenempatan || '') !== filterUnit) return false;
+      if (
+        filterProvinsiList.length > 0 &&
+        !filterProvinsiList.includes(u.provinsiPenempatan || '')
+      ) {
+        return false;
+      }
+      if (filterUnitList.length > 0 && !filterUnitList.includes(u.unitPenempatan || '')) {
+        return false;
+      }
       const q = searchQuery.trim().toLowerCase();
       if (!q) return true;
       return (
@@ -356,14 +364,13 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
       );
     });
   }, [
-    allUsers,
     scopedUsers,
     isSuperAdmin,
     filterGender,
     filterStatus,
     filterPulau,
-    filterProvinsi,
-    filterUnit,
+    filterProvinsiList,
+    filterUnitList,
     searchQuery,
   ]);
 
@@ -402,31 +409,31 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
   const distinctPulau = useMemo(
     () =>
       Array.from(
-        new Set((isSuperAdmin ? allUsers : scopedUsers).map((u) => u.pulauPenempatan).filter(Boolean))
+        new Set(scopedUsers.map((u) => u.pulauPenempatan).filter(Boolean))
       ).sort(),
-    [allUsers, scopedUsers, isSuperAdmin]
+    [scopedUsers]
   );
 
   const distinctProvinsi = useMemo(
     () =>
       Array.from(
         new Set(
-          (isSuperAdmin ? allUsers : scopedUsers)
+          scopedUsers
             .filter((u) => !filterPulau || u.pulauPenempatan === filterPulau)
             .map((u) => u.provinsiPenempatan)
             .filter(Boolean)
         )
       ).sort(),
-    [allUsers, scopedUsers, isSuperAdmin, filterPulau]
+    [scopedUsers, filterPulau]
   );
 
   const stats = useMemo(() => {
-    const base = isSuperAdmin ? allUsers : scopedUsers;
+    const base = scopedUsers;
     const aktif = base.filter((u) => isStatusAktif(u.statusKeaktifan)).length;
     const provCount = new Set(base.map((u) => u.provinsiPenempatan).filter(Boolean)).size;
     const kabCount = new Set(base.map((u) => u.kabupatenPenempatan).filter(Boolean)).size;
     return { total: base.length, aktif, provCount, kabCount };
-  }, [allUsers, scopedUsers, isSuperAdmin]);
+  }, [scopedUsers]);
 
   // Currently selected SDM inside placement modal
   const selectedUserObj = useMemo(
@@ -1643,139 +1650,113 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
       {activeTab === 'penempatan' ? (
         <div className="space-y-4">
           {/* Filters — Direct-click buttons for 2–3 choices */}
-          <div className="surface-card p-4 space-y-3">
-            <div className="flex flex-wrap items-center gap-3">
-              <div className="relative flex-1 min-w-[220px]">
-                <Search
-                  className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
-                  style={{ color: 'var(--text-muted)' }}
-                />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => {
-                    setSearchQuery(e.target.value);
-                    placementTable.setPage(1);
-                  }}
-                  placeholder="Cari nama, ID, unit, wilayah, atau SK..."
-                  className="input-field w-full pl-10 pr-4 py-2 text-xs"
-                />
-              </div>
-
-              {isSuperAdmin && (
-                <div
-                  className="inline-flex items-center gap-1 p-1 rounded-xl border"
-                  style={{
-                    backgroundColor: 'var(--bg-surface-muted)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                >
-                  {(
-                    [
-                      ['ALL', 'Semua'],
-                      ['L', 'Laki-laki'],
-                      ['P', 'Perempuan'],
-                    ] as const
-                  ).map(([val, label]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => {
-                        setFilterGender(val);
-                        placementTable.setPage(1);
-                      }}
-                      className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                      style={{
-                        backgroundColor:
-                          filterGender === val ? 'var(--accent-primary)' : 'transparent',
-                        color: filterGender === val ? '#ffffff' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <div
-                className="inline-flex items-center gap-1 p-1 rounded-xl border"
-                style={{
-                  backgroundColor: 'var(--bg-surface-muted)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                {(['ALL', 'Aktif', 'Tidak Aktif'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => {
-                      setFilterStatus(st);
-                      placementTable.setPage(1);
-                    }}
-                    className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor:
-                        filterStatus === st ? 'var(--accent-primary)' : 'transparent',
-                      color: filterStatus === st ? '#ffffff' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {st === 'ALL' ? 'Semua Status' : st}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
-              <select
-                value={filterUnit}
-                onChange={(e) => {
-                  setFilterUnit(e.target.value);
+          <UnifiedFilterBar
+            searchValue={searchQuery}
+            onSearchChange={(val) => {
+              setSearchQuery(val);
+              placementTable.setPage(1);
+            }}
+            searchPlaceholder="Cari nama, ID, unit, wilayah, atau SK..."
+            enableKelompokFilter
+            fields={[
+              {
+                type: 'segmented',
+                id: 'pl-status',
+                label: 'Status',
+                value: filterStatus,
+                defaultValue: 'ALL',
+                placement: 'inline',
+                options: [
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'Aktif', label: 'Aktif' },
+                  { value: 'Tidak Aktif', label: 'Tidak Aktif' },
+                ],
+                onChange: (v) => {
+                  setFilterStatus(v as 'ALL' | 'Aktif' | 'Tidak Aktif');
                   placementTable.setPage(1);
-                }}
-                className="input-field px-3 py-2 text-xs"
-              >
-                <option value="">Semua Unit Penempatan</option>
-                {unitList.map((u) => (
-                  <option key={u.unit} value={u.unit}>
-                    {u.unit} ({u.kode})
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={filterPulau}
-                onChange={(e) => {
-                  setFilterPulau(e.target.value);
-                  setFilterProvinsi('');
+                },
+              },
+              {
+                type: 'segmented',
+                id: 'pl-gender',
+                label: 'Kategori (Dai / Daiyah)',
+                value: filterGender,
+                defaultValue: 'ALL',
+                placement: 'popover',
+                hidden: !isSuperAdmin,
+                options: [
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'L', label: 'Laki-laki (Dai)' },
+                  { value: 'P', label: 'Perempuan (Daiyah)' },
+                ],
+                onChange: (v) => {
+                  setFilterGender(v as 'ALL' | GenderCode);
                   placementTable.setPage(1);
-                }}
-                className="input-field px-3 py-2 text-xs"
-              >
-                <option value="">Semua Pulau</option>
-                {distinctPulau.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                value={filterProvinsi}
-                onChange={(e) => {
-                  setFilterProvinsi(e.target.value);
+                },
+              },
+              {
+                type: 'select',
+                id: 'pl-pulau',
+                label: 'Pulau',
+                value: filterPulau,
+                defaultValue: '',
+                placement: 'popover',
+                options: [
+                  { value: '', label: 'Semua Pulau' },
+                  ...distinctPulau
+                    .filter((p): p is string => Boolean(p))
+                    .map((p) => ({ value: p, label: p })),
+                ],
+                onChange: (v) => {
+                  setFilterPulau(v);
+                  setFilterProvinsiList([]);
                   placementTable.setPage(1);
-                }}
-                className="input-field px-3 py-2 text-xs"
-              >
-                <option value="">Semua Provinsi</option>
-                {distinctProvinsi.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
+                },
+              },
+              {
+                type: 'multiselect',
+                id: 'pl-unit',
+                label: 'Unit Penempatan (Pilihan Ganda)',
+                values: filterUnitList,
+                options: unitList.map((u) => ({
+                  value: u.unit,
+                  label: `${u.unit} (${u.kode})`,
+                })),
+                onChange: (vals) => {
+                  setFilterUnitList(vals);
+                  placementTable.setPage(1);
+                },
+              },
+              {
+                type: 'multiselect',
+                id: 'pl-provinsi',
+                label: 'Provinsi (Pilihan Ganda)',
+                values: filterProvinsiList,
+                options: distinctProvinsi.map((p) => ({ value: p, label: p })),
+                onChange: (vals) => {
+                  setFilterProvinsiList(vals);
+                  placementTable.setPage(1);
+                },
+              },
+            ]}
+            sort={{
+              sortKey: placementTable.sortKey,
+              sortDir: placementTable.sortDir,
+              options: [
+                { value: 'namaLengkap', label: 'Urut: Nama' },
+                { value: 'id', label: 'Urut: ID Dai' },
+                { value: 'unitPenempatan', label: 'Urut: Unit' },
+                { value: 'provinsiPenempatan', label: 'Urut: Wilayah' },
+                { value: 'skPenempatan', label: 'Urut: SK' },
+              ],
+              onChangeKey: (k) => placementTable.toggleSort(k as SortKey),
+              onToggleDir: () => placementTable.toggleSort(placementTable.sortKey),
+            }}
+            resultCount={visibleList.length}
+            totalCount={scopedUsers.length}
+            resultLabel="Dai"
+            resetKelompokOnReset
+          />
 
           {/* Placement Table */}
           <div className="surface-card overflow-hidden">

@@ -11,7 +11,6 @@ import {
   KeyRound,
   LogIn,
   RefreshCw,
-  Search,
   XCircle,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
@@ -21,6 +20,7 @@ import {
   TableSkeletonRows,
   useDataTable,
 } from '../components/DataTableControls';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { apiService } from '../services/apiService';
 import type { ActivityLogItem } from '../types/sapadai';
 
@@ -266,58 +266,78 @@ export const ActivityLogModule: React.FC<ActivityLogModuleProps> = ({
         })}
       </div>
 
-      {/* Filter Bar */}
-      <div className="surface-card p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
-        <div className="relative sm:col-span-2 lg:col-span-6">
-          <Search
-            className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            style={{ color: 'var(--text-muted)' }}
-          />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari pengguna, ID Dai, ringkasan, nomor WA..."
-            className="input-field !min-h-0 h-9 w-full pl-9 pr-3 text-xs"
-          />
-        </div>
-
-        <select
-          value={moduleFilter}
-          onChange={(e) => setModuleFilter(e.target.value)}
-          className="input-field !min-h-0 h-9 w-full lg:col-span-2 px-2.5 text-xs font-medium"
-        >
-          <option value="ALL">Semua Modul</option>
-          {moduleOptions.map((m) => (
-            <option key={m} value={m}>
-              {m}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={actionFilter}
-          onChange={(e) => setActionFilter(e.target.value)}
-          className="input-field !min-h-0 h-9 w-full lg:col-span-2 px-2.5 text-xs font-medium"
-        >
-          <option value="ALL">Semua Aksi</option>
-          {actionOptions.map((a) => (
-            <option key={a} value={a}>
-              {a}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'BERHASIL' | 'GAGAL')}
-          className="input-field !min-h-0 h-9 w-full lg:col-span-2 px-2.5 text-xs font-medium"
-        >
-          <option value="ALL">Semua Status</option>
-          <option value="BERHASIL">Berhasil</option>
-          <option value="GAGAL">Gagal / Ditolak</option>
-        </select>
-      </div>
+      {/* Baris Filter Terpadu */}
+      <UnifiedFilterBar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Cari pengguna, ID Dai, ringkasan, nomor WA..."
+        enableKelompokFilter
+        fields={[
+          {
+            type: 'segmented',
+            id: 'log-status',
+            label: 'Status Aktivitas',
+            value: statusFilter,
+            defaultValue: 'ALL',
+            placement: 'inline',
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'BERHASIL', label: 'Berhasil' },
+              { value: 'GAGAL', label: 'Gagal' },
+            ],
+            onChange: (v) => setStatusFilter(v as 'ALL' | 'BERHASIL' | 'GAGAL'),
+          },
+          {
+            type: 'select',
+            id: 'log-module',
+            label: 'Modul',
+            value: moduleFilter,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            options: [
+              { value: 'ALL', label: 'Semua Modul' },
+              ...moduleOptions.map((m) => ({ value: m, label: m })),
+            ],
+            onChange: setModuleFilter,
+          },
+          {
+            type: 'select',
+            id: 'log-action',
+            label: 'Jenis Aksi',
+            value: actionFilter,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            options: [
+              { value: 'ALL', label: 'Semua Aksi' },
+              ...actionOptions.map((a) => ({ value: a, label: a })),
+            ],
+            onChange: setActionFilter,
+          },
+        ]}
+        sort={{
+          options: [
+            { value: 'timestamp', label: 'Waktu' },
+            { value: 'actorName', label: 'Pengguna' },
+            { value: 'module', label: 'Modul' },
+            { value: 'action', label: 'Aksi' },
+            { value: 'status', label: 'Status' },
+          ],
+          sortKey: table.sortKey,
+          sortDir: table.sortDir,
+          onChangeKey: (k) => table.setSort(k as LogSortKey, k === 'timestamp' ? 'desc' : 'asc'),
+          onToggleDir: () => table.toggleSort(table.sortKey),
+        }}
+        resultCount={filteredLogs.length}
+        totalCount={logs.length}
+        resultLabel="aktivitas"
+        onResetAll={() => {
+          setSearch('');
+          setModuleFilter('ALL');
+          setActionFilter('ALL');
+          setStatusFilter('ALL');
+        }}
+        resetKelompokOnReset
+      />
 
       {/* Table */}
       <div className="surface-card overflow-hidden">

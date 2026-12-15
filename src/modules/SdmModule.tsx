@@ -21,6 +21,7 @@ import {
   useDataTable,
 } from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { generateSdmId } from '../services/wilayahService';
 import type { AuthRole, GenderCode, UserAccount } from '../types/sapadai';
 import {
@@ -202,7 +203,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
   const gTerms = useMemo(() => getGenderTerms(role, filterGender), [role, filterGender]);
 
   const sdmList = useMemo(() => {
-    const base = isSuperAdmin ? allUsers : scopedUsers;
+    const base = scopedUsers;
     return base.filter((u) => {
       if (isSuperAdmin && filterGender !== 'ALL' && u.gender !== filterGender) return false;
       const isAktif = (u.statusKeaktifan || 'Aktif').trim().toLowerCase() === 'aktif';
@@ -216,7 +217,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
         (u.whatsapp || '').includes(q)
       );
     });
-  }, [allUsers, scopedUsers, isSuperAdmin, filterGender, filterStatus, search]);
+  }, [scopedUsers, isSuperAdmin, filterGender, filterStatus, search]);
 
   const sdmTable = useDataTable<
     UserAccount,
@@ -243,12 +244,12 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
   });
 
   const stats = useMemo(() => {
-    const base = isSuperAdmin ? allUsers : scopedUsers;
+    const base = scopedUsers;
     const total = base.length;
     const laki = base.filter((u) => u.gender === 'L').length;
     const perempuan = base.filter((u) => u.gender === 'P').length;
     return { total, laki, perempuan };
-  }, [allUsers, scopedUsers, isSuperAdmin]);
+  }, [scopedUsers]);
 
   // Compute live preview rows with sequential auto-ID & duplicate detection
   const importPreview = useMemo(() => {
@@ -774,93 +775,71 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
         </div>
       </div>
 
-      {/* Filter Bar (Instant-click gender & status toggles + Search) */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {isSuperAdmin && (
-            <div
-              className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border"
-              style={{
-                backgroundColor: 'var(--bg-surface-muted)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              {(
-                [
-                  ['ALL', 'Semua'],
-                  ['L', 'Laki-laki (Dai)'],
-                  ['P', 'Perempuan (Daiyah)'],
-                ] as const
-              ).map(([val, label]) => {
-                const active = filterGender === val;
-                return (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => {
-                      setFilterGender(val);
-                      sdmTable.setPage(1);
-                    }}
-                    className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-all whitespace-nowrap"
-                    style={{
-                      backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
-                      color: active ? '#ffffff' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {label}
-                  </button>
-                );
-              })}
-            </div>
-          )}
-
-          <div
-            className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border"
-            style={{
-              backgroundColor: 'var(--bg-surface-muted)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            {(['ALL', 'Aktif', 'Tidak Aktif'] as const).map((st) => {
-              const active = filterStatus === st;
-              return (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => {
-                    setFilterStatus(st);
-                    sdmTable.setPage(1);
-                  }}
-                  className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer transition-all whitespace-nowrap"
-                  style={{
-                    backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
-                    color: active ? '#ffffff' : 'var(--text-secondary)',
-                  }}
-                >
-                  {st === 'ALL' ? 'Semua Status' : st}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        <div className="relative w-full lg:w-80">
-          <Search
-            className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
-            style={{ color: 'var(--text-muted)' }}
-          />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
+      {/* Baris Filter & Urutan Terpadu (1 Baris) */}
+      <UnifiedFilterBar
+        searchValue={search}
+        onSearchChange={(val) => {
+          setSearch(val);
+          sdmTable.setPage(1);
+        }}
+        searchPlaceholder="Cari nama, ID SDI/SDA, atau nomor WA..."
+        enableKelompokFilter
+        fields={[
+          {
+            type: 'segmented',
+            id: 'sdm-status',
+            label: 'Status',
+            value: filterStatus,
+            defaultValue: 'ALL',
+            placement: 'inline',
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'Aktif', label: 'Aktif' },
+              { value: 'Tidak Aktif', label: 'Nonaktif' },
+            ],
+            onChange: (v) => {
+              setFilterStatus(v as 'ALL' | 'Aktif' | 'Tidak Aktif');
               sdmTable.setPage(1);
-            }}
-            placeholder="Cari nama, ID SDI/SDA, atau nomor WA..."
-            className="input-field w-full pl-10 pr-4 py-2 text-xs"
-          />
-        </div>
-      </div>
+            },
+          },
+          {
+            type: 'segmented',
+            id: 'sdm-gender',
+            label: 'Kategori (Dai / Daiyah)',
+            value: filterGender,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            hidden: !isSuperAdmin,
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'L', label: 'Dai (L)' },
+              { value: 'P', label: 'Daiyah (P)' },
+            ],
+            onChange: (v) => {
+              setFilterGender(v as 'ALL' | GenderCode);
+              sdmTable.setPage(1);
+            },
+          },
+        ]}
+        sort={{
+          sortKey: sdmTable.sortKey,
+          sortDir: sdmTable.sortDir,
+          options: [
+            { value: 'id', label: 'Urut: ID Dai' },
+            { value: 'namaLengkap', label: 'Urut: Nama' },
+            { value: 'gender', label: 'Urut: Kategori' },
+            { value: 'whatsapp', label: 'Urut: WhatsApp' },
+            { value: 'statusKeaktifan', label: 'Urut: Status' },
+          ],
+          onChangeKey: (k) =>
+            sdmTable.toggleSort(k as 'id' | 'namaLengkap' | 'gender' | 'whatsapp' | 'statusKeaktifan'),
+          onToggleDir: () => sdmTable.toggleSort(sdmTable.sortKey),
+        }}
+        resultCount={sdmList.length}
+        totalCount={scopedUsers.length}
+        resultLabel="SDM"
+        resetKelompokOnReset
+      />
 
       {/* SDM Table */}
       <div className="surface-card overflow-hidden">

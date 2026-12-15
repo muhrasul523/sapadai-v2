@@ -8,7 +8,6 @@ import {
   FileSpreadsheet,
   Loader2,
   Lock,
-  Search,
   ShieldCheck,
   Upload,
   Users,
@@ -23,6 +22,7 @@ import {
   useDataTable,
 } from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import type { UserAccount } from '../types/sapadai';
 import { normalizeDigitsOnly } from '../utils/profileHelpers';
 
@@ -404,80 +404,64 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
         </div>
       </div>
 
-      {/* Filter & Search Bar */}
-      <div className="surface-card p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center gap-3">
-          <div className="relative flex-1">
-            <Search
-              className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
-              style={{ color: 'var(--text-muted)' }}
-            />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari ID Dai, nama lengkap, penempatan, atau nomor Rekening Berkah..."
-              className="input-field w-full pl-10 pr-4 py-2 text-xs"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Gender Filter */}
-            <div
-              className="inline-flex rounded-xl border p-0.5"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
-            >
-              {(
-                [
-                  { id: 'ALL', label: 'Semua' },
-                  { id: 'L', label: 'Dai (L)' },
-                  { id: 'P', label: 'Daiyah (P)' },
-                ] as const
-              ).map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => setGenderFilter(g.id)}
-                  className="rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-all cursor-pointer"
-                  style={{
-                    backgroundColor: genderFilter === g.id ? 'var(--bg-surface)' : 'transparent',
-                    color: genderFilter === g.id ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                  }}
-                >
-                  {g.label}
-                </button>
-              ))}
-            </div>
-
-            {/* Fill Status Filter */}
-            <div
-              className="inline-flex rounded-xl border p-0.5"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
-            >
-              {(
-                [
-                  { id: 'ALL', label: 'Semua Status' },
-                  { id: 'FILLED', label: 'Sudah Diisi' },
-                  { id: 'EMPTY', label: 'Belum Diisi' },
-                ] as const
-              ).map((f) => (
-                <button
-                  key={f.id}
-                  type="button"
-                  onClick={() => setFillFilter(f.id)}
-                  className="rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-all cursor-pointer"
-                  style={{
-                    backgroundColor: fillFilter === f.id ? 'var(--bg-surface)' : 'transparent',
-                    color: fillFilter === f.id ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                  }}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </div>
+      {/* Baris Filter Terpadu */}
+      <UnifiedFilterBar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Cari ID Dai, nama, penempatan, atau nomor Rekening Berkah..."
+        enableKelompokFilter
+        fields={[
+          {
+            type: 'segmented',
+            id: 'rek-fill',
+            label: 'Kelengkapan Rekening',
+            value: fillFilter,
+            defaultValue: 'ALL',
+            placement: 'inline',
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'FILLED', label: 'Sudah Diisi' },
+              { value: 'EMPTY', label: 'Belum Diisi' },
+            ],
+            onChange: (v) => setFillFilter(v as 'ALL' | 'FILLED' | 'EMPTY'),
+          },
+          {
+            type: 'segmented',
+            id: 'rek-gender',
+            label: 'Kategori (Dai / Daiyah)',
+            value: genderFilter,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'L', label: 'Dai (L)' },
+              { value: 'P', label: 'Daiyah (P)' },
+            ],
+            onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
+          },
+        ]}
+        sort={{
+          options: [
+            { value: 'nama', label: 'Nama Lengkap' },
+            { value: 'id', label: 'ID Dai' },
+            { value: 'unit', label: 'Penempatan' },
+            { value: 'rekening', label: 'No. Rekening' },
+          ],
+          sortKey: table.sortKey,
+          sortDir: table.sortDir,
+          onChangeKey: (k) => table.setSort(k as SortKey, 'asc'),
+          onToggleDir: () => table.toggleSort(table.sortKey),
+        }}
+        resultCount={filteredUsers.length}
+        totalCount={allUsers.length}
+        resultLabel="SDM"
+        onResetAll={() => {
+          setSearch('');
+          setGenderFilter('ALL');
+          setFillFilter('ALL');
+        }}
+        resetKelompokOnReset
+      />
 
       {/* Data Table */}
       <div className="surface-card overflow-hidden">

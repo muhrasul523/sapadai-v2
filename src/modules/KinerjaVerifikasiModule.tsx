@@ -46,6 +46,7 @@ import {
   useTablePagination,
   type SortDirection,
 } from '../components/DataTableControls';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { apiService } from '../services/apiService';
 import type {
   AdminAccount,
@@ -93,7 +94,7 @@ import {
    ============================================================================ */
 
 type VerifViewMode = 'split' | 'modal';
-type VerifSortOrder = 'oldest' | 'newest' | 'name_asc' | 'name_desc';
+type VerifSortOrder = 'oldest' | 'newest' | 'name_asc' | 'name_desc' | 'id_asc' | 'id_desc';
 
 interface DaiVerifikasiRow {
   user: UserAccount;
@@ -1896,7 +1897,7 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
   const [statusFilter, setStatusFilter] = useState<'all' | KinerjaVerifikasiStatus>(
     'Menunggu Verifikasi'
   );
-  const [wilayahFilter, setWilayahFilter] = useState<string>('all');
+  const [wilayahFilters, setWilayahFilters] = useState<string[]>([]);
   const [verifikatorFilter, setVerifikatorFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
   // Urutan default: paling atas yang paling lama / paling cepat mengisi laporan (FIFO)
@@ -1960,9 +1961,9 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
     );
   }, [assignments, currentUser.id, isSuperAdmin]);
 
-  // Pool Dai aktif sesuai cakupan peran (+ pembagian verifikator jika sudah diatur Super Admin)
+  // Pool Dai aktif sesuai cakupan peran & filter Kelompok Dai (+ pembagian verifikator jika sudah diatur Super Admin)
   const eligibleDaiUsers = useMemo(() => {
-    const source = isSuperAdmin ? allUsers : scopedUsers;
+    const source = scopedUsers;
     const activeDais = source.filter((u) => {
       if (!u.id) return false;
       const isDai =
@@ -1978,7 +1979,7 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
       return activeDais.filter((u) => allowed.has(u.id.trim().toUpperCase()));
     }
     return activeDais;
-  }, [allUsers, scopedUsers, isSuperAdmin, myAssignment]);
+  }, [scopedUsers, isSuperAdmin, myAssignment]);
 
   // Latest report per Dai for selectedBulan
   const latestReportByDai = useMemo(() => {
@@ -2099,7 +2100,7 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
     const q = searchQuery.trim().toLowerCase();
     const list = kpiBaseRows.filter((r) => {
       if (statusFilter !== 'all' && r.status !== statusFilter) return false;
-      if (wilayahFilter !== 'all' && r.wilayahKey !== wilayahFilter) return false;
+      if (wilayahFilters.length > 0 && !wilayahFilters.includes(r.wilayahKey)) return false;
       if (q) {
         const hay = `${r.nama} ${r.daiId} ${r.penempatanLabel} ${r.user.skPenempatan || r.user.nomorSK || ''}`.toLowerCase();
         if (!hay.includes(q)) return false;
@@ -2127,6 +2128,8 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
       }
       if (sortOrder === 'name_asc') return a.nama.localeCompare(b.nama, 'id');
       if (sortOrder === 'name_desc') return b.nama.localeCompare(a.nama, 'id');
+      if (sortOrder === 'id_asc') return a.daiId.localeCompare(b.daiId, 'id', { numeric: true });
+      if (sortOrder === 'id_desc') return b.daiId.localeCompare(a.daiId, 'id', { numeric: true });
       if (Boolean(a.report) !== Boolean(b.report)) {
         return a.report ? -1 : 1;
       }
@@ -2137,11 +2140,11 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
       if (a.submitMs !== b.submitMs) return b.submitMs - a.submitMs;
       return a.nama.localeCompare(b.nama, 'id');
     });
-  }, [kpiBaseRows, statusFilter, wilayahFilter, searchQuery, sortOrder, tableHeaderSort]);
+  }, [kpiBaseRows, statusFilter, wilayahFilters, searchQuery, sortOrder, tableHeaderSort]);
 
   const modalTablePagination = useTablePagination(filteredRows, {
     defaultPageSize: 20,
-    resetDeps: [selectedBulan, statusFilter, wilayahFilter, verifikatorFilter, searchQuery, sortOrder, tableHeaderSort?.key || '', tableHeaderSort?.dir || ''],
+    resetDeps: [selectedBulan, statusFilter, wilayahFilters.join('|'), verifikatorFilter, searchQuery, sortOrder, tableHeaderSort?.key || '', tableHeaderSort?.dir || ''],
   });
 
   const activeRowIndex = useMemo(() => {
@@ -2301,14 +2304,17 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
         })}
       </div>
 
-      {/* FILTER BAR + MODE SWITCHER */}
-      <div className="surface-card p-3.5 space-y-3">
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Bulan */}
+      {/* BARIS FILTER TERPADU + MODE SWITCHER */}
+      <UnifiedFilterBar
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder="Cari nama, ID, atau penempatan..."
+        enableKelompokFilter
+        leadingSlot={
           <select
             value={selectedBulan}
             onChange={(e) => setSelectedBulan(e.target.value)}
-            className="input-field text-xs py-2 w-full sm:w-auto min-w-[155px]"
+            className="input-field !min-h-0 h-9 py-1 px-2.5 text-xs font-bold"
             aria-label="Pilih bulan laporan"
           >
             {availableMonths.length === 0 ? (
@@ -2316,162 +2322,152 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
             ) : (
               availableMonths.map((m) => (
                 <option key={m} value={m}>
-                  Periode: {m}
+                  {m}
                 </option>
               ))
             )}
           </select>
-
-          {/* Filter Status */}
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'all' | KinerjaVerifikasiStatus)}
-            className="input-field text-xs py-2 w-full sm:w-auto min-w-[175px]"
-            aria-label="Filter status verifikasi"
-          >
-            <option value="Menunggu Verifikasi">Status: Menunggu Verifikasi</option>
-            <option value="all">Status: Semua Status</option>
-            <option value="Diterima">Status: Diterima</option>
-            <option value="Ditolak">Status: Ditolak / Revisi</option>
-            <option value="Belum Masuk">Status: Laporan Belum Masuk</option>
-          </select>
-
-          {/* Filter Wilayah Penempatan */}
-          <select
-            value={wilayahFilter}
-            onChange={(e) => setWilayahFilter(e.target.value)}
-            className="input-field text-xs py-2 w-full sm:w-auto min-w-[170px]"
-            aria-label="Filter wilayah penempatan"
-          >
-            <option value="all">Wilayah: Semua Wilayah</option>
-            {wilayahOptions.map((w) => (
-              <option key={w} value={w}>
-                {w}
-              </option>
-            ))}
-          </select>
-
-          {/* Filter Verifikator (Super Admin) */}
-          {isSuperAdmin && assignments.length > 0 && (
-            <select
-              value={verifikatorFilter}
-              onChange={(e) => setVerifikatorFilter(e.target.value)}
-              className="input-field text-xs py-2 w-full sm:w-auto min-w-[175px]"
-              aria-label="Filter verifikator"
-            >
-              <option value="all">Verifikator: Semua</option>
-              {assignments.map((a) => (
-                <option key={a.adminUserId} value={a.adminUserId}>
-                  {a.namaVerifikator} {a.verifikatorCode ? `(${a.verifikatorCode})` : ''}
-                </option>
-              ))}
-              <option value="__unassigned__">Belum Ditugaskan</option>
-            </select>
-          )}
-
-          {/* Sort Order (Default: Paling Lama / Paling Cepat Mengisi) */}
-          <div className="relative flex items-center w-full sm:w-auto">
-            <SortAsc
-              className="h-3.5 w-3.5 absolute left-2.5 pointer-events-none"
-              style={{ color: 'var(--text-muted)' }}
-            />
-            <select
-              value={sortOrder}
-              onChange={(e) => setSortOrder(e.target.value as VerifSortOrder)}
-              className="input-field text-xs py-2 pl-8 w-full sm:w-auto min-w-[205px]"
-              aria-label="Urutan antrean verifikasi"
-            >
-              <option value="oldest">Urutan: Terlama / Paling Cepat Mengisi</option>
-              <option value="newest">Urutan: Terbaru Mengisi</option>
-              <option value="name_asc">Urutan: Nama A–Z</option>
-              <option value="name_desc">Urutan: Nama Z–A</option>
-            </select>
-          </div>
-
-          {/* Search */}
-          <div className="relative flex-1 min-w-[190px]">
-            <Search
-              className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2"
-              style={{ color: 'var(--text-muted)' }}
-            />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Cari nama, ID, atau penempatan..."
-              className="input-field w-full pl-8 pr-7 py-2 text-xs"
-            />
-            {searchQuery && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded hover:bg-black/5 cursor-pointer"
-                aria-label="Bersihkan pencarian"
-              >
-                <X className="h-3.5 w-3.5" style={{ color: 'var(--text-muted)' }} />
-              </button>
-            )}
-          </div>
-        </div>
-
-        {/* Bottom row of toolbar: Count + 2-Mode Switcher + Refresh */}
-        <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-          <div className="flex items-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-            <Filter className="h-3.5 w-3.5" />
-            <span>
-              Menampilkan <strong className="tabular-nums" style={{ color: 'var(--text-primary)' }}>{formatNumberId(filteredRows.length)}</strong> dari{' '}
-              <strong className="tabular-nums">{formatNumberId(kpiBaseRows.length)}</strong> {gTerms.dai}
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {/* Toggle 2 Mode Verifikasi */}
+        }
+        fields={[
+          {
+            type: 'select',
+            id: 'verif-status',
+            label: 'Status Verifikasi',
+            value: statusFilter,
+            defaultValue: 'Menunggu Verifikasi',
+            placement: 'inline',
+            options: [
+              { value: 'Menunggu Verifikasi', label: 'Menunggu Verifikasi' },
+              { value: 'all', label: 'Semua Status' },
+              { value: 'Diterima', label: 'Diterima' },
+              { value: 'Ditolak', label: 'Ditolak / Revisi' },
+              { value: 'Belum Masuk', label: 'Laporan Belum Masuk' },
+            ],
+            onChange: (v) => setStatusFilter(v as 'all' | KinerjaVerifikasiStatus),
+            minWidthClass: 'min-w-[155px]',
+          },
+          {
+            type: 'multiselect',
+            id: 'verif-wilayah',
+            label: 'Wilayah Penempatan',
+            values: wilayahFilters,
+            options: wilayahOptions.map((w) => ({ value: w, label: w })),
+            onChange: setWilayahFilters,
+            placeholder: 'Semua Wilayah',
+            searchable: true,
+          },
+          {
+            type: 'select',
+            id: 'verif-assignee',
+            label: 'Verifikator',
+            value: verifikatorFilter,
+            defaultValue: 'all',
+            placement: 'popover',
+            hidden: !isSuperAdmin || assignments.length === 0,
+            options: [
+              { value: 'all', label: 'Semua Verifikator' },
+              ...assignments.map((a) => ({
+                value: a.adminUserId,
+                label: `${a.namaVerifikator}${a.verifikatorCode ? ` (${a.verifikatorCode})` : ''}`,
+              })),
+              { value: '__unassigned__', label: 'Belum Ditugaskan' },
+            ],
+            onChange: setVerifikatorFilter,
+          },
+        ]}
+        sort={{
+          options: [
+            { value: 'submit', label: 'Waktu Lapor' },
+            { value: 'name', label: `Nama ${gTerms.dai}` },
+            { value: 'id', label: `ID ${gTerms.dai}` },
+          ],
+          sortKey:
+            sortOrder === 'name_asc' || sortOrder === 'name_desc'
+              ? 'name'
+              : sortOrder === 'id_asc' || sortOrder === 'id_desc'
+                ? 'id'
+                : 'submit',
+          sortDir:
+            sortOrder === 'oldest' || sortOrder === 'name_asc' || sortOrder === 'id_asc'
+              ? 'asc'
+              : 'desc',
+          onChangeKey: (k) => {
+            setTableHeaderSort(null);
+            if (k === 'name') setSortOrder('name_asc');
+            else if (k === 'id') setSortOrder('id_asc');
+            else setSortOrder('oldest');
+          },
+          onToggleDir: () => {
+            setTableHeaderSort(null);
+            setSortOrder((prev) => {
+              if (prev === 'oldest') return 'newest';
+              if (prev === 'newest') return 'oldest';
+              if (prev === 'name_asc') return 'name_desc';
+              if (prev === 'name_desc') return 'name_asc';
+              if (prev === 'id_asc') return 'id_desc';
+              return 'id_asc';
+            });
+          },
+        }}
+        trailingSlot={
+          <div className="flex items-center gap-1.5 shrink-0">
             <div
-              className="inline-flex rounded-xl p-1 border"
+              className="inline-flex h-9 rounded-lg p-0.5 border items-center"
               style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
             >
               <button
                 type="button"
                 onClick={() => handleSetViewMode('split')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-all cursor-pointer ${
+                className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
                   viewMode === 'split' ? 'shadow-xs' : 'opacity-70 hover:opacity-100'
                 }`}
                 style={{
                   backgroundColor: viewMode === 'split' ? 'var(--bg-surface)' : 'transparent',
                   color: viewMode === 'split' ? 'var(--accent-primary)' : 'var(--text-secondary)',
                 }}
+                title="Tampilan Langsung (Split)"
               >
                 <Columns2 className="h-3.5 w-3.5" />
-                Tampilan Langsung
+                <span className="hidden md:inline">Langsung</span>
               </button>
               <button
                 type="button"
                 onClick={() => handleSetViewMode('modal')}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition-all cursor-pointer ${
+                className={`inline-flex h-full items-center gap-1 rounded-md px-2 text-[11px] font-bold transition-all cursor-pointer whitespace-nowrap ${
                   viewMode === 'modal' ? 'shadow-xs' : 'opacity-70 hover:opacity-100'
                 }`}
                 style={{
                   backgroundColor: viewMode === 'modal' ? 'var(--bg-surface)' : 'transparent',
                   color: viewMode === 'modal' ? 'var(--accent-primary)' : 'var(--text-secondary)',
                 }}
+                title="Daftar & Pop-up"
               >
                 <LayoutList className="h-3.5 w-3.5" />
-                Daftar &amp; Pop-up
+                <span className="hidden md:inline">Daftar</span>
               </button>
             </div>
-
             <button
               type="button"
               onClick={onRefresh}
               disabled={loading}
-              className="btn-secondary text-xs py-1.5 px-3"
+              className="btn-secondary !min-h-0 h-9 px-2.5 text-xs whitespace-nowrap"
+              title="Segarkan Data Verifikasi"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
-              Segarkan
             </button>
           </div>
-        </div>
-      </div>
+        }
+        resultCount={filteredRows.length}
+        totalCount={kpiBaseRows.length}
+        resultLabel={gTerms.dai}
+        onResetAll={() => {
+          setStatusFilter('Menunggu Verifikasi');
+          setWilayahFilters([]);
+          setVerifikatorFilter('all');
+          setSearchQuery('');
+        }}
+        resetKelompokOnReset
+      />
 
       {/* CONTENT AREA: EMPTY STATE OR MODE 1 (SPLIT) OR MODE 2 (LIST + MODAL) */}
       {filteredRows.length === 0 ? (
@@ -2488,7 +2484,7 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
               type="button"
               onClick={() => {
                 setStatusFilter('all');
-                setWilayahFilter('all');
+                setWilayahFilters([]);
                 setSearchQuery('');
               }}
               className="btn-secondary text-xs mt-2"

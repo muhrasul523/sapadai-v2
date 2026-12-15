@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
 import { SortableHeader, TablePagination, useTablePagination, type SortDirection } from '../components/DataTableControls';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import type {
   AuthRole,
   LeaveConfig,
@@ -1439,134 +1440,99 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
             </div>
           </div>
 
-          {/* Filter Ringkas */}
-          <div className="surface-card p-3.5 space-y-2.5">
-            <div className="flex flex-wrap items-center gap-2">
-              {/* Tombol Status */}
-              <div
-                className="inline-flex rounded-lg p-0.5 border"
-                style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
-              >
-                {(['ALL', 'Menunggu', 'Disetujui', 'Ditolak'] as const).map((st) => (
-                  <button
-                    key={st}
-                    type="button"
-                    onClick={() => setStatusFilter(st)}
-                    className="px-2.5 py-1 rounded-md text-[11px] font-bold transition"
-                    style={
-                      statusFilter === st
-                        ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
-                        : { color: 'var(--text-secondary)' }
-                    }
-                  >
-                    {st === 'ALL' ? 'Semua Status' : st}
-                  </button>
-                ))}
-              </div>
-
-              {/* Tombol Gender (Super Admin) */}
-              {isSuperAdmin && (
-                <div
-                  className="inline-flex rounded-lg p-0.5 border"
-                  style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
-                >
-                  {(
-                    [
-                      { id: 'ALL', label: 'Semua', icon: Users },
-                      { id: 'L', label: 'Dai', icon: User },
-                      { id: 'P', label: 'Daiyah', icon: User },
-                    ] as const
-                  ).map((g) => {
-                    const Icon = g.icon;
-                    return (
-                      <button
-                        key={g.id}
-                        type="button"
-                        onClick={() => setGenderFilter(g.id)}
-                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold transition"
-                        style={
-                          genderFilter === g.id
-                            ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
-                            : { color: 'var(--text-secondary)' }
-                        }
-                      >
-                        <Icon className="h-3 w-3" />
-                        {g.label}
-                      </button>
-                    );
-                  })}
-                </div>
-              )}
-
-              <select
-                aria-label="Filter Jenis Perizinan"
-                value={jenisFilter}
-                onChange={(e) => setJenisFilter(e.target.value)}
-                className="input-field !w-full sm:!w-auto !min-h-0 h-9 py-1.5 px-2.5 text-xs font-semibold"
-              >
-                <option value="ALL">Semua Jenis Izin</option>
-                {leaveTypes.map((jt) => (
-                  <option key={jt} value={jt}>
-                    {jt}
-                  </option>
-                ))}
-              </select>
-
-              <select
-                aria-label="Filter Wilayah"
-                value={wilayahFilter}
-                onChange={(e) => setWilayahFilter(e.target.value)}
-                className="input-field !w-full sm:!w-auto !min-h-0 h-9 py-1.5 px-2.5 text-xs font-semibold"
-              >
-                <option value="ALL">Semua Wilayah</option>
-                {wilayahOptions.map((w) => (
-                  <option key={w} value={w}>
-                    {w}
-                  </option>
-                ))}
-              </select>
-
-              <div className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 h-9" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-muted)' }}>
-                <input
-                  id="toggle-sem-filter"
-                  type="checkbox"
-                  checked={semesterFilterEnabled}
-                  onChange={(e) => setSemesterFilterEnabled(e.target.checked)}
-                  className="accent-teal-600"
-                />
-                <label htmlFor="toggle-sem-filter" className="text-[11px] font-bold cursor-pointer whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                  Semester:
-                </label>
-                <select
-                  aria-label="Pilih Semester Filter"
-                  value={selectedSemester.key}
-                  onChange={(e) => {
-                    setSelectedSemesterKey(e.target.value);
-                    setSemesterFilterEnabled(true);
-                  }}
-                  className="bg-transparent text-[11px] font-bold outline-none"
-                  style={{ color: 'var(--text-primary)' }}
-                >
-                  {availableSemesters.map((s) => (
-                    <option key={s.key} value={s.key}>
-                      {s.shortLabel}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="relative flex-1 min-w-[200px]">
-                <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari nama, ID, alasan..."
-                  className="input-field !min-h-0 h-9 w-full py-1.5 pl-8 pr-2.5 text-xs"
-                />
-              </div>
-            </div>
-          </div>
+          {/* Baris Filter Terpadu (1 Baris) */}
+          <UnifiedFilterBar
+            searchValue={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Cari nama, ID, jenis izin, atau alasan..."
+            enableKelompokFilter={!isDaiRole}
+            fields={[
+              {
+                type: 'segmented',
+                id: 'iz-status',
+                label: 'Status',
+                value: statusFilter,
+                defaultValue: 'ALL',
+                placement: 'inline',
+                options: [
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'Menunggu', label: 'Menunggu' },
+                  { value: 'Disetujui', label: 'Disetujui' },
+                  { value: 'Ditolak', label: 'Ditolak' },
+                ],
+                onChange: (v) =>
+                  setStatusFilter(v as 'ALL' | 'Menunggu' | 'Disetujui' | 'Ditolak'),
+              },
+              {
+                type: 'segmented',
+                id: 'iz-gender',
+                label: 'Kategori (Dai / Daiyah)',
+                value: genderFilter,
+                defaultValue: 'ALL',
+                placement: 'popover',
+                hidden: !isSuperAdmin,
+                options: [
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'L', label: 'Dai' },
+                  { value: 'P', label: 'Daiyah' },
+                ],
+                onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
+              },
+              {
+                type: 'select',
+                id: 'iz-jenis',
+                label: 'Jenis Perizinan',
+                value: jenisFilter,
+                defaultValue: 'ALL',
+                placement: 'popover',
+                options: [
+                  { value: 'ALL', label: 'Semua Jenis Izin' },
+                  ...leaveTypes.map((jt) => ({ value: jt, label: jt })),
+                ],
+                onChange: setJenisFilter,
+              },
+              {
+                type: 'select',
+                id: 'iz-wilayah',
+                label: 'Wilayah / Provinsi',
+                value: wilayahFilter,
+                defaultValue: 'ALL',
+                placement: 'popover',
+                hidden: isDaiRole,
+                options: [
+                  { value: 'ALL', label: 'Semua Wilayah' },
+                  ...wilayahOptions.map((w) => ({ value: w, label: w })),
+                ],
+                onChange: setWilayahFilter,
+              },
+              {
+                type: 'switch',
+                id: 'iz-sem-toggle',
+                label: 'Filter Per Semester',
+                description: selectedSemester.shortLabel,
+                checked: semesterFilterEnabled,
+                onChange: setSemesterFilterEnabled,
+                placement: 'popover',
+              },
+              {
+                type: 'select',
+                id: 'iz-sem-select',
+                label: 'Pilih Semester',
+                value: selectedSemester.key,
+                defaultValue: availableSemesters[0]?.key || selectedSemester.key,
+                placement: 'popover',
+                options: availableSemesters.map((s) => ({ value: s.key, label: s.label })),
+                onChange: (v) => {
+                  setSelectedSemesterKey(v);
+                  setSemesterFilterEnabled(true);
+                },
+              },
+            ]}
+            resultCount={filteredLeaves.length}
+            totalCount={leaves.length}
+            resultLabel="pengajuan"
+            resetKelompokOnReset={!isDaiRole}
+          />
 
           {/* Tabel Daftar Pengajuan Perizinan */}
           <div className="surface-card p-4 space-y-3">
@@ -1684,21 +1650,26 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
       {/* TAB 2 REVIEWER: REKAP CUTI & IZIN SEMESTERAN */}
       {isReviewer && reviewerTab === 'rekap_semester' && (
         <div className="surface-card p-4 sm:p-5 space-y-4">
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                Rekap Jatah Cuti &amp; Izin — {selectedSemester.label}
-              </h2>
-              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Jatah cuti semesteran adalah <strong>{quotaCuti} hari</strong>. Jika total izin disetujui 20 hari, maka tercatat <strong>{quotaCuti} hari Cuti</strong> (sisa 0) dan <strong>{Math.max(0, 20 - quotaCuti)} hari Izin</strong>.
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
+          <div>
+            <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+              Rekap Jatah Cuti &amp; Izin — {selectedSemester.label}
+            </h2>
+            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Jatah cuti semesteran adalah <strong>{quotaCuti} hari</strong>. Jika total izin disetujui 20 hari, maka tercatat <strong>{quotaCuti} hari Cuti</strong> (sisa 0) dan <strong>{Math.max(0, 20 - quotaCuti)} hari Izin</strong>.
+            </p>
+          </div>
+
+          <UnifiedFilterBar
+            searchValue={searchQuery}
+            onSearchChange={setSearchQuery}
+            searchPlaceholder="Cari nama atau ID Dai/Daiyah..."
+            enableKelompokFilter={!isDaiRole}
+            leadingSlot={
               <select
                 aria-label="Pilih Semester Rekap"
                 value={selectedSemester.key}
                 onChange={(e) => setSelectedSemesterKey(e.target.value)}
-                className="input-field !w-full sm:!w-auto !min-h-0 h-9 py-1.5 px-2.5 text-xs font-bold"
+                className="input-field !min-h-0 h-9 py-1 px-2.5 text-xs font-bold"
               >
                 {availableSemesters.map((s) => (
                   <option key={s.key} value={s.key}>
@@ -1706,46 +1677,56 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                   </option>
                 ))}
               </select>
-
-              <div
-                className="inline-flex rounded-lg p-0.5 border"
-                style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
-              >
-                {(
-                  [
-                    { id: 'ALL', label: 'Semua' },
-                    { id: 'has_leave', label: 'Ada Izin' },
-                    { id: 'over_quota', label: 'Melebihi Cuti' },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setRekapFilterMode(m.id)}
-                    className="px-2.5 py-1 rounded-md text-[11px] font-bold transition"
-                    style={
-                      rekapFilterMode === m.id
-                        ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
-                        : { color: 'var(--text-secondary)' }
-                    }
-                  >
-                    {m.label}
-                  </button>
-                ))}
-              </div>
-
-              <div className="relative">
-                <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari nama/ID..."
-                  className="input-field py-1.5 pl-8 pr-2.5 text-xs w-44"
-                />
-              </div>
-            </div>
-          </div>
+            }
+            fields={[
+              {
+                type: 'segmented',
+                id: 'iz-rekap-mode',
+                label: 'Status Cuti',
+                value: rekapFilterMode,
+                defaultValue: 'ALL',
+                placement: 'inline',
+                options: [
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'has_leave', label: 'Ada Izin' },
+                  { value: 'over_quota', label: 'Melebihi Cuti' },
+                ],
+                onChange: (v) => setRekapFilterMode(v as 'ALL' | 'has_leave' | 'over_quota'),
+              },
+              {
+                type: 'segmented',
+                id: 'iz-rekap-gender',
+                label: 'Kategori (Dai / Daiyah)',
+                value: genderFilter,
+                defaultValue: 'ALL',
+                placement: 'popover',
+                hidden: !isSuperAdmin,
+                options: [
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'L', label: 'Dai' },
+                  { value: 'P', label: 'Daiyah' },
+                ],
+                onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
+              },
+              {
+                type: 'select',
+                id: 'iz-rekap-wilayah',
+                label: 'Wilayah / Provinsi',
+                value: wilayahFilter,
+                defaultValue: 'ALL',
+                placement: 'popover',
+                hidden: isDaiRole,
+                options: [
+                  { value: 'ALL', label: 'Semua Wilayah' },
+                  ...wilayahOptions.map((w) => ({ value: w, label: w })),
+                ],
+                onChange: setWilayahFilter,
+              },
+            ]}
+            resultCount={semesterRekapRows.length}
+            resultLabel="Dai"
+            resetKelompokOnReset={!isDaiRole}
+          />
 
           <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
             <table className="w-full text-xs text-left border-collapse">

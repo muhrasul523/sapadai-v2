@@ -16,8 +16,6 @@ import {
   Building2,
   Calendar,
   Download,
-  RotateCcw,
-  Search,
   TrendingUp,
   Wallet,
 } from 'lucide-react';
@@ -27,6 +25,7 @@ import {
   useTablePagination,
   type SortDirection,
 } from '../components/DataTableControls';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import type {
   AuthRole,
   KafalahRecord,
@@ -152,7 +151,7 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
   const [monthRange, setMonthRange] = useState<'ALL' | '6' | '12'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
-  const [provinsiFilter, setProvinsiFilter] = useState<string>('ALL');
+  const [provinsiFilters, setProvinsiFilters] = useState<string[]>([]);
   const [sortState, setSortState] = useState<{ key: string; dir: SortDirection }>({
     key: 'total',
     dir: 'desc',
@@ -248,10 +247,10 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
     const list = matrixRows
       .filter((item) => {
         if (isSuperAdmin && genderFilter !== 'ALL' && item.gender !== genderFilter) return false;
-        if (provinsiFilter !== 'ALL') {
+        if (provinsiFilters.length > 0) {
           const matchesAnyMonthProv =
-            item.provinsiPenempatan === provinsiFilter ||
-            visibleMonths.some((ym) => item.byMonth[ym]?.provinsiPenempatan === provinsiFilter);
+            provinsiFilters.includes(item.provinsiPenempatan) ||
+            visibleMonths.some((ym) => provinsiFilters.includes(item.byMonth[ym]?.provinsiPenempatan || ''));
           if (!matchesAnyMonthProv) return false;
         }
         if (q) {
@@ -287,6 +286,8 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
       let cmp = 0;
       if (sortState.key === 'namaDai') {
         cmp = a.namaDai.localeCompare(b.namaDai, 'id', { sensitivity: 'base' });
+      } else if (sortState.key === 'daiId') {
+        cmp = a.daiId.localeCompare(b.daiId, 'id', { numeric: true, sensitivity: 'base' });
       } else if (sortState.key === 'total') {
         cmp = a.total - b.total;
       } else if (sortState.key === 'avg') {
@@ -306,7 +307,7 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
     matrixRows,
     isSuperAdmin,
     genderFilter,
-    provinsiFilter,
+    provinsiFilters,
     searchQuery,
     visibleMonths,
     metricKey,
@@ -320,7 +321,7 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
       monthRange,
       searchQuery,
       genderFilter,
-      provinsiFilter,
+      provinsiFilters.join('|'),
       sortState.key,
       sortState.dir,
     ],
@@ -402,13 +403,11 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
     });
   };
 
-  const hasActiveFilters =
-    Boolean(searchQuery.trim()) || genderFilter !== 'ALL' || provinsiFilter !== 'ALL';
-
   const resetFilters = () => {
     setSearchQuery('');
     setGenderFilter('ALL');
-    setProvinsiFilter('ALL');
+    setProvinsiFilters([]);
+    setMonthRange('ALL');
   };
 
   const handleExportMatrixExcel = () => {
@@ -441,6 +440,75 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
 
   return (
     <div className="space-y-4">
+      {/* Baris Filter Terpadu (Mengatur KPI, Grafik, dan Tabel Matriks sekaligus) */}
+      <UnifiedFilterBar
+        searchValue={searchQuery}
+        onSearchChange={setSearchQuery}
+        searchPlaceholder={`Cari nama ${terms.dai}, ID, atau provinsi...`}
+        enableKelompokFilter
+        leadingSlot={
+          <select
+            aria-label="Rentang Bulan"
+            value={monthRange}
+            onChange={(e) => setMonthRange(e.target.value as 'ALL' | '6' | '12')}
+            className="input-field !min-h-0 h-9 py-1 px-2.5 text-xs font-bold"
+          >
+            <option value="ALL">Semua Bulan ({formatNumberId(availableMonthsAsc.length)})</option>
+            <option value="6">6 Bulan Terakhir</option>
+            <option value="12">12 Bulan Terakhir</option>
+          </select>
+        }
+        fields={[
+          {
+            type: 'segmented',
+            id: 'kaf-trend-gender',
+            label: 'Kategori (Dai / Daiyah)',
+            value: genderFilter,
+            defaultValue: 'ALL',
+            placement: 'inline',
+            hidden: !isSuperAdmin,
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'L', label: 'Dai' },
+              { value: 'P', label: 'Daiyah' },
+            ],
+            onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
+          },
+          {
+            type: 'multiselect',
+            id: 'kaf-trend-prov',
+            label: 'Provinsi Penempatan',
+            values: provinsiFilters,
+            options: provinsiOptions.map((prov) => ({ value: prov, label: prov })),
+            onChange: setProvinsiFilters,
+            placeholder: `Semua Provinsi (${formatNumberId(provinsiOptions.length)})`,
+            searchable: true,
+          },
+        ]}
+        sort={{
+          options: [
+            { value: 'total', label: 'Total Akumulasi' },
+            { value: 'avg', label: 'Rata-rata / Bulan' },
+            { value: 'namaDai', label: `Nama ${terms.dai}` },
+            { value: 'daiId', label: `ID ${terms.dai}` },
+          ],
+          sortKey: sortState.key.startsWith('ym:') ? 'total' : sortState.key,
+          sortDir: sortState.dir,
+          onChangeKey: (k) =>
+            setSortState({ key: k, dir: k === 'namaDai' || k === 'daiId' ? 'asc' : 'desc' }),
+          onToggleDir: () =>
+            setSortState((prev) => ({
+              key: prev.key,
+              dir: prev.dir === 'asc' ? 'desc' : 'asc',
+            })),
+        }}
+        resultCount={filteredAndSorted.length}
+        totalCount={matrixRows.length}
+        resultLabel={terms.dai}
+        onResetAll={resetFilters}
+        resetKelompokOnReset
+      />
+
       {/* 4 Kartu KPI Multi-Bulan */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
         <div
@@ -516,31 +584,6 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {/* Rentang Bulan */}
-            <div
-              className="inline-flex h-8 items-center rounded-lg border p-0.5 text-[11px] font-bold"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
-            >
-              {([
-                { key: 'ALL', label: 'Semua' },
-                { key: '6', label: '6 Bln' },
-                { key: '12', label: '12 Bln' },
-              ] as const).map((opt) => (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => setMonthRange(opt.key)}
-                  className={`h-full px-2.5 rounded-md transition cursor-pointer whitespace-nowrap ${
-                    monthRange === opt.key
-                      ? 'bg-teal-600 text-white'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
-
             {/* Jenis Grafik */}
             <div
               className="inline-flex h-8 items-center rounded-lg border p-0.5 text-[11px] font-bold"
@@ -758,76 +801,6 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
             <Download className="h-3.5 w-3.5" />
             Unduh Excel Matriks
           </button>
-        </div>
-
-        {/* Filter Toolbar */}
-        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-[minmax(220px,1.4fr)_auto_minmax(190px,1fr)_auto] gap-2.5 items-center">
-          <div className="relative min-w-0">
-            <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
-            <input
-              type="text"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder={`Cari nama ${terms.dai}, ID, atau provinsi...`}
-              className="input-field !min-h-0 h-9 pl-8 pr-3 py-1.5 text-xs w-full"
-            />
-          </div>
-
-          {isSuperAdmin ? (
-            <div
-              className="inline-flex h-9 items-center rounded-lg border p-0.5 text-xs font-bold shrink-0"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
-            >
-              {([
-                { key: 'ALL', label: 'Semua' },
-                { key: 'L', label: 'Dai' },
-                { key: 'P', label: 'Daiyah' },
-              ] as const).map((g) => (
-                <button
-                  key={g.key}
-                  type="button"
-                  onClick={() => setGenderFilter(g.key)}
-                  className={`h-full px-2.5 rounded-md transition cursor-pointer whitespace-nowrap ${
-                    genderFilter === g.key
-                      ? 'bg-teal-600 text-white shadow-xs'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {g.label}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="hidden xl:block" />
-          )}
-
-          <select
-            value={provinsiFilter}
-            onChange={(e) => setProvinsiFilter(e.target.value)}
-            className="input-field !min-h-0 h-9 py-1.5 px-2.5 text-xs font-semibold w-full"
-          >
-            <option value="ALL">Semua Provinsi ({formatNumberId(provinsiOptions.length)})</option>
-            {provinsiOptions.map((prov) => (
-              <option key={prov} value={prov}>
-                {prov}
-              </option>
-            ))}
-          </select>
-
-          {hasActiveFilters ? (
-            <button
-              type="button"
-              onClick={resetFilters}
-              className="btn-secondary !min-h-0 h-9 px-3 text-xs whitespace-nowrap justify-center"
-            >
-              <RotateCcw className="h-3.5 w-3.5" />
-              Reset
-            </button>
-          ) : (
-            <div className="text-[11px] font-semibold tabular-nums text-right" style={{ color: 'var(--text-muted)' }}>
-              {formatNumberId(filteredAndSorted.length)} {terms.dai}
-            </div>
-          )}
         </div>
 
         {/* Matriks Scroll Mandiri dengan Sticky No & Nama */}

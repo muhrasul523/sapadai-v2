@@ -43,6 +43,7 @@ import {
 } from '../components/DataTableControls';
 import { ImageCropperModal } from '../components/ImageCropperModal';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { WilayahPicker } from '../components/WilayahPicker';
 import {
   wilayahService,
@@ -2207,13 +2208,12 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
 
   // Directory filters
   const [search, setSearch] = useState('');
-  const [filterPanelOpen, setFilterPanelOpen] = useState(false);
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [completenessFilter, setCompletenessFilter] = useState<'ALL' | 'Lengkap' | 'Sebagian' | 'Belum Diisi'>('ALL');
   const [statusNikahFilter, setStatusNikahFilter] = useState<string>('ALL');
-  const [alumniFilter, setAlumniFilter] = useState<string>('ALL');
-  const [tahunDiutusFilter, setTahunDiutusFilter] = useState<string>('ALL');
-  const [provinsiFilter, setProvinsiFilter] = useState<string>('ALL');
+  const [alumniFilterList, setAlumniFilterList] = useState<string[]>([]);
+  const [tahunDiutusFilterList, setTahunDiutusFilterList] = useState<string[]>([]);
+  const [provinsiFilterList, setProvinsiFilterList] = useState<string[]>([]);
   const [statusAktifFilter, setStatusAktifFilter] = useState<string>('ALL');
   const gTerms = useMemo(() => getGenderTerms(role, genderFilter), [role, genderFilter]);
 
@@ -2252,36 +2252,13 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
   }, [scopedUsers]);
 
-  const activeFilterCount = useMemo(() => {
-    let count = 0;
-    if (isSuperAdmin && genderFilter !== 'ALL') count++;
-    if (completenessFilter !== 'ALL') count++;
-    if (statusNikahFilter !== 'ALL') count++;
-    if (alumniFilter !== 'ALL') count++;
-    if (tahunDiutusFilter !== 'ALL') count++;
-    if (provinsiFilter !== 'ALL') count++;
-    if (statusAktifFilter !== 'ALL') count++;
-    if (activeKelompokFilter && activeKelompokFilter !== KELOMPOK_FILTER_ALL) count++;
-    return count;
-  }, [
-    isSuperAdmin,
-    genderFilter,
-    completenessFilter,
-    statusNikahFilter,
-    alumniFilter,
-    tahunDiutusFilter,
-    provinsiFilter,
-    statusAktifFilter,
-    activeKelompokFilter,
-  ]);
-
   const handleResetFilters = () => {
     setGenderFilter('ALL');
     setCompletenessFilter('ALL');
     setStatusNikahFilter('ALL');
-    setAlumniFilter('ALL');
-    setTahunDiutusFilter('ALL');
-    setProvinsiFilter('ALL');
+    setAlumniFilterList([]);
+    setTahunDiutusFilterList([]);
+    setProvinsiFilterList([]);
     setStatusAktifFilter('ALL');
     if (onChangeKelompokFilter) {
       onChangeKelompokFilter(KELOMPOK_FILTER_ALL);
@@ -2321,27 +2298,25 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
         const st = normalizeStatusPernikahan(u.profil?.statusPernikahan);
         if (st !== statusNikahFilter) return false;
       }
-      if (alumniFilter !== 'ALL') {
+      if (alumniFilterList.length > 0) {
         const al = String(u.profil?.alumni || u.profil?.almamater || u.asalAlumni || '').trim();
-        if (alumniFilter === '__EMPTY__') {
-          if (al) return false;
-        } else if (al.toLowerCase() !== alumniFilter.toLowerCase()) {
-          return false;
-        }
+        const matched = alumniFilterList.some((sel) =>
+          sel === '__EMPTY__' ? !al : al.toLowerCase() === sel.toLowerCase()
+        );
+        if (!matched) return false;
       }
-      if (tahunDiutusFilter !== 'ALL') {
+      if (tahunDiutusFilterList.length > 0) {
         const th = String(
           u.profil?.tahunDiutus || u.profil?.tahunTugasMulai || u.tahunAngkatan || ''
         ).trim();
-        if (tahunDiutusFilter === '__EMPTY__') {
-          if (th) return false;
-        } else if (th !== tahunDiutusFilter) {
-          return false;
-        }
+        const matched = tahunDiutusFilterList.some((sel) =>
+          sel === '__EMPTY__' ? !th : th === sel
+        );
+        if (!matched) return false;
       }
-      if (provinsiFilter !== 'ALL') {
+      if (provinsiFilterList.length > 0) {
         const pv = String(u.provinsiPenempatan || u.profil?.domisiliProvinsi || '').trim();
-        if (pv !== provinsiFilter) return false;
+        if (!provinsiFilterList.includes(pv)) return false;
       }
       if (statusAktifFilter !== 'ALL' && u.statusKeaktifan !== statusAktifFilter) {
         return false;
@@ -2369,9 +2344,9 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
     genderFilter,
     completenessFilter,
     statusNikahFilter,
-    alumniFilter,
-    tahunDiutusFilter,
-    provinsiFilter,
+    alumniFilterList,
+    tahunDiutusFilterList,
+    provinsiFilterList,
     statusAktifFilter,
     search,
     daiKelompokMap,
@@ -2718,385 +2693,127 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
             </div>
           </div>
 
-          {/* Search + Tombol Filter Multi-Kriteria */}
-          <div className="surface-card p-4 space-y-3">
-            <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2.5">
-              <div className="relative flex-1 min-w-0">
-                <Search className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
-                <input
-                  type="text"
-                  value={search}
-                  onChange={(e) => setSearch(e.target.value)}
-                  placeholder="Cari nama, ID Dai, NIK, email, domisili, alumni, tahun diutus, atau kelompok PJ..."
-                  className="input-field w-full pl-9 pr-8 py-2 text-xs"
-                />
-                {search && (
-                  <button
-                    type="button"
-                    onClick={() => setSearch('')}
-                    className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 cursor-pointer"
-                    style={{ color: 'var(--text-muted)' }}
-                    title="Hapus pencarian"
-                  >
-                    <X className="h-3.5 w-3.5" />
-                  </button>
-                )}
-              </div>
-
-              <div className="flex items-center gap-2 shrink-0">
-                <button
-                  type="button"
-                  onClick={() => setFilterPanelOpen((open) => !open)}
-                  className="btn-secondary text-xs px-3.5 py-2"
-                  style={
-                    filterPanelOpen || activeFilterCount > 0
-                      ? {
-                          borderColor: 'var(--accent-primary)',
-                          color: 'var(--accent-primary)',
-                          backgroundColor: 'var(--accent-soft)',
-                        }
-                      : undefined
-                  }
-                >
-                  <Filter className="h-3.5 w-3.5" />
-                  <span>Filter</span>
-                  {activeFilterCount > 0 && (
-                    <span
-                      className="inline-flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[10px] font-bold text-white tabular-nums"
-                      style={{ backgroundColor: 'var(--accent-primary)' }}
-                    >
-                      {activeFilterCount}
-                    </span>
-                  )}
-                </button>
-
-                {activeFilterCount > 0 && (
-                  <button
-                    type="button"
-                    onClick={handleResetFilters}
-                    className="btn-secondary text-xs px-3 py-2 text-rose-600 dark:text-rose-400"
-                    title="Reset semua filter"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    <span className="hidden sm:inline">Reset</span>
-                  </button>
-                )}
-              </div>
-            </div>
-
-            {/* Panel Filter Lengkap (Alumni/Jenis Dai, Tahun Diutus, PJ Dai/Kelompok, Provinsi, Status, Kelengkapan) */}
-            {filterPanelOpen && (
-              <div
-                className="rounded-xl border p-3.5 space-y-3"
-                style={{
-                  borderColor: 'var(--border-subtle)',
-                  backgroundColor: 'var(--bg-surface-muted)',
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Filter Data Profil {gTerms.dai}
-                  </div>
-                  <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                    Menampilkan <strong style={{ color: 'var(--text-primary)' }}>{formatNumberId(filteredDirectory.length)}</strong> dari{' '}
-                    <strong>{formatNumberId(scopedUsers.length)}</strong> profil
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                  {/* Filter PJ Dai / Kelompok Dai */}
-                  {onChangeKelompokFilter && (
-                    <div>
-                      <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                        PJ Dai / Kelompok Dai
-                      </label>
-                      <select
-                        value={activeKelompokFilter}
-                        onChange={(e) => onChangeKelompokFilter(e.target.value)}
-                        className="input-field w-full px-3 py-2 text-xs"
-                      >
-                        <option value={KELOMPOK_FILTER_ALL}>Semua Kelompok Dai</option>
-                        {myPjKelompoks.length > 1 && (
-                          <option value={KELOMPOK_FILTER_MY_PJ}>
-                            Semua Kelompok PJ Saya ({myPjKelompoks.length})
-                          </option>
-                        )}
-                        {kelompokList.map((klp) => (
-                          <option key={klp.id} value={klp.id}>
-                            {klp.namaKelompok} · PJ {klp.pjNama} ({klp.memberIds.length})
-                          </option>
-                        ))}
-                        <option value={KELOMPOK_FILTER_UNASSIGNED}>Belum Masuk Kelompok</option>
-                      </select>
-                    </div>
-                  )}
-
-                  {/* Filter Alumni / Jenis Dai */}
-                  <div>
-                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                      Alumni / Jenis Dai
-                    </label>
-                    <select
-                      value={alumniFilter}
-                      onChange={(e) => setAlumniFilter(e.target.value)}
-                      className="input-field w-full px-3 py-2 text-xs"
-                    >
-                      <option value="ALL">Semua Alumni / Jenis Dai</option>
-                      {alumniFilterOptions.map((al) => (
-                        <option key={al} value={al}>
-                          {al}
-                        </option>
-                      ))}
-                      <option value="__EMPTY__">Belum Diisi</option>
-                    </select>
-                  </div>
-
-                  {/* Filter Tahun Diutus */}
-                  <div>
-                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                      Tahun Diutus
-                    </label>
-                    <select
-                      value={tahunDiutusFilter}
-                      onChange={(e) => setTahunDiutusFilter(e.target.value)}
-                      className="input-field w-full px-3 py-2 text-xs"
-                    >
-                      <option value="ALL">Semua Tahun Diutus</option>
-                      {tahunDiutusFilterOptions.map((th) => (
-                        <option key={th} value={th}>
-                          Tahun {th}
-                        </option>
-                      ))}
-                      <option value="__EMPTY__">Belum Diisi</option>
-                    </select>
-                  </div>
-
-                  {/* Filter Provinsi */}
-                  <div>
-                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                      Provinsi Penempatan / Domisili
-                    </label>
-                    <select
-                      value={provinsiFilter}
-                      onChange={(e) => setProvinsiFilter(e.target.value)}
-                      className="input-field w-full px-3 py-2 text-xs"
-                    >
-                      <option value="ALL">Semua Provinsi</option>
-                      {provinsiFilterOptions.map((pv) => (
-                        <option key={pv} value={pv}>
-                          {pv}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Filter Kelengkapan Profil */}
-                  <div>
-                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                      Kelengkapan Profil
-                    </label>
-                    <select
-                      value={completenessFilter}
-                      onChange={(e) =>
-                        setCompletenessFilter(
-                          e.target.value as 'ALL' | 'Lengkap' | 'Sebagian' | 'Belum Diisi'
-                        )
-                      }
-                      className="input-field w-full px-3 py-2 text-xs"
-                    >
-                      <option value="ALL">Semua Kelengkapan</option>
-                      <option value="Lengkap">Lengkap</option>
-                      <option value="Sebagian">Sebagian</option>
-                      <option value="Belum Diisi">Belum Diisi / Kosong</option>
-                    </select>
-                  </div>
-
-                  {/* Filter Status Pernikahan */}
-                  <div>
-                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                      Status Pernikahan
-                    </label>
-                    <select
-                      value={statusNikahFilter}
-                      onChange={(e) => setStatusNikahFilter(e.target.value)}
-                      className="input-field w-full px-3 py-2 text-xs"
-                    >
-                      <option value="ALL">Semua Status Pernikahan</option>
-                      {STATUS_PERNIKAHAN_OPTIONS.map((st) => (
-                        <option key={st} value={st}>
-                          {st}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  {/* Filter Status Keaktifan */}
-                  <div>
-                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                      Status Keaktifan
-                    </label>
-                    <select
-                      value={statusAktifFilter}
-                      onChange={(e) => setStatusAktifFilter(e.target.value)}
-                      className="input-field w-full px-3 py-2 text-xs"
-                    >
-                      <option value="ALL">Semua Status Keaktifan</option>
-                      <option value="Aktif">Aktif</option>
-                      <option value="Cuti">Cuti</option>
-                      <option value="Tugas Belajar">Tugas Belajar</option>
-                      <option value="Nonaktif">Nonaktif</option>
-                    </select>
-                  </div>
-
-                  {/* Filter Gender (Super Admin) */}
-                  {isSuperAdmin && (
-                    <div>
-                      <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-muted)' }}>
-                        Kategori (Dai / Daiyah)
-                      </label>
-                      <div
-                        className="grid grid-cols-3 gap-1 p-1 rounded-xl border"
-                        style={{
-                          backgroundColor: 'var(--bg-surface)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        {(['ALL', 'L', 'P'] as const).map((g) => (
-                          <button
-                            key={g}
-                            type="button"
-                            onClick={() => setGenderFilter(g)}
-                            className="rounded-lg py-1.5 text-xs font-semibold cursor-pointer"
-                            style={{
-                              backgroundColor:
-                                genderFilter === g ? 'var(--accent-primary)' : 'transparent',
-                              color: genderFilter === g ? '#ffffff' : 'var(--text-secondary)',
-                            }}
-                          >
-                            {g === 'ALL' ? 'Semua' : g === 'L' ? 'Dai' : 'Daiyah'}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              </div>
-            )}
-
-            {/* Active Filter Summary Chips */}
-            {activeFilterCount > 0 && (
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="font-semibold" style={{ color: 'var(--text-muted)' }}>
-                  Filter aktif:
-                </span>
-                {alumniFilter !== 'ALL' && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold"
-                    style={{
-                      borderColor: 'var(--accent-primary)',
-                      backgroundColor: 'var(--accent-soft)',
-                      color: 'var(--accent-primary)',
-                    }}
-                  >
-                    Alumni: {alumniFilter === '__EMPTY__' ? 'Belum Diisi' : alumniFilter}
-                    <button type="button" onClick={() => setAlumniFilter('ALL')} className="cursor-pointer">
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                )}
-                {tahunDiutusFilter !== 'ALL' && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold"
-                    style={{
-                      borderColor: 'var(--accent-primary)',
-                      backgroundColor: 'var(--accent-soft)',
-                      color: 'var(--accent-primary)',
-                    }}
-                  >
-                    Tahun Diutus: {tahunDiutusFilter === '__EMPTY__' ? 'Belum Diisi' : tahunDiutusFilter}
-                    <button type="button" onClick={() => setTahunDiutusFilter('ALL')} className="cursor-pointer">
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                )}
-                {provinsiFilter !== 'ALL' && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold"
-                    style={{
-                      borderColor: 'var(--accent-primary)',
-                      backgroundColor: 'var(--accent-soft)',
-                      color: 'var(--accent-primary)',
-                    }}
-                  >
-                    Provinsi: {provinsiFilter}
-                    <button type="button" onClick={() => setProvinsiFilter('ALL')} className="cursor-pointer">
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                )}
-                {completenessFilter !== 'ALL' && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold"
-                    style={{
-                      borderColor: 'var(--accent-primary)',
-                      backgroundColor: 'var(--accent-soft)',
-                      color: 'var(--accent-primary)',
-                    }}
-                  >
-                    Kelengkapan: {completenessFilter}
-                    <button type="button" onClick={() => setCompletenessFilter('ALL')} className="cursor-pointer">
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                )}
-                {statusNikahFilter !== 'ALL' && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold"
-                    style={{
-                      borderColor: 'var(--accent-primary)',
-                      backgroundColor: 'var(--accent-soft)',
-                      color: 'var(--accent-primary)',
-                    }}
-                  >
-                    Nikah: {statusNikahFilter}
-                    <button type="button" onClick={() => setStatusNikahFilter('ALL')} className="cursor-pointer">
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                )}
-                {statusAktifFilter !== 'ALL' && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold"
-                    style={{
-                      borderColor: 'var(--accent-primary)',
-                      backgroundColor: 'var(--accent-soft)',
-                      color: 'var(--accent-primary)',
-                    }}
-                  >
-                    Status: {statusAktifFilter}
-                    <button type="button" onClick={() => setStatusAktifFilter('ALL')} className="cursor-pointer">
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                )}
-                {isSuperAdmin && genderFilter !== 'ALL' && (
-                  <span
-                    className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-semibold"
-                    style={{
-                      borderColor: 'var(--accent-primary)',
-                      backgroundColor: 'var(--accent-soft)',
-                      color: 'var(--accent-primary)',
-                    }}
-                  >
-                    {genderFilter === 'L' ? 'Dai' : 'Daiyah'}
-                    <button type="button" onClick={() => setGenderFilter('ALL')} className="cursor-pointer">
-                      <X className="h-3 w-3" />
-                    </button>
-                  </span>
-                )}
-              </div>
-            )}
-          </div>
+          {/* Baris Filter & Urutan Terpadu (1 Baris) */}
+          <UnifiedFilterBar
+            searchValue={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Cari nama, ID Dai, NIK, email, domisili, alumni, tahun diutus, atau PJ..."
+            enableKelompokFilter
+            fields={[
+              {
+                type: 'segmented',
+                id: 'prof-completeness',
+                label: 'Kelengkapan',
+                value: completenessFilter,
+                defaultValue: 'ALL',
+                placement: 'inline',
+                options: [
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'Lengkap', label: 'Lengkap' },
+                  { value: 'Sebagian', label: 'Sebagian' },
+                  { value: 'Belum Diisi', label: 'Belum' },
+                ],
+                onChange: (v) =>
+                  setCompletenessFilter(v as 'ALL' | 'Lengkap' | 'Sebagian' | 'Belum Diisi'),
+              },
+              {
+                type: 'segmented',
+                id: 'prof-gender',
+                label: 'Kategori (Dai / Daiyah)',
+                value: genderFilter,
+                defaultValue: 'ALL',
+                placement: 'popover',
+                hidden: !isSuperAdmin,
+                options: [
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'L', label: 'Dai' },
+                  { value: 'P', label: 'Daiyah' },
+                ],
+                onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
+              },
+              {
+                type: 'segmented',
+                id: 'prof-aktif',
+                label: 'Status Keaktifan',
+                value: statusAktifFilter,
+                defaultValue: 'ALL',
+                placement: 'popover',
+                options: [
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'Aktif', label: 'Aktif' },
+                  { value: 'Cuti', label: 'Cuti' },
+                  { value: 'Tugas Belajar', label: 'Tugas Belajar' },
+                  { value: 'Nonaktif', label: 'Nonaktif' },
+                ],
+                onChange: setStatusAktifFilter,
+              },
+              {
+                type: 'select',
+                id: 'prof-nikah',
+                label: 'Status Pernikahan',
+                value: statusNikahFilter,
+                defaultValue: 'ALL',
+                placement: 'popover',
+                options: [
+                  { value: 'ALL', label: 'Semua Status Pernikahan' },
+                  ...STATUS_PERNIKAHAN_OPTIONS.map((st) => ({ value: st, label: st })),
+                ],
+                onChange: setStatusNikahFilter,
+              },
+              {
+                type: 'multiselect',
+                id: 'prof-alumni',
+                label: 'Alumni / Jenis Dai (Pilihan Ganda)',
+                values: alumniFilterList,
+                options: [
+                  ...alumniFilterOptions.map((al) => ({ value: al, label: al })),
+                  { value: '__EMPTY__', label: 'Belum Diisi' },
+                ],
+                onChange: setAlumniFilterList,
+              },
+              {
+                type: 'multiselect',
+                id: 'prof-tahun',
+                label: 'Tahun Diutus (Pilihan Ganda)',
+                values: tahunDiutusFilterList,
+                options: [
+                  ...tahunDiutusFilterOptions.map((th) => ({ value: th, label: `Tahun ${th}` })),
+                  { value: '__EMPTY__', label: 'Belum Diisi' },
+                ],
+                onChange: setTahunDiutusFilterList,
+              },
+              {
+                type: 'multiselect',
+                id: 'prof-provinsi',
+                label: 'Provinsi Penempatan / Domisili (Pilihan Ganda)',
+                values: provinsiFilterList,
+                options: provinsiFilterOptions.map((pv) => ({ value: pv, label: pv })),
+                onChange: setProvinsiFilterList,
+              },
+            ]}
+            sort={{
+              sortKey: table.sortKey,
+              sortDir: table.sortDir,
+              options: [
+                { value: 'nama', label: 'Urut: Nama' },
+                { value: 'id', label: 'Urut: ID Dai' },
+                { value: 'domisili', label: 'Urut: Domisili' },
+                { value: 'alumni', label: 'Urut: Alumni' },
+                { value: 'kelengkapan', label: 'Urut: Kelengkapan' },
+                { value: 'updated', label: 'Urut: Pembaruan' },
+              ],
+              onChangeKey: (k) =>
+                table.toggleSort(
+                  k as 'nama' | 'id' | 'domisili' | 'alumni' | 'kelengkapan' | 'updated'
+                ),
+              onToggleDir: () => table.toggleSort(table.sortKey),
+            }}
+            resultCount={filteredDirectory.length}
+            totalCount={scopedUsers.length}
+            resultLabel="profil"
+            onResetAll={handleResetFilters}
+            resetKelompokOnReset
+          />
 
           {/* Data Table */}
           <div className="surface-card overflow-hidden">

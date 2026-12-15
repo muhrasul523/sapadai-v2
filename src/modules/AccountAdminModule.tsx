@@ -11,7 +11,6 @@ import {
   FileSpreadsheet,
   KeyRound,
   RefreshCw,
-  Search,
   ShieldAlert,
   ShieldCheck,
   Sparkles,
@@ -26,6 +25,8 @@ import {
   useDataTable,
 } from '../components/DataTableControls';
 import { SaveButton } from '../components/SaveButton';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
+import { useKelompokFilter } from '../contexts/KelompokFilterContext';
 import { AccountManagementView } from './AccountProfileModule';
 import { apiService } from '../services/apiService';
 import type {
@@ -134,6 +135,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   onNavigate,
   onToast,
 }) => {
+  const { isKelompokFiltered } = useKelompokFilter();
   const [viewMode, setViewMode] = useState<'directory' | 'mine'>('directory');
   const [accountRows, setAccountRows] = useState<AccountCredentialRow[]>(() =>
     apiService.loadCachedAccounts()
@@ -236,8 +238,9 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
     for (const acc of accountRows) {
       const idKey = acc.id.trim().toUpperCase();
       if (!idKey) continue;
-      seen.add(idKey);
       const u = userById.get(idKey);
+      if (isKelompokFiltered && !u) continue;
+      seen.add(idKey);
       const genderCode: 'L' | 'P' =
         u?.gender ||
         (String(acc.jenisKelamin || '').toLowerCase().includes('perempuan') ||
@@ -293,7 +296,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
     }
 
     return list;
-  }, [accountRows, allUsers]);
+  }, [accountRows, allUsers, isKelompokFiltered]);
 
   const stats = useMemo(() => {
     const total = mergedRows.length;
@@ -697,66 +700,95 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         })}
       </div>
 
-      {/* Filter Bar */}
-      <div className="surface-card p-3.5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-2.5 items-center">
-        <div className="relative sm:col-span-2 xl:col-span-4">
-          <Search
-            className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            style={{ color: 'var(--text-muted)' }}
-          />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari ID Dai, Nama, WA, atau Email..."
-            className="input-field !min-h-0 h-9 w-full pl-9 pr-3 text-xs"
-          />
-        </div>
-
-        <select
-          value={genderFilter}
-          onChange={(e) => setGenderFilter(e.target.value as 'ALL' | 'L' | 'P')}
-          className="input-field !min-h-0 h-9 w-full xl:col-span-2 px-2.5 text-xs font-medium"
-        >
-          <option value="ALL">Semua Gender</option>
-          <option value="L">Dai (Laki-laki)</option>
-          <option value="P">Daiyah (Perempuan)</option>
-        </select>
-
-        <select
-          value={statusFilter}
-          onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'AKTIF' | 'NONAKTIF')}
-          className="input-field !min-h-0 h-9 w-full xl:col-span-2 px-2.5 text-xs font-medium"
-        >
-          <option value="ALL">Semua Status</option>
-          <option value="AKTIF">Aktif (Bisa Login)</option>
-          <option value="NONAKTIF">Tidak Aktif</option>
-        </select>
-
-        <select
-          value={passFilter}
-          onChange={(e) => setPassFilter(e.target.value as 'ALL' | 'CUSTOM' | 'DEFAULT')}
-          className="input-field !min-h-0 h-9 w-full xl:col-span-2 px-2.5 text-xs font-medium"
-        >
-          <option value="ALL">Semua Sandi</option>
-          <option value="CUSTOM">Sudah Diatur</option>
-          <option value="DEFAULT">Default / Kosong</option>
-        </select>
-
-        <button
-          type="button"
-          onClick={toggleShowAllPasswords}
-          className="h-9 w-full xl:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
-          style={{
-            borderColor: showAllPasswords ? 'var(--accent-primary)' : 'var(--border-subtle)',
-            backgroundColor: showAllPasswords ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
-            color: showAllPasswords ? 'var(--accent-primary)' : 'var(--text-primary)',
-          }}
-        >
-          {showAllPasswords ? <EyeOff className="h-3.5 w-3.5 shrink-0" /> : <Eye className="h-3.5 w-3.5 shrink-0" />}
-          <span className="truncate">{showAllPasswords ? 'Tutup Sandi' : 'Lihat Sandi'}</span>
-        </button>
-      </div>
+      {/* Baris Filter Terpadu */}
+      <UnifiedFilterBar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Cari ID Dai, Nama, WA, atau Email..."
+        enableKelompokFilter
+        fields={[
+          {
+            type: 'segmented',
+            id: 'acc-status',
+            label: 'Status Akun',
+            value: statusFilter,
+            defaultValue: 'ALL',
+            placement: 'inline',
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'AKTIF', label: 'Aktif' },
+              { value: 'NONAKTIF', label: 'Nonaktif' },
+            ],
+            onChange: (v) => setStatusFilter(v as 'ALL' | 'AKTIF' | 'NONAKTIF'),
+          },
+          {
+            type: 'segmented',
+            id: 'acc-gender',
+            label: 'Kategori (Dai / Daiyah)',
+            value: genderFilter,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'L', label: 'Dai (L)' },
+              { value: 'P', label: 'Daiyah (P)' },
+            ],
+            onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
+          },
+          {
+            type: 'segmented',
+            id: 'acc-pass',
+            label: 'Status Sandi',
+            value: passFilter,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'CUSTOM', label: 'Sudah Diatur' },
+              { value: 'DEFAULT', label: 'Default / Kosong' },
+            ],
+            onChange: (v) => setPassFilter(v as 'ALL' | 'CUSTOM' | 'DEFAULT'),
+          },
+        ]}
+        sort={{
+          options: [
+            { value: 'nama', label: 'Nama Lengkap' },
+            { value: 'id', label: 'ID Dai' },
+            { value: 'status', label: 'Status Akun' },
+            { value: 'sandiStatus', label: 'Status Sandi' },
+            { value: 'updatedAt', label: 'Terakhir Diperbarui' },
+          ],
+          sortKey: table.sortKey,
+          sortDir: table.sortDir,
+          onChangeKey: (k) => table.setSort(k as AccountSortKey, k === 'updatedAt' ? 'desc' : 'asc'),
+          onToggleDir: () => table.toggleSort(table.sortKey),
+        }}
+        trailingSlot={
+          <button
+            type="button"
+            onClick={toggleShowAllPasswords}
+            className="h-9 inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0"
+            style={{
+              borderColor: showAllPasswords ? 'var(--accent-primary)' : 'var(--border-subtle)',
+              backgroundColor: showAllPasswords ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+              color: showAllPasswords ? 'var(--accent-primary)' : 'var(--text-primary)',
+            }}
+          >
+            {showAllPasswords ? <EyeOff className="h-3.5 w-3.5 shrink-0" /> : <Eye className="h-3.5 w-3.5 shrink-0" />}
+            <span>{showAllPasswords ? 'Tutup Sandi' : 'Lihat Sandi'}</span>
+          </button>
+        }
+        resultCount={filteredRows.length}
+        totalCount={mergedRows.length}
+        resultLabel="akun"
+        onResetAll={() => {
+          setSearch('');
+          setGenderFilter('ALL');
+          setStatusFilter('ALL');
+          setPassFilter('ALL');
+        }}
+        resetKelompokOnReset
+      />
 
       {/* Data Table */}
       <div className="surface-card overflow-hidden">

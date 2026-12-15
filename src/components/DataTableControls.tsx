@@ -87,6 +87,14 @@ export function useDataTable<T, K extends string>({
     return copy;
   }, [items, sortKey, sortDir, getSortValue]);
 
+  // Reset segera ke halaman 1 secara sinkron saat hasil filter berubah
+  const itemsSig = `${items.length}:${items.length > 0 ? String((items[0] as Record<string, unknown>)?.id ?? '') : ''}`;
+  const [prevItemsSig, setPrevItemsSig] = useState<string>(itemsSig);
+  if (prevItemsSig !== itemsSig) {
+    setPrevItemsSig(itemsSig);
+    if (page !== 1) setPage(1);
+  }
+
   const totalItems = sortedItems.length;
   const effectiveSize = pageSize === 'ALL' ? Math.max(1, totalItems) : pageSize;
   const totalPages = Math.max(1, Math.ceil(totalItems / effectiveSize));
@@ -103,6 +111,14 @@ export function useDataTable<T, K extends string>({
     if (clamped !== safePage) {
       setPage(clamped);
     }
+  };
+
+  const handleSetSort = (nextKey: K, nextDir?: SortDirection) => {
+    setSortKey(nextKey);
+    if (nextDir) {
+      setSortDir(nextDir);
+    }
+    setPage(1);
   };
 
   const handleSetPageSize = (nextSize: PageSizeOption) => {
@@ -122,6 +138,7 @@ export function useDataTable<T, K extends string>({
     sortKey,
     sortDir,
     toggleSort,
+    setSort: handleSetSort,
     page: safePage,
     setPage: handleSetPage,
     pageSize,

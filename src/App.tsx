@@ -10,6 +10,7 @@ import {
   SmoothPageSlide,
   TopTransitionBar,
 } from './components/SmoothTransition';
+import { KelompokFilterProvider } from './contexts/KelompokFilterContext';
 import { useTheme } from './hooks/useTheme';
 import { AccountAdminModule } from './modules/AccountAdminModule';
 import { AccountManagementView } from './modules/AccountProfileModule';
@@ -578,6 +579,33 @@ export default function App() {
       return allowedKelompokDaiIds.has(target) || allowedKelompokDaiIds.has(actor);
     });
   }, [snapshot.activityLogs, allowedKelompokDaiIds]);
+
+  const kelompokFilterCtxValue = useMemo(() => {
+    const canUseKelompokFilter =
+      session.role === 'super_admin' ||
+      session.role === 'admin' ||
+      session.role === 'admin_muslimah';
+    const selectedKelompok =
+      kelompokList.find((k) => k.id === activeKelompokFilter) || null;
+    return {
+      canUseKelompokFilter,
+      kelompokList,
+      myPjKelompoks,
+      activeKelompokFilter,
+      setActiveKelompokFilter,
+      totalRoleScopedCount: roleScopedUsers.length,
+      filteredScopedCount: scopedUsers.length,
+      isKelompokFiltered: activeKelompokFilter !== KELOMPOK_FILTER_ALL,
+      selectedKelompok,
+    };
+  }, [
+    session.role,
+    kelompokList,
+    myPjKelompoks,
+    activeKelompokFilter,
+    roleScopedUsers.length,
+    scopedUsers.length,
+  ]);
 
   const triggerBriefLoader = useCallback((label: string, durationMs = 360) => {
     setSyncingOverlay((prev) => ({ active: true, label, seed: prev.seed + 1 }));
@@ -1576,42 +1604,44 @@ export default function App() {
             exit={{ opacity: 0, y: -10 }}
             transition={{ duration: 0.28, ease: SMOOTH_EASE }}
           >
-            <AppShell
-              role={session.role}
-              currentUser={currentUser}
-              branding={branding}
-              activeMenu={activeMenu}
-              onSelectMenu={handleSelectMenu}
-              onSwitchOwnRole={handleSwitchOwnRole}
-              onOpenRoleSwitcher={() => setLoginModalOpen(true)}
-              onLogoutToPublic={() => handleSelectSession('public')}
-              activeGroupJob={null}
-              theme={theme}
-              paletteId={paletteId}
-              isUserOverride={isUserOverride}
-              systemTheme={systemTheme}
-              setTheme={setTheme}
-              setPalette={setPalette}
-              clearUserThemeOverride={clearUserThemeOverride}
-              mode={mode}
-              toggleMode={toggleMode}
-              sidebarStyle={activeSidebar}
-              uiConfig={uiExperienceConfig}
-              activeToggleStyle={activeToggleStyle}
-              kelompokList={kelompokList}
-              myPjKelompoks={myPjKelompoks}
-              activeKelompokFilter={activeKelompokFilter}
-              onChangeKelompokFilter={setActiveKelompokFilter}
-              totalRoleScopedCount={roleScopedUsers.length}
-              filteredScopedCount={scopedUsers.length}
-            >
-              <SmoothPageSlide
-                pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}
-                direction={slideDir}
+            <KelompokFilterProvider value={kelompokFilterCtxValue}>
+              <AppShell
+                role={session.role}
+                currentUser={currentUser}
+                branding={branding}
+                activeMenu={activeMenu}
+                onSelectMenu={handleSelectMenu}
+                onSwitchOwnRole={handleSwitchOwnRole}
+                onOpenRoleSwitcher={() => setLoginModalOpen(true)}
+                onLogoutToPublic={() => handleSelectSession('public')}
+                activeGroupJob={null}
+                theme={theme}
+                paletteId={paletteId}
+                isUserOverride={isUserOverride}
+                systemTheme={systemTheme}
+                setTheme={setTheme}
+                setPalette={setPalette}
+                clearUserThemeOverride={clearUserThemeOverride}
+                mode={mode}
+                toggleMode={toggleMode}
+                sidebarStyle={activeSidebar}
+                uiConfig={uiExperienceConfig}
+                activeToggleStyle={activeToggleStyle}
+                kelompokList={kelompokList}
+                myPjKelompoks={myPjKelompoks}
+                activeKelompokFilter={activeKelompokFilter}
+                onChangeKelompokFilter={setActiveKelompokFilter}
+                totalRoleScopedCount={roleScopedUsers.length}
+                filteredScopedCount={scopedUsers.length}
               >
-                {renderActiveStandardModule()}
-              </SmoothPageSlide>
-            </AppShell>
+                <SmoothPageSlide
+                  pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}
+                  direction={slideDir}
+                >
+                  {renderActiveStandardModule()}
+                </SmoothPageSlide>
+              </AppShell>
+            </KelompokFilterProvider>
           </motion.div>
         )}
       </AnimatePresence>

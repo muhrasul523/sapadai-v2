@@ -47,6 +47,7 @@ import {
   useTablePagination,
   type SortDirection,
 } from '../components/DataTableControls';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import type {
   AuthRole,
   KinerjaInitData,
@@ -1049,21 +1050,22 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
         </div>
       </div>
 
-      {/* Filter Bar Ringkas & Interaktif (Tombol Ikon + Kontrol Inline) */}
-      <div className="surface-card p-3.5 sm:p-4 space-y-3">
-        {/* Baris 1: Indikator + Periode Bulan + Wilayah & Fokus Dai */}
-        <div className="flex flex-wrap items-center gap-2">
-          {/* Indikator / Metrik */}
-          <div className="flex items-center gap-1.5 flex-1 min-w-[230px]">
-            <Filter className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+      {/* Baris Filter & Urutan Terpadu (1 Baris — Indikator, Periode, Search, Kelompok Dai, Filter Lanjutan & Sort) */}
+      <UnifiedFilterBar
+        searchValue={isPersonal ? undefined : searchQuery}
+        onSearchChange={isPersonal ? undefined : setSearchQuery}
+        searchPlaceholder="Cari nama, ID, wilayah..."
+        enableKelompokFilter={!isPersonal}
+        leadingSlot={
+          <div className="flex flex-wrap items-center gap-1.5">
             <select
               aria-label="Indikator atau Metrik yang Ditampilkan"
               value={metricId}
               onChange={(e) => setMetricId(e.target.value)}
-              className="input-field w-full py-1.5 px-2.5 text-xs font-bold"
+              className="input-field !min-h-0 h-9 py-1 px-2.5 text-xs font-bold max-w-[210px] sm:max-w-[240px]"
             >
               <optgroup label="Penilaian Utama">
-                <option value="overall_score">Nilai Kinerja Keseluruhan (0–100)</option>
+                <option value="overall_score">Nilai Kinerja (0–100)</option>
               </optgroup>
               <optgroup label="A. Karya Unggulan (Jumlah Capaian)">
                 {metricOptions
@@ -1074,7 +1076,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
                     </option>
                   ))}
               </optgroup>
-              <optgroup label="B–E. Indikator Kinerja (Urutan Formulir)">
+              <optgroup label="B–E. Indikator Kinerja">
                 {metricOptions
                   .filter((o) => o.group === 'indicator')
                   .map((o) => (
@@ -1093,289 +1095,184 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
                   ))}
               </optgroup>
             </select>
-          </div>
 
-          {/* Rentang Bulan Ringkas */}
-          <div
-            className="inline-flex items-center gap-1.5 rounded-xl border px-2 py-1"
-            style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
-          >
-            <Calendar className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-            <select
-              aria-label="Dari Bulan"
-              value={visibleMonths[0]?.ordinal || startMonthOrd}
-              onChange={(e) => {
-                const v = Number(e.target.value);
-                setStartMonthOrd(v);
-                if (endMonthOrd < v) {
-                  userChangedEndMonthRef.current = true;
-                  setEndMonthOrd(v);
-                }
-              }}
-              className="bg-transparent text-xs font-bold outline-none cursor-pointer"
-              style={{ color: 'var(--text-primary)' }}
+            <div
+              className="inline-flex items-center gap-1 rounded-lg border px-2 h-9 shrink-0"
+              style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}
             >
-              {allTrendMonths.map((m) => (
-                <option key={m.ordinal} value={m.ordinal}>
-                  {m.shortLabel}
-                </option>
-              ))}
-            </select>
-            <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-              –
-            </span>
-            <select
-              aria-label="Sampai Bulan"
-              value={visibleMonths[visibleMonths.length - 1]?.ordinal || endMonthOrd}
-              onChange={(e) => {
-                userChangedEndMonthRef.current = true;
-                setEndMonthOrd(Number(e.target.value));
-              }}
-              className="bg-transparent text-xs font-bold outline-none cursor-pointer"
-              style={{ color: 'var(--text-primary)' }}
-            >
-              {allTrendMonths
-                .filter((m) => m.ordinal >= (visibleMonths[0]?.ordinal || 0))
-                .map((m) => (
+              <Calendar className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+              <select
+                aria-label="Dari Bulan"
+                value={visibleMonths[0]?.ordinal || startMonthOrd}
+                onChange={(e) => {
+                  const v = Number(e.target.value);
+                  setStartMonthOrd(v);
+                  if (endMonthOrd < v) {
+                    userChangedEndMonthRef.current = true;
+                    setEndMonthOrd(v);
+                  }
+                }}
+                className="bg-transparent text-xs font-bold outline-none cursor-pointer"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                {allTrendMonths.map((m) => (
                   <option key={m.ordinal} value={m.ordinal}>
                     {m.shortLabel}
                   </option>
                 ))}
-            </select>
-          </div>
-
-          {!isPersonal && (
-            <>
-              <select
-                aria-label="Filter Wilayah"
-                value={selectedProvinsi}
-                onChange={(e) => setSelectedProvinsi(e.target.value)}
-                className="input-field !min-h-0 h-9 !w-full sm:!w-44 px-2.5 text-xs font-semibold"
-              >
-                <option value="ALL">Semua Wilayah</option>
-                {provinceOptions.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
               </select>
-
+              <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                –
+              </span>
               <select
-                aria-label="Fokus Dai Tertentu"
-                value={selectedDaiId}
-                onChange={(e) => setSelectedDaiId(e.target.value)}
-                className="input-field !min-h-0 h-9 !w-full sm:!w-52 px-2.5 text-xs font-semibold"
+                aria-label="Sampai Bulan"
+                value={visibleMonths[visibleMonths.length - 1]?.ordinal || endMonthOrd}
+                onChange={(e) => {
+                  userChangedEndMonthRef.current = true;
+                  setEndMonthOrd(Number(e.target.value));
+                }}
+                className="bg-transparent text-xs font-bold outline-none cursor-pointer"
+                style={{ color: 'var(--text-primary)' }}
               >
-                <option value="ALL">
-                  Semua{' '}
-                  {isFemaleScope || (isSuperAdmin && selectedGender === 'P')
-                    ? 'Daiyah'
-                    : isSuperAdmin && selectedGender === 'ALL'
-                      ? 'Dai/Daiyah'
-                      : 'Dai'}{' '}
-                  ({targetUsers.length})
-                </option>
-                {allDaiTrendRows
-                  .slice()
-                  .sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
-                  .map((r) => (
-                    <option key={r.daiId} value={r.daiId}>
-                      {r.nama}
+                {allTrendMonths
+                  .filter((m) => m.ordinal >= (visibleMonths[0]?.ordinal || 0))
+                  .map((m) => (
+                    <option key={m.ordinal} value={m.ordinal}>
+                      {m.shortLabel}
                     </option>
                   ))}
               </select>
-            </>
-          )}
-
-          {hasActiveFilters && (
-            <button
-              type="button"
-              onClick={resetAllFilters}
-              className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold border hover:opacity-85 transition"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-secondary)',
-                backgroundColor: 'var(--bg-surface)',
-              }}
-              title="Reset seluruh filter"
-            >
-              <RotateCcw className="h-3 w-3" />
-              Reset
-            </button>
-          )}
-        </div>
-
-        {/* Baris 2: Tombol Ikon Ringkas (Gender, Level Kinerja, Verifikasi, Perizinan) */}
-        <div className="flex flex-wrap items-center gap-2 pt-1 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-          {/* Tombol Gender (Khusus Super Admin) */}
-          {isSuperAdmin && (
-            <div
-              className="inline-flex items-center rounded-lg p-0.5 border"
-              style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
-              role="group"
-              aria-label="Filter Gender"
-            >
-              {(
-                [
-                  { id: 'ALL', label: 'Semua', icon: Users },
-                  { id: 'L', label: 'Dai', icon: User },
-                  { id: 'P', label: 'Daiyah', icon: User },
-                ] as const
-              ).map((g) => {
-                const Icon = g.icon;
-                const active = selectedGender === g.id;
-                return (
-                  <button
-                    key={g.id}
-                    type="button"
-                    onClick={() => setSelectedGender(g.id)}
-                    className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold transition"
-                    style={
-                      active
-                        ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
-                        : { color: 'var(--text-secondary)' }
-                    }
-                  >
-                    <Icon className="h-3 w-3" />
-                    {g.label}
-                  </button>
-                );
-              })}
             </div>
-          )}
-
-          {/* Tombol Level Kinerja (Admin & Super Admin) */}
-          {!isPersonal && (
-            <div className="inline-flex flex-wrap items-center gap-1" role="group" aria-label="Filter Level Kinerja">
-              <button
-                type="button"
-                onClick={() => setSelectedLevelId('ALL')}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition"
-                style={
-                  selectedLevelId === 'ALL'
-                    ? {
-                        backgroundColor: 'var(--accent-primary)',
-                        color: 'var(--accent-on-primary)',
-                        borderColor: 'var(--accent-primary)',
-                      }
-                    : {
-                        backgroundColor: 'var(--bg-surface)',
-                        color: 'var(--text-secondary)',
-                        borderColor: 'var(--border-subtle)',
-                      }
-                }
-              >
-                Semua Level
-              </button>
-              {scoringConfig.levels.map((lvl, idx) => {
-                const c = getLevelColorClasses(lvl.color);
-                const active = selectedLevelId === lvl.id;
-                return (
-                  <button
-                    key={lvl.id}
-                    type="button"
-                    onClick={() => setSelectedLevelId(active ? 'ALL' : lvl.id)}
-                    title={`${lvl.nama} (${formatScoreId(lvl.minScore)}–${formatScoreId(lvl.maxScore)})`}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-bold border transition"
-                    style={
-                      active
-                        ? { backgroundColor: c.hex, color: '#ffffff', borderColor: c.hex }
-                        : { backgroundColor: c.bg, color: c.text, borderColor: c.border }
-                    }
-                  >
-                    <span
-                      className="h-2 w-2 rounded-full shrink-0"
-                      style={{ backgroundColor: active ? '#ffffff' : c.hex }}
-                    />
-                    {shortenLevelLabel(lvl.nama, idx)}
-                  </button>
-                );
-              })}
-              <button
-                type="button"
-                onClick={() => setSelectedLevelId(selectedLevelId === 'none' ? 'ALL' : 'none')}
-                className="px-2.5 py-1 rounded-lg text-[11px] font-bold border transition"
-                style={
-                  selectedLevelId === 'none'
-                    ? { backgroundColor: '#64748b', color: '#ffffff', borderColor: '#64748b' }
-                    : {
-                        backgroundColor: 'var(--bg-surface)',
-                        color: 'var(--text-muted)',
-                        borderColor: 'var(--border-subtle)',
-                      }
-                }
-              >
-                Belum Lapor
-              </button>
-            </div>
-          )}
-
-          {/* Tombol Cakupan Verifikasi */}
-          <div
-            className="inline-flex items-center rounded-lg p-0.5 border"
-            style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
-          >
-            <button
-              type="button"
-              onClick={() => setVerifFilter('all_submitted')}
-              className="px-2.5 py-1 rounded-md text-[11px] font-bold transition"
-              style={
-                verifFilter === 'all_submitted'
-                  ? { backgroundColor: 'var(--bg-surface)', color: 'var(--text-primary)' }
-                  : { color: 'var(--text-muted)' }
-              }
-            >
-              Semua Masuk
-            </button>
-            <button
-              type="button"
-              onClick={() => setVerifFilter('approved_only')}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md text-[11px] font-bold transition"
-              style={
-                verifFilter === 'approved_only'
-                  ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
-                  : { color: 'var(--text-muted)' }
-              }
-            >
-              <CheckCircle2 className="h-3 w-3" />
-              Diterima
-            </button>
           </div>
-
-          {/* Tombol Filter Perizinan / Cuti */}
-          {!isPersonal && (
-            <div
-              className="inline-flex items-center rounded-lg p-0.5 border"
-              style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
-              role="group"
-              aria-label="Filter Perizinan"
-            >
-              {(
-                [
-                  { id: 'ALL', label: 'Semua Izin' },
-                  { id: 'has_leave', label: 'Ada Izin/Cuti' },
-                  { id: 'no_leave', label: 'Tanpa Izin' },
-                ] as const
-              ).map((lf) => (
-                <button
-                  key={lf.id}
-                  type="button"
-                  onClick={() => setLeaveFilter(lf.id)}
-                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-bold transition"
-                  style={
-                    leaveFilter === lf.id
-                      ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
-                      : { color: 'var(--text-muted)' }
-                  }
-                >
-                  {lf.id === 'has_leave' && <CalendarOff className="h-3 w-3" />}
-                  {lf.label}
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </div>
+        }
+        fields={[
+          {
+            type: 'segmented',
+            id: 'tkj-verif',
+            label: 'Cakupan Verifikasi',
+            value: verifFilter,
+            defaultValue: 'all_submitted',
+            placement: 'popover',
+            options: [
+              { value: 'all_submitted', label: 'Semua Masuk' },
+              { value: 'approved_only', label: 'Diterima Saja' },
+            ],
+            onChange: (v) => setVerifFilter(v as 'all_submitted' | 'approved_only'),
+          },
+          {
+            type: 'segmented',
+            id: 'tkj-gender',
+            label: 'Kategori (Dai / Daiyah)',
+            value: selectedGender,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            hidden: !isSuperAdmin,
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'L', label: 'Dai' },
+              { value: 'P', label: 'Daiyah' },
+            ],
+            onChange: (v) => setSelectedGender(v as 'ALL' | 'L' | 'P'),
+          },
+          {
+            type: 'segmented',
+            id: 'tkj-leave',
+            label: 'Status Perizinan / Cuti',
+            value: leaveFilter,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            hidden: isPersonal,
+            options: [
+              { value: 'ALL', label: 'Semua Izin' },
+              { value: 'has_leave', label: 'Ada Izin/Cuti' },
+              { value: 'no_leave', label: 'Tanpa Izin' },
+            ],
+            onChange: (v) => setLeaveFilter(v as 'ALL' | 'has_leave' | 'no_leave'),
+          },
+          {
+            type: 'segmented',
+            id: 'tkj-level',
+            label: 'Level Kinerja',
+            value: selectedLevelId,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            hidden: isPersonal,
+            options: [
+              { value: 'ALL', label: 'Semua Level' },
+              ...scoringConfig.levels.map((lvl, idx) => ({
+                value: lvl.id,
+                label: shortenLevelLabel(lvl.nama, idx),
+              })),
+              { value: 'none', label: 'Belum Lapor' },
+            ],
+            onChange: setSelectedLevelId,
+          },
+          {
+            type: 'select',
+            id: 'tkj-provinsi',
+            label: 'Wilayah / Provinsi',
+            value: selectedProvinsi,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            hidden: isPersonal,
+            options: [
+              { value: 'ALL', label: 'Semua Wilayah' },
+              ...provinceOptions.map((p) => ({ value: p, label: p })),
+            ],
+            onChange: setSelectedProvinsi,
+          },
+          {
+            type: 'select',
+            id: 'tkj-dai',
+            label: 'Fokus Dai Tertentu',
+            value: selectedDaiId,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            hidden: isPersonal,
+            options: [
+              {
+                value: 'ALL',
+                label: `Semua ${
+                  isFemaleScope || (isSuperAdmin && selectedGender === 'P')
+                    ? 'Daiyah'
+                    : isSuperAdmin && selectedGender === 'ALL'
+                      ? 'Dai/Daiyah'
+                      : 'Dai'
+                } (${targetUsers.length})`,
+              },
+              ...allDaiTrendRows
+                .slice()
+                .sort((a, b) => a.nama.localeCompare(b.nama, 'id'))
+                .map((r) => ({ value: r.daiId, label: r.nama })),
+            ],
+            onChange: setSelectedDaiId,
+          },
+        ]}
+        sort={
+          !isPersonal
+            ? {
+                sortKey: sortBy,
+                sortDir: sortBy.endsWith('_asc') ? 'asc' : 'desc',
+                options: [
+                  { value: 'latest_desc', label: `Urut: Tertinggi (${lastActiveMonthShort})` },
+                  { value: 'latest_asc', label: `Urut: Terendah (${lastActiveMonthShort})` },
+                  { value: 'avg_desc', label: 'Urut: Rata-rata Tertinggi' },
+                  { value: 'avg_asc', label: 'Urut: Rata-rata Terendah' },
+                  { value: 'nama_asc', label: 'Urut: Nama A – Z' },
+                ],
+                onChangeKey: (k) => {
+                  setHeaderSort(null);
+                  setSortBy(k as SortKey);
+                },
+              }
+            : undefined
+        }
+        resultCount={isPersonal ? undefined : filteredRows.length}
+        totalCount={isPersonal ? undefined : allDaiTrendRows.length}
+        resultLabel="Dai"
+        onResetAll={resetAllFilters}
+        resetKelompokOnReset
+      />
 
       {/* 4 KPI Summary Cards Dinamis (Sesuai Filter & Indikator Aktif — Tanpa Kafalah/Rp) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1822,50 +1719,19 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
             )}
           </div>
 
-          {!isPersonal && (
-            <div className="grid grid-cols-1 sm:flex sm:flex-wrap items-center gap-2 w-full sm:w-auto">
-              {tableTab === 'rincian_bulan' && (
-                <select
-                  aria-label="Pilih Bulan Rincian"
-                  value={activeRincianMonth}
-                  onChange={(e) => setRincianMonthLabel(e.target.value)}
-                  className="input-field !min-h-0 h-9 !w-full sm:!w-40 px-2.5 text-xs font-bold"
-                >
-                  {visibleMonths.map((m) => (
-                    <option key={m.ordinal} value={m.label}>
-                      {m.label}
-                    </option>
-                  ))}
-                </select>
-              )}
-
-              <div className="relative w-full sm:w-52">
-                <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="Cari nama, ID, wilayah..."
-                  className="input-field !min-h-0 h-9 w-full pl-8 pr-2.5 text-xs"
-                />
-              </div>
-
-              <select
-                aria-label="Urutkan Tabel"
-                value={sortBy}
-                onChange={(e) => {
-                  setHeaderSort(null);
-                  setSortBy(e.target.value as SortKey);
-                }}
-                className="input-field !min-h-0 h-9 !w-full sm:!w-48 px-2.5 text-xs font-semibold"
-              >
-                <option value="latest_desc">Tertinggi ({lastActiveMonthShort})</option>
-                <option value="latest_asc">Terendah ({lastActiveMonthShort})</option>
-                <option value="avg_desc">Rata-rata Tertinggi</option>
-                <option value="avg_asc">Rata-rata Terendah</option>
-                <option value="nama_asc">Nama A – Z</option>
-              </select>
-            </div>
+          {!isPersonal && tableTab === 'rincian_bulan' && (
+            <select
+              aria-label="Pilih Bulan Rincian"
+              value={activeRincianMonth}
+              onChange={(e) => setRincianMonthLabel(e.target.value)}
+              className="input-field !min-h-0 h-9 !w-full sm:!w-40 px-2.5 text-xs font-bold"
+            >
+              {visibleMonths.map((m) => (
+                <option key={m.ordinal} value={m.label}>
+                  {m.label}
+                </option>
+              ))}
+            </select>
           )}
         </div>
 

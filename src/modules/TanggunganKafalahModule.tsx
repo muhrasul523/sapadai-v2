@@ -43,6 +43,7 @@ import {
   type SortDirection,
 } from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { SearchableSelect, type SearchableOption } from '../components/WilayahPicker';
 import { wilayahService, type WilayahMaster } from '../services/wilayahService';
 import type {
@@ -1644,148 +1645,112 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
           FILTER BAR RINGKAS (UNTUK TAB REKAP & DAFTAR)
          ===================================================================== */}
       {activeTab !== 'pengaturan' && (
-        <div className="surface-card p-3.5 space-y-3">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
-            <div className="relative flex-1 max-w-md">
-              <Search
-                className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2"
-                style={{ color: 'var(--text-muted)' }}
-              />
-              <input
-                type="text"
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                placeholder="Cari nama Dai/Daiyah, ID, wilayah, pihak penanggung, atau DPW/DPD..."
-                className="input-field w-full pl-9 pr-3 py-2 text-xs"
-              />
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2">
-              {isSuperAdmin && (
-                <div
-                  className="inline-flex items-center gap-1 p-1 rounded-xl border"
-                  style={{
-                    backgroundColor: 'var(--bg-surface-muted)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                >
-                  {(
-                    [
-                      ['ALL', 'Semua'],
-                      ['L', 'Dai (L)'],
-                      ['P', 'Daiyah (P)'],
-                    ] as const
-                  ).map(([val, label]) => (
-                    <button
-                      key={val}
-                      type="button"
-                      onClick={() => setGenderFilter(val)}
-                      className="rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                      style={{
-                        backgroundColor: genderFilter === val ? 'var(--accent-primary)' : 'transparent',
-                        color: genderFilter === val ? '#ffffff' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
-                </div>
-              )}
-
-              <select
-                value={wilayahFilter}
-                onChange={(e) => setWilayahFilter(e.target.value)}
-                aria-label="Filter Provinsi Wilayah"
-                className="input-field !min-h-0 h-9 !w-full sm:!w-48 px-2.5 text-xs font-semibold"
-              >
-                <option value="ALL">Semua Wilayah</option>
-                {wilayahOptions.map((w) => (
-                  <option key={w} value={w}>
-                    {w}
-                  </option>
-                ))}
-              </select>
-
-              {activeTab === 'daftar' && (
-                <div
-                  className="inline-flex items-center gap-1 p-1 rounded-xl border"
-                  style={{
-                    backgroundColor: 'var(--bg-surface-muted)',
-                    borderColor: 'var(--border-subtle)',
-                  }}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setDaftarScope('active_month')}
-                    className="rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor: daftarScope === 'active_month' ? 'var(--accent-primary)' : 'transparent',
-                      color: daftarScope === 'active_month' ? '#ffffff' : 'var(--text-secondary)',
-                    }}
-                  >
-                    Aktif {formatYearMonthShortId(selectedMonth)}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setDaftarScope('all_history')}
-                    className="rounded-lg px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor: daftarScope === 'all_history' ? 'var(--accent-primary)' : 'transparent',
-                      color: daftarScope === 'all_history' ? '#ffffff' : 'var(--text-secondary)',
-                    }}
-                  >
-                    Semua Periode
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Filter Kategori 6 Poin (Tombol Ringkas) */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => setCategoryFilter('ALL')}
-              className="rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
-              style={{
-                borderColor: categoryFilter === 'ALL' ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                backgroundColor: categoryFilter === 'ALL' ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                color: categoryFilter === 'ALL' ? 'var(--accent-primary)' : 'var(--text-secondary)',
-              }}
-            >
-              Semua
-            </button>
-            {activeTab === 'rekap' && (
-              <button
-                type="button"
-                onClick={() => setCategoryFilter('HAS_ANY')}
-                className="rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                style={{
-                  borderColor: categoryFilter === 'HAS_ANY' ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                  backgroundColor: categoryFilter === 'HAS_ANY' ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                  color: categoryFilter === 'HAS_ANY' ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                }}
-              >
-                Ada Catatan ({kpi.totalDaiTeratur})
-              </button>
-            )}
-            {KAFALAH_TANGGUNGAN_CATEGORIES.map((cat) => (
-              <button
-                key={cat.key}
-                type="button"
-                onClick={() => setCategoryFilter(cat.key)}
-                className="rounded-lg border px-2.5 py-1 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                style={{
-                  borderColor: categoryFilter === cat.key ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                  backgroundColor: categoryFilter === cat.key ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                  color: categoryFilter === cat.key ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                }}
-              >
-                {cat.shortLabel}
-              </button>
-            ))}
-          </div>
-        </div>
+        <UnifiedFilterBar
+          searchValue={search}
+          onSearchChange={setSearch}
+          searchPlaceholder="Cari nama Dai/Daiyah, ID, wilayah, pihak penanggung, atau DPW/DPD..."
+          enableKelompokFilter
+          fields={[
+            {
+              type: 'segmented',
+              id: 'tk-scope',
+              label: 'Periode',
+              value: daftarScope,
+              defaultValue: 'active_month',
+              placement: 'inline',
+              hidden: activeTab !== 'daftar',
+              options: [
+                { value: 'active_month', label: `Aktif ${formatYearMonthShortId(selectedMonth)}` },
+                { value: 'all_history', label: 'Semua Periode' },
+              ],
+              onChange: (v) => setDaftarScope(v as 'active_month' | 'all_history'),
+            },
+            {
+              type: 'segmented',
+              id: 'tk-gender',
+              label: 'Kategori (Dai / Daiyah)',
+              value: genderFilter,
+              defaultValue: 'ALL',
+              placement: 'popover',
+              hidden: !isSuperAdmin,
+              options: [
+                { value: 'ALL', label: 'Semua' },
+                { value: 'L', label: 'Dai (L)' },
+                { value: 'P', label: 'Daiyah (P)' },
+              ],
+              onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
+            },
+            {
+              type: 'segmented',
+              id: 'tk-category',
+              label: 'Komponen Penyesuaian',
+              value: categoryFilter,
+              defaultValue: 'ALL',
+              placement: 'popover',
+              options: [
+                { value: 'ALL', label: 'Semua' },
+                ...(activeTab === 'rekap'
+                  ? [{ value: 'HAS_ANY', label: 'Ada Catatan', count: kpi.totalDaiTeratur }]
+                  : []),
+                ...KAFALAH_TANGGUNGAN_CATEGORIES.map((cat) => ({
+                  value: cat.key,
+                  label: cat.shortLabel,
+                })),
+              ],
+              onChange: (v) =>
+                setCategoryFilter(v as 'ALL' | 'HAS_ANY' | KafalahTanggunganCategory),
+            },
+            {
+              type: 'select',
+              id: 'tk-wilayah',
+              label: 'Provinsi / Wilayah',
+              value: wilayahFilter,
+              defaultValue: 'ALL',
+              placement: 'popover',
+              options: [
+                { value: 'ALL', label: 'Semua Wilayah' },
+                ...wilayahOptions.map((w) => ({ value: w, label: w })),
+              ],
+              onChange: setWilayahFilter,
+            },
+          ]}
+          sort={
+            activeTab === 'rekap'
+              ? {
+                  sortKey: matrixSortKey,
+                  sortDir: matrixSortDir,
+                  options: [
+                    { value: 'nama', label: 'Urut: Nama' },
+                    { value: 'daiId', label: 'Urut: ID Dai' },
+                    { value: 'termin', label: 'Urut: Termin' },
+                    { value: 'penambah', label: 'Urut: Penambah' },
+                    { value: 'pengurang', label: 'Urut: Pengurang' },
+                    { value: 'khusus', label: 'Urut: Khusus' },
+                    { value: 'tanggungan', label: 'Urut: Tanggungan' },
+                    { value: 'persaudaraan', label: 'Urut: Persaudaraan' },
+                  ],
+                  onChangeKey: (k) => toggleMatrixSort(k as MatrixSortKey),
+                  onToggleDir: () => toggleMatrixSort(matrixSortKey),
+                }
+              : {
+                  sortKey: daftarSortKey,
+                  sortDir: daftarSortDir,
+                  options: [
+                    { value: 'periode', label: 'Urut: Periode' },
+                    { value: 'nama', label: 'Urut: Nama' },
+                    { value: 'daiId', label: 'Urut: ID Dai' },
+                    { value: 'kategori', label: 'Urut: Kategori' },
+                    { value: 'nominal', label: 'Urut: Nominal' },
+                  ],
+                  onChangeKey: (k) => toggleDaftarSort(k as DaftarSortKey),
+                  onToggleDir: () => toggleDaftarSort(daftarSortKey),
+                }
+          }
+          resultCount={activeTab === 'rekap' ? sortedMatrixRows.length : filteredFlatRules.length}
+          totalCount={activeTab === 'rekap' ? allMatrixRows.length : scopedRules.length}
+          resultLabel={activeTab === 'rekap' ? 'Dai' : 'aturan'}
+          resetKelompokOnReset
+        />
       )}
 
       {/* =====================================================================

@@ -9,7 +9,6 @@ import {
   MessageCircle,
   Plus,
   RefreshCw,
-  Search,
   Shield,
   ShieldCheck,
   Sparkles,
@@ -30,6 +29,7 @@ import {
 } from '../components/DataTableControls';
 import { KelompokDaiModal } from '../components/KelompokDaiModal';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import type { AdminAccount, GenderCode, KelompokDai, UserAccount } from '../types/sapadai';
 import {
   formatDateId,
@@ -606,91 +606,66 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
 
       {activeTab === 'admins' ? (
         <>
-          {/* Filter & Search */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-2">
-          <div
-            className="inline-flex items-center gap-1 p-1 rounded-xl border"
-            style={{
-              backgroundColor: 'var(--bg-surface-muted)',
-              borderColor: 'var(--border-subtle)',
+          {/* Baris Filter Terpadu Daftar Admin */}
+          <UnifiedFilterBar
+            searchValue={search}
+            onSearchChange={setSearch}
+            searchPlaceholder="Cari nama admin, nomor WA, atau kode..."
+            fields={[
+              {
+                type: 'segmented',
+                id: 'adm-status',
+                label: 'Status Akun',
+                value: filterStatus,
+                defaultValue: 'ALL',
+                placement: 'inline',
+                options: [
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'Aktif', label: 'Aktif' },
+                  { value: 'Nonaktif', label: 'Nonaktif' },
+                ],
+                onChange: (v) => setFilterStatus(v as 'ALL' | 'Aktif' | 'Nonaktif'),
+              },
+              {
+                type: 'segmented',
+                id: 'adm-gender',
+                label: 'Kategori Admin',
+                value: filterGender,
+                defaultValue: 'ALL',
+                placement: 'popover',
+                options: [
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'L', label: 'Admin (L)' },
+                  { value: 'P', label: 'Admin Muslimah (P)' },
+                ],
+                onChange: (v) => setFilterGender(v as 'ALL' | 'L' | 'P'),
+              },
+            ]}
+            sort={{
+              options: [
+                { value: 'nama', label: 'Nama Admin' },
+                { value: 'status', label: 'Status' },
+                { value: 'kodeVerifikator', label: 'Kode Verifikator' },
+                { value: 'updatedAt', label: 'Terakhir Diperbarui' },
+              ],
+              sortKey: adminTable.sortKey,
+              sortDir: adminTable.sortDir,
+              onChangeKey: (k) =>
+                adminTable.setSort(
+                  k as 'nama' | 'gender' | 'whatsapp' | 'kodeAkses' | 'kodeVerifikator' | 'status' | 'updatedAt',
+                  k === 'updatedAt' ? 'desc' : 'asc'
+                ),
+              onToggleDir: () => adminTable.toggleSort(adminTable.sortKey),
             }}
-          >
-            {(
-              [
-                ['ALL', 'Semua'],
-                ['L', 'Admin (Laki-laki)'],
-                ['P', 'Admin Muslimah (Perempuan)'],
-              ] as const
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => {
-                  setFilterGender(val);
-                  adminTable.setPage(1);
-                }}
-                className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                style={{
-                  backgroundColor: filterGender === val ? 'var(--accent-primary)' : 'transparent',
-                  color: filterGender === val ? '#ffffff' : 'var(--text-secondary)',
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div
-            className="inline-flex items-center gap-1 p-1 rounded-xl border"
-            style={{
-              backgroundColor: 'var(--bg-surface-muted)',
-              borderColor: 'var(--border-subtle)',
+            resultCount={filtered.length}
+            totalCount={admins.length}
+            resultLabel="admin"
+            onResetAll={() => {
+              setSearch('');
+              setFilterGender('ALL');
+              setFilterStatus('ALL');
             }}
-          >
-            {(
-              [
-                ['ALL', 'Semua Status'],
-                ['Aktif', 'Aktif'],
-                ['Nonaktif', 'Nonaktif'],
-              ] as const
-            ).map(([val, label]) => (
-              <button
-                key={val}
-                type="button"
-                onClick={() => {
-                  setFilterStatus(val);
-                  adminTable.setPage(1);
-                }}
-                className="rounded-lg px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                style={{
-                  backgroundColor: filterStatus === val ? 'var(--accent-primary)' : 'transparent',
-                  color: filterStatus === val ? '#ffffff' : 'var(--text-secondary)',
-                }}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="relative w-full lg:w-80">
-          <Search
-            className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
-            style={{ color: 'var(--text-muted)' }}
           />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => {
-              setSearch(e.target.value);
-              adminTable.setPage(1);
-            }}
-            placeholder="Cari nama, nomor WA, atau kode..."
-            className="input-field w-full pl-10 pr-4 py-2 text-xs"
-          />
-        </div>
-      </div>
 
       {/* Table */}
       <div className="surface-card overflow-hidden">
@@ -974,29 +949,25 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       ) : (
         /* TAB 2: KELOMPOK DAI / PJ DAI */
         <div className="space-y-4">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div className="relative w-full sm:w-96">
-              <Search
-                className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
-                style={{ color: 'var(--text-muted)' }}
-              />
-              <input
-                type="text"
-                value={searchKelompok}
-                onChange={(e) => setSearchKelompok(e.target.value)}
-                placeholder="Cari nama kelompok, nama PJ, nomor WA, atau nama Dai..."
-                className="input-field w-full pl-10 pr-4 py-2 text-xs"
-              />
-            </div>
-            <button
-              type="button"
-              onClick={() => openCreateKelompokForAdmin(null)}
-              className="btn-primary text-xs shrink-0"
-            >
-              <Plus className="h-4 w-4" />
-              Tambah Kelompok Dai
-            </button>
-          </div>
+          <UnifiedFilterBar
+            searchValue={searchKelompok}
+            onSearchChange={setSearchKelompok}
+            searchPlaceholder="Cari nama kelompok, nama PJ, nomor WA, atau nama Dai..."
+            trailingSlot={
+              <button
+                type="button"
+                onClick={() => openCreateKelompokForAdmin(null)}
+                className="btn-primary !min-h-0 h-9 px-3 text-xs shrink-0 whitespace-nowrap"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Tambah Kelompok Dai
+              </button>
+            }
+            resultCount={filteredKelompok.length}
+            totalCount={kelompokList.length}
+            resultLabel="kelompok"
+            onResetAll={() => setSearchKelompok('')}
+          />
 
           {filteredKelompok.length === 0 ? (
             <div className="surface-card p-10 text-center space-y-2.5">

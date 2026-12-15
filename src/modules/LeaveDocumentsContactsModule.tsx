@@ -6,7 +6,6 @@ import {
   FileText,
   MessageCircle,
   Plus,
-  Search,
   Trash2,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
@@ -18,6 +17,7 @@ import {
   useDataTable,
 } from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import type {
   ContactPerson,
   DocumentItem,
@@ -263,96 +263,70 @@ export const LeaveModuleView: React.FC<LeaveModuleProps> = ({
         </form>
       )}
 
-      {/* Filter Bar */}
-      <div className="surface-card p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search
-              className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
-              style={{ color: 'var(--text-muted)' }}
-            />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari pemohon, ID, wilayah, atau alasan..."
-              className="input-field w-full pl-10 pr-4 py-2 text-xs"
-            />
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {role === 'super_admin' && (
-              <div
-                className="inline-flex items-center gap-1 p-1 rounded-xl border"
-                style={{
-                  backgroundColor: 'var(--bg-surface-muted)',
-                  borderColor: 'var(--border-subtle)',
-                }}
-              >
-                {(
-                  [
-                    ['ALL', 'Semua'],
-                    ['L', 'Dai (L)'],
-                    ['P', 'Daiyah (P)'],
-                  ] as const
-                ).map(([val, label]) => (
-                  <button
-                    key={val}
-                    type="button"
-                    onClick={() => setGenderFilter(val)}
-                    className="rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                    style={{
-                      backgroundColor: genderFilter === val ? 'var(--accent-primary)' : 'transparent',
-                      color: genderFilter === val ? '#ffffff' : 'var(--text-secondary)',
-                    }}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            <div
-              className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border"
-              style={{
-                backgroundColor: 'var(--bg-surface-muted)',
-                borderColor: 'var(--border-subtle)',
-              }}
-            >
-              {(['Semua', 'Menunggu', 'Disetujui', 'Ditolak'] as const).map((st) => (
-                <button
-                  key={st}
-                  type="button"
-                  onClick={() => setStatusFilter(st)}
-                  className="rounded-lg px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-                  style={{
-                    backgroundColor: statusFilter === st ? 'var(--accent-primary)' : 'transparent',
-                    color: statusFilter === st ? '#ffffff' : 'var(--text-secondary)',
-                  }}
-                >
-                  {st}
-                </button>
-              ))}
-            </div>
-
-            <select
-              value={jenisFilter}
-              onChange={(e) =>
-                setJenisFilter(e.target.value as 'Semua' | LeaveRequest['jenisPengajuan'])
-              }
-              className="input-field px-3 py-1.5 text-xs"
-              aria-label="Filter jenis pengajuan"
-            >
-              <option value="Semua">Semua Jenis Izin</option>
-              <option value="Cuti Tahunan">Cuti Tahunan</option>
-              <option value="Cuti Sakit">Cuti Sakit</option>
-              <option value="Cuti Keluarga / Melahirkan">Cuti Keluarga / Melahirkan</option>
-              <option value="Izin Tugas Luar">Izin Tugas Luar</option>
-              <option value="Izin Kembali Sementara">Izin Kembali Sementara</option>
-            </select>
-          </div>
-        </div>
-      </div>
+      {/* Baris Filter Terpadu */}
+      <UnifiedFilterBar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Cari pemohon, ID, wilayah, atau alasan..."
+        fields={[
+          {
+            type: 'segmented',
+            id: 'lv-status',
+            label: 'Status Pengajuan',
+            value: statusFilter,
+            defaultValue: 'Semua',
+            placement: 'inline',
+            options: [
+              { value: 'Semua', label: 'Semua' },
+              { value: 'Menunggu', label: 'Menunggu' },
+              { value: 'Disetujui', label: 'Disetujui' },
+              { value: 'Ditolak', label: 'Ditolak' },
+            ],
+            onChange: (v) => setStatusFilter(v as 'Semua' | LeaveStatus),
+          },
+          {
+            type: 'segmented',
+            id: 'lv-gender',
+            label: 'Kategori (Dai / Daiyah)',
+            value: genderFilter,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            hidden: role !== 'super_admin',
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'L', label: 'Dai (L)' },
+              { value: 'P', label: 'Daiyah (P)' },
+            ],
+            onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
+          },
+          {
+            type: 'select',
+            id: 'lv-jenis',
+            label: 'Jenis Pengajuan',
+            value: jenisFilter,
+            defaultValue: 'Semua',
+            placement: 'popover',
+            options: [
+              { value: 'Semua', label: 'Semua Jenis Izin' },
+              { value: 'Cuti Tahunan', label: 'Cuti Tahunan' },
+              { value: 'Cuti Sakit', label: 'Cuti Sakit' },
+              { value: 'Cuti Keluarga / Melahirkan', label: 'Cuti Keluarga / Melahirkan' },
+              { value: 'Izin Tugas Luar', label: 'Izin Tugas Luar' },
+              { value: 'Izin Kembali Sementara', label: 'Izin Kembali Sementara' },
+            ],
+            onChange: (v) => setJenisFilter(v as 'Semua' | LeaveRequest['jenisPengajuan']),
+          },
+        ]}
+        resultCount={filteredLeaves.length}
+        totalCount={leaves.length}
+        resultLabel="pengajuan"
+        onResetAll={() => {
+          setSearch('');
+          setStatusFilter('Semua');
+          setJenisFilter('Semua');
+          setGenderFilter('ALL');
+        }}
+      />
 
       {/* History & Approval Table */}
       <div className="surface-card overflow-hidden">
@@ -785,78 +759,63 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
         )}
       </div>
 
-      <div className="surface-card p-3.5 space-y-3">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
-          <div className="relative sm:col-span-2 lg:col-span-5">
-            <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--text-muted)' }} />
-            <input
-              type="text"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="Cari judul, nomor dokumen, atau deskripsi..."
-              className="input-field !min-h-0 h-9 w-full pl-9 pr-3 text-xs"
-            />
-          </div>
-
-          <select
-            value={visFilter}
-            onChange={(e) => setVisFilter(e.target.value as 'Semua' | DocumentVisibility)}
-            className="input-field !min-h-0 h-9 w-full lg:col-span-3 px-2.5 text-xs"
-            aria-label="Filter visibilitas dokumen"
-          >
-            <option value="Semua">Semua Akses</option>
-            <option value="Publik">Publik</option>
-            <option value="Internal Dai & Daiyah">Internal Dai &amp; Daiyah</option>
-            <option value="Khusus Daiyah">Khusus Daiyah</option>
-            {(role === 'super_admin' || role === 'admin' || role === 'admin_muslimah') && (
-              <option value="Khusus Admin">Khusus Admin</option>
-            )}
-          </select>
-
-          <select
-            value={docTable.sortKey}
-            onChange={(e) => docTable.toggleSort(e.target.value as DocSortKey)}
-            className="input-field !min-h-0 h-9 w-full lg:col-span-3 px-2.5 text-xs"
-            aria-label="Urutkan dokumen"
-          >
-            <option value="updatedAt">Urut: Tanggal Update</option>
-            <option value="judul">Urut: Judul</option>
-            <option value="kategori">Urut: Kategori</option>
-            <option value="formatFile">Urut: Format File</option>
-          </select>
-
-          <button
-            type="button"
-            onClick={() => docTable.toggleSort(docTable.sortKey)}
-            className="h-9 w-full lg:col-span-1 rounded-lg border px-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-secondary)',
-            }}
-            title="Balik urutan"
-          >
-            {docTable.sortDir === 'asc' ? 'A → Z' : 'Z → A'}
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-1.5">
-          {categories.map((cat) => (
-            <button
-              key={cat}
-              type="button"
-              onClick={() => setCatFilter(cat)}
-              className="rounded-lg border px-3 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-              style={{
-                borderColor: catFilter === cat ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                backgroundColor: catFilter === cat ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                color: catFilter === cat ? 'var(--accent-primary)' : 'var(--text-secondary)',
-              }}
-            >
-              {cat}
-            </button>
-          ))}
-        </div>
-      </div>
+      {/* Baris Filter Terpadu Dokumen */}
+      <UnifiedFilterBar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Cari judul, nomor dokumen, atau deskripsi..."
+        fields={[
+          {
+            type: 'select',
+            id: 'doc-cat',
+            label: 'Kategori Dokumen',
+            value: catFilter,
+            defaultValue: 'Semua',
+            placement: 'inline',
+            options: categories.map((cat) => ({ value: cat, label: cat === 'Semua' ? 'Semua Kategori' : cat })),
+            onChange: setCatFilter,
+            minWidthClass: 'min-w-[145px]',
+          },
+          {
+            type: 'select',
+            id: 'doc-vis',
+            label: 'Hak Akses / Visibilitas',
+            value: visFilter,
+            defaultValue: 'Semua',
+            placement: 'popover',
+            options: [
+              { value: 'Semua', label: 'Semua Akses' },
+              { value: 'Publik', label: 'Publik' },
+              { value: 'Internal Dai & Daiyah', label: 'Internal Dai & Daiyah' },
+              { value: 'Khusus Daiyah', label: 'Khusus Daiyah' },
+              ...(role === 'super_admin' || role === 'admin' || role === 'admin_muslimah'
+                ? [{ value: 'Khusus Admin', label: 'Khusus Admin' }]
+                : []),
+            ],
+            onChange: (v) => setVisFilter(v as 'Semua' | DocumentVisibility),
+          },
+        ]}
+        sort={{
+          options: [
+            { value: 'updatedAt', label: 'Tanggal Update' },
+            { value: 'judul', label: 'Judul' },
+            { value: 'kategori', label: 'Kategori' },
+            { value: 'formatFile', label: 'Format File' },
+          ],
+          sortKey: docTable.sortKey,
+          sortDir: docTable.sortDir,
+          onChangeKey: (k) => docTable.setSort(k as DocSortKey, k === 'updatedAt' ? 'desc' : 'asc'),
+          onToggleDir: () => docTable.toggleSort(docTable.sortKey),
+        }}
+        resultCount={visibleDocs.length}
+        totalCount={documents.length}
+        resultLabel="dokumen"
+        onResetAll={() => {
+          setSearch('');
+          setCatFilter('Semua');
+          setVisFilter('Semua');
+        }}
+      />
 
       {isLoading && docTable.paginatedItems.length === 0 ? (
         <CardGridSkeleton count={4} gridClassName="grid-cols-1 md:grid-cols-2" />
@@ -1185,55 +1144,49 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
         )}
       </div>
 
-      {/* Filter & Sort Bar */}
-      <div className="surface-card p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
-        <div className="relative sm:col-span-2 lg:col-span-5">
-          <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--text-muted)' }} />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama, jabatan, divisi, atau WA..."
-            className="input-field !min-h-0 h-9 w-full pl-9 pr-3 text-xs"
-          />
-        </div>
-
-        <select
-          value={cakupanFilter}
-          onChange={(e) => setCakupanFilter(e.target.value as 'Semua' | ContactPerson['cakupan'])}
-          className="input-field !min-h-0 h-9 w-full lg:col-span-3 px-2.5 text-xs"
-          aria-label="Filter cakupan narahubung"
-        >
-          <option value="Semua">Semua Cakupan</option>
-          <option value="Publik & Umum">Publik &amp; Umum</option>
-          <option value="Khusus Dai (Ikhwan)">Khusus Dai (Ikhwan)</option>
-          <option value="Khusus Daiyah (Akhwat)">Khusus Daiyah (Akhwat)</option>
-          <option value="Administrasi & Kafalah">Administrasi &amp; Kafalah</option>
-        </select>
-
-        <select
-          value={contactTable.sortKey}
-          onChange={(e) => contactTable.toggleSort(e.target.value as ContactSortKey)}
-          className="input-field !min-h-0 h-9 w-full lg:col-span-3 px-2.5 text-xs"
-          aria-label="Urutkan narahubung"
-        >
-          <option value="nama">Urut: Nama</option>
-          <option value="divisi">Urut: Divisi</option>
-          <option value="cakupan">Urut: Cakupan</option>
-        </select>
-
-        <button
-          type="button"
-          onClick={() => contactTable.toggleSort(contactTable.sortKey)}
-          className="h-9 w-full lg:col-span-1 rounded-lg border px-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-          style={{
-            borderColor: 'var(--border-subtle)',
-            color: 'var(--text-secondary)',
-          }}
-        >
-          {contactTable.sortDir === 'asc' ? 'A → Z' : 'Z → A'}
-        </button>
-      </div>
+      {/* Baris Filter Terpadu Narahubung */}
+      <UnifiedFilterBar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Cari nama, jabatan, divisi, atau WA..."
+        fields={[
+          {
+            type: 'select',
+            id: 'cnt-cakupan',
+            label: 'Cakupan Layanan',
+            value: cakupanFilter,
+            defaultValue: 'Semua',
+            placement: 'inline',
+            options: [
+              { value: 'Semua', label: 'Semua Cakupan' },
+              { value: 'Publik & Umum', label: 'Publik & Umum' },
+              { value: 'Khusus Dai (Ikhwan)', label: 'Khusus Dai (Ikhwan)' },
+              { value: 'Khusus Daiyah (Akhwat)', label: 'Khusus Daiyah (Akhwat)' },
+              { value: 'Administrasi & Kafalah', label: 'Administrasi & Kafalah' },
+            ],
+            onChange: (v) => setCakupanFilter(v as 'Semua' | ContactPerson['cakupan']),
+            minWidthClass: 'min-w-[165px]',
+          },
+        ]}
+        sort={{
+          options: [
+            { value: 'nama', label: 'Nama' },
+            { value: 'divisi', label: 'Divisi' },
+            { value: 'cakupan', label: 'Cakupan' },
+          ],
+          sortKey: contactTable.sortKey,
+          sortDir: contactTable.sortDir,
+          onChangeKey: (k) => contactTable.setSort(k as ContactSortKey, 'asc'),
+          onToggleDir: () => contactTable.toggleSort(contactTable.sortKey),
+        }}
+        resultCount={visibleContacts.length}
+        totalCount={contacts.length}
+        resultLabel="kontak"
+        onResetAll={() => {
+          setSearch('');
+          setCakupanFilter('Semua');
+        }}
+      />
 
       {isLoading && contactTable.paginatedItems.length === 0 ? (
         <CardGridSkeleton count={4} gridClassName="grid-cols-1 md:grid-cols-2" />

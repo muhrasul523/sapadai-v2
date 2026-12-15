@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { SortableHeader, type SortDirection } from '../components/DataTableControls';
 import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
+import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import type {
   KafalahRecord,
   KinerjaInitData,
@@ -288,6 +289,16 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           )}
         </div>
       </div>
+
+      {/* Filter Kelompok Dai Terpadu (khusus Admin / Super Admin) */}
+      {!isPersonal && (
+        <UnifiedFilterBar
+          enableKelompokFilter
+          resultCount={daiList.length}
+          resultLabel="Dai / Daiyah"
+          resetKelompokOnReset
+        />
+      )}
 
       {/* Live WITA Laporan Kinerja Schedule & Countdown Reminder */}
       <KinerjaScheduleBanner
