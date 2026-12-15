@@ -1198,21 +1198,21 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
       {/* =====================================================================
           HEADER & PEMILIH BULAN DINAMIS + TOMBOL IZIN EDIT TERPISAH
          ===================================================================== */}
-      <div className="flex flex-col xl:flex-row xl:items-end justify-between gap-4">
-        <div className="space-y-1">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+        <div className="min-w-0 space-y-0.5">
           <h1
             className="text-xl sm:text-2xl font-extrabold tracking-tight"
             style={{ color: 'var(--text-primary)' }}
           >
             Tanggungan &amp; Penyesuaian Kafalah
           </h1>
-          <p className="text-xs sm:text-sm max-w-3xl" style={{ color: 'var(--text-secondary)' }}>
-            Nominal kafalah berpatokan pada nilai kinerja masing-masing Dai/Daiyah. Atur termin pencairan, faktor penambah/pengurang, kafalah khusus, tanggungan pihak lain, serta persaudaraan DPW/DPD secara dinamis per bulan.
+          <p className="text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
+            Atur termin, penambah/pengurang, kafalah khusus, tanggungan pihak lain, dan persaudaraan per bulan.
           </p>
         </div>
 
         {/* Pemilih Bulan Aktif + Aksi Utama */}
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <div
             className="inline-flex items-center gap-1 rounded-xl border p-1"
             style={{

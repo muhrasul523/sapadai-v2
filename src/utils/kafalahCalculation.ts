@@ -425,6 +425,7 @@ export interface DaiKafalahCalculationRow {
   hasReport: boolean;
   report: KinerjaReportRecord | null;
   verifikasiStatus: KinerjaVerifikasiStatus;
+  nilaiTersembunyiBelumVerifikasi: boolean;
   amanahLabel: string;
   amanahSource: 'laporan_bulan_ini' | 'kosong';
   nilaiKinerja: number;
@@ -565,6 +566,11 @@ export function computeDaiMonthlyKafalah(params: {
     verifikasiList
   );
 
+  // Aturan Super Admin: jika laporan belum diverifikasi (Diterima), nilai kinerja & nilai kafalah tidak dimunculkan
+  const requireVerified = Boolean(tariff.requireVerifiedForNilaiAndKafalah);
+  const nilaiTersembunyiBelumVerifikasi =
+    requireVerified && verSummary.status !== 'Diterima';
+
   // Amanah diambil ketat dari Laporan Kinerja pada bulan tersebut
   let amanahLabel = '';
   let amanahSource: DaiKafalahCalculationRow['amanahSource'] = 'kosong';
@@ -590,57 +596,80 @@ export function computeDaiMonthlyKafalah(params: {
   const kafalahKhususNominal = khususRule ? roundToRibuan(Number(khususRule.nominal) || 0) : 0;
 
   // Nilai Kinerja & Bonus KUD (Karya Unggulan Dai)
-  const nilaiKinerja = evaluation ? evaluation.totalNilai : 0;
-  const bonusKud = evaluation ? roundToRibuan(evaluation.totalKaryaUnggulanRp) : 0;
+  const nilaiKinerja = !nilaiTersembunyiBelumVerifikasi && evaluation ? evaluation.totalNilai : 0;
+  const bonusKud =
+    !nilaiTersembunyiBelumVerifikasi && evaluation
+      ? roundToRibuan(evaluation.totalKaryaUnggulanRp)
+      : 0;
 
   // Data Keluarga
   const { jumlahIstri, jumlahAnak } = extractDaiFamilyCounts(user);
 
-  // Jika Kafalah Khusus aktif: abaikan Pokok, Tunjangan Kinerja, Tunjangan Amanah, Wilayah, Keluarga, Penambah, Pengurang
-  const kafalahPokok = isKafalahKhusus ? 0 : roundToRibuan(tariff.kafalahPokokRp);
+  // Jika nilai & kafalah masih menunggu verifikasi laporan, seluruh nominal kafalah tidak dimunculkan (0)
+  const kafalahPokok =
+    nilaiTersembunyiBelumVerifikasi || isKafalahKhusus ? 0 : roundToRibuan(tariff.kafalahPokokRp);
   const tunjanganKinerja =
-    isKafalahKhusus || !evaluation
+    nilaiTersembunyiBelumVerifikasi || isKafalahKhusus || !evaluation
       ? 0
       : roundToRibuan(nilaiKinerja * tariff.tunjanganKinerjaPerPoinRp);
 
   const amanahLookup = lookupTariffMap(tariff.tunjanganAmanah, amanahLabel);
-  const tunjanganAmanah = isKafalahKhusus ? 0 : roundToRibuan(amanahLookup.nominal);
+  const tunjanganAmanah =
+    nilaiTersembunyiBelumVerifikasi || isKafalahKhusus ? 0 : roundToRibuan(amanahLookup.nominal);
 
   const wilayahLookup = lookupTariffMap(tariff.tunjanganWilayah, provinsiPenempatan);
-  const tunjanganWilayah = isKafalahKhusus ? 0 : roundToRibuan(wilayahLookup.nominal);
+  const tunjanganWilayah =
+    nilaiTersembunyiBelumVerifikasi || isKafalahKhusus ? 0 : roundToRibuan(wilayahLookup.nominal);
 
-  const tunjanganIstriRp = isKafalahKhusus
+  const tunjanganIstriRp =
+    nilaiTersembunyiBelumVerifikasi || isKafalahKhusus
+      ? 0
+      : roundToRibuan(jumlahIstri * tariff.tunjanganIstriRp);
+  const tunjanganAnakRp =
+    nilaiTersembunyiBelumVerifikasi || isKafalahKhusus
+      ? 0
+      : roundToRibuan(jumlahAnak * tariff.tunjanganAnakRp);
+  const tunjanganKeluarga =
+    nilaiTersembunyiBelumVerifikasi || isKafalahKhusus
+      ? 0
+      : roundToRibuan(tunjanganIstriRp + tunjanganAnakRp);
+
+  const penambah =
+    nilaiTersembunyiBelumVerifikasi || isKafalahKhusus
+      ? 0
+      : roundToRibuan(tanggunganSummary.totalPenambah);
+  const pengurang =
+    nilaiTersembunyiBelumVerifikasi || isKafalahKhusus
+      ? 0
+      : roundToRibuan(tanggunganSummary.totalPengurang);
+
+  const totalPenambah = nilaiTersembunyiBelumVerifikasi
     ? 0
-    : roundToRibuan(jumlahIstri * tariff.tunjanganIstriRp);
-  const tunjanganAnakRp = isKafalahKhusus
-    ? 0
-    : roundToRibuan(jumlahAnak * tariff.tunjanganAnakRp);
-  const tunjanganKeluarga = isKafalahKhusus ? 0 : roundToRibuan(tunjanganIstriRp + tunjanganAnakRp);
-
-  const penambah = isKafalahKhusus ? 0 : roundToRibuan(tanggunganSummary.totalPenambah);
-  const pengurang = isKafalahKhusus ? 0 : roundToRibuan(tanggunganSummary.totalPengurang);
-
-  const totalPenambah = isKafalahKhusus
-    ? roundToRibuan(kafalahKhususNominal + bonusKud)
-    : roundToRibuan(
-        kafalahPokok +
-          tunjanganKinerja +
-          bonusKud +
-          tunjanganAmanah +
-          tunjanganWilayah +
-          tunjanganKeluarga +
-          penambah
-      );
+    : isKafalahKhusus
+      ? roundToRibuan(kafalahKhususNominal + bonusKud)
+      : roundToRibuan(
+          kafalahPokok +
+            tunjanganKinerja +
+            bonusKud +
+            tunjanganAmanah +
+            tunjanganWilayah +
+            tunjanganKeluarga +
+            penambah
+        );
 
   const totalPengurang = pengurang;
-  const kafalahSebelumBatas = roundToRibuan(Math.max(0, totalPenambah - totalPengurang));
+  const kafalahSebelumBatas = nilaiTersembunyiBelumVerifikasi
+    ? 0
+    : roundToRibuan(Math.max(0, totalPenambah - totalPengurang));
 
   // Batasan Maksimal Kafalah (default Rp 3.500.000; 0 = tanpa batas)
   const batasMaksimalKafalahRp = roundToRibuan(
     Math.max(0, Number(tariff.batasMaksimalKafalahRp ?? 3500000))
   );
   const isTerkenaBatasMaksimal =
-    batasMaksimalKafalahRp > 0 && kafalahSebelumBatas > batasMaksimalKafalahRp;
+    !nilaiTersembunyiBelumVerifikasi &&
+    batasMaksimalKafalahRp > 0 &&
+    kafalahSebelumBatas > batasMaksimalKafalahRp;
   const kafalahSebelumIzin = isTerkenaBatasMaksimal
     ? batasMaksimalKafalahRp
     : kafalahSebelumBatas;
@@ -659,22 +688,31 @@ export function computeDaiMonthlyKafalah(params: {
 
   let totalKafalah = kafalahSebelumIzin;
   let potonganIzin = 0;
-  if (leaveDeduction.izinPotongHari > 0 && leaveDeduction.daysInMonth > 0 && kafalahSebelumIzin > 0) {
+  if (
+    !nilaiTersembunyiBelumVerifikasi &&
+    leaveDeduction.izinPotongHari > 0 &&
+    leaveDeduction.daysInMonth > 0 &&
+    kafalahSebelumIzin > 0
+  ) {
     const prorated =
       (kafalahSebelumIzin / leaveDeduction.daysInMonth) * leaveDeduction.hariKinerjaEfektif;
     totalKafalah = roundToRibuan(prorated);
     potonganIzin = roundToRibuan(Math.max(0, kafalahSebelumIzin - totalKafalah));
   }
-  if (batasMaksimalKafalahRp > 0 && totalKafalah > batasMaksimalKafalahRp) {
+  if (!nilaiTersembunyiBelumVerifikasi && batasMaksimalKafalahRp > 0 && totalKafalah > batasMaksimalKafalahRp) {
     totalKafalah = batasMaksimalKafalahRp;
   }
 
   // Pembagian Beban Tanggungan: Tanggungan DPW/DPD + DPW/DPD Persaudaraan -> Sisanya Ditanggung Lajnah Dai DPP
-  const tanggunganPihakLain = roundToRibuan(tanggunganSummary.totalTanggungan);
-  const tanggunganPersaudaraan = roundToRibuan(tanggunganSummary.totalPersaudaraan);
-  const tanggunganDpp = roundToRibuan(
-    Math.max(0, totalKafalah - tanggunganPihakLain - tanggunganPersaudaraan)
-  );
+  const tanggunganPihakLain = nilaiTersembunyiBelumVerifikasi
+    ? 0
+    : roundToRibuan(tanggunganSummary.totalTanggungan);
+  const tanggunganPersaudaraan = nilaiTersembunyiBelumVerifikasi
+    ? 0
+    : roundToRibuan(tanggunganSummary.totalPersaudaraan);
+  const tanggunganDpp = nilaiTersembunyiBelumVerifikasi
+    ? 0
+    : roundToRibuan(Math.max(0, totalKafalah - tanggunganPihakLain - tanggunganPersaudaraan));
 
   // Penyaluran Kafalah (dari catatan penyaluran yang berstatus Tersalurkan pada bulan ini)
   const daiIdUpper = String(user.id || '').trim().toUpperCase();
@@ -684,8 +722,10 @@ export function computeDaiMonthlyKafalah(params: {
     if (rec.statusPenyaluran !== 'Tersalurkan') return sum;
     return sum + Math.max(0, Number(rec.totalDiterima) || 0);
   }, 0);
-  const kafalahDisalurkan = roundToRibuan(rawDisalurkan);
-  const kafalahBelumTersalurkan = roundToRibuan(Math.max(0, totalKafalah - kafalahDisalurkan));
+  const kafalahDisalurkan = nilaiTersembunyiBelumVerifikasi ? 0 : roundToRibuan(rawDisalurkan);
+  const kafalahBelumTersalurkan = nilaiTersembunyiBelumVerifikasi
+    ? 0
+    : roundToRibuan(Math.max(0, totalKafalah - kafalahDisalurkan));
 
   return {
     daiId: user.id,
@@ -702,12 +742,13 @@ export function computeDaiMonthlyKafalah(params: {
     hasReport,
     report: reportForMonth,
     verifikasiStatus: verSummary.status,
+    nilaiTersembunyiBelumVerifikasi,
     amanahLabel,
     amanahSource,
     nilaiKinerja,
-    evaluation,
+    evaluation: nilaiTersembunyiBelumVerifikasi ? null : evaluation,
     isKafalahKhusus,
-    kafalahKhususNominal,
+    kafalahKhususNominal: nilaiTersembunyiBelumVerifikasi ? 0 : kafalahKhususNominal,
     khususRule,
     jumlahIstri,
     jumlahAnak,

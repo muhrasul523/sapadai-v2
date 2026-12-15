@@ -51,6 +51,7 @@ interface DashboardModuleProps {
   kinerjaInit?: KinerjaInitData | null;
   kinerjaReports?: KinerjaReportRecord[];
   kinerjaVerifikasi?: KinerjaVerifikasiRecord[];
+  requireVerifiedForNilaiAndKafalah?: boolean;
   isLoading?: boolean;
   onNavigate: (menu: MenuKey) => void;
 }
@@ -65,6 +66,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   kinerjaInit = null,
   kinerjaReports = [],
   kinerjaVerifikasi = [],
+  requireVerifiedForNilaiAndKafalah = false,
   isLoading = false,
   onNavigate,
 }) => {
@@ -170,8 +172,12 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   const revisionReports = scopedReports.filter((r) => r.status === 'Revisi');
   const pendingLeaves = scopedLeaves.filter((l) => l.status === 'Menunggu');
 
+  const canDisplayScore = (r: MonthlyReport): boolean =>
+    typeof r.nilaiKinerja === 'number' &&
+    (!requireVerifiedForNilaiAndKafalah || r.status === 'Diverifikasi');
+
   const avgScore = (() => {
-    const scored = scopedReports.filter((r) => typeof r.nilaiKinerja === 'number');
+    const scored = scopedReports.filter((r) => canDisplayScore(r));
     if (scored.length === 0) return 0;
     return Math.round(
       scored.reduce((acc, r) => acc + (r.nilaiKinerja || 0), 0) / scored.length
@@ -195,7 +201,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
     .reverse()
     .map((r) => ({
       bulan: formatPeriodLabel(r.periodeBulan).split(' ')[0].slice(0, 3),
-      nilai: r.nilaiKinerja ?? 0,
+      nilai: canDisplayScore(r) ? (r.nilaiKinerja ?? 0) : 0,
       binaan: r.jumlahBinaanAktif,
     }));
 
@@ -207,8 +213,8 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
       if (!p) return;
       const cur = byPeriod.get(p) || { total: 0, scoreSum: 0, scoreCount: 0 };
       cur.total += 1;
-      if (typeof r.nilaiKinerja === 'number') {
-        cur.scoreSum += r.nilaiKinerja;
+      if (canDisplayScore(r)) {
+        cur.scoreSum += r.nilaiKinerja as number;
         cur.scoreCount += 1;
       }
       byPeriod.set(p, cur);
@@ -655,7 +661,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                     {r.jumlahBinaanAktif}
                   </td>
                   <td className="py-3.5 px-4 text-right tabular-nums font-bold" style={{ color: 'var(--text-primary)' }}>
-                    {r.nilaiKinerja ?? '-'}
+                    {canDisplayScore(r) ? r.nilaiKinerja : '—'}
                   </td>
                   <td className="py-3.5 px-5 whitespace-nowrap">
                     <StatusText status={r.status} />

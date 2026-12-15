@@ -1492,25 +1492,25 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
   /* -------------------- SUPER ADMIN & ADMIN DIRECTORY VIEW -------------------- */
   return (
     <div className="space-y-6">
-      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
             Penempatan Dai &amp; Daiyah
           </h1>
-          <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
+          <p className="mt-0.5 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
             {isSuperAdmin
-              ? 'Atur penempatan wilayah, keaktifan, unit (DPP–DPR / MWP–MWR), dan SK setiap SDM.'
+              ? 'Atur penempatan wilayah, keaktifan, unit (DPP–DPR / MWP–MWR), dan SK SDM.'
               : role === 'admin_muslimah'
-                ? 'Pantau data penempatan Daiyah (Perempuan) & riwayat mutasi — mode lihat saja.'
-                : 'Pantau data penempatan Dai (Laki-laki) & riwayat mutasi — mode lihat saja.'}
+                ? 'Pantau penempatan Daiyah & riwayat mutasi (mode lihat saja).'
+                : 'Pantau penempatan Dai & riwayat mutasi (mode lihat saja).'}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <button
             type="button"
             onClick={() => setShowRekapModal(true)}
-            className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
           >
             <BarChart3 className="h-3.5 w-3.5" />
@@ -1519,7 +1519,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
           <button
             type="button"
             onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
           >
             <Download className="h-3.5 w-3.5" />
@@ -1534,7 +1534,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                 sortedList
               )
             }
-            className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
           >
             <Printer className="h-3.5 w-3.5" />
@@ -1545,27 +1545,27 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
               <button
                 type="button"
                 onClick={handleDownloadPlacementTemplate}
-                className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
                 style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
               >
                 <Download className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
-                <span>Template Excel</span>
+                <span>Template</span>
               </button>
               <button
                 type="button"
                 onClick={openImportModal}
-                className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
                 style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
               >
                 <FileSpreadsheet className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
-                <span>Import Massal</span>
+                <span>Impor</span>
               </button>
               <button
                 type="button"
                 onClick={openModalForNewPlacement}
-                className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+                className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
               >
-                <MapPin className="h-4 w-4" />
+                <MapPin className="h-3.5 w-3.5" />
                 <span>Atur Penempatan</span>
               </button>
             </>

@@ -3000,7 +3000,7 @@ export const RekapVerifikatorPanel: React.FC<RekapVerifikatorPanelProps> = ({
           <select
             value={selectedBulan}
             onChange={(e) => setSelectedBulan(e.target.value)}
-            className="input-field !min-h-0 h-9 text-xs py-1.5 min-w-[175px]"
+            className="input-field !w-full sm:!w-auto !min-h-0 h-9 text-xs py-1.5 min-w-[175px]"
           >
             {availableMonths.map((m) => (
               <option key={m} value={m}>

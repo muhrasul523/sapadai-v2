@@ -139,6 +139,12 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
+    key: 'rekening_berkah',
+    label: 'Rekening Berkah',
+    icon: CreditCard,
+    roles: ['super_admin'],
+  },
+  {
     key: 'dokumen',
     label: 'Dokumen',
     icon: FolderOpen,
@@ -151,12 +157,6 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     roles: ['super_admin'],
     dividerBefore: true,
     sectionTitle: 'Administrasi Sistem',
-  },
-  {
-    key: 'rekening_berkah',
-    label: 'Rekening Berkah',
-    icon: CreditCard,
-    roles: ['super_admin'],
   },
   {
     key: 'riwayat_aktivitas',

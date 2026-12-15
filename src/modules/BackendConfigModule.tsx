@@ -1,6 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowRight,
+  CalendarClock,
+  CalendarOff,
   Check,
   CheckCircle2,
   Code2,
@@ -13,17 +16,25 @@ import {
   FolderOpen,
   FolderPlus,
   Image as ImageIcon,
+  Lock,
   Mail,
   MessageCircle,
   Palette,
+  Plus,
   RefreshCw,
   RotateCcw,
+  Save,
   Send,
+  ShieldCheck,
+  Sliders,
   Smartphone,
   Sparkles,
   Trash2,
+  Unlock,
   Upload,
+  Wallet,
   Wifi,
+  X,
   XCircle,
 } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
@@ -53,12 +64,18 @@ import type {
   AppBrandingSettings,
   BackendConfig,
   DriveFolderEntry,
+  KafalahTanggunganConfig,
+  KinerjaScoringConfig,
+  LeaveConfig,
+  MenuKey,
   NotificationLogEntry,
   SuperAdminSuiteState,
+  TerminOptionItem,
   WaGatewaySettings,
 } from '../types/sapadai';
-import { downloadTextFile } from '../utils/formatters';
+import { downloadTextFile, formatNumberId, formatRupiah } from '../utils/formatters';
 import { extractDriveFolderIdFromUrl } from '../utils/kinerjaHelpers';
+import { DEFAULT_KAFALAH_TARIFF_CONFIG } from '../utils/kinerjaScoring';
 
 interface BackendConfigModuleProps {
   suite: SuperAdminSuiteState;
@@ -66,6 +83,14 @@ interface BackendConfigModuleProps {
   onSaveBranding?: (
     next: Partial<AppBrandingSettings>
   ) => Promise<{ branding: AppBrandingSettings; synced: boolean; message: string }>;
+  scoringConfig?: KinerjaScoringConfig;
+  onSaveScoringConfig?: (next: KinerjaScoringConfig) => Promise<boolean>;
+  savingScoringConfig?: boolean;
+  tanggunganConfig?: KafalahTanggunganConfig;
+  onSaveTanggunganConfig?: (next: KafalahTanggunganConfig) => Promise<boolean | { ok: boolean; error?: string }>;
+  leaveConfig?: LeaveConfig;
+  onSaveLeaveConfig?: (next: LeaveConfig) => Promise<boolean | { ok: boolean; error?: string }>;
+  onNavigate?: (menu: MenuKey) => void;
   onUpdateSuite: (updater: (prev: SuperAdminSuiteState) => SuperAdminSuiteState) => void;
   onReloadData: () => Promise<void>;
   onResetSuperAdminSuite: () => void;
@@ -76,6 +101,14 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   suite,
   branding = DEFAULT_BRANDING,
   onSaveBranding,
+  scoringConfig,
+  onSaveScoringConfig,
+  savingScoringConfig = false,
+  tanggunganConfig,
+  onSaveTanggunganConfig,
+  leaveConfig,
+  onSaveLeaveConfig,
+  onNavigate,
   onUpdateSuite,
   onReloadData,
   onToast,
@@ -94,6 +127,56 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     setDraftBranding({ ...DEFAULT_BRANDING, ...branding });
   }, [branding]);
 
+  // Operational settings drafts (Kinerja & Kafalah, Tanggungan, Perizinan)
+  const effectiveTariff = {
+    ...DEFAULT_KAFALAH_TARIFF_CONFIG,
+    ...(scoringConfig?.kafalahTariff || {}),
+  };
+  const [capInput, setCapInput] = useState<string>(() =>
+    String(effectiveTariff.batasMaksimalKafalahRp ?? 3500000)
+  );
+  const [savingCap, setSavingCap] = useState(false);
+  const [togglingRule, setTogglingRule] = useState<'verif' | 'rincian' | null>(null);
+
+  useEffect(() => {
+    if (scoringConfig?.kafalahTariff) {
+      setCapInput(String(scoringConfig.kafalahTariff.batasMaksimalKafalahRp ?? 3500000));
+    }
+  }, [scoringConfig?.kafalahTariff?.batasMaksimalKafalahRp]);
+
+  const [draftTanggungan, setDraftTanggungan] = useState<KafalahTanggunganConfig>(() => ({
+    allowAdminEdit: tanggunganConfig?.allowAdminEdit ?? false,
+    allowAdminMuslimahEdit: tanggunganConfig?.allowAdminMuslimahEdit ?? false,
+    pihakPenanggungOptions: tanggunganConfig?.pihakPenanggungOptions ?? ['DPW', 'DPD', 'Ponpes', 'Sekolah'],
+    terminOptions: tanggunganConfig?.terminOptions ?? [],
+    updatedAt: tanggunganConfig?.updatedAt || '',
+    updatedBy: tanggunganConfig?.updatedBy || '',
+  }));
+  const [newPihakInput, setNewPihakInput] = useState('');
+  const [newTerminName, setNewTerminName] = useState('');
+  const [newTerminStart, setNewTerminStart] = useState(1);
+  const [newTerminEnd, setNewTerminEnd] = useState(10);
+  const [tanggunganSaveState, setTanggunganSaveState] = useState<SaveVisualState>('idle');
+
+  useEffect(() => {
+    if (tanggunganConfig) {
+      setDraftTanggungan(tanggunganConfig);
+    }
+  }, [tanggunganConfig]);
+
+  const [draftLeave, setDraftLeave] = useState<LeaveConfig>(() => ({
+    jatahCutiSemester: leaveConfig?.jatahCutiSemester ?? 14,
+    jenisPerizinan: leaveConfig?.jenisPerizinan ?? ['Sakit', 'Keluarga', 'Tugas Lembaga', 'Lainnya'],
+  }));
+  const [newLeaveTypeInput, setNewLeaveTypeInput] = useState('');
+  const [leaveSaveState, setLeaveSaveState] = useState<SaveVisualState>('idle');
+
+  useEffect(() => {
+    if (leaveConfig) {
+      setDraftLeave(leaveConfig);
+    }
+  }, [leaveConfig]);
+
   const [gateway, setGateway] = useState<WaGatewaySettings>(() => ({
     ...suite.gateway,
     wapisenderBaseUrl: suite.gateway.wapisenderBaseUrl || 'https://wapisender.id/api',
@@ -109,8 +192,8 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   }));
 
   const [activeTab, setActiveTab] = useState<
-    'codegs' | 'drive' | 'branding' | 'backend' | 'notifications'
-  >('codegs');
+    'kinerja_kafalah' | 'tanggungan_perizinan' | 'branding' | 'drive' | 'backend' | 'notifications' | 'codegs'
+  >('kinerja_kafalah');
 
   // Super Admin: Kelola Folder Penyimpanan Google Drive
   const [driveFolders, setDriveFolders] = useState<DriveFolderEntry[]>(() =>
@@ -519,6 +602,157 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     }
   };
 
+  const handleToggleRequireVerified = async () => {
+    if (!scoringConfig || !onSaveScoringConfig) return;
+    const nextVal = !Boolean(effectiveTariff.requireVerifiedForNilaiAndKafalah);
+    setTogglingRule('verif');
+    try {
+      const ok = await onSaveScoringConfig({
+        ...scoringConfig,
+        kafalahTariff: {
+          ...effectiveTariff,
+          requireVerifiedForNilaiAndKafalah: nextVal,
+        },
+      });
+      if (ok) {
+        onToast(
+          nextVal
+            ? 'Aturan Wajib Verifikasi aktif: laporan belum diverifikasi tidak menampilkan Nilai & Kafalah.'
+            : 'Aturan Wajib Verifikasi dimatikan: nilai sementara tetap tampil meski belum diverifikasi.'
+        );
+      }
+    } finally {
+      setTogglingRule(null);
+    }
+  };
+
+  const handleToggleShowRincian = async () => {
+    if (!scoringConfig || !onSaveScoringConfig) return;
+    const nextVal = !Boolean(effectiveTariff.showRincianKafalahToDai);
+    setTogglingRule('rincian');
+    try {
+      const ok = await onSaveScoringConfig({
+        ...scoringConfig,
+        kafalahTariff: {
+          ...effectiveTariff,
+          showRincianKafalahToDai: nextVal,
+        },
+      });
+      if (ok) {
+        onToast(
+          nextVal
+            ? 'Rincian komponen kafalah sekarang ditampilkan di akun Dai / Daiyah.'
+            : 'Rincian komponen kafalah disembunyikan di akun Dai / Daiyah.'
+        );
+      }
+    } finally {
+      setTogglingRule(null);
+    }
+  };
+
+  const handleSaveCap = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!scoringConfig || !onSaveScoringConfig) return;
+    const parsed = Math.max(0, Math.round(Number(String(capInput).replace(/[^\d]/g, '')) || 0));
+    setSavingCap(true);
+    try {
+      const ok = await onSaveScoringConfig({
+        ...scoringConfig,
+        kafalahTariff: {
+          ...effectiveTariff,
+          batasMaksimalKafalahRp: parsed,
+        },
+      });
+      if (ok) {
+        onToast(
+          parsed > 0
+            ? `Batas maksimal kafalah disimpan: ${formatRupiah(parsed)}.`
+            : 'Batas maksimal kafalah dinonaktifkan (tanpa batas).'
+        );
+      }
+    } finally {
+      setSavingCap(false);
+    }
+  };
+
+  const handleSaveTanggunganSettings = async () => {
+    if (!onSaveTanggunganConfig) return;
+    setTanggunganSaveState('saving');
+    const res = await onSaveTanggunganConfig(draftTanggungan);
+    const ok = typeof res === 'boolean' ? res : Boolean(res?.ok);
+    if (ok) {
+      flashSaved(setTanggunganSaveState);
+      onToast('Pengaturan Tanggungan, Termin & Izin Edit berhasil disimpan.');
+    } else {
+      setTanggunganSaveState('idle');
+      if (typeof res === 'object' && res?.error) onToast(res.error);
+    }
+  };
+
+  const handleAddPihak = () => {
+    const val = newPihakInput.trim();
+    if (!val) return;
+    if (draftTanggungan.pihakPenanggungOptions.some((p) => p.toLowerCase() === val.toLowerCase())) {
+      onToast(`Pihak penanggung "${val}" sudah ada.`);
+      return;
+    }
+    setDraftTanggungan((prev) => ({
+      ...prev,
+      pihakPenanggungOptions: [...prev.pihakPenanggungOptions, val],
+    }));
+    setNewPihakInput('');
+  };
+
+  const handleAddTermin = () => {
+    const nama = newTerminName.trim();
+    if (!nama) return;
+    const tanggalMulai = Math.max(1, Math.min(31, newTerminStart));
+    const tanggalSelesai = Math.max(tanggalMulai, Math.min(31, newTerminEnd));
+    const nextItem: TerminOptionItem = {
+      id: `termin_${Date.now()}`,
+      nama,
+      tanggalMulai,
+      tanggalSelesai,
+    };
+    setDraftTanggungan((prev) => ({
+      ...prev,
+      terminOptions: [...(prev.terminOptions || []), nextItem],
+    }));
+    setNewTerminName('');
+  };
+
+  const handleSaveLeaveSettings = async () => {
+    if (!onSaveLeaveConfig) return;
+    setLeaveSaveState('saving');
+    const cleaned: LeaveConfig = {
+      jatahCutiSemester: Math.max(1, Math.min(90, Math.round(Number(draftLeave.jatahCutiSemester) || 14))),
+      jenisPerizinan: draftLeave.jenisPerizinan.map((s) => s.trim()).filter(Boolean),
+    };
+    const res = await onSaveLeaveConfig(cleaned);
+    const ok = typeof res === 'boolean' ? res : Boolean(res?.ok);
+    if (ok) {
+      flashSaved(setLeaveSaveState);
+      onToast('Pengaturan Jatah Cuti & Jenis Perizinan berhasil disimpan.');
+    } else {
+      setLeaveSaveState('idle');
+      if (typeof res === 'object' && res?.error) onToast(res.error);
+    }
+  };
+
+  const handleAddLeaveType = () => {
+    const val = newLeaveTypeInput.trim();
+    if (!val) return;
+    if (draftLeave.jenisPerizinan.some((j) => j.toLowerCase() === val.toLowerCase())) {
+      onToast(`Jenis perizinan "${val}" sudah terdaftar.`);
+      return;
+    }
+    setDraftLeave((prev) => ({
+      ...prev,
+      jenisPerizinan: [...prev.jenisPerizinan, val],
+    }));
+    setNewLeaveTypeInput('');
+  };
+
   const inputStyle = {
     backgroundColor: 'var(--bg-surface-muted)',
     borderColor: 'var(--border-subtle)',
@@ -529,21 +763,20 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   const hasGasEndpoint = Boolean(config.gasEndpointUrl.trim());
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-            Pengaturan
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            Pengaturan Sistem
           </h1>
-          <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Kelola identitas, logo, favicon, preview link, koneksi Backend GAS, notifikasi WA/Email, serta skrip{' '}
-            <span className="font-mono-code font-semibold">Code.gs</span> (7 sheet ramping).
+          <p className="mt-0.5 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
+            Pusat pengaturan terkelompok: aturan Kinerja &amp; Kafalah, Tanggungan &amp; Perizinan, Tampilan/PWA, Folder Drive, Notifikasi, dan <span className="font-mono-code font-semibold">Code.gs</span> (17 sheet).
           </p>
         </div>
 
         <span
-          className="inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold self-start"
+          className="inline-flex items-center gap-2 rounded-xl border px-3 py-1.5 text-xs font-bold self-start sm:self-center shrink-0 whitespace-nowrap"
           style={{
             borderColor: hasGasEndpoint ? 'var(--status-success)' : 'var(--border-subtle)',
             backgroundColor: hasGasEndpoint ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
@@ -558,20 +791,22 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         </span>
       </div>
 
-      {/* Category Tabs — 4 Direct Click Groups */}
+      {/* Category Tabs — Grouped Operational & System Settings */}
       <div
-        className="inline-flex flex-wrap items-center gap-1 p-1 rounded-xl border"
+        className="flex flex-wrap items-center gap-1 p-1 rounded-xl border max-w-full"
         style={{
           backgroundColor: 'var(--bg-surface-muted)',
           borderColor: 'var(--border-subtle)',
         }}
       >
         {[
-          { id: 'codegs' as const, label: 'Skrip Code.gs', icon: Code2 },
+          { id: 'kinerja_kafalah' as const, label: 'Kinerja & Kafalah', icon: Wallet },
+          { id: 'tanggungan_perizinan' as const, label: 'Tanggungan & Perizinan', icon: CalendarOff },
+          { id: 'branding' as const, label: 'Tampilan & PWA', icon: Palette },
           { id: 'drive' as const, label: 'Folder Drive', icon: FolderOpen },
-          { id: 'branding' as const, label: 'Identitas, Logo & PWA', icon: Palette },
-          { id: 'backend' as const, label: 'Backend & Data Live (GAS)', icon: Database },
-          { id: 'notifications' as const, label: 'Notifikasi WA & Email', icon: Mail },
+          { id: 'backend' as const, label: 'Backend GAS', icon: Database },
+          { id: 'notifications' as const, label: 'WA & Email', icon: Mail },
+          { id: 'codegs' as const, label: 'Skrip Code.gs', icon: Code2 },
         ].map((t) => {
           const Icon = t.icon;
           const active = activeTab === t.id;
@@ -580,13 +815,13 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
               key={t.id}
               type="button"
               onClick={() => setActiveTab(t.id)}
-              className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap transition-all"
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap transition-all"
               style={{
                 backgroundColor: active ? 'var(--bg-surface)' : 'transparent',
                 color: active ? 'var(--accent-primary)' : 'var(--text-secondary)',
               }}
             >
-              <Icon className="h-3.5 w-3.5" />
+              <Icon className="h-3.5 w-3.5 shrink-0" />
               <span>{t.label}</span>
             </button>
           );
@@ -594,6 +829,450 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       </div>
 
       <SmoothTabPanel tabKey={activeTab}>
+        {/* ================================================================
+            TAB 1: PENGATURAN KINERJA & KAFALAH (TERPUSAT)
+            ================================================================ */}
+        {activeTab === 'kinerja_kafalah' && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Aturan Wajib Verifikasi Laporan */}
+              <div className="surface-card p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                    <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                      Wajib Verifikasi Laporan
+                    </h2>
+                  </div>
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    Jika aktif, laporan yang <strong>belum diverifikasi (Diterima)</strong> tidak akan menampilkan <strong>Nilai Kinerja</strong> maupun <strong>Nilai Kafalah</strong> di seluruh menu.
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    Status: <strong style={{ color: effectiveTariff.requireVerifiedForNilaiAndKafalah ? '#047857' : 'var(--text-primary)' }}>
+                      {effectiveTariff.requireVerifiedForNilaiAndKafalah ? 'Aktif (Wajib Diterima)' : 'Nonaktif'}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={savingScoringConfig || togglingRule === 'verif' || !onSaveScoringConfig}
+                    onClick={handleToggleRequireVerified}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer transition whitespace-nowrap disabled:opacity-60 ${
+                      effectiveTariff.requireVerifiedForNilaiAndKafalah
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600'
+                    }`}
+                  >
+                    {effectiveTariff.requireVerifiedForNilaiAndKafalah ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
+                    <span>{togglingRule === 'verif' ? 'Menyimpan...' : effectiveTariff.requireVerifiedForNilaiAndKafalah ? 'Aktif' : 'Aktifkan'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Visibilitas Rincian Kafalah di Akun Dai / Daiyah */}
+              <div className="surface-card p-4 sm:p-5 flex flex-col justify-between gap-4">
+                <div className="space-y-1.5">
+                  <div className="flex items-center gap-2">
+                    {effectiveTariff.showRincianKafalahToDai ? (
+                      <Eye className="h-4 w-4 shrink-0 text-emerald-600" />
+                    ) : (
+                      <EyeOff className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                    )}
+                    <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                      Rincian Kafalah di Akun Dai / Daiyah
+                    </h2>
+                  </div>
+                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    Jika disembunyikan, Dai/Daiyah hanya melihat Total Kafalah, Tanggungan DPW/DPD, Persaudaraan, Tanggungan Lajnah Dai, serta status penyaluran.
+                  </p>
+                </div>
+                <div className="flex items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                  <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    Status: <strong style={{ color: effectiveTariff.showRincianKafalahToDai ? '#047857' : 'var(--text-primary)' }}>
+                      {effectiveTariff.showRincianKafalahToDai ? 'Tampil ke Dai' : 'Disembunyikan'}
+                    </strong>
+                  </span>
+                  <button
+                    type="button"
+                    disabled={savingScoringConfig || togglingRule === 'rincian' || !onSaveScoringConfig}
+                    onClick={handleToggleShowRincian}
+                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer transition whitespace-nowrap disabled:opacity-60 ${
+                      effectiveTariff.showRincianKafalahToDai
+                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                        : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600'
+                    }`}
+                  >
+                    {effectiveTariff.showRincianKafalahToDai ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
+                    <span>{togglingRule === 'rincian' ? 'Menyimpan...' : effectiveTariff.showRincianKafalahToDai ? 'Tampil' : 'Tampilkan'}</span>
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              {/* Batas Maksimal Kafalah */}
+              <form onSubmit={handleSaveCap} className="surface-card p-4 sm:p-5 space-y-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Wallet className="h-4 w-4 shrink-0 text-amber-600" />
+                    <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                      Batasan Maksimal Kafalah Bulanan
+                    </h2>
+                  </div>
+                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Plafon tertinggi kafalah per bulan sebelum potongan izin. Isi <code>0</code> untuk tanpa batasan.
+                  </p>
+                </div>
+                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
+                  <div className="relative flex-1">
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
+                      Rp
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={formatNumberId(Number(String(capInput).replace(/[^\d]/g, '')) || 0)}
+                      onChange={(e) => setCapInput(e.target.value.replace(/[^\d]/g, ''))}
+                      className="input-field w-full pl-9 pr-3 py-2 text-xs font-bold tabular-nums"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={savingCap || savingScoringConfig || !onSaveScoringConfig}
+                    className="btn-primary inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap disabled:opacity-60"
+                  >
+                    <Save className="h-3.5 w-3.5" />
+                    <span>{savingCap ? 'Menyimpan...' : 'Simpan Batas'}</span>
+                  </button>
+                </div>
+              </form>
+
+              {/* Shortcut ke Bobot & Tarif Lengkap */}
+              <div className="surface-card p-4 sm:p-5 flex flex-col justify-between gap-3">
+                <div className="space-y-1">
+                  <div className="flex items-center gap-2">
+                    <Sliders className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                    <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                      Bobot, Level, Bonus KUD &amp; Tarif Lengkap
+                    </h2>
+                  </div>
+                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Atur bobot indikator kinerja, 4 level kinerja, kafalah pokok, tarif per poin, bonus KUD, tunjangan amanah, wilayah (38+ provinsi), dan keluarga.
+                  </p>
+                </div>
+                {onNavigate && (
+                  <div className="flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onNavigate('bobot_kinerja')}
+                      className="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold"
+                    >
+                      <span>Buka Bobot &amp; Tarif Kafalah</span>
+                      <ArrowRight className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ================================================================
+            TAB 2: PENGATURAN TANGGUNGAN & PERIZINAN (TERPUSAT)
+            ================================================================ */}
+        {activeTab === 'tanggungan_perizinan' && (
+          <div className="space-y-4">
+            {/* Grup A: Izin Edit Tanggungan Kafalah + Termin + Pihak Penanggung */}
+            <div className="surface-card p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                    <CalendarClock className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                    <span>Tanggungan &amp; Termin Kafalah</span>
+                  </h2>
+                  <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Atur hak edit Admin/Admin Muslimah, daftar termin pencairan, dan daftar pihak penanggung kafalah.
+                  </p>
+                </div>
+                <SaveButton
+                  type="button"
+                  onClick={handleSaveTanggunganSettings}
+                  state={tanggunganSaveState}
+                  label="Simpan Pengaturan Tanggungan"
+                />
+              </div>
+
+              {/* Izin Edit Admin & Admin Muslimah */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                <div className="rounded-xl border p-3.5 flex items-center justify-between gap-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>Izin Edit Admin (Ikhwan)</div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Izinkan Admin mengubah data Tanggungan Kafalah Dai</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDraftTanggungan((prev) => ({ ...prev, allowAdminEdit: !prev.allowAdminEdit }))}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+                      draftTanggungan.allowAdminEdit
+                        ? 'bg-emerald-600 text-white border-emerald-700'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                    }`}
+                  >
+                    {draftTanggungan.allowAdminEdit ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                    <span>{draftTanggungan.allowAdminEdit ? 'Boleh Edit' : 'Hanya Lihat'}</span>
+                  </button>
+                </div>
+
+                <div className="rounded-xl border p-3.5 flex items-center justify-between gap-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>Izin Edit Admin Muslimah</div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Izinkan Admin Muslimah mengubah data Tanggungan Daiyah</div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDraftTanggungan((prev) => ({ ...prev, allowAdminMuslimahEdit: !prev.allowAdminMuslimahEdit }))}
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
+                      draftTanggungan.allowAdminMuslimahEdit
+                        ? 'bg-emerald-600 text-white border-emerald-700'
+                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
+                    }`}
+                  >
+                    {draftTanggungan.allowAdminMuslimahEdit ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
+                    <span>{draftTanggungan.allowAdminMuslimahEdit ? 'Boleh Edit' : 'Hanya Lihat'}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Pihak Penanggung + Termin */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
+                {/* Daftar Pihak Penanggung */}
+                <div className="space-y-2.5">
+                  <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                    Daftar Pihak Penanggung ({draftTanggungan.pihakPenanggungOptions.length})
+                  </div>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newPihakInput}
+                      onChange={(e) => setNewPihakInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddPihak();
+                        }
+                      }}
+                      placeholder="Contoh: DPW, DPD, Ponpes, Yayasan..."
+                      className="input-field flex-1 px-3 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddPihak}
+                      className="btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold shrink-0"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Tambah</span>
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {draftTanggungan.pihakPenanggungOptions.map((item) => (
+                      <span
+                        key={item}
+                        className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-primary)' }}
+                      >
+                        <span>{item}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftTanggungan((prev) => ({
+                              ...prev,
+                              pihakPenanggungOptions: prev.pihakPenanggungOptions.filter((p) => p !== item),
+                            }))
+                          }
+                          className="text-rose-600 hover:text-rose-700 cursor-pointer"
+                          aria-label={`Hapus ${item}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+
+                {/* Daftar Termin Pencairan */}
+                <div className="space-y-2.5">
+                  <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                    Daftar Termin Pencairan ({(draftTanggungan.terminOptions || []).length})
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                    <input
+                      type="text"
+                      value={newTerminName}
+                      onChange={(e) => setNewTerminName(e.target.value)}
+                      placeholder="Nama termin (mis. Termin 1)"
+                      className="input-field sm:col-span-5 px-3 py-1.5 text-xs"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={newTerminStart}
+                      onChange={(e) => setNewTerminStart(Math.max(1, Math.min(31, Number(e.target.value) || 1)))}
+                      className="input-field sm:col-span-2 px-2 py-1.5 text-xs tabular-nums text-center"
+                      title="Tanggal Mulai"
+                    />
+                    <input
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={newTerminEnd}
+                      onChange={(e) => setNewTerminEnd(Math.max(1, Math.min(31, Number(e.target.value) || 1)))}
+                      className="input-field sm:col-span-2 px-2 py-1.5 text-xs tabular-nums text-center"
+                      title="Tanggal Selesai"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddTermin}
+                      className="btn-secondary sm:col-span-3 inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-bold"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Tambah</span>
+                    </button>
+                  </div>
+                  <div className="space-y-1.5">
+                    {(draftTanggungan.terminOptions || []).map((t) => (
+                      <div
+                        key={t.id}
+                        className="flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
+                        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                      >
+                        <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                          {t.nama}{' '}
+                          <span className="font-normal tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                            (Tgl {t.tanggalMulai}–{t.tanggalSelesai})
+                          </span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftTanggungan((prev) => ({
+                              ...prev,
+                              terminOptions: (prev.terminOptions || []).filter((x) => x.id !== t.id),
+                            }))
+                          }
+                          className="text-rose-600 hover:text-rose-700 cursor-pointer shrink-0"
+                          aria-label={`Hapus ${t.nama}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            {/* Grup B: Jatah Cuti & Jenis Perizinan */}
+            <div className="surface-card p-4 sm:p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="min-w-0">
+                  <h2 className="text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+                    <CalendarOff className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                    <span>Jatah Cuti Semesteran &amp; Jenis Perizinan</span>
+                  </h2>
+                  <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    Menentukan kuota cuti per semester (mempengaruhi potongan izin kafalah) serta pilihan jenis izin di formulir.
+                  </p>
+                </div>
+                <SaveButton
+                  type="button"
+                  onClick={handleSaveLeaveSettings}
+                  state={leaveSaveState}
+                  label="Simpan Pengaturan Perizinan"
+                />
+              </div>
+
+              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
+                <div className="lg:col-span-4 space-y-1.5">
+                  <label className="text-xs font-bold block" style={{ color: 'var(--text-primary)' }}>
+                    Jatah Cuti per Semester (Hari)
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={90}
+                    value={draftLeave.jatahCutiSemester}
+                    onChange={(e) =>
+                      setDraftLeave((prev) => ({
+                        ...prev,
+                        jatahCutiSemester: Math.max(1, Math.min(90, Number(e.target.value) || 14)),
+                      }))
+                    }
+                    className="input-field w-full px-3 py-2 text-sm font-extrabold tabular-nums"
+                  />
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Kelebihan izin di atas kuota ini otomatis terhitung sebagai hari potongan izin di Kafalah.
+                  </p>
+                </div>
+
+                <div className="lg:col-span-8 space-y-2.5">
+                  <label className="text-xs font-bold block" style={{ color: 'var(--text-primary)' }}>
+                    Daftar Jenis Perizinan ({draftLeave.jenisPerizinan.length})
+                  </label>
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={newLeaveTypeInput}
+                      onChange={(e) => setNewLeaveTypeInput(e.target.value)}
+                      onKeyDown={(e) => {
+                        if (e.key === 'Enter') {
+                          e.preventDefault();
+                          handleAddLeaveType();
+                        }
+                      }}
+                      placeholder="Tambah jenis izin baru (mis. Izin Melahirkan / Haji)..."
+                      className="input-field flex-1 px-3 py-1.5 text-xs"
+                    />
+                    <button
+                      type="button"
+                      onClick={handleAddLeaveType}
+                      className="btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold shrink-0"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      <span>Tambah</span>
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {draftLeave.jenisPerizinan.map((jt) => (
+                      <span
+                        key={jt}
+                        className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold"
+                        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-primary)' }}
+                      >
+                        <span>{jt}</span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftLeave((prev) => ({
+                              ...prev,
+                              jenisPerizinan: prev.jenisPerizinan.filter((x) => x !== jt),
+                            }))
+                          }
+                          className="text-rose-600 hover:text-rose-700 cursor-pointer"
+                          aria-label={`Hapus ${jt}`}
+                        >
+                          <X className="h-3 w-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* ================================================================
             TAB DRIVE: KELOLA FOLDER PENYIMPANAN GOOGLE DRIVE (SUPER ADMIN)
             ================================================================ */}

@@ -267,58 +267,56 @@ export const ActivityLogModule: React.FC<ActivityLogModuleProps> = ({
       </div>
 
       {/* Filter Bar */}
-      <div className="surface-card p-4 flex flex-col lg:flex-row lg:items-center gap-3">
-        <div className="relative flex-1">
+      <div className="surface-card p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
+        <div className="relative sm:col-span-2 lg:col-span-6">
           <Search
-            className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
+            className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
             style={{ color: 'var(--text-muted)' }}
           />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari nama pengguna, ID Dai, ringkasan perubahan, nomor WA..."
-            className="input-field w-full pl-10 pr-3.5 py-2 text-xs"
+            placeholder="Cari pengguna, ID Dai, ringkasan, nomor WA..."
+            className="input-field !min-h-0 h-9 w-full pl-9 pr-3 text-xs"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <select
-            value={moduleFilter}
-            onChange={(e) => setModuleFilter(e.target.value)}
-            className="input-field px-3 py-2 text-xs font-medium"
-          >
-            <option value="ALL">Semua Modul</option>
-            {moduleOptions.map((m) => (
-              <option key={m} value={m}>
-                {m}
-              </option>
-            ))}
-          </select>
+        <select
+          value={moduleFilter}
+          onChange={(e) => setModuleFilter(e.target.value)}
+          className="input-field !min-h-0 h-9 w-full lg:col-span-2 px-2.5 text-xs font-medium"
+        >
+          <option value="ALL">Semua Modul</option>
+          {moduleOptions.map((m) => (
+            <option key={m} value={m}>
+              {m}
+            </option>
+          ))}
+        </select>
 
-          <select
-            value={actionFilter}
-            onChange={(e) => setActionFilter(e.target.value)}
-            className="input-field px-3 py-2 text-xs font-medium"
-          >
-            <option value="ALL">Semua Aksi</option>
-            {actionOptions.map((a) => (
-              <option key={a} value={a}>
-                {a}
-              </option>
-            ))}
-          </select>
+        <select
+          value={actionFilter}
+          onChange={(e) => setActionFilter(e.target.value)}
+          className="input-field !min-h-0 h-9 w-full lg:col-span-2 px-2.5 text-xs font-medium"
+        >
+          <option value="ALL">Semua Aksi</option>
+          {actionOptions.map((a) => (
+            <option key={a} value={a}>
+              {a}
+            </option>
+          ))}
+        </select>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'BERHASIL' | 'GAGAL')}
-            className="input-field px-3 py-2 text-xs font-medium"
-          >
-            <option value="ALL">Semua Status</option>
-            <option value="BERHASIL">Berhasil</option>
-            <option value="GAGAL">Gagal / Ditolak</option>
-          </select>
-        </div>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'BERHASIL' | 'GAGAL')}
+          className="input-field !min-h-0 h-9 w-full lg:col-span-2 px-2.5 text-xs font-medium"
+        >
+          <option value="ALL">Semua Status</option>
+          <option value="BERHASIL">Berhasil</option>
+          <option value="GAGAL">Gagal / Ditolak</option>
+        </select>
       </div>
 
       {/* Table */}

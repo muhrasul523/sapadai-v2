@@ -785,59 +785,58 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
         )}
       </div>
 
-      <div className="surface-card p-4 space-y-3">
-        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-          <div className="relative flex-1 max-w-md">
-            <Search className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
+      <div className="surface-card p-3.5 space-y-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
+          <div className="relative sm:col-span-2 lg:col-span-5">
+            <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--text-muted)' }} />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Cari judul, nomor dokumen, atau deskripsi..."
-              className="input-field w-full pl-10 pr-4 py-2 text-xs"
+              className="input-field !min-h-0 h-9 w-full pl-9 pr-3 text-xs"
             />
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              value={visFilter}
-              onChange={(e) => setVisFilter(e.target.value as 'Semua' | DocumentVisibility)}
-              className="input-field px-3 py-1.5 text-xs"
-              aria-label="Filter visibilitas dokumen"
-            >
-              <option value="Semua">Semua Akses</option>
-              <option value="Publik">Publik</option>
-              <option value="Internal Dai & Daiyah">Internal Dai &amp; Daiyah</option>
-              <option value="Khusus Daiyah">Khusus Daiyah</option>
-              {(role === 'super_admin' || role === 'admin' || role === 'admin_muslimah') && (
-                <option value="Khusus Admin">Khusus Admin</option>
-              )}
-            </select>
+          <select
+            value={visFilter}
+            onChange={(e) => setVisFilter(e.target.value as 'Semua' | DocumentVisibility)}
+            className="input-field !min-h-0 h-9 w-full lg:col-span-3 px-2.5 text-xs"
+            aria-label="Filter visibilitas dokumen"
+          >
+            <option value="Semua">Semua Akses</option>
+            <option value="Publik">Publik</option>
+            <option value="Internal Dai & Daiyah">Internal Dai &amp; Daiyah</option>
+            <option value="Khusus Daiyah">Khusus Daiyah</option>
+            {(role === 'super_admin' || role === 'admin' || role === 'admin_muslimah') && (
+              <option value="Khusus Admin">Khusus Admin</option>
+            )}
+          </select>
 
-            <select
-              value={docTable.sortKey}
-              onChange={(e) => docTable.toggleSort(e.target.value as DocSortKey)}
-              className="input-field px-3 py-1.5 text-xs"
-              aria-label="Urutkan dokumen"
-            >
-              <option value="updatedAt">Urut: Tanggal Update</option>
-              <option value="judul">Urut: Judul</option>
-              <option value="kategori">Urut: Kategori</option>
-              <option value="formatFile">Urut: Format File</option>
-            </select>
-            <button
-              type="button"
-              onClick={() => docTable.toggleSort(docTable.sortKey)}
-              className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-secondary)',
-              }}
-              title="Balik urutan"
-            >
-              {docTable.sortDir === 'asc' ? 'A → Z' : 'Z → A'}
-            </button>
-          </div>
+          <select
+            value={docTable.sortKey}
+            onChange={(e) => docTable.toggleSort(e.target.value as DocSortKey)}
+            className="input-field !min-h-0 h-9 w-full lg:col-span-3 px-2.5 text-xs"
+            aria-label="Urutkan dokumen"
+          >
+            <option value="updatedAt">Urut: Tanggal Update</option>
+            <option value="judul">Urut: Judul</option>
+            <option value="kategori">Urut: Kategori</option>
+            <option value="formatFile">Urut: Format File</option>
+          </select>
+
+          <button
+            type="button"
+            onClick={() => docTable.toggleSort(docTable.sortKey)}
+            className="h-9 w-full lg:col-span-1 rounded-lg border px-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+            title="Balik urutan"
+          >
+            {docTable.sortDir === 'asc' ? 'A → Z' : 'Z → A'}
+          </button>
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -1187,53 +1186,53 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
       </div>
 
       {/* Filter & Sort Bar */}
-      <div className="surface-card p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
+      <div className="surface-card p-3.5 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-12 gap-2.5 items-center">
+        <div className="relative sm:col-span-2 lg:col-span-5">
+          <Search className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" style={{ color: 'var(--text-muted)' }} />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Cari nama, jabatan, divisi, atau WA..."
-            className="input-field w-full pl-10 pr-4 py-2 text-xs"
+            className="input-field !min-h-0 h-9 w-full pl-9 pr-3 text-xs"
           />
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={cakupanFilter}
-            onChange={(e) => setCakupanFilter(e.target.value as 'Semua' | ContactPerson['cakupan'])}
-            className="input-field px-3 py-1.5 text-xs"
-            aria-label="Filter cakupan narahubung"
-          >
-            <option value="Semua">Semua Cakupan</option>
-            <option value="Publik & Umum">Publik &amp; Umum</option>
-            <option value="Khusus Dai (Ikhwan)">Khusus Dai (Ikhwan)</option>
-            <option value="Khusus Daiyah (Akhwat)">Khusus Daiyah (Akhwat)</option>
-            <option value="Administrasi & Kafalah">Administrasi &amp; Kafalah</option>
-          </select>
 
-          <select
-            value={contactTable.sortKey}
-            onChange={(e) => contactTable.toggleSort(e.target.value as ContactSortKey)}
-            className="input-field px-3 py-1.5 text-xs"
-            aria-label="Urutkan narahubung"
-          >
-            <option value="nama">Urut: Nama</option>
-            <option value="divisi">Urut: Divisi</option>
-            <option value="cakupan">Urut: Cakupan</option>
-          </select>
-          <button
-            type="button"
-            onClick={() => contactTable.toggleSort(contactTable.sortKey)}
-            className="rounded-lg border px-2.5 py-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
-            style={{
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--text-secondary)',
-            }}
-          >
-            {contactTable.sortDir === 'asc' ? 'A → Z' : 'Z → A'}
-          </button>
-        </div>
+        <select
+          value={cakupanFilter}
+          onChange={(e) => setCakupanFilter(e.target.value as 'Semua' | ContactPerson['cakupan'])}
+          className="input-field !min-h-0 h-9 w-full lg:col-span-3 px-2.5 text-xs"
+          aria-label="Filter cakupan narahubung"
+        >
+          <option value="Semua">Semua Cakupan</option>
+          <option value="Publik & Umum">Publik &amp; Umum</option>
+          <option value="Khusus Dai (Ikhwan)">Khusus Dai (Ikhwan)</option>
+          <option value="Khusus Daiyah (Akhwat)">Khusus Daiyah (Akhwat)</option>
+          <option value="Administrasi & Kafalah">Administrasi &amp; Kafalah</option>
+        </select>
+
+        <select
+          value={contactTable.sortKey}
+          onChange={(e) => contactTable.toggleSort(e.target.value as ContactSortKey)}
+          className="input-field !min-h-0 h-9 w-full lg:col-span-3 px-2.5 text-xs"
+          aria-label="Urutkan narahubung"
+        >
+          <option value="nama">Urut: Nama</option>
+          <option value="divisi">Urut: Divisi</option>
+          <option value="cakupan">Urut: Cakupan</option>
+        </select>
+
+        <button
+          type="button"
+          onClick={() => contactTable.toggleSort(contactTable.sortKey)}
+          className="h-9 w-full lg:col-span-1 rounded-lg border px-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            color: 'var(--text-secondary)',
+          }}
+        >
+          {contactTable.sortDir === 'asc' ? 'A → Z' : 'Z → A'}
+        </button>
       </div>
 
       {isLoading && contactTable.paginatedItems.length === 0 ? (

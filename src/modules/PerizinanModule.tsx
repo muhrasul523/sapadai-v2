@@ -804,80 +804,80 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
   return (
     <div className="space-y-4">
       {/* Header */}
-      <div className="surface-card p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="surface-card p-4 sm:p-5 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <span
             className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0"
             style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
           >
             <CalendarOff className="h-5 w-5" />
           </span>
-          <div>
+          <div className="min-w-0">
             <h1 className="text-lg sm:text-xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
               {isDaiRole
-                ? 'Perizinan & Cuti Semesteran Saya'
+                ? 'Perizinan & Cuti Saya'
                 : isFemaleScope
                   ? 'Perizinan & Cuti Daiyah'
                   : isSuperAdmin
-                    ? 'Perizinan & Cuti Dai & Daiyah'
+                    ? 'Perizinan & Cuti'
                     : 'Perizinan & Cuti Dai'}
             </h1>
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              Jatah cuti semesteran {quotaCuti} hari (Sem 1: Sep–Feb · Sem 2: Mar–Agu). Kelebihan di atas {quotaCuti} hari tercatat sebagai Izin.
+              Jatah cuti {quotaCuti} hari/semester (Sem 1: Sep–Feb · Sem 2: Mar–Agu). Kelebihannya tercatat sebagai Izin.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {isDaiRole ? (
             <div
-              className="inline-flex rounded-xl p-1 border"
+              className="inline-flex flex-wrap rounded-xl p-1 border max-w-full"
               style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
             >
               <button
                 type="button"
                 onClick={() => setDaiTab('riwayat')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer"
                 style={
                   daiTab === 'riwayat'
                     ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
                     : { color: 'var(--text-secondary)' }
                 }
               >
-                <CalendarCheck2 className="h-3.5 w-3.5" />
-                Riwayat &amp; Saldo Cuti
+                <CalendarCheck2 className="h-3.5 w-3.5 shrink-0" />
+                Riwayat &amp; Saldo
               </button>
               <button
                 type="button"
                 onClick={() => setDaiTab('ajukan')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer"
                 style={
                   daiTab === 'ajukan'
                     ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
                     : { color: 'var(--text-secondary)' }
                 }
               >
-                <Plus className="h-3.5 w-3.5" />
-                Ajukan Izin / Cuti
+                <Plus className="h-3.5 w-3.5 shrink-0" />
+                Ajukan Izin
               </button>
             </div>
           ) : (
             <div
-              className="inline-flex flex-wrap rounded-xl p-1 border"
+              className="inline-flex flex-wrap rounded-xl p-1 border max-w-full"
               style={{ backgroundColor: 'var(--bg-muted)', borderColor: 'var(--border-subtle)' }}
             >
               <button
                 type="button"
                 onClick={() => setReviewerTab('pengajuan')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer"
                 style={
                   reviewerTab === 'pengajuan'
                     ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
                     : { color: 'var(--text-secondary)' }
                 }
               >
-                <FileCheck2 className="h-3.5 w-3.5" />
-                Daftar Pengajuan
+                <FileCheck2 className="h-3.5 w-3.5 shrink-0" />
+                Pengajuan
                 {reviewerKpi.menunggu > 0 && (
                   <span className="ml-0.5 rounded-full px-1.5 py-0.2 text-[10px] font-black bg-amber-500 text-white">
                     {reviewerKpi.menunggu}
@@ -887,29 +887,29 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setReviewerTab('rekap_semester')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer"
                 style={
                   reviewerTab === 'rekap_semester'
                     ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
                     : { color: 'var(--text-secondary)' }
                 }
               >
-                <CalendarClock className="h-3.5 w-3.5" />
-                Rekap Cuti Semester
+                <CalendarClock className="h-3.5 w-3.5 shrink-0" />
+                Rekap Cuti
               </button>
               {isSuperAdmin && (
                 <button
                   type="button"
                   onClick={() => setReviewerTab('pengaturan')}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer"
                   style={
                     reviewerTab === 'pengaturan'
                       ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
                       : { color: 'var(--text-secondary)' }
                   }
                 >
-                  <Settings2 className="h-3.5 w-3.5" />
-                  Jenis Perizinan
+                  <Settings2 className="h-3.5 w-3.5 shrink-0" />
+                  Jenis Izin
                 </button>
               )}
             </div>
@@ -920,7 +920,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
               type="button"
               onClick={handleRefresh}
               disabled={refreshing || isLoading}
-              className="btn-secondary text-xs"
+              className="btn-secondary text-xs whitespace-nowrap"
             >
               {refreshing || isLoading ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
@@ -942,14 +942,14 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
           <div className="surface-card p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-xs font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                <CalendarClock className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                <CalendarClock className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
                 Saldo Jatah Cuti &amp; Izin Semesteran
               </div>
               <select
                 aria-label="Pilih Semester"
                 value={selectedSemester.key}
                 onChange={(e) => setSelectedSemesterKey(e.target.value)}
-                className="input-field py-1 px-2.5 text-xs font-bold"
+                className="input-field !w-full sm:!w-auto !min-h-0 h-8 py-1 px-2.5 text-xs font-bold"
               >
                 {availableSemesters.map((sem) => (
                   <option key={sem.key} value={sem.key}>
@@ -1502,7 +1502,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                 aria-label="Filter Jenis Perizinan"
                 value={jenisFilter}
                 onChange={(e) => setJenisFilter(e.target.value)}
-                className="input-field py-1.5 px-2.5 text-xs font-semibold"
+                className="input-field !w-full sm:!w-auto !min-h-0 h-9 py-1.5 px-2.5 text-xs font-semibold"
               >
                 <option value="ALL">Semua Jenis Izin</option>
                 {leaveTypes.map((jt) => (
@@ -1516,7 +1516,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                 aria-label="Filter Wilayah"
                 value={wilayahFilter}
                 onChange={(e) => setWilayahFilter(e.target.value)}
-                className="input-field py-1.5 px-2.5 text-xs font-semibold"
+                className="input-field !w-full sm:!w-auto !min-h-0 h-9 py-1.5 px-2.5 text-xs font-semibold"
               >
                 <option value="ALL">Semua Wilayah</option>
                 {wilayahOptions.map((w) => (
@@ -1526,7 +1526,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                 ))}
               </select>
 
-              <div className="inline-flex items-center gap-1.5 rounded-lg border px-2 py-1" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-muted)' }}>
+              <div className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 h-9" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-muted)' }}>
                 <input
                   id="toggle-sem-filter"
                   type="checkbox"
@@ -1534,7 +1534,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                   onChange={(e) => setSemesterFilterEnabled(e.target.checked)}
                   className="accent-teal-600"
                 />
-                <label htmlFor="toggle-sem-filter" className="text-[11px] font-bold cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                <label htmlFor="toggle-sem-filter" className="text-[11px] font-bold cursor-pointer whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
                   Semester:
                 </label>
                 <select
@@ -1555,14 +1555,14 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                 </select>
               </div>
 
-              <div className="relative flex-1 min-w-[180px]">
+              <div className="relative flex-1 min-w-[200px]">
                 <Search className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-50" />
                 <input
                   type="text"
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="Cari nama, ID, alasan..."
-                  className="input-field w-full py-1.5 pl-8 pr-2.5 text-xs"
+                  className="input-field !min-h-0 h-9 w-full py-1.5 pl-8 pr-2.5 text-xs"
                 />
               </div>
             </div>
@@ -1698,7 +1698,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                 aria-label="Pilih Semester Rekap"
                 value={selectedSemester.key}
                 onChange={(e) => setSelectedSemesterKey(e.target.value)}
-                className="input-field py-1.5 px-2.5 text-xs font-bold"
+                className="input-field !w-full sm:!w-auto !min-h-0 h-9 py-1.5 px-2.5 text-xs font-bold"
               >
                 {availableSemesters.map((s) => (
                   <option key={s.key} value={s.key}>

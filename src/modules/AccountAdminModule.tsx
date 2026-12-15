@@ -544,19 +544,17 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   return (
     <div className="space-y-5">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-            Akun Seluruh Dai &amp; Daiyah
+      <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="min-w-0">
+          <h1 className="text-xl sm:text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+            Akun Dai &amp; Daiyah
           </h1>
-          <p className="mt-1 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            Khusus Super Admin — Kelola nomor WhatsApp, kata sandi (default tersembunyi), waktu update terakhir, dan import massal Sheet{' '}
-            <span className="font-mono-code font-semibold">Akun</span>. Hanya akun berstatus{' '}
-            <strong>Aktif</strong> yang dapat masuk ke aplikasi.
+          <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
+            Kelola nomor WhatsApp, kata sandi, dan impor akun. Hanya akun berstatus <strong>Aktif</strong> yang dapat login.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {canShowSelfTab && (
             <div
               className="inline-flex items-center rounded-xl border p-0.5 text-xs font-semibold"
@@ -700,66 +698,64 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
       </div>
 
       {/* Filter Bar */}
-      <div className="surface-card p-4 flex flex-col lg:flex-row lg:items-center gap-3">
-        <div className="relative flex-1">
+      <div className="surface-card p-3.5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-12 gap-2.5 items-center">
+        <div className="relative sm:col-span-2 xl:col-span-4">
           <Search
-            className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
+            className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
             style={{ color: 'var(--text-muted)' }}
           />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari ID Dai, Nama, Nomor WA (628...), atau Email..."
-            className="input-field w-full pl-10 pr-3.5 py-2 text-xs"
+            placeholder="Cari ID Dai, Nama, WA, atau Email..."
+            className="input-field !min-h-0 h-9 w-full pl-9 pr-3 text-xs"
           />
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-xs">
-          <select
-            value={genderFilter}
-            onChange={(e) => setGenderFilter(e.target.value as 'ALL' | 'L' | 'P')}
-            className="input-field px-3 py-2 text-xs font-medium"
-          >
-            <option value="ALL">Semua Gender</option>
-            <option value="L">Dai (Laki-laki)</option>
-            <option value="P">Daiyah (Perempuan)</option>
-          </select>
+        <select
+          value={genderFilter}
+          onChange={(e) => setGenderFilter(e.target.value as 'ALL' | 'L' | 'P')}
+          className="input-field !min-h-0 h-9 w-full xl:col-span-2 px-2.5 text-xs font-medium"
+        >
+          <option value="ALL">Semua Gender</option>
+          <option value="L">Dai (Laki-laki)</option>
+          <option value="P">Daiyah (Perempuan)</option>
+        </select>
 
-          <select
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'AKTIF' | 'NONAKTIF')}
-            className="input-field px-3 py-2 text-xs font-medium"
-          >
-            <option value="ALL">Semua Status</option>
-            <option value="AKTIF">Aktif (Bisa Login)</option>
-            <option value="NONAKTIF">Tidak Aktif (Diblokir)</option>
-          </select>
+        <select
+          value={statusFilter}
+          onChange={(e) => setStatusFilter(e.target.value as 'ALL' | 'AKTIF' | 'NONAKTIF')}
+          className="input-field !min-h-0 h-9 w-full xl:col-span-2 px-2.5 text-xs font-medium"
+        >
+          <option value="ALL">Semua Status</option>
+          <option value="AKTIF">Aktif (Bisa Login)</option>
+          <option value="NONAKTIF">Tidak Aktif</option>
+        </select>
 
-          <select
-            value={passFilter}
-            onChange={(e) => setPassFilter(e.target.value as 'ALL' | 'CUSTOM' | 'DEFAULT')}
-            className="input-field px-3 py-2 text-xs font-medium"
-          >
-            <option value="ALL">Semua Status Sandi</option>
-            <option value="CUSTOM">Sandi Sudah Diatur</option>
-            <option value="DEFAULT">Sandi Default / Kosong</option>
-          </select>
+        <select
+          value={passFilter}
+          onChange={(e) => setPassFilter(e.target.value as 'ALL' | 'CUSTOM' | 'DEFAULT')}
+          className="input-field !min-h-0 h-9 w-full xl:col-span-2 px-2.5 text-xs font-medium"
+        >
+          <option value="ALL">Semua Sandi</option>
+          <option value="CUSTOM">Sudah Diatur</option>
+          <option value="DEFAULT">Default / Kosong</option>
+        </select>
 
-          <button
-            type="button"
-            onClick={toggleShowAllPasswords}
-            className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-bold cursor-pointer transition-colors"
-            style={{
-              borderColor: showAllPasswords ? 'var(--accent-primary)' : 'var(--border-subtle)',
-              backgroundColor: showAllPasswords ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
-              color: showAllPasswords ? 'var(--accent-primary)' : 'var(--text-primary)',
-            }}
-          >
-            {showAllPasswords ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
-            <span>{showAllPasswords ? 'Sembunyikan Semua Password' : 'Tampilkan Semua Password'}</span>
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={toggleShowAllPasswords}
+          className="h-9 w-full xl:col-span-2 inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap"
+          style={{
+            borderColor: showAllPasswords ? 'var(--accent-primary)' : 'var(--border-subtle)',
+            backgroundColor: showAllPasswords ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+            color: showAllPasswords ? 'var(--accent-primary)' : 'var(--text-primary)',
+          }}
+        >
+          {showAllPasswords ? <EyeOff className="h-3.5 w-3.5 shrink-0" /> : <Eye className="h-3.5 w-3.5 shrink-0" />}
+          <span className="truncate">{showAllPasswords ? 'Tutup Sandi' : 'Lihat Sandi'}</span>
+        </button>
       </div>
 
       {/* Data Table */}

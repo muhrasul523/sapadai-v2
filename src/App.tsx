@@ -832,6 +832,9 @@ export default function App() {
             kinerjaInit={kinerjaInit}
             kinerjaReports={kinerjaReports}
             kinerjaVerifikasi={kinerjaVerifikasi}
+            requireVerifiedForNilaiAndKafalah={Boolean(
+              kinerjaScoringConfig.kafalahTariff?.requireVerifiedForNilaiAndKafalah
+            )}
             isLoading={isDataLoading}
             onNavigate={handleSelectMenu}
           />
@@ -1065,6 +1068,9 @@ export default function App() {
             onNavigateToBobot={
               session.role === 'super_admin' ? () => handleSelectMenu('bobot_kinerja') : undefined
             }
+            onNavigateToSettings={
+              session.role === 'super_admin' ? () => handleSelectMenu('konfigurasi_gas') : undefined
+            }
             onNavigateToTanggungan={
               session.role === 'super_admin' ||
               session.role === 'admin' ||
@@ -1272,6 +1278,38 @@ export default function App() {
             suite={suite}
             branding={branding}
             onSaveBranding={handleSaveBranding}
+            scoringConfig={kinerjaScoringConfig}
+            savingScoringConfig={savingScoringConfig}
+            onSaveScoringConfig={async (nextCfg) => {
+              setSavingScoringConfig(true);
+              setKinerjaScoringConfig(nextCfg);
+              try {
+                const res = await apiService.saveKinerjaScoringConfig(nextCfg, {
+                  actorId: currentUser.id,
+                  actorName: currentUser.namaLengkap,
+                  actorRole: session.role,
+                });
+                setKinerjaScoringConfig(res.config);
+                if (!res.ok && res.error) {
+                  showToast(res.error);
+                  return false;
+                }
+                if (res.backendNeedsRedeploy) {
+                  showToast(
+                    'Tersimpan di perangkat ini. Perbarui deploy Code.gs (New Version) agar tersimpan ke Sheet 17_Pengaturan_Sistem.'
+                  );
+                  return false;
+                }
+                return true;
+              } finally {
+                setSavingScoringConfig(false);
+              }
+            }}
+            tanggunganConfig={kafalahTanggunganConfig}
+            onSaveTanggunganConfig={handleSaveKafalahTanggunganConfig}
+            leaveConfig={leaveConfig}
+            onSaveLeaveConfig={handleSaveLeaveConfig}
+            onNavigate={handleSelectMenu}
             onUpdateSuite={handleUpdateSuite}
             onReloadData={handleReloadData}
             onResetSuperAdminSuite={handleResetSuperAdminSuite}

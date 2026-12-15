@@ -264,6 +264,7 @@ html[data-theme="classic"].dark {
 /* Base typography and smooth hardware-accelerated scrolling */
 html {
   font-family: var(--font-sans);
+  overflow-x: clip;
 }
 
 body {
@@ -276,6 +277,7 @@ body {
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   min-height: 100vh;
+  overflow-x: clip;
 }
 
 .dark body {
@@ -289,6 +291,8 @@ body {
     border: 1px solid var(--border-subtle);
     border-radius: var(--card-radius);
     box-shadow: var(--card-shadow);
+    max-width: 100%;
+    min-width: 0;
   }
 
   .surface-muted {

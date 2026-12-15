@@ -1702,6 +1702,54 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   )}
                 </button>
               </div>
+
+              {/* Aturan Wajib Verifikasi Laporan */}
+              <div
+                className="md:col-span-2 rounded-xl border p-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3"
+                style={{
+                  borderColor: draft.kafalahTariff.requireVerifiedForNilaiAndKafalah
+                    ? 'rgba(245,158,11,0.5)'
+                    : 'var(--border-subtle)',
+                  backgroundColor: draft.kafalahTariff.requireVerifiedForNilaiAndKafalah
+                    ? 'rgba(245,158,11,0.08)'
+                    : 'var(--bg-surface-muted)',
+                }}
+              >
+                <div className="space-y-1">
+                  <div className="text-xs font-extrabold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                    <CheckCircle2
+                      className={`h-4 w-4 shrink-0 ${
+                        draft.kafalahTariff.requireVerifiedForNilaiAndKafalah
+                          ? 'text-amber-600 dark:text-amber-400'
+                          : 'opacity-60'
+                      }`}
+                    />
+                    6. Wajib Verifikasi Laporan untuk Menampilkan Nilai Kinerja &amp; Kafalah
+                  </div>
+                  <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                    {draft.kafalahTariff.requireVerifiedForNilaiAndKafalah
+                      ? 'Aktif: Jika laporan kinerja belum diverifikasi (Diterima), maka nilai kinerja dan nominal kafalah tidak akan dimunculkan.'
+                      : 'Nonaktif: Seluruh laporan kinerja yang sudah masuk langsung memunculkan nilai kinerja dan estimasi kafalah.'}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() =>
+                    updateKafalahTariff({
+                      requireVerifiedForNilaiAndKafalah:
+                        !draft.kafalahTariff.requireVerifiedForNilaiAndKafalah,
+                    })
+                  }
+                  className={`inline-flex h-9 items-center justify-center gap-1.5 rounded-xl px-4 text-xs font-extrabold border transition cursor-pointer shrink-0 whitespace-nowrap ${
+                    draft.kafalahTariff.requireVerifiedForNilaiAndKafalah
+                      ? 'bg-amber-600 text-white border-amber-600'
+                      : 'border-[var(--border-subtle)] bg-[var(--bg-surface)] text-[var(--text-primary)] hover:bg-black/5 dark:hover:bg-white/5'
+                  }`}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {draft.kafalahTariff.requireVerifiedForNilaiAndKafalah ? 'Aktif (Wajib Verifikasi)' : 'Nonaktif'}
+                </button>
+              </div>
             </div>
           </section>
 

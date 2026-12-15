@@ -975,7 +975,8 @@ function buildScoringSettingsRows_(coreObj, tariffObj, nowStr, actorStr) {
     tunjanganIstriRp: tariffObj.tunjanganIstriRp,
     tunjanganAnakRp: tariffObj.tunjanganAnakRp,
     batasMaksimalKafalahRp: tariffObj.batasMaksimalKafalahRp,
-    showRincianKafalahToDai: Boolean(tariffObj.showRincianKafalahToDai)
+    showRincianKafalahToDai: Boolean(tariffObj.showRincianKafalahToDai),
+    requireVerifiedForNilaiAndKafalah: Boolean(tariffObj.requireVerifiedForNilaiAndKafalah)
   };
   return [
     {
@@ -1021,7 +1022,8 @@ function buildScoringSettingsRows_(coreObj, tariffObj, nowStr, actorStr) {
         ' | Istri: ' + formatRupiahGas_(tariffMain.tunjanganIstriRp) +
         ' | Anak: ' + formatRupiahGas_(tariffMain.tunjanganAnakRp) +
         ' | Batas Maks: ' + (tariffMain.batasMaksimalKafalahRp > 0 ? formatRupiahGas_(tariffMain.batasMaksimalKafalahRp) : 'Tanpa Batas') +
-        ' | Rincian Dai: ' + (tariffMain.showRincianKafalahToDai ? 'Tampil' : 'Sembunyi'),
+        ' | Rincian Dai: ' + (tariffMain.showRincianKafalahToDai ? 'Tampil' : 'Sembunyi') +
+        ' | Wajib Verifikasi: ' + (tariffMain.requireVerifiedForNilaiAndKafalah ? 'Aktif' : 'Nonaktif'),
       nilai_json: JSON.stringify(tariffMain),
       diperbarui_pada: nowStr,
       diperbarui_oleh: actorStr
@@ -5088,6 +5090,7 @@ function getDefaultKafalahTariffConfig_() {
     tunjanganAnakRp: 75000,
     batasMaksimalKafalahRp: 3500000,
     showRincianKafalahToDai: false,
+    requireVerifiedForNilaiAndKafalah: false,
     tunjanganAmanah: {},
     tunjanganWilayah: {}
   };
@@ -5129,6 +5132,7 @@ function normalizeKafalahTariffConfig_(raw, fallbackBase) {
       tunjanganAnakRp: def.tunjanganAnakRp,
       batasMaksimalKafalahRp: def.batasMaksimalKafalahRp,
       showRincianKafalahToDai: Boolean(def.showRincianKafalahToDai),
+      requireVerifiedForNilaiAndKafalah: Boolean(def.requireVerifiedForNilaiAndKafalah),
       tunjanganAmanah: sanitizeNominalMap_(def.tunjanganAmanah),
       tunjanganWilayah: sanitizeNominalMap_(def.tunjanganWilayah)
     };
@@ -5152,6 +5156,9 @@ function normalizeKafalahTariffConfig_(raw, fallbackBase) {
     showRincianKafalahToDai: (raw.showRincianKafalahToDai !== undefined)
       ? parseBooleanFlag_(raw.showRincianKafalahToDai, def.showRincianKafalahToDai)
       : Boolean(def.showRincianKafalahToDai),
+    requireVerifiedForNilaiAndKafalah: (raw.requireVerifiedForNilaiAndKafalah !== undefined)
+      ? parseBooleanFlag_(raw.requireVerifiedForNilaiAndKafalah, def.requireVerifiedForNilaiAndKafalah)
+      : Boolean(def.requireVerifiedForNilaiAndKafalah),
     tunjanganAmanah: (raw.tunjanganAmanah && typeof raw.tunjanganAmanah === 'object')
       ? sanitizeNominalMap_(raw.tunjanganAmanah)
       : sanitizeNominalMap_(def.tunjanganAmanah),

@@ -108,6 +108,7 @@ interface KafalahModuleProps {
   isLoading: boolean;
   onRefresh?: () => Promise<void>;
   onNavigateToBobot?: () => void;
+  onNavigateToSettings?: () => void;
   onNavigateToTanggungan?: () => void;
   onSaveKafalahCap?: (nextCapRp: number) => Promise<boolean>;
   onToggleShowRincianDai?: (nextShow: boolean) => Promise<boolean>;
@@ -259,6 +260,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   isLoading,
   onRefresh,
   onNavigateToBobot,
+  onNavigateToSettings,
   onNavigateToTanggungan,
   onSaveKafalahCap,
   onToggleShowRincianDai,
@@ -610,7 +612,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
       tanggunganPihakLain += r.tanggunganPihakLain;
       tanggunganPersaudaraan += r.tanggunganPersaudaraan;
       tanggunganDpp += r.tanggunganDpp;
-      if (r.hasReport) {
+      if (r.hasReport && !r.nilaiTersembunyiBelumVerifikasi) {
         reportedCount += 1;
         sumNilai += r.nilaiKinerja;
       }
@@ -1588,29 +1590,35 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   {renderReportStatusPill(myRow)}
                 </div>
                 <div className="text-3xl font-black tabular-nums" style={{ color: 'var(--accent-primary)' }}>
-                  {formatRupiah(myRow.totalKafalah)}
+                  {myRow.nilaiTersembunyiBelumVerifikasi ? '—' : formatRupiah(myRow.totalKafalah)}
                 </div>
-                <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  {showRincianToDai && (
-                    myRow.isKafalahKhusus ? (
-                      <span className="rounded-full px-2 py-0.5 text-[11px] font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300">
-                        Kafalah Khusus
+                {myRow.nilaiTersembunyiBelumVerifikasi ? (
+                  <div className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                    Nilai kinerja &amp; kafalah akan tampil setelah laporan diverifikasi.
+                  </div>
+                ) : (
+                  <div className="flex flex-wrap items-center gap-2 text-xs" style={{ color: 'var(--text-secondary)' }}>
+                    {showRincianToDai && (
+                      myRow.isKafalahKhusus ? (
+                        <span className="rounded-full px-2 py-0.5 text-[11px] font-bold bg-amber-500/15 text-amber-800 dark:text-amber-300">
+                          Kafalah Khusus
+                        </span>
+                      ) : (
+                        <span>
+                          Nilai Kinerja: <strong className="tabular-nums">{formatScoreId(myRow.nilaiKinerja)}</strong>
+                        </span>
+                      )
+                    )}
+                    {myRow.terminLabel && (
+                      <span className="rounded-full px-2 py-0.5 text-[11px] font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300">
+                        {myRow.terminLabel}
                       </span>
-                    ) : (
-                      <span>
-                        Nilai Kinerja: <strong className="tabular-nums">{formatScoreId(myRow.nilaiKinerja)}</strong>
-                      </span>
-                    )
-                  )}
-                  {myRow.terminLabel && (
-                    <span className="rounded-full px-2 py-0.5 text-[11px] font-bold bg-sky-500/15 text-sky-700 dark:text-sky-300">
-                      {myRow.terminLabel}
-                    </span>
-                  )}
-                </div>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {showRincianToDai && (
+              {showRincianToDai && !myRow.nilaiTersembunyiBelumVerifikasi && (
                 <button
                   type="button"
                   onClick={() => setDetailRow(myRow)}
@@ -2144,10 +2152,18 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                           {showRincianToDai && (
                             <>
                               <td className="py-2.5 px-3 text-right tabular-nums font-bold">
-                                {row.isKafalahKhusus ? 'Khusus' : row.hasReport ? formatScoreId(row.nilaiKinerja) : '—'}
+                                {row.nilaiTersembunyiBelumVerifikasi
+                                  ? '—'
+                                  : row.isKafalahKhusus
+                                    ? 'Khusus'
+                                    : row.hasReport
+                                      ? formatScoreId(row.nilaiKinerja)
+                                      : '—'}
                               </td>
                               <td className="py-2.5 px-3 text-right tabular-nums">
-                                {formatRupiah(row.isKafalahKhusus ? row.kafalahKhususNominal : row.kafalahPokok)}
+                                {row.nilaiTersembunyiBelumVerifikasi
+                                  ? '—'
+                                  : formatRupiah(row.isKafalahKhusus ? row.kafalahKhususNominal : row.kafalahPokok)}
                               </td>
                               <td className="py-2.5 px-3 text-right tabular-nums">
                                 {row.tunjanganKinerja > 0 ? formatRupiah(row.tunjanganKinerja) : '—'}
@@ -2164,18 +2180,26 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                             </>
                           )}
                           <td className="py-2.5 px-3 text-right tabular-nums font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                            <div>{formatRupiah(row.totalKafalah)}</div>
-                            {showRincianToDai && row.isTerkenaBatasMaksimal && (
-                              <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
-                                Kena Batas
+                            {row.nilaiTersembunyiBelumVerifikasi ? (
+                              <span className="inline-flex rounded-full px-2 py-0.5 text-[10px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                                Belum Diverifikasi
                               </span>
+                            ) : (
+                              <>
+                                <div>{formatRupiah(row.totalKafalah)}</div>
+                                {showRincianToDai && row.isTerkenaBatasMaksimal && (
+                                  <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-bold bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                                    Kena Batas
+                                  </span>
+                                )}
+                              </>
                             )}
                           </td>
                           <td className="py-2.5 px-3 text-right tabular-nums">
                             <div className="font-semibold text-indigo-700 dark:text-indigo-300">
                               {row.tanggunganPihakLain > 0 ? formatRupiah(row.tanggunganPihakLain) : '—'}
                             </div>
-                            {pihakText && (
+                            {!row.nilaiTersembunyiBelumVerifikasi && pihakText && (
                               <div className="text-[10px] truncate max-w-[160px] ml-auto" style={{ color: 'var(--text-muted)' }}>
                                 {pihakText}
                               </div>
@@ -2185,14 +2209,14 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                             <div className="font-semibold text-sky-700 dark:text-sky-300">
                               {row.tanggunganPersaudaraan > 0 ? formatRupiah(row.tanggunganPersaudaraan) : '—'}
                             </div>
-                            {persaudaraanText && (
+                            {!row.nilaiTersembunyiBelumVerifikasi && persaudaraanText && (
                               <div className="text-[10px] truncate max-w-[165px] ml-auto" style={{ color: 'var(--text-muted)' }}>
                                 {persaudaraanText}
                               </div>
                             )}
                           </td>
                           <td className="py-2.5 px-3 text-right tabular-nums font-black text-teal-700 dark:text-teal-400">
-                            {formatRupiah(row.tanggunganDpp)}
+                            {row.nilaiTersembunyiBelumVerifikasi ? '—' : formatRupiah(row.tanggunganDpp)}
                           </td>
                           <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
                             {row.kafalahDisalurkan > 0 ? formatRupiah(row.kafalahDisalurkan) : '—'}
@@ -2202,14 +2226,18 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                           </td>
                           {showRincianToDai && (
                             <td className="py-2.5 px-3 text-center">
-                              <button
-                                type="button"
-                                onClick={() => setDetailRow(row)}
-                                className="btn-secondary text-[11px] py-1 px-2"
-                              >
-                                <Eye className="h-3.5 w-3.5" />
-                                Detail
-                              </button>
+                              {row.nilaiTersembunyiBelumVerifikasi ? (
+                                <span style={{ color: 'var(--text-muted)' }}>—</span>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setDetailRow(row)}
+                                  className="btn-secondary text-[11px] py-1 px-2"
+                                >
+                                  <Eye className="h-3.5 w-3.5" />
+                                  Detail
+                                </button>
+                              )}
                             </td>
                           )}
                         </tr>
@@ -2244,26 +2272,26 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   // ============================================================================
   return (
     <div className="space-y-4">
-      {/* Header & Aksi Utama */}
-      <div className="surface-card p-4 sm:p-5 flex flex-col xl:flex-row xl:items-center xl:justify-between gap-3.5">
+      {/* Header & Aksi Utama — Rapi tanpa meluber */}
+      <div className="surface-card p-4 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
           <span
-            className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0"
+            className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0"
             style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
           >
-            <Wallet className="h-5 w-5" />
+            <Wallet className="h-4.5 w-4.5" />
           </span>
           <div className="min-w-0">
-            <h1 className="text-lg sm:text-xl font-extrabold tracking-tight truncate" style={{ color: 'var(--text-primary)' }}>
+            <h1 className="text-lg font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
               Kafalah
             </h1>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              Kalkulasi otomatis bulanan (bulat ribuan) dari Nilai Kinerja, Bonus KUD, Tunjangan, Batas Maksimal, Izin/Cuti, hingga beban Lajnah Dai DPP.
+            <p className="text-xs leading-snug" style={{ color: 'var(--text-muted)' }}>
+              Rekap bulanan nilai kinerja, tunjangan, izin/cuti, dan pembagian tanggungan.
             </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           {adminViewTab === 'rekap_bulanan' && availableMonths.length > 0 && (
             <div
               className="inline-flex h-9 items-center rounded-xl border px-1"
@@ -2281,7 +2309,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
               <select
                 value={selectedYm}
                 onChange={(e) => handleChangeMonth(e.target.value)}
-                className="bg-transparent px-2 py-1 text-xs font-extrabold focus:outline-none cursor-pointer"
+                className="bg-transparent px-1.5 py-1 text-xs font-extrabold focus:outline-none cursor-pointer"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {availableMonths.map((ym) => (
@@ -2302,61 +2330,12 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
             </div>
           )}
 
-          {onToggleShowRincianDai && (
-            <button
-              type="button"
-              onClick={handleToggleRincianDai}
-              disabled={togglingRincian}
-              className={`inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold cursor-pointer transition whitespace-nowrap ${
-                showRincianToDai
-                  ? 'bg-teal-600 text-white border-teal-600 hover:bg-teal-700'
-                  : 'border-[var(--border-subtle)] bg-[var(--bg-surface-muted)] text-[var(--text-primary)] hover:opacity-90'
-              }`}
-              title={
-                showRincianToDai
-                  ? 'Saat ini akun Dai/Daiyah bisa melihat rincian komponen kafalah. Klik untuk menyembunyikan.'
-                  : 'Saat ini akun Dai/Daiyah hanya melihat total, tanggungan & penyaluran. Klik untuk menampilkan rincian.'
-              }
-            >
-              {togglingRincian ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" />
-              ) : showRincianToDai ? (
-                <Eye className="h-3.5 w-3.5 shrink-0" />
-              ) : (
-                <EyeOff className="h-3.5 w-3.5 shrink-0" />
-              )}
-              <span>Rincian {terms.dai}: {showRincianToDai ? 'Tampil' : 'Sembunyi'}</span>
-            </button>
-          )}
-
-          {onSaveKafalahCap && (
-            <button
-              type="button"
-              onClick={() => {
-                setCapDraftRp(activeCapRp);
-                setCapModalOpen(true);
-              }}
-              className="inline-flex h-9 items-center gap-1.5 rounded-xl border px-3 text-xs font-extrabold cursor-pointer transition hover:opacity-90 whitespace-nowrap"
-              style={{
-                borderColor: 'rgba(245,158,11,0.45)',
-                backgroundColor: 'rgba(245,158,11,0.10)',
-                color: '#b45309',
-              }}
-              title="Ubah batasan maksimal kafalah bulanan"
-            >
-              <ShieldAlert className="h-3.5 w-3.5 shrink-0" />
-              <span className="tabular-nums">
-                Batas Maks: {activeCapRp > 0 ? formatRupiah(activeCapRp) : 'Tanpa Batas'}
-              </span>
-            </button>
-          )}
-
           {onRefresh && (
             <button
               type="button"
               onClick={handleRefresh}
               disabled={refreshing || isLoading}
-              className="btn-secondary h-9 text-xs"
+              className="btn-secondary h-9 px-3 text-xs"
             >
               <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
               Segarkan
@@ -2364,19 +2343,48 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           )}
 
           {adminViewTab === 'rekap_bulanan' && (
-            <button type="button" onClick={handleExportExcel} className="btn-secondary h-9 text-xs">
+            <button type="button" onClick={handleExportExcel} className="btn-secondary h-9 px-3 text-xs">
               <Download className="h-3.5 w-3.5" />
-              Unduh Excel
+              Excel
             </button>
           )}
 
-          {isSuperAdmin && onNavigateToBobot && (
-            <button type="button" onClick={onNavigateToBobot} className="btn-primary h-9 text-xs">
+          {isSuperAdmin && (onNavigateToSettings || onNavigateToBobot) && (
+            <button
+              type="button"
+              onClick={onNavigateToSettings || onNavigateToBobot}
+              className="btn-primary h-9 px-3 text-xs"
+              title="Buka menu Pengaturan terpusat (Rincian Dai, Wajib Verifikasi, Batas Maks & Tarif)"
+            >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              Atur Tarif &amp; Bobot
+              Pengaturan
             </button>
           )}
         </div>
+      </div>
+
+      {/* Info ringkas aturan aktif */}
+      <div className="flex flex-wrap items-center gap-2 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+        <span
+          className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold"
+          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+        >
+          {showRincianToDai ? <Eye className="h-3 w-3 text-teal-600" /> : <EyeOff className="h-3 w-3 opacity-70" />}
+          Rincian {terms.dai}: <strong>{showRincianToDai ? 'Tampil' : 'Sembunyi'}</strong>
+        </span>
+        <span
+          className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 font-semibold tabular-nums"
+          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+        >
+          <ShieldAlert className="h-3 w-3 text-amber-600" />
+          Batas Maks: <strong>{activeCapRp > 0 ? formatRupiah(activeCapRp) : 'Tanpa Batas'}</strong>
+        </span>
+        {Boolean(normalizedConfig.kafalahTariff.requireVerifiedForNilaiAndKafalah) && (
+          <span className="inline-flex items-center gap-1.5 rounded-lg border border-amber-500/35 bg-amber-500/10 px-2.5 py-1 font-semibold text-amber-800 dark:text-amber-300">
+            <CheckCircle2 className="h-3 w-3" />
+            Wajib Verifikasi Laporan Aktif
+          </span>
+        )}
       </div>
 
       {/* Tab Switcher: Rekap Bulanan vs Daftar & Grafik per Bulan */}
@@ -2885,13 +2893,25 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                         </div>
                       </td>
                       <td className="py-2.5 px-2.5 text-right tabular-nums">
-                        <div className="font-extrabold" style={{ color: row.hasReport ? 'var(--text-primary)' : 'var(--text-muted)' }}>
-                          {row.hasReport ? formatScoreId(row.nilaiKinerja) : '—'}
+                        <div
+                          className="font-extrabold"
+                          style={{
+                            color:
+                              row.hasReport && !row.nilaiTersembunyiBelumVerifikasi
+                                ? 'var(--text-primary)'
+                                : 'var(--text-muted)',
+                          }}
+                        >
+                          {row.hasReport && !row.nilaiTersembunyiBelumVerifikasi
+                            ? formatScoreId(row.nilaiKinerja)
+                            : '—'}
                         </div>
                         <div className="mt-0.5">{renderReportStatusPill(row)}</div>
                       </td>
                       <td className="py-2.5 px-2.5 text-right tabular-nums font-semibold">
-                        {row.isKafalahKhusus ? (
+                        {row.nilaiTersembunyiBelumVerifikasi ? (
+                          <span style={{ color: 'var(--text-muted)' }}>—</span>
+                        ) : row.isKafalahKhusus ? (
                           <div>
                             <span className="text-amber-700 dark:text-amber-300 font-extrabold">
                               {formatRupiah(row.kafalahKhususNominal)}
@@ -2920,12 +2940,14 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                         <div className="font-medium">
                           {row.tunjanganKeluarga > 0 ? formatRupiah(row.tunjanganKeluarga) : '—'}
                         </div>
-                        {!row.isKafalahKhusus && (row.jumlahIstri > 0 || row.jumlahAnak > 0) && (
-                          <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                            {row.gender === 'L' ? `${formatNumberId(row.jumlahIstri)}I · ` : ''}
-                            {formatNumberId(row.jumlahAnak)}A
-                          </div>
-                        )}
+                        {!row.nilaiTersembunyiBelumVerifikasi &&
+                          !row.isKafalahKhusus &&
+                          (row.jumlahIstri > 0 || row.jumlahAnak > 0) && (
+                            <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                              {row.gender === 'L' ? `${formatNumberId(row.jumlahIstri)}I · ` : ''}
+                              {formatNumberId(row.jumlahAnak)}A
+                            </div>
+                          )}
                       </td>
                       <td className="py-2.5 px-2.5 text-right tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
                         {row.penambah > 0 ? `+${formatRupiah(row.penambah)}` : '—'}
@@ -2934,7 +2956,9 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                         {row.pengurang > 0 ? `-${formatRupiah(row.pengurang)}` : '—'}
                       </td>
                       <td className="py-2.5 px-2.5 text-right tabular-nums">
-                        {row.potonganIzin > 0 ? (
+                        {row.nilaiTersembunyiBelumVerifikasi ? (
+                          '—'
+                        ) : row.potonganIzin > 0 ? (
                           <div>
                             <div className="font-bold text-rose-600 dark:text-rose-400">
                               -{formatRupiah(row.potonganIzin)}
@@ -2960,11 +2984,19 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                             : undefined
                         }
                       >
-                        <div>{formatRupiah(row.totalKafalah)}</div>
-                        {row.isTerkenaBatasMaksimal && (
-                          <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-extrabold bg-amber-500/20 text-amber-800 dark:text-amber-300 mt-0.5">
-                            Kena Batas
+                        {row.nilaiTersembunyiBelumVerifikasi ? (
+                          <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                            —
                           </span>
+                        ) : (
+                          <>
+                            <div>{formatRupiah(row.totalKafalah)}</div>
+                            {row.isTerkenaBatasMaksimal && (
+                              <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-extrabold bg-amber-500/20 text-amber-800 dark:text-amber-300 mt-0.5">
+                                Kena Batas
+                              </span>
+                            )}
+                          </>
                         )}
                       </td>
                       <td className="py-2.5 px-2.5 text-right tabular-nums text-indigo-700 dark:text-indigo-300 font-semibold">
@@ -2974,7 +3006,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                         {row.tanggunganPersaudaraan > 0 ? formatRupiah(row.tanggunganPersaudaraan) : '—'}
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums font-black text-teal-700 dark:text-teal-400">
-                        {formatRupiah(row.tanggunganDpp)}
+                        {row.nilaiTersembunyiBelumVerifikasi ? '—' : formatRupiah(row.tanggunganDpp)}
                       </td>
                       <td className="py-2.5 px-2.5 text-center">
                         <button

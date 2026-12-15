@@ -241,7 +241,11 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
     }
   }, [latestReportedOrdinal]);
 
+  const requireVerified = Boolean(scoringConfig.kafalahTariff?.requireVerifiedForNilaiAndKafalah);
   const [verifFilter, setVerifFilter] = useState<'all_submitted' | 'approved_only'>('all_submitted');
+  const effectiveVerifFilter: 'all_submitted' | 'approved_only' = requireVerified
+    ? 'approved_only'
+    : verifFilter;
   const [selectedProvinsi, setSelectedProvinsi] = useState<string>('ALL');
   const [selectedGender, setSelectedGender] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [selectedLevelId, setSelectedLevelId] = useState<string>('ALL');
@@ -436,7 +440,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
         const uid = String(u.id || '').trim().toUpperCase();
         const rep = reportIndex.get(`${uid}__${m.ordinal}`);
         if (!rep) return false;
-        if (verifFilter === 'approved_only') {
+        if (effectiveVerifFilter === 'approved_only') {
           return resolveDaiMonthVerificationStatus(u.id, m.label, rep, verifikasiList).status === 'Diterima';
         }
         return true;
@@ -444,7 +448,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
       if (anyHasReport) return idx;
     }
     return visibleMonths.length - 1;
-  }, [visibleMonths, metricId, targetUsers, reportIndex, verifFilter, verifikasiList]);
+  }, [visibleMonths, metricId, targetUsers, reportIndex, effectiveVerifFilter, verifikasiList]);
 
   // Hitung baris tren lengkap per Dai
   const allDaiTrendRows: DaiTrendSummaryRow[] = useMemo(() => {
@@ -457,7 +461,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
         const rep = reportIndex.get(`${uid}__${m.ordinal}`) || null;
         const verif = resolveDaiMonthVerificationStatus(u.id, m.label, rep, verifikasiList);
         const passesVerif =
-          rep !== null && (verifFilter === 'all_submitted' || verif.status === 'Diterima');
+          rep !== null && (effectiveVerifFilter === 'all_submitted' || verif.status === 'Diterima');
         const evalResult = passesVerif ? evaluateKinerjaReport(rep, scoringConfig, u.gender) : null;
         const leaveSummary = getDaiMonthLeaveSummary(
           u.id,

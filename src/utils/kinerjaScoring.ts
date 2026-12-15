@@ -216,6 +216,7 @@ export const DEFAULT_KAFALAH_TARIFF_CONFIG: KafalahTariffConfig = {
   tunjanganAnakRp: 75000,
   batasMaksimalKafalahRp: 3500000,
   showRincianKafalahToDai: false,
+  requireVerifiedForNilaiAndKafalah: false,
   tunjanganAmanah: {},
   tunjanganWilayah: {},
 };
@@ -271,6 +272,10 @@ export function normalizeKafalahTariffConfig(
       typeof raw.showRincianKafalahToDai === 'boolean'
         ? raw.showRincianKafalahToDai
         : DEFAULT_KAFALAH_TARIFF_CONFIG.showRincianKafalahToDai,
+    requireVerifiedForNilaiAndKafalah:
+      typeof raw.requireVerifiedForNilaiAndKafalah === 'boolean'
+        ? raw.requireVerifiedForNilaiAndKafalah
+        : Boolean(DEFAULT_KAFALAH_TARIFF_CONFIG.requireVerifiedForNilaiAndKafalah),
     tunjanganAmanah: sanitizeNominalMap(raw.tunjanganAmanah),
     tunjanganWilayah: sanitizeNominalMap(raw.tunjanganWilayah),
   };
