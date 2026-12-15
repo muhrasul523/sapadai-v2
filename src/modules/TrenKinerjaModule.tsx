@@ -47,7 +47,7 @@ import {
   useTablePagination,
   type SortDirection,
 } from '../components/DataTableControls';
-import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
+import { SearchableSelectDropdown, UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import type {
   AuthRole,
   KinerjaInitData,
@@ -247,6 +247,8 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
   const effectiveVerifFilter: 'all_submitted' | 'approved_only' = requireVerified
     ? 'approved_only'
     : verifFilter;
+  const [statusKeaktifanFilter, setStatusKeaktifanFilter] = useState<'AKTIF' | 'ALL' | 'NONAKTIF'>('AKTIF');
+  const [reportScopeFilter, setReportScopeFilter] = useState<'ALL' | 'HAS_REPORT' | 'VERIFIED_ONLY' | 'NO_REPORT'>('ALL');
   const [selectedProvinsi, setSelectedProvinsi] = useState<string>('ALL');
   const [selectedGender, setSelectedGender] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [selectedLevelId, setSelectedLevelId] = useState<string>('ALL');
@@ -359,7 +361,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
     [metricOptions, metricId]
   );
 
-  // Target pengguna sesuai role & filter gender/provinsi
+  // Target pengguna sesuai role & filter status keaktifan/gender/provinsi
   const targetUsers = useMemo(() => {
     if (isPersonal) return [currentUser];
     return scopedUsers.filter((u) => {
@@ -370,19 +372,16 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
         );
         if (!hasRep) return false;
       }
-      if (!isActiveDaiStatus(u.statusKeaktifan)) {
-        const hasRep = reports.some(
-          (r) => String(r.id_pengguna || '').trim().toUpperCase() === uidUp
-        );
-        if (!hasRep) return false;
-      }
+      const isAktif = isActiveDaiStatus(u.statusKeaktifan);
+      if (statusKeaktifanFilter === 'AKTIF' && !isAktif) return false;
+      if (statusKeaktifanFilter === 'NONAKTIF' && isAktif) return false;
       if (isSuperAdmin && selectedGender !== 'ALL' && u.gender !== selectedGender) return false;
       if (selectedProvinsi !== 'ALL' && (u.provinsiPenempatan || 'Belum Diatur') !== selectedProvinsi) {
         return false;
       }
       return true;
     });
-  }, [isPersonal, currentUser, scopedUsers, reports, isSuperAdmin, selectedGender, selectedProvinsi]);
+  }, [isPersonal, currentUser, scopedUsers, reports, statusKeaktifanFilter, isSuperAdmin, selectedGender, selectedProvinsi]);
 
   const provinceOptions = useMemo(() => {
     const set = new Set<string>();
@@ -577,10 +576,18 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
     lastActiveMonthIdx,
   ]);
 
-  // Terapkan filter level, perizinan, individu, pencarian, dan pengurutan (strict null-last!)
+  // Terapkan filter cakupan laporan, level, perizinan, individu, pencarian, dan pengurutan (strict null-last!)
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     let list = allDaiTrendRows.filter((row) => {
+      if (reportScopeFilter === 'HAS_REPORT' && row.reportedMonths === 0) return false;
+      if (reportScopeFilter === 'NO_REPORT' && row.reportedMonths > 0) return false;
+      if (
+        reportScopeFilter === 'VERIFIED_ONLY' &&
+        !row.cells.some((c) => Boolean(c.report) && c.verifStatus === 'Diterima')
+      ) {
+        return false;
+      }
       if (selectedLevelId !== 'ALL' && row.latestLevelId !== selectedLevelId) return false;
       if (!isPersonal && selectedDaiId !== 'ALL' && row.daiId !== selectedDaiId) return false;
       if (leaveFilter === 'has_leave' && !row.hasAnyLeaveInRange) return false;
@@ -683,6 +690,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
     return list;
   }, [
     allDaiTrendRows,
+    reportScopeFilter,
     selectedLevelId,
     isPersonal,
     selectedDaiId,
@@ -738,6 +746,8 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
       metricId,
       startMonthOrd,
       endMonthOrd,
+      statusKeaktifanFilter,
+      reportScopeFilter,
       verifFilter,
       selectedProvinsi,
       selectedGender,
@@ -762,9 +772,9 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
     return null;
   }, [isPersonal, selectedDaiId, allDaiTrendRows]);
 
-  // Data Grafik Tren Bulanan — mengikuti filteredRows agar selaras 100% dengan filter aktif!
+  // Data Grafik Tren Bulanan — mengikuti filteredRows 100% agar sinkron dengan filter & perhitungan aktif
   const monthlyChartData = useMemo(() => {
-    const pool = filteredRows.length > 0 ? filteredRows : allDaiTrendRows;
+    const pool = filteredRows;
     return visibleMonths.map((m, idx) => {
       const vals = pool
         .map((r) => r.cells[idx]?.metricValue)
@@ -787,7 +797,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
         target: selectedMetric.target ?? null,
       };
     });
-  }, [visibleMonths, filteredRows, allDaiTrendRows, focusSingleRow, selectedMetric.target, metricId]);
+  }, [visibleMonths, filteredRows, focusSingleRow, selectedMetric.target, metricId]);
 
   const levelDistributionData = useMemo(() => {
     return scoringConfig.levels.map((lvl, idx) => {
@@ -902,6 +912,8 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
 
   const hasActiveFilters =
     metricId !== 'overall_score' ||
+    statusKeaktifanFilter !== 'AKTIF' ||
+    reportScopeFilter !== 'ALL' ||
     verifFilter !== 'all_submitted' ||
     selectedProvinsi !== 'ALL' ||
     selectedGender !== 'ALL' ||
@@ -912,6 +924,8 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
 
   const resetAllFilters = () => {
     setMetricId('overall_score');
+    setStatusKeaktifanFilter('AKTIF');
+    setReportScopeFilter('ALL');
     setVerifFilter('all_submitted');
     setSelectedProvinsi('ALL');
     setSelectedGender('ALL');
@@ -1003,22 +1017,22 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
   };
 
   return (
-    <div className="space-y-4">
+    <div className="space-y-3.5">
       {/* Header */}
-      <div className="surface-card p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-        <div className="flex items-center gap-3">
+      <div className="surface-card px-4 py-3 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+        <div className="flex items-center gap-3 min-w-0">
           <span
-            className="h-10 w-10 rounded-xl flex items-center justify-center shrink-0"
+            className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0"
             style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
           >
-            <TrendingUp className="h-5 w-5" />
+            <TrendingUp className="h-4.5 w-4.5" />
           </span>
-          <div>
-            <h1 className="text-lg sm:text-xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+          <div className="min-w-0">
+            <h1 className="text-base sm:text-lg font-extrabold tracking-tight truncate" style={{ color: 'var(--text-primary)' }}>
               {pageTitle}
             </h1>
-            <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              Analisis capaian &amp; nilai kinerja (0–100), level bulanan, serta catatan perizinan/cuti mulai Oktober 2026.
+            <p className="text-xs truncate" style={{ color: 'var(--text-muted)' }}>
+              Analisis capaian &amp; nilai kinerja (0–100), level bulanan, serta catatan perizinan/cuti.
             </p>
           </div>
         </div>
@@ -1058,43 +1072,26 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
         enableKelompokFilter={!isPersonal}
         leadingSlot={
           <div className="flex flex-wrap items-center gap-1.5">
-            <select
-              aria-label="Indikator atau Metrik yang Ditampilkan"
+            <SearchableSelectDropdown
+              ariaLabel="Indikator atau Metrik yang Ditampilkan"
               value={metricId}
-              onChange={(e) => setMetricId(e.target.value)}
-              className="input-field !min-h-0 h-9 py-1 px-2.5 text-xs font-bold max-w-[210px] sm:max-w-[240px]"
-            >
-              <optgroup label="Penilaian Utama">
-                <option value="overall_score">Nilai Kinerja (0–100)</option>
-              </optgroup>
-              <optgroup label="A. Karya Unggulan (Jumlah Capaian)">
-                {metricOptions
+              onChange={setMetricId}
+              isActive={metricId !== 'overall_score'}
+              placeholder="Cari indikator..."
+              className="w-[185px] sm:w-[215px]"
+              options={[
+                { value: 'overall_score', label: 'Nilai Kinerja (0–100)', group: 'Penilaian Utama' },
+                ...metricOptions
                   .filter((o) => o.group === 'karya')
-                  .map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.label}
-                    </option>
-                  ))}
-              </optgroup>
-              <optgroup label="B–E. Indikator Kinerja">
-                {metricOptions
+                  .map((o) => ({ value: o.id, label: o.label, group: 'A. Karya Unggulan' })),
+                ...metricOptions
                   .filter((o) => o.group === 'indicator')
-                  .map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.label}
-                    </option>
-                  ))}
-              </optgroup>
-              <optgroup label="Perizinan & Cuti">
-                {metricOptions
+                  .map((o) => ({ value: o.id, label: o.label, group: 'B–E. Indikator Kinerja' })),
+                ...metricOptions
                   .filter((o) => o.group === 'leave')
-                  .map((o) => (
-                    <option key={o.id} value={o.id}>
-                      {o.label}
-                    </option>
-                  ))}
-              </optgroup>
-            </select>
+                  .map((o) => ({ value: o.id, label: o.label, group: 'Perizinan & Cuti' })),
+              ]}
+            />
 
             <div
               className="inline-flex items-center gap-1 rounded-lg border px-2 h-9 shrink-0"
@@ -1148,8 +1145,40 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
         fields={[
           {
             type: 'segmented',
+            id: 'tkj-keaktifan',
+            label: 'Status Keaktifan',
+            value: statusKeaktifanFilter,
+            defaultValue: 'AKTIF',
+            placement: 'inline',
+            hidden: isPersonal,
+            options: [
+              { value: 'AKTIF', label: 'Aktif' },
+              { value: 'ALL', label: 'Semua' },
+              { value: 'NONAKTIF', label: 'Nonaktif' },
+            ],
+            onChange: (v) => setStatusKeaktifanFilter(v as 'AKTIF' | 'ALL' | 'NONAKTIF'),
+          },
+          {
+            type: 'segmented',
+            id: 'tkj-report-scope',
+            label: 'Cakupan & Hitung Laporan',
+            value: reportScopeFilter,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            hidden: isPersonal,
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'HAS_REPORT', label: 'Mengisi Laporan' },
+              { value: 'VERIFIED_ONLY', label: 'Terverifikasi' },
+              { value: 'NO_REPORT', label: 'Belum Lapor' },
+            ],
+            onChange: (v) =>
+              setReportScopeFilter(v as 'ALL' | 'HAS_REPORT' | 'VERIFIED_ONLY' | 'NO_REPORT'),
+          },
+          {
+            type: 'segmented',
             id: 'tkj-verif',
-            label: 'Cakupan Verifikasi',
+            label: 'Cakupan Verifikasi Nilai',
             value: verifFilter,
             defaultValue: 'all_submitted',
             placement: 'popover',
@@ -1169,8 +1198,8 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
             hidden: !isSuperAdmin,
             options: [
               { value: 'ALL', label: 'Semua' },
-              { value: 'L', label: 'Dai' },
-              { value: 'P', label: 'Daiyah' },
+              { value: 'L', label: 'Dai Saja' },
+              { value: 'P', label: 'Daiyah Saja' },
             ],
             onChange: (v) => setSelectedGender(v as 'ALL' | 'L' | 'P'),
           },

@@ -241,20 +241,20 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           : `${currentUser.kabupatenPenempatan}, ${currentUser.provinsiPenempatan} · SK ${currentUser.nomorSK}`;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {/* Contextual Header */}
-      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4">
-        <div>
-          <p className="text-xs font-semibold" style={{ color: 'var(--accent-primary)' }}>
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-3">
+        <div className="min-w-0">
+          <p className="text-[11px] font-semibold truncate" style={{ color: 'var(--accent-primary)' }}>
             {scopeNotice}
           </p>
           <h1
-            className="mt-1 text-2xl sm:text-3xl font-extrabold tracking-tight"
+            className="mt-0.5 text-xl sm:text-2xl font-extrabold tracking-tight truncate"
             style={{ color: 'var(--text-primary)' }}
           >
             Assalamu&apos;alaikum, {canonicalName}
           </h1>
-          <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
+          <p className="mt-0.5 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
             {isPersonal
               ? `Status keaktifan Anda: ${currentUser.statusKeaktifan} · Pantau laporan kinerja bulanan, kafalah, dan layanan perizinan.`
               : 'Ringkasan pelaporan bulanan, capaian kinerja, serta antrean verifikasi administrasi.'}

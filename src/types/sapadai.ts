@@ -83,6 +83,7 @@ export interface UiExperienceConfig {
   themeRotationInterval: UiRotationInterval;
   defaultTheme: ThemeId;
   defaultPaletteByTheme: Record<string, string>;
+  paletteRotationMode?: 'fixed' | 'random_with_theme' | 'scheduled_random';
   enabledSidebars: SidebarStyleId[];
   sidebarRotationMode: UiRotationMode;
   sidebarRotationInterval: UiRotationInterval;
@@ -118,6 +119,7 @@ export type LeaveStatus = 'Menunggu' | 'Disetujui' | 'Ditolak';
 export type DocumentVisibility =
   | 'Publik'
   | 'Internal Dai & Daiyah'
+  | 'Khusus Dai'
   | 'Khusus Daiyah'
   | 'Khusus Admin';
 
@@ -754,18 +756,26 @@ export interface LeaveRequest {
   tanggalKeputusan?: string;
 }
 
+export interface DocumentCategoryItem {
+  id: string;
+  nama: string;
+  deskripsi?: string;
+  urutan: number;
+}
+
 export interface DocumentItem {
   id: string;
   judul: string;
-  kategori: 'SK & Regulasi' | 'Panduan Pelaporan' | 'SOP Kafalah' | 'Formulir' | 'Kurikulum Dakwah';
+  kategori: string;
   deskripsi: string;
   nomorDokumen?: string;
   visibility: DocumentVisibility;
   fileUrl: string;
-  formatFile: 'PDF' | 'DOCX' | 'XLSX' | 'Drive Folder';
+  formatFile: 'PDF' | 'JPG' | 'PNG' | 'LINK' | 'DOCX' | 'XLSX' | 'Drive Folder';
   ukuranFile: string;
   updatedAt: string;
   diunggahOleh: string;
+  diunggahOlehRole?: string;
 }
 
 export interface ContactPerson {
@@ -813,6 +823,7 @@ export interface SapadaiStateSnapshot {
   kafalah: KafalahRecord[];
   leaves: LeaveRequest[];
   documents: DocumentItem[];
+  documentCategories?: DocumentCategoryItem[];
   contacts: ContactPerson[];
   branding?: AppBrandingSettings;
   activityLogs?: ActivityLogItem[];

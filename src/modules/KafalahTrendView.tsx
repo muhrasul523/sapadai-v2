@@ -150,8 +150,11 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
   const [chartType, setChartType] = useState<'area' | 'bar'>('area');
   const [monthRange, setMonthRange] = useState<'ALL' | '6' | '12'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusKeaktifanFilter, setStatusKeaktifanFilter] = useState<'AKTIF' | 'ALL' | 'NONAKTIF'>('AKTIF');
+  const [reportScopeFilter, setReportScopeFilter] = useState<'ALL' | 'HAS_REPORT' | 'VERIFIED_ONLY' | 'NO_REPORT'>('ALL');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [provinsiFilters, setProvinsiFilters] = useState<string[]>([]);
+  const [selectedDaiId, setSelectedDaiId] = useState<string>('ALL');
   const [sortState, setSortState] = useState<{ key: string; dir: SortDirection }>({
     key: 'total',
     dir: 'desc',
@@ -171,15 +174,16 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
     return availableMonthsAsc;
   }, [availableMonthsAsc, monthRange]);
 
-  // Daftar kandidat Dai/Daiyah aktif atau yang memiliki laporan pada bulan yang ditampilkan
+  // Daftar kandidat Dai/Daiyah sesuai filter status keaktifan
   const candidateUsers = useMemo(() => {
     return scopedUsers.filter((u) => {
       if (u.role !== 'dai' && u.role !== 'daiyah') return false;
-      if (isActiveDaiStatus(u.statusKeaktifan)) return true;
-      const daiKey = String(u.id || '').trim().toUpperCase();
-      return visibleMonths.some((ym) => reportMaps.byDaiAndYm.has(`${daiKey}::${ym}`));
+      const isAktif = isActiveDaiStatus(u.statusKeaktifan);
+      if (statusKeaktifanFilter === 'AKTIF') return isAktif;
+      if (statusKeaktifanFilter === 'NONAKTIF') return !isAktif;
+      return true;
     });
-  }, [scopedUsers, visibleMonths, reportMaps]);
+  }, [scopedUsers, statusKeaktifanFilter]);
 
   const provinsiOptions = useMemo(() => {
     const set = new Set<string>();
@@ -247,6 +251,16 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
     const list = matrixRows
       .filter((item) => {
         if (isSuperAdmin && genderFilter !== 'ALL' && item.gender !== genderFilter) return false;
+        if (selectedDaiId !== 'ALL' && item.daiId !== selectedDaiId) return false;
+        if (reportScopeFilter !== 'ALL') {
+          const hasAnyRep = visibleMonths.some((ym) => Boolean(item.byMonth[ym]?.hasReport));
+          const hasAnyVerified = visibleMonths.some(
+            (ym) => Boolean(item.byMonth[ym]?.hasReport) && item.byMonth[ym]?.verifikasiStatus === 'Diterima'
+          );
+          if (reportScopeFilter === 'HAS_REPORT' && !hasAnyRep) return false;
+          if (reportScopeFilter === 'NO_REPORT' && hasAnyRep) return false;
+          if (reportScopeFilter === 'VERIFIED_ONLY' && !hasAnyVerified) return false;
+        }
         if (provinsiFilters.length > 0) {
           const matchesAnyMonthProv =
             provinsiFilters.includes(item.provinsiPenempatan) ||
@@ -307,6 +321,8 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
     matrixRows,
     isSuperAdmin,
     genderFilter,
+    selectedDaiId,
+    reportScopeFilter,
     provinsiFilters,
     searchQuery,
     visibleMonths,
@@ -320,7 +336,10 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
       metricKey,
       monthRange,
       searchQuery,
+      statusKeaktifanFilter,
+      reportScopeFilter,
       genderFilter,
+      selectedDaiId,
       provinsiFilters.join('|'),
       sortState.key,
       sortState.dir,
@@ -405,8 +424,11 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
 
   const resetFilters = () => {
     setSearchQuery('');
+    setStatusKeaktifanFilter('AKTIF');
+    setReportScopeFilter('ALL');
     setGenderFilter('ALL');
     setProvinsiFilters([]);
+    setSelectedDaiId('ALL');
     setMonthRange('ALL');
   };
 
@@ -461,18 +483,63 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
         fields={[
           {
             type: 'segmented',
+            id: 'kaf-trend-keaktifan',
+            label: 'Status Keaktifan',
+            value: statusKeaktifanFilter,
+            defaultValue: 'AKTIF',
+            placement: 'inline',
+            options: [
+              { value: 'AKTIF', label: 'Aktif' },
+              { value: 'ALL', label: 'Semua' },
+              { value: 'NONAKTIF', label: 'Nonaktif' },
+            ],
+            onChange: (v) => setStatusKeaktifanFilter(v as 'AKTIF' | 'ALL' | 'NONAKTIF'),
+          },
+          {
+            type: 'segmented',
             id: 'kaf-trend-gender',
             label: 'Kategori (Dai / Daiyah)',
             value: genderFilter,
             defaultValue: 'ALL',
-            placement: 'inline',
+            placement: 'popover',
             hidden: !isSuperAdmin,
             options: [
               { value: 'ALL', label: 'Semua' },
-              { value: 'L', label: 'Dai' },
-              { value: 'P', label: 'Daiyah' },
+              { value: 'L', label: 'Dai Saja' },
+              { value: 'P', label: 'Daiyah Saja' },
             ],
             onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
+          },
+          {
+            type: 'segmented',
+            id: 'kaf-trend-report-scope',
+            label: 'Cakupan & Hitung Laporan',
+            value: reportScopeFilter,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            options: [
+              { value: 'ALL', label: 'Semua' },
+              { value: 'HAS_REPORT', label: 'Mengisi Laporan' },
+              { value: 'VERIFIED_ONLY', label: 'Terverifikasi' },
+              { value: 'NO_REPORT', label: 'Belum Lapor' },
+            ],
+            onChange: (v) =>
+              setReportScopeFilter(v as 'ALL' | 'HAS_REPORT' | 'VERIFIED_ONLY' | 'NO_REPORT'),
+          },
+          {
+            type: 'select',
+            id: 'kaf-trend-dai',
+            label: `Fokus ${terms.dai} Tertentu`,
+            value: selectedDaiId,
+            defaultValue: 'ALL',
+            placement: 'popover',
+            options: [
+              { value: 'ALL', label: `Semua ${terms.dai} (${formatNumberId(matrixRows.length)})` },
+              ...[...matrixRows]
+                .sort((a, b) => a.namaDai.localeCompare(b.namaDai, 'id'))
+                .map((r) => ({ value: r.daiId, label: `${r.namaDai} (${r.daiId})` })),
+            ],
+            onChange: setSelectedDaiId,
           },
           {
             type: 'multiselect',
@@ -510,9 +577,9 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
       />
 
       {/* 4 Kartu KPI Multi-Bulan */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
         <div
-          className="surface-card p-4 space-y-1.5 border-2"
+          className="surface-card p-3.5 space-y-1 border-2 min-w-0"
           style={{ borderColor: 'var(--accent-primary)', backgroundColor: 'var(--accent-soft)' }}
         >
           <div
@@ -522,46 +589,46 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
             <span className="truncate">Akumulasi · {activeMetric.shortLabel}</span>
             <Wallet className="h-4 w-4 shrink-0" />
           </div>
-          <div className="text-xl sm:text-2xl font-black tabular-nums" style={{ color: 'var(--accent-primary)' }}>
+          <div className="text-lg sm:text-xl font-black tabular-nums truncate" style={{ color: 'var(--accent-primary)' }}>
             {formatRupiah(kpi.totalAkumulasi)}
           </div>
-          <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+          <div className="text-[11px] tabular-nums truncate" style={{ color: 'var(--text-secondary)' }}>
             {formatNumberId(visibleMonths.length)} bulan · {formatNumberId(filteredAndSorted.length)} {terms.dai}
           </div>
         </div>
 
-        <div className="surface-card p-4 space-y-1.5">
+        <div className="surface-card p-3.5 space-y-1 min-w-0">
           <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             <span className="truncate">Total Beban Lajnah Dai</span>
-            <Building2 className="h-4 w-4 text-teal-600 shrink-0" />
+            <Building2 className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
           </div>
-          <div className="text-xl sm:text-2xl font-black tabular-nums text-teal-700 dark:text-teal-400">
+          <div className="text-lg sm:text-xl font-black tabular-nums truncate" style={{ color: 'var(--accent-primary)' }}>
             {formatRupiah(kpi.totalDppAkumulasi)}
           </div>
-          <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+          <div className="text-[11px] tabular-nums truncate" style={{ color: 'var(--text-secondary)' }}>
             Akumulasi tanggungan DPP ({formatNumberId(visibleMonths.length)} bulan)
           </div>
         </div>
 
-        <div className="surface-card p-4 space-y-1.5">
+        <div className="surface-card p-3.5 space-y-1 min-w-0">
           <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             <span className="truncate">Rata-rata per Bulan</span>
             <TrendingUp className="h-4 w-4 text-sky-600 shrink-0" />
           </div>
-          <div className="text-xl sm:text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
+          <div className="text-lg sm:text-xl font-black tabular-nums truncate" style={{ color: 'var(--text-primary)' }}>
             {formatRupiah(kpi.avgPerBulan)}
           </div>
-          <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+          <div className="text-[11px] tabular-nums truncate" style={{ color: 'var(--text-secondary)' }}>
             Metrik aktif: {activeMetric.label}
           </div>
         </div>
 
-        <div className="surface-card p-4 space-y-1.5">
+        <div className="surface-card p-3.5 space-y-1 min-w-0">
           <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             <span className="truncate">Bulan Tertinggi</span>
             <Calendar className="h-4 w-4 text-amber-600 shrink-0" />
           </div>
-          <div className="text-xl sm:text-2xl font-black tabular-nums text-amber-700 dark:text-amber-300">
+          <div className="text-lg sm:text-xl font-black tabular-nums text-amber-700 dark:text-amber-300 truncate">
             {formatRupiah(kpi.peakValue)}
           </div>
           <div className="text-[11px] font-semibold truncate" style={{ color: 'var(--text-secondary)' }}>
@@ -571,15 +638,15 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
       </div>
 
       {/* Panel Grafik Tren Kafalah Bulanan */}
-      <section className="surface-card p-4 sm:p-5 space-y-3.5">
-        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
-          <div>
-            <h2 className="text-sm sm:text-base font-extrabold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
-              <BarChart3 className="h-4.5 w-4.5 text-teal-600 shrink-0" />
-              Grafik Tren Bulanan — {activeMetric.label}
+      <section className="surface-card p-3.5 sm:p-4 space-y-3">
+        <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
+          <div className="min-w-0">
+            <h2 className="text-sm sm:text-base font-extrabold flex items-center gap-2 truncate" style={{ color: 'var(--text-primary)' }}>
+              <BarChart3 className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+              <span className="truncate">Grafik Tren Bulanan — {activeMetric.label}</span>
             </h2>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-              Perbandingan total {activeMetric.label.toLowerCase()} dari bulan ke bulan berdasarkan penempatan dan laporan kinerja masing-masing bulan.
+              Perbandingan total {activeMetric.label.toLowerCase()} antar bulan sesuai filter aktif.
             </p>
           </div>
 
@@ -592,22 +659,22 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
               <button
                 type="button"
                 onClick={() => setChartType('area')}
-                className={`h-full px-2.5 rounded-md transition cursor-pointer ${
-                  chartType === 'area'
-                    ? 'bg-teal-600 text-white'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
+                className="h-full px-2.5 rounded-md transition cursor-pointer"
+                style={{
+                  backgroundColor: chartType === 'area' ? 'var(--accent-primary)' : 'transparent',
+                  color: chartType === 'area' ? 'var(--accent-on-primary, #ffffff)' : 'var(--text-secondary)',
+                }}
               >
                 Garis
               </button>
               <button
                 type="button"
                 onClick={() => setChartType('bar')}
-                className={`h-full px-2.5 rounded-md transition cursor-pointer ${
-                  chartType === 'bar'
-                    ? 'bg-teal-600 text-white'
-                    : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
+                className="h-full px-2.5 rounded-md transition cursor-pointer"
+                style={{
+                  backgroundColor: chartType === 'bar' ? 'var(--accent-primary)' : 'transparent',
+                  color: chartType === 'bar' ? 'var(--accent-on-primary, #ffffff)' : 'var(--text-secondary)',
+                }}
               >
                 Batang
               </button>

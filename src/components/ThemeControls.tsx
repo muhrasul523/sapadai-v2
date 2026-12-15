@@ -1,11 +1,14 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { Check, Moon, Palette, RotateCcw, Sparkles, Sun, X } from 'lucide-react';
+import { Check, Moon, Palette, RotateCcw, Shuffle, Sparkles, Sun, X } from 'lucide-react';
 import type { ColorMode, ThemeId, ToggleStyleId, UiExperienceConfig } from '../types/sapadai';
 import {
   DEFAULT_UI_EXPERIENCE_CONFIG,
   getOrderedEnabledThemes,
   getThemeDefinition,
+  getThemePalette,
+  pickRandomPaletteForTheme,
+  pickRandomThemeAndPalette,
 } from '../utils/uiExperience';
 import { SmartToggle } from './SmartToggle';
 
@@ -53,6 +56,10 @@ export const ThemeControls: React.FC<ThemeControlsProps> = ({
   }, [uiConfig]);
 
   const activeThemeDef = useMemo(() => getThemeDefinition(theme), [theme]);
+  const activePaletteDef = useMemo(
+    () => getThemePalette(theme, paletteId),
+    [theme, paletteId]
+  );
   const systemThemeDef = useMemo(
     () => getThemeDefinition(systemTheme || uiConfig.defaultTheme),
     [systemTheme, uiConfig.defaultTheme]
@@ -113,15 +120,15 @@ export const ThemeControls: React.FC<ThemeControlsProps> = ({
           </button>
         </div>
 
-        {/* Mode Terang/Gelap + Status Override */}
+        {/* Mode Terang/Gelap + Acak Warna/Tema + Status Override */}
         <div
-          className="px-4 sm:px-5 py-3 border-b flex flex-wrap items-center justify-between gap-3 shrink-0"
+          className="px-4 sm:px-5 py-2.5 border-b flex flex-wrap items-center justify-between gap-2.5 shrink-0"
           style={{
             borderColor: 'var(--border-subtle)',
             backgroundColor: 'var(--bg-surface-muted)',
           }}
         >
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
             <SmartToggle
               checked={mode === 'dark'}
               onChange={() => toggleMode()}
@@ -131,8 +138,36 @@ export const ThemeControls: React.FC<ThemeControlsProps> = ({
                   : activeToggleStyle
               }
               size="sm"
-              label={mode === 'dark' ? 'Mode Gelap Aktif' : 'Mode Terang Aktif'}
+              label={mode === 'dark' ? 'Mode Gelap' : 'Mode Terang'}
             />
+            <button
+              type="button"
+              onClick={() => {
+                const nextPal = pickRandomPaletteForTheme(theme, paletteId);
+                if (setPalette) {
+                  setPalette(nextPal);
+                } else {
+                  setTheme(theme, nextPal);
+                }
+              }}
+              className="btn-secondary !min-h-0 h-8 text-[11px] py-1 px-2.5"
+              title="Acak palet warna untuk tema yang sedang aktif"
+            >
+              <Shuffle className="h-3.5 w-3.5" />
+              Acak Warna
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                const picked = pickRandomThemeAndPalette(uiConfig, theme, paletteId);
+                setTheme(picked.theme, picked.paletteId);
+              }}
+              className="btn-secondary !min-h-0 h-8 text-[11px] py-1 px-2.5"
+              title="Acak gaya tema sekaligus palet warnanya"
+            >
+              <Sparkles className="h-3.5 w-3.5" />
+              Acak Tema &amp; Warna
+            </button>
           </div>
 
           {isUserOverride && clearUserThemeOverride ? (
@@ -141,11 +176,11 @@ export const ThemeControls: React.FC<ThemeControlsProps> = ({
               onClick={() => {
                 clearUserThemeOverride();
               }}
-              className="btn-secondary text-[11px] py-1 px-2.5"
+              className="btn-secondary !min-h-0 h-8 text-[11px] py-1 px-2.5"
               title={`Kembali mengikuti tema global sistem (${systemThemeDef.name})`}
             >
               <RotateCcw className="h-3.5 w-3.5" />
-              Ikuti Sistem ({systemThemeDef.name})
+              Ikuti Sistem
             </button>
           ) : (
             <span
@@ -153,7 +188,7 @@ export const ThemeControls: React.FC<ThemeControlsProps> = ({
               style={{ color: 'var(--accent-primary)' }}
             >
               <Sparkles className="h-3.5 w-3.5" />
-              Mengikuti Tema Sistem
+              Ikuti Sistem
             </span>
           )}
         </div>
@@ -274,7 +309,8 @@ export const ThemeControls: React.FC<ThemeControlsProps> = ({
           }}
         >
           <span className="truncate">
-            Aktif: <strong style={{ color: 'var(--text-primary)' }}>{activeThemeDef.name}</strong>
+            Aktif: <strong style={{ color: 'var(--text-primary)' }}>{activeThemeDef.name}</strong> ·{' '}
+            <span>{activePaletteDef.name}</span>
           </span>
           <button
             type="button"

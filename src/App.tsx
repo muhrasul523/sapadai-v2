@@ -51,6 +51,7 @@ import type {
   AppBrandingSettings,
   AuthRole,
   ContactPerson,
+  DocumentCategoryItem,
   DocumentItem,
   KafalahRecord,
   KafalahTanggunganConfig,
@@ -983,14 +984,46 @@ export default function App() {
     return { ok: res.ok, error: res.error };
   };
 
-  const handleSaveDocument = async (doc: DocumentItem) => {
-    const next = await apiService.upsertDocument(doc);
-    setSnapshot(next);
+  const handleSaveDocument = async (
+    doc: DocumentItem,
+    fileData?: { name: string; mimeType: string; dataUrl: string }
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await apiService.upsertDocument(doc, {
+      fileData: fileData
+        ? {
+            name: fileData.name,
+            mimeType: fileData.mimeType,
+            base64: fileData.dataUrl,
+          }
+        : null,
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role,
+    });
+    setSnapshot(res.snapshot);
+    return { ok: res.ok, error: res.error };
   };
 
   const handleDeleteDocument = async (docId: string) => {
-    const next = await apiService.deleteDocument(docId);
+    const next = await apiService.deleteDocument(docId, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role,
+    });
     setSnapshot(next);
+  };
+
+  const handleSaveDocumentCategories = async (
+    categories: DocumentCategoryItem[],
+    renamedMap?: Record<string, string>
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await apiService.saveDocumentCategories(categories, renamedMap, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role,
+    });
+    setSnapshot(res.snapshot);
+    return { ok: res.ok, error: res.error };
   };
 
   const handleSaveContact = async (contact: ContactPerson) => {
@@ -1431,10 +1464,12 @@ export default function App() {
             role={session.role}
             currentUser={currentUser}
             documents={snapshot.documents}
+            documentCategories={snapshot.documentCategories}
             contacts={snapshot.contacts}
             isLoading={isDataLoading}
             onSaveDocument={handleSaveDocument}
             onDeleteDocument={handleDeleteDocument}
+            onSaveCategories={handleSaveDocumentCategories}
             onSaveContact={handleSaveContact}
             onToast={showToast}
           />

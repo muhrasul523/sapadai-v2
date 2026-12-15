@@ -13,6 +13,7 @@ import type {
   AuthRole,
   BackendConfig,
   ContactPerson,
+  DocumentCategoryItem,
   DocumentItem,
   DriveFolderEntry,
   KafalahRecord,
@@ -545,6 +546,9 @@ export const apiService = {
               kafalah: Array.isArray(json.data.kafalah) ? json.data.kafalah : [],
               leaves: Array.isArray(json.data.leaves) ? json.data.leaves : [],
               documents: Array.isArray(json.data.documents) ? json.data.documents : [],
+              documentCategories: Array.isArray(json.data.documentCategories)
+                ? json.data.documentCategories
+                : prevSnap.documentCategories,
               contacts: Array.isArray(json.data.contacts) ? json.data.contacts : [],
               branding: json.data.branding
                 ? saveBrandingLocal(json.data.branding as Partial<AppBrandingSettings>)
@@ -1556,21 +1560,81 @@ export const apiService = {
     };
   },
 
-  async upsertDocument(doc: DocumentItem): Promise<SapadaiStateSnapshot> {
+  async upsertDocument(
+    doc: DocumentItem,
+    options?: {
+      fileData?: { name: string; mimeType: string; base64: string } | null;
+      actorId?: string;
+      actorName?: string;
+      actorRole?: string;
+    }
+  ): Promise<{ snapshot: SapadaiStateSnapshot; ok: boolean; error?: string; document?: DocumentItem }> {
+    const res = await this.postToGasIfEnabled('saveDocumentWithFile', {
+      document: doc,
+      fileData: options?.fileData || null,
+      actorId: options?.actorId,
+      actorName: options?.actorName,
+      actorRole: options?.actorRole,
+    });
+    const savedDoc: DocumentItem =
+      res.ok && res.data && res.data.document
+        ? (res.data.document as DocumentItem)
+        : doc;
     const snap = this.loadLocalSnapshot();
-    const idx = snap.documents.findIndex((d) => d.id === doc.id);
-    if (idx >= 0) snap.documents[idx] = doc;
-    else snap.documents.unshift(doc);
+    const idx = snap.documents.findIndex((d) => d.id === savedDoc.id);
+    if (idx >= 0) snap.documents[idx] = savedDoc;
+    else snap.documents.unshift(savedDoc);
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('upsertDocument', doc);
-    return snap;
+    return {
+      snapshot: snap,
+      ok: res.ok,
+      error: res.error,
+      document: savedDoc,
+    };
   },
 
-  async deleteDocument(docId: string): Promise<SapadaiStateSnapshot> {
+  async deleteDocument(
+    docId: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<SapadaiStateSnapshot> {
     const snap = this.loadLocalSnapshot();
     snap.documents = snap.documents.filter((d) => d.id !== docId);
     this.saveLocalSnapshot(snap);
+    await this.postToGasIfEnabled('deleteDocument', {
+      id: docId,
+      actorId: actor?.actorId,
+      actorName: actor?.actorName,
+      actorRole: actor?.actorRole,
+    });
     return snap;
+  },
+
+  async saveDocumentCategories(
+    categories: DocumentCategoryItem[],
+    renamedMap?: Record<string, string>,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ snapshot: SapadaiStateSnapshot; ok: boolean; error?: string }> {
+    const ordered = categories.map((c, idx) => ({ ...c, urutan: idx + 1 }));
+    const res = await this.postToGasIfEnabled('saveDocumentCategories', {
+      categories: ordered,
+      renamedMap: renamedMap || {},
+      actorId: actor?.actorId,
+      actorName: actor?.actorName,
+      actorRole: actor?.actorRole,
+    });
+    const finalCats: DocumentCategoryItem[] =
+      res.ok && res.data && Array.isArray(res.data.categories)
+        ? (res.data.categories as DocumentCategoryItem[])
+        : ordered;
+    const snap = this.loadLocalSnapshot();
+    snap.documentCategories = finalCats;
+    if (renamedMap && Object.keys(renamedMap).length > 0) {
+      snap.documents = snap.documents.map((d) =>
+        renamedMap[d.kategori] ? { ...d, kategori: renamedMap[d.kategori] } : d
+      );
+    }
+    this.saveLocalSnapshot(snap);
+    return { snapshot: snap, ok: res.ok, error: res.error };
   },
 
   async upsertContact(contact: ContactPerson): Promise<SapadaiStateSnapshot> {

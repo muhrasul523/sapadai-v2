@@ -21,13 +21,16 @@
  * 15_Riwayat_Login        : Log Aktivitas Login Portal (tanpa menyimpan sandi polos)
  * 16_Tanggungan_Kafalah   : Pengaturan Termin, Penambah, Pengurang, Khusus, Tanggungan & Persaudaraan
  * 17_Pengaturan_Sistem    : Pusat Penyimpanan Seluruh Pengaturan Semua Menu (Bobot, Level, Bonus KUD, Tarif Kafalah, Amanah, Wilayah, Tanggungan, Perizinan, Laporan, Verifikator, Drive & Gateway)
+ * 18_Kelompok_Dai         : Daftar Kelompok Dai & Penanggung Jawab (PJ Dai)
  *
  * Cara Deploy / Pembaruan:
  * 1. Buka Google Spreadsheet SAPADAI -> Extensions -> Apps Script.
  * 2. Tempel seluruh isi Code.gs ini lalu klik Save.
- * 3. Pilih fungsi `setupSheets` lalu klik Run (otomatis menamai ulang sheet lama
- *    ke format bernomor 01_.. s.d. 17_.. TANPA menghapus data, membuat sheet baru
- *    termasuk 17_Pengaturan_Sistem, serta memigrasikan semua pengaturan ke sheet).
+ * 3. Pilih fungsi `setupSheets` lalu klik Run (otomatis menamai ulang & mengurutkan
+ *    seluruh 18 sheet bernomor 01_.. s.d. 18_.., memigrasikan data lama dengan aman,
+ *    serta menghapus semua sheet lama/tidak terpakai seperti Sheet1, LaporanKinerja,
+ *    Users, Dokumen, Narahubung, Settings, Documents, Chunks, ChatLogs, RateLimits,
+ *    QuotaUsage, ApiKeys, dan Unit).
  * 4. Deploy -> Manage deployments -> Edit -> New version -> Deploy (Execute as: Me,
  *    Who has access: Anyone).
  */
@@ -71,8 +74,7 @@ var SAPADAI_SHEET_CONFIG = {
   Riwayat_Login:      { name: '15_Riwayat_Login',       aliases: ['Riwayat_Login'] },
   TanggunganKafalah:  { name: '16_Tanggungan_Kafalah',  aliases: ['TanggunganKafalah', 'Tanggungan_Kafalah'] },
   PengaturanSistem:   { name: '17_Pengaturan_Sistem',   aliases: ['PengaturanSistem', 'Pengaturan_Sistem'] },
-  KelompokDai:        { name: '18_Kelompok_Dai',        aliases: ['KelompokDai', 'Kelompok_Dai'] },
-  LaporanKinerja:     { name: 'LaporanKinerja',         aliases: ['LaporanKinerja'] }
+  KelompokDai:        { name: '18_Kelompok_Dai',        aliases: ['KelompokDai', 'Kelompok_Dai'] }
 };
 
 var SAPADAI_SHEETS = {
@@ -314,6 +316,17 @@ function getDefaultDriveFolders_() {
       role: 'formatted',
       namingFormat: 'IZIN - <TGL_MULAI> - <ID_DAI> - <NAMA_DAI> - <NO>.<ext>',
       description: 'Salinan foto bukti persetujuan pimpinan pada pengajuan Perizinan & Cuti Dai/Daiyah.',
+      isSystem: true,
+      active: true
+    },
+    {
+      key: 'dokumen_resmi',
+      label: 'Dokumen & Panduan Resmi (PDF/JPG/PNG)',
+      folderId: DEFAULT_DRAF_FOLDER_ID,
+      folderUrl: 'https://drive.google.com/drive/folders/' + DEFAULT_DRAF_FOLDER_ID + '?usp=drive_link',
+      role: 'formatted',
+      namingFormat: 'DOKUMEN - <KATEGORI> - <JUDUL>.<ext>',
+      description: 'Menyimpan berkas PDF, JPG, atau PNG yang diunggah melalui menu Dokumen oleh Super Admin, Admin, dan Admin Muslimah.',
       isSystem: true,
       active: true
     }
@@ -711,15 +724,35 @@ function setupSheets() {
     }
   }
 
+  // Migrasi aman dari sheet lama Dokumen / Narahubung / Unit ke 12_Informasi_Publik sebelum pembersihan
+  try {
+    var curPub = readInformasiPublikForApp_(false);
+    if (curPub.documents.length > 0 && readSheetObjects_('InformasiPublik').filter(function(r) { return String(r.tipe || '').toUpperCase() === 'DOKUMEN'; }).length === 0) {
+      curPub.documents.forEach(function(d) { upsertInformasiPublik_('DOKUMEN', d); });
+    }
+    if (curPub.contacts.length > 0 && readSheetObjects_('InformasiPublik').filter(function(r) { return String(r.tipe || '').toUpperCase() === 'NARAHUBUNG'; }).length === 0) {
+      curPub.contacts.forEach(function(c) { upsertInformasiPublik_('NARAHUBUNG', c); });
+    }
+    if (curPub.units.length > 0 && readSheetObjects_('InformasiPublik').filter(function(r) { return String(r.tipe || '').toUpperCase() === 'UNIT'; }).length === 0) {
+      curPub.units.forEach(function(u) { upsertInformasiPublik_('UNIT', u); });
+    }
+  } catch (eMigPub) {}
+
   // Sinkronkan seluruh pengaturan semua menu ke Sheet 17_Pengaturan_Sistem
   var syncedSettingsCount = 0;
   try {
     syncedSettingsCount = syncAllSettingsToSheet_('Sistem (setupSheets)');
   } catch (eSyncSet) {}
 
+  // Hapus otomatis seluruh sheet lama / tidak terpakai (tanpa nomor) agar Spreadsheet bersih 01_.. s.d. 18_..
+  var cleanupRes = cleanupUnusedSheets();
+
   return {
     ok: true,
-    sheets: Object.keys(SAPADAI_SHEETS).length,
+    sheets: SAPADAI_SHEET_ORDER.length,
+    renamed: renamed,
+    removedUnusedSheets: cleanupRes.removed || [],
+    remainingSheets: cleanupRes.remainingSheets || ss.getSheets().length,
     syncedSettingsRows: syncedSettingsCount,
     gmailAliases: gmailAliases,
     driveReady: driveReady,
@@ -730,23 +763,45 @@ function setupSheets() {
 }
 
 /**
- * Opsional: menghapus sheet lama yang tidak dipakai agar Spreadsheet ramping (7 sheet saja).
+ * Menghapus semua sheet lama/tidak terpakai agar Spreadsheet hanya menyisakan
+ * 18 sheet bernomor aktif (01_SDM s.d. 18_Kelompok_Dai).
  */
 function cleanupUnusedSheets() {
   var ss = getSpreadsheet_();
+  var activeNames = {};
+  SAPADAI_SHEET_ORDER.forEach(function(key) {
+    var cfg = SAPADAI_SHEET_CONFIG[key];
+    if (cfg && cfg.name) activeNames[cfg.name] = true;
+  });
+
   var unused = [
+    'Sheet1', 'LaporanKinerja',
     'Settings', 'Documents', 'Chunks', 'ChatLogs',
     'RateLimits', 'QuotaUsage', 'ApiKeys',
     'Users', 'Unit', 'Dokumen', 'Narahubung'
   ];
   var removed = [];
   unused.forEach(function(name) {
+    if (activeNames[name]) return;
     var sh = ss.getSheetByName(name);
     if (sh && ss.getSheets().length > 1) {
       ss.deleteSheet(sh);
       removed.push(name);
     }
   });
+
+  // Hapus juga sheet lain tanpa nomor yang benar-benar kosong (<= 1 baris)
+  var allSheets = ss.getSheets();
+  for (var i = allSheets.length - 1; i >= 0; i--) {
+    var s = allSheets[i];
+    var sName = s.getName();
+    if (activeNames[sName]) continue;
+    if (!/^\d{2}_/.test(sName) && s.getLastRow() <= 1 && ss.getSheets().length > 1) {
+      ss.deleteSheet(s);
+      removed.push(sName);
+    }
+  }
+
   return { ok: true, removed: removed, remainingSheets: ss.getSheets().length };
 }
 
@@ -1617,9 +1672,18 @@ function applyUpdateProfilRowToUser_(user, pr) {
   p.namaPemilik = s('nama_pemilik') || p.namaPemilik || '';
 }
 
+var DEFAULT_DOCUMENT_CATEGORIES_ = [
+  { id: 'CAT-1', nama: 'SK & Regulasi', deskripsi: 'Surat keputusan, pedoman, dan regulasi resmi.', urutan: 1 },
+  { id: 'CAT-2', nama: 'Panduan Pelaporan', deskripsi: 'Tata cara pengisian dan verifikasi laporan kinerja.', urutan: 2 },
+  { id: 'CAT-3', nama: 'SOP Kafalah', deskripsi: 'Ketentuan, jadwal, dan alur penyaluran kafalah.', urutan: 3 },
+  { id: 'CAT-4', nama: 'Formulir', deskripsi: 'Template formulir dan format administrasi.', urutan: 4 },
+  { id: 'CAT-5', nama: 'Kurikulum Dakwah', deskripsi: 'Materi tarbiah, dakwah, dan pembinaan.', urutan: 5 }
+];
+
 function readInformasiPublikForApp_(includeOgDataUrl) {
   var rows = readSheetObjects_('InformasiPublik');
   var docs = [];
+  var docCategories = [];
   var contacts = [];
   var customUnits = [];
   var branding = null;
@@ -1633,13 +1697,23 @@ function readInformasiPublikForApp_(includeOgDataUrl) {
         kategori: String(r.kategoriAtauJabatan || 'Panduan Pelaporan'),
         deskripsi: String(r.deskripsiAtauDivisi || ''),
         nomorDokumen: String(r.nomorAtauWa || ''),
-        visibility: String(r.visibilityAtauJam || 'Publik'),
+        visibility: String(r.visibilityAtauJam || 'Internal Dai & Daiyah'),
         fileUrl: String(r.fileUrlAtauCakupan || ''),
         formatFile: String(r.formatFile || 'PDF'),
         ukuranFile: String(r.ukuranFile || ''),
         updatedAt: formatDateIso_(r.updatedAt),
         diunggahOleh: String(r.publikAtauPengunggah || '')
       });
+    } else if (tipe === 'KATEGORI_DOKUMEN') {
+      var catNama = String(r.judulAtauNama || '').trim();
+      if (catNama) {
+        docCategories.push({
+          id: String(r.id || ('CAT-' + (docCategories.length + 1))),
+          nama: catNama,
+          deskripsi: String(r.deskripsiAtauDivisi || '').trim(),
+          urutan: Number(r.nomorAtauWa) || (docCategories.length + 1)
+        });
+      }
     } else if (tipe === 'NARAHUBUNG') {
       contacts.push({
         id: String(r.id || ''),
@@ -1688,8 +1762,272 @@ function readInformasiPublikForApp_(includeOgDataUrl) {
       return { kode: pair[0], unit: pair[1] };
     });
   }
+  if (docCategories.length === 0) {
+    docCategories = DEFAULT_DOCUMENT_CATEGORIES_.map(function(c) {
+      return Object.assign({}, c);
+    });
+  } else {
+    docCategories.sort(function(a, b) {
+      return (Number(a.urutan) || 0) - (Number(b.urutan) || 0);
+    });
+  }
 
-  return { documents: docs, contacts: contacts, units: customUnits, branding: branding };
+  return {
+    documents: docs,
+    documentCategories: docCategories,
+    contacts: contacts,
+    units: customUnits,
+    branding: branding
+  };
+}
+
+function formatBytesReadable_(bytesLen) {
+  var n = Number(bytesLen) || 0;
+  if (n <= 0) return '';
+  if (n < 1024) return n + ' B';
+  if (n < 1024 * 1024) return (n / 1024).toFixed(1).replace('.', ',') + ' KB';
+  return (n / (1024 * 1024)).toFixed(2).replace('.', ',') + ' MB';
+}
+
+function saveDocumentWithFile_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var p = payload || {};
+    var doc = Object.assign({}, p.document || p);
+    var fileData = p.fileData || null;
+    var actorRole = String(p.actorRole || doc.diunggahOlehRole || '').toLowerCase();
+    var actorName = String(p.actorName || doc.diunggahOleh || 'Admin').trim();
+    var actorId = String(p.actorId || 'ADMIN').trim();
+
+    if (!doc.id) doc.id = 'DOC-' + String(Date.now());
+    doc.judul = String(doc.judul || '').trim();
+    if (!doc.judul) return { ok: false, error: 'Judul dokumen wajib diisi.' };
+    doc.kategori = String(doc.kategori || '').trim() || 'Panduan Pelaporan';
+
+    // Penegakan aturan visibilitas berdasarkan peran pengunggah
+    if (actorRole === 'admin') {
+      doc.visibility = 'Khusus Dai';
+    } else if (actorRole === 'admin_muslimah') {
+      doc.visibility = 'Khusus Daiyah';
+    } else {
+      var allowedVis = ['Publik', 'Internal Dai & Daiyah', 'Khusus Dai', 'Khusus Daiyah', 'Khusus Admin'];
+      if (allowedVis.indexOf(String(doc.visibility || '')) === -1) {
+        doc.visibility = 'Internal Dai & Daiyah';
+      }
+    }
+
+    // Jika ada berkas unggahan (hanya PDF, JPG, atau PNG)
+    if (fileData && fileData.base64) {
+      var rawB64 = String(fileData.base64 || '');
+      var mimeType = String(fileData.mimeType || '').toLowerCase();
+      var origName = String(fileData.name || 'dokumen').trim();
+      var match = rawB64.match(/^data:([^;]+);base64,(.+)$/);
+      if (match) {
+        mimeType = String(match[1] || mimeType).toLowerCase();
+        rawB64 = match[2];
+      }
+
+      var lowerName = origName.toLowerCase();
+      var detectedFormat = '';
+      var ext = '';
+      if (mimeType === 'application/pdf' || /\.pdf$/.test(lowerName)) {
+        detectedFormat = 'PDF';
+        ext = '.pdf';
+        mimeType = 'application/pdf';
+      } else if (mimeType === 'image/png' || /\.png$/.test(lowerName)) {
+        detectedFormat = 'PNG';
+        ext = '.png';
+        mimeType = 'image/png';
+      } else if (mimeType === 'image/jpeg' || mimeType === 'image/jpg' || /\.(jpe?g)$/.test(lowerName)) {
+        detectedFormat = 'JPG';
+        ext = '.jpg';
+        mimeType = 'image/jpeg';
+      } else {
+        return { ok: false, error: 'Format file tidak didukung. Hanya diperbolehkan PDF, JPG, PNG, atau Link.' };
+      }
+
+      var bytes = Utilities.base64Decode(rawB64);
+      var targetFolderId = getDriveFolderIdByKey_('dokumen_resmi', getDriveFolderIdByKey_('draf', DEFAULT_DRAF_FOLDER_ID));
+      var folder = DriveApp.getFolderById(targetFolderId);
+      var safeCat = doc.kategori.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 40);
+      var safeTitle = doc.judul.replace(/[\\/:*?"<>|]/g, '').trim().slice(0, 80);
+      var stamp = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMdd_HHmmss');
+      var fileName = 'DOKUMEN - ' + safeCat + ' - ' + safeTitle + ' - ' + stamp + ext;
+      var created = folder.createFile(Utilities.newBlob(bytes, mimeType, fileName));
+      try {
+        created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+      } catch (eShare) {}
+
+      doc.fileUrl = 'https://drive.google.com/file/d/' + created.getId() + '/view?usp=drivesdk';
+      doc.formatFile = detectedFormat;
+      doc.ukuranFile = formatBytesReadable_(bytes.length);
+    } else {
+      var fmt = String(doc.formatFile || 'LINK').toUpperCase();
+      if (fmt !== 'PDF' && fmt !== 'JPG' && fmt !== 'PNG' && fmt !== 'LINK') {
+        fmt = 'LINK';
+      }
+      doc.formatFile = fmt;
+      doc.fileUrl = String(doc.fileUrl || '').trim();
+      if (!doc.fileUrl) return { ok: false, error: 'Tautan atau berkas dokumen wajib diisi.' };
+      if (fmt === 'LINK' && !doc.ukuranFile) {
+        doc.ukuranFile = 'Tautan Web';
+      }
+    }
+
+    doc.updatedAt = todayWita_();
+    doc.diunggahOleh = actorName;
+    var saveRes = upsertInformasiPublik_('DOKUMEN', doc);
+
+    logActivity_({
+      actorId: actorId,
+      actorName: actorName,
+      actorRole: actorRole || 'admin',
+      module: 'Dokumen',
+      action: 'SIMPAN',
+      targetId: doc.id,
+      summary: 'Simpan dokumen "' + doc.judul + '" [' + doc.kategori + ' · ' + doc.formatFile + ' · ' + doc.visibility + ']',
+      status: saveRes.ok ? 'BERHASIL' : 'GAGAL'
+    });
+
+    return { ok: true, document: doc, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan dokumen: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteDocument_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var docId = String((payload && (payload.id || payload.docId)) || '').trim();
+    if (!docId) return { ok: false, error: 'ID dokumen wajib diisi.' };
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'InformasiPublik', SAPADAI_SHEETS.InformasiPublik);
+    var hm = getHeaderMap_(sheet);
+    var idCol = hm.map.id;
+    var tipeCol = hm.map.tipe;
+    var deletedTitle = docId;
+    var found = false;
+    if (sheet.getLastRow() >= 2 && idCol !== undefined && tipeCol !== undefined) {
+      var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+      for (var i = vals.length - 1; i >= 0; i--) {
+        if (
+          String(vals[i][tipeCol] || '').toUpperCase() === 'DOKUMEN' &&
+          String(vals[i][idCol] || '').trim() === docId
+        ) {
+          if (hm.map.judulAtauNama !== undefined) {
+            deletedTitle = String(vals[i][hm.map.judulAtauNama] || docId);
+          }
+          sheet.deleteRow(i + 2);
+          found = true;
+          break;
+        }
+      }
+    }
+    logActivity_({
+      actorId: String((payload && payload.actorId) || 'ADMIN'),
+      actorName: String((payload && payload.actorName) || 'Admin'),
+      actorRole: String((payload && payload.actorRole) || 'admin'),
+      module: 'Dokumen',
+      action: 'HAPUS',
+      targetId: docId,
+      summary: 'Menghapus dokumen "' + deletedTitle + '"',
+      status: found ? 'BERHASIL' : 'GAGAL'
+    });
+    return { ok: true, deletedId: docId, found: found };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menghapus dokumen: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveDocumentCategories_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var rawList = (payload && Array.isArray(payload.categories)) ? payload.categories : [];
+    var renamedMap = (payload && payload.renamedMap && typeof payload.renamedMap === 'object') ? payload.renamedMap : {};
+    var cleanList = [];
+    var seenNames = {};
+    rawList.forEach(function(item, idx) {
+      var nama = String((item && item.nama) || '').trim();
+      if (!nama) return;
+      var lower = nama.toLowerCase();
+      if (seenNames[lower]) return;
+      seenNames[lower] = true;
+      cleanList.push({
+        id: String((item && item.id) || ('CAT-' + (idx + 1) + '-' + Date.now().toString().slice(-4))),
+        nama: nama,
+        deskripsi: String((item && item.deskripsi) || '').trim(),
+        urutan: cleanList.length + 1
+      });
+    });
+
+    if (cleanList.length === 0) {
+      return { ok: false, error: 'Minimal harus ada 1 kategori dokumen.' };
+    }
+
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'InformasiPublik', SAPADAI_SHEETS.InformasiPublik);
+    var hm = getHeaderMap_(sheet);
+    var tipeCol = hm.map.tipe;
+    var catCol = hm.map.kategoriAtauJabatan;
+
+    // Hapus baris KATEGORI_DOKUMEN lama dan perbarui nama kategori pada DOKUMEN jika ada rename
+    if (sheet.getLastRow() >= 2 && tipeCol !== undefined) {
+      var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+      for (var i = vals.length - 1; i >= 0; i--) {
+        var rowTipe = String(vals[i][tipeCol] || '').toUpperCase();
+        if (rowTipe === 'KATEGORI_DOKUMEN') {
+          sheet.deleteRow(i + 2);
+        } else if (rowTipe === 'DOKUMEN' && catCol !== undefined) {
+          var curCat = String(vals[i][catCol] || '').trim();
+          if (curCat && renamedMap[curCat]) {
+            sheet.getRange(i + 2, catCol + 1).setValue(String(renamedMap[curCat]));
+          }
+        }
+      }
+    }
+
+    var today = todayWita_();
+    cleanList.forEach(function(cat) {
+      writeRowByHeaderMap_(sheet, hm, -1, {
+        id: cat.id,
+        tipe: 'KATEGORI_DOKUMEN',
+        judulAtauNama: cat.nama,
+        kategoriAtauJabatan: 'Kategori Dokumen',
+        deskripsiAtauDivisi: cat.deskripsi,
+        nomorAtauWa: String(cat.urutan),
+        visibilityAtauJam: '',
+        fileUrlAtauCakupan: '',
+        formatFile: '',
+        ukuranFile: '',
+        updatedAt: today,
+        publikAtauPengunggah: 'true'
+      });
+    });
+
+    logActivity_({
+      actorId: String((payload && payload.actorId) || 'ADMIN'),
+      actorName: String((payload && payload.actorName) || 'Admin'),
+      actorRole: String((payload && payload.actorRole) || 'admin'),
+      module: 'Dokumen',
+      action: 'EDIT',
+      targetId: 'KATEGORI_DOKUMEN',
+      summary: 'Memperbarui ' + cleanList.length + ' kategori dokumen beserta urutannya',
+      status: 'BERHASIL'
+    });
+
+    return { ok: true, categories: cleanList, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan kategori dokumen: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 function upsertInformasiPublik_(tipe, payload) {
@@ -1701,7 +2039,7 @@ function upsertInformasiPublik_(tipe, payload) {
       kategoriAtauJabatan: payload.kategori || 'Panduan Pelaporan',
       deskripsiAtauDivisi: payload.deskripsi || '',
       nomorAtauWa: payload.nomorDokumen || '',
-      visibilityAtauJam: payload.visibility || 'Publik',
+      visibilityAtauJam: payload.visibility || 'Internal Dai & Daiyah',
       fileUrlAtauCakupan: payload.fileUrl || '',
       formatFile: payload.formatFile || 'PDF',
       ukuranFile: payload.ukuranFile || '',
@@ -4265,6 +4603,7 @@ function doGet(e) {
         kafalah: readSheetObjects_('Kafalah'),
         leaves: readSheetObjects_('Perizinan'),
         documents: pub.documents,
+        documentCategories: pub.documentCategories,
         contacts: pub.contacts,
         branding: pub.branding
       },
@@ -7077,7 +7416,9 @@ function doPost(e) {
   if (action === 'saveKafalahTanggunganConfig') {
     return jsonOut_(saveKafalahTanggunganConfig_(body.payload || {}));
   }
-  if (action === 'upsertDocument') return jsonOut_(upsertInformasiPublik_('DOKUMEN', body.payload || {}));
+  if (action === 'upsertDocument' || action === 'saveDocumentWithFile') return jsonOut_(saveDocumentWithFile_(body.payload || {}));
+  if (action === 'deleteDocument') return jsonOut_(deleteDocument_(body.payload || {}));
+  if (action === 'saveDocumentCategories') return jsonOut_(saveDocumentCategories_(body.payload || {}));
   if (action === 'upsertContact') return jsonOut_(upsertInformasiPublik_('NARAHUBUNG', body.payload || {}));
   if (action === 'requestPasswordToken') return jsonOut_(requestPasswordToken_(body.payload || {}));
   if (action === 'verifyPasswordToken') return jsonOut_(verifyPasswordToken_(body.payload || {}));

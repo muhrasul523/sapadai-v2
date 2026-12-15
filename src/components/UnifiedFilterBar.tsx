@@ -27,6 +27,7 @@ export interface FilterOption {
   value: string;
   label: string;
   count?: number;
+  group?: string;
 }
 
 export interface SegmentedFilterField {
@@ -177,6 +178,346 @@ function clearField(field: UnifiedFilterField) {
       break;
   }
 }
+
+/* ============================================================================
+   SEARCHABLE AUTOCOMPLETE DROPDOWN (Bisa diketik langsung, pilihan muncul di bawah)
+   ============================================================================ */
+export interface SearchableSelectDropdownProps {
+  id?: string;
+  ariaLabel: string;
+  value: string;
+  options: FilterOption[];
+  onChange: (value: string) => void;
+  placeholder?: string;
+  isActive?: boolean;
+  leadingIcon?: React.ReactNode;
+  className?: string;
+  maxMenuHeight?: number;
+}
+
+export const SearchableSelectDropdown: React.FC<SearchableSelectDropdownProps> = ({
+  id,
+  ariaLabel,
+  value,
+  options,
+  onChange,
+  placeholder = 'Ketik untuk mencari...',
+  isActive = false,
+  leadingIcon,
+  className = 'w-full',
+  maxMenuHeight = 250,
+}) => {
+  const [open, setOpen] = useState(false);
+  const [query, setQuery] = useState('');
+  const [highlightIdx, setHighlightIdx] = useState(0);
+  const [menuPos, setMenuPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    openUp: boolean;
+  } | null>(null);
+
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+  const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const selectedOption = useMemo(
+    () => options.find((o) => o.value === value),
+    [options, value]
+  );
+
+  const selectedLabel = useMemo(() => {
+    if (!selectedOption) return value;
+    return typeof selectedOption.count === 'number'
+      ? `${selectedOption.label} (${formatNumberId(selectedOption.count)})`
+      : selectedOption.label;
+  }, [selectedOption, value]);
+
+  const filteredOptions = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    if (!q) return options;
+    return options.filter(
+      (opt) =>
+        opt.label.toLowerCase().includes(q) ||
+        opt.value.toLowerCase().includes(q) ||
+        (opt.group && opt.group.toLowerCase().includes(q))
+    );
+  }, [options, query]);
+
+  const updatePosition = () => {
+    const el = containerRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < 210 && rect.top > spaceBelow;
+    const minWidth = Math.max(rect.width, 220);
+    const maxLeft = Math.max(8, window.innerWidth - minWidth - 8);
+    setMenuPos({
+      top: openUp ? rect.top - 4 : rect.bottom + 4,
+      left: Math.min(Math.max(8, rect.left), maxLeft),
+      width: Math.min(minWidth, window.innerWidth - 16),
+      openUp,
+    });
+  };
+
+  useEffect(() => {
+    if (!open) {
+      setQuery('');
+      return;
+    }
+    updatePosition();
+    const idx = filteredOptions.findIndex((o) => o.value === value);
+    setHighlightIdx(idx >= 0 ? idx : 0);
+
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        containerRef.current &&
+        !containerRef.current.contains(target) &&
+        menuRef.current &&
+        !menuRef.current.contains(target)
+      ) {
+        setOpen(false);
+      }
+    };
+    const handleReposition = () => updatePosition();
+
+    document.addEventListener('mousedown', handleOutside);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
+    };
+  }, [open]);
+
+  useEffect(() => {
+    if (highlightIdx >= filteredOptions.length) {
+      setHighlightIdx(Math.max(0, filteredOptions.length - 1));
+    }
+  }, [filteredOptions.length, highlightIdx]);
+
+  const commitSelect = (opt: FilterOption) => {
+    onChange(opt.value);
+    setQuery('');
+    setOpen(false);
+    inputRef.current?.blur();
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (!open && (e.key === 'ArrowDown' || e.key === 'ArrowUp' || e.key === 'Enter')) {
+      e.preventDefault();
+      setOpen(true);
+      return;
+    }
+    if (!open) return;
+    if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      setHighlightIdx((prev) =>
+        filteredOptions.length === 0 ? 0 : (prev + 1) % filteredOptions.length
+      );
+    } else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      setHighlightIdx((prev) =>
+        filteredOptions.length === 0
+          ? 0
+          : (prev - 1 + filteredOptions.length) % filteredOptions.length
+      );
+    } else if (e.key === 'Enter') {
+      e.preventDefault();
+      const target = filteredOptions[highlightIdx];
+      if (target) commitSelect(target);
+    } else if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      setOpen(false);
+      inputRef.current?.blur();
+    }
+  };
+
+  // Group rendering helper (preserves order while showing group headers when present)
+  let lastGroup: string | undefined;
+
+  return (
+    <div ref={containerRef} className={`relative ${className}`}>
+      <div
+        className="flex h-9 items-center rounded-lg border px-2 transition-colors duration-150"
+        style={{
+          backgroundColor: isActive ? 'var(--accent-soft)' : 'var(--bg-surface)',
+          borderColor: open || isActive ? 'var(--accent-primary)' : 'var(--border-subtle)',
+        }}
+      >
+        {leadingIcon && <span className="shrink-0 mr-1.5 flex items-center">{leadingIcon}</span>}
+        <input
+          ref={inputRef}
+          id={id}
+          type="text"
+          role="combobox"
+          aria-label={ariaLabel}
+          aria-expanded={open}
+          aria-autocomplete="list"
+          value={open ? query : selectedLabel}
+          placeholder={open ? selectedLabel || placeholder : placeholder}
+          onFocus={() => {
+            setQuery('');
+            setOpen(true);
+          }}
+          onClick={() => {
+            if (!open) {
+              setQuery('');
+              setOpen(true);
+            }
+          }}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            if (!open) setOpen(true);
+            setHighlightIdx(0);
+          }}
+          onKeyDown={handleKeyDown}
+          className="bg-transparent text-xs font-semibold outline-none w-full min-w-0 truncate cursor-text"
+          style={{ color: 'var(--text-primary)' }}
+        />
+        {open && query ? (
+          <button
+            type="button"
+            tabIndex={-1}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              setQuery('');
+              inputRef.current?.focus();
+            }}
+            className="p-0.5 shrink-0 cursor-pointer hover:opacity-80"
+            style={{ color: 'var(--text-muted)' }}
+            aria-label="Hapus ketikan"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        ) : (
+          <button
+            type="button"
+            tabIndex={-1}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              if (open) {
+                setOpen(false);
+                inputRef.current?.blur();
+              } else {
+                setQuery('');
+                setOpen(true);
+                inputRef.current?.focus();
+              }
+            }}
+            className="p-0.5 shrink-0 cursor-pointer"
+            style={{ color: 'var(--text-muted)' }}
+            aria-label="Buka daftar pilihan"
+          >
+            <ChevronDown
+              className={`h-3.5 w-3.5 transition-transform duration-150 ${open ? 'rotate-180' : ''}`}
+            />
+          </button>
+        )}
+      </div>
+
+      {open &&
+        menuPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            role="listbox"
+            className="ufb-dropdown-in fixed z-[140] rounded-xl border shadow-2xl overflow-hidden"
+            style={{
+              top: menuPos.openUp ? undefined : menuPos.top,
+              bottom: menuPos.openUp ? window.innerHeight - menuPos.top : undefined,
+              left: menuPos.left,
+              width: menuPos.width,
+              backgroundColor: 'var(--bg-popover, var(--bg-surface))',
+              borderColor: 'var(--border-strong, var(--border-subtle))',
+            }}
+          >
+            <div
+              className="px-2.5 py-1.5 border-b flex items-center justify-between text-[10px] font-semibold"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface-muted)',
+                color: 'var(--text-muted)',
+              }}
+            >
+              <span>{query ? `Hasil "${query}"` : 'Ketik untuk menyaring pilihan'}</span>
+              <span className="tabular-nums">{formatNumberId(filteredOptions.length)} opsi</span>
+            </div>
+            <div
+              className="overflow-y-auto py-1"
+              style={{ maxHeight: `${maxMenuHeight}px` }}
+            >
+              {filteredOptions.length === 0 ? (
+                <div className="px-3 py-4 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                  Tidak ada pilihan yang cocok.
+                </div>
+              ) : (
+                filteredOptions.map((opt, idx) => {
+                  const selected = opt.value === value;
+                  const highlighted = idx === highlightIdx;
+                  const showGroupHeader = Boolean(opt.group && opt.group !== lastGroup);
+                  lastGroup = opt.group;
+                  return (
+                    <React.Fragment key={`${opt.value}-${idx}`}>
+                      {showGroupHeader && (
+                        <div
+                          className="px-2.5 pt-2 pb-1 text-[10px] font-bold uppercase tracking-wider"
+                          style={{ color: 'var(--text-muted)' }}
+                        >
+                          {opt.group}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        role="option"
+                        aria-selected={selected}
+                        onMouseDown={(e) => {
+                          e.preventDefault();
+                          commitSelect(opt);
+                        }}
+                        onMouseEnter={() => setHighlightIdx(idx)}
+                        className="w-full px-2.5 py-1.5 text-left text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors duration-75"
+                        style={{
+                          backgroundColor: selected
+                            ? 'var(--accent-soft)'
+                            : highlighted
+                              ? 'var(--bg-surface-muted)'
+                              : 'transparent',
+                          color: selected ? 'var(--accent-primary)' : 'var(--text-primary)',
+                        }}
+                      >
+                        <span className={`truncate flex-1 ${selected ? 'font-bold' : 'font-medium'}`}>
+                          {opt.label}
+                        </span>
+                        <span className="flex items-center gap-1.5 shrink-0">
+                          {typeof opt.count === 'number' && (
+                            <span
+                              className="text-[10px] tabular-nums"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {formatNumberId(opt.count)}
+                            </span>
+                          )}
+                          {selected && (
+                            <Check className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+                          )}
+                        </span>
+                      </button>
+                    </React.Fragment>
+                  );
+                })
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+    </div>
+  );
+};
 
 /* ============================================================================
    MULTI-SELECT CHECKBOX DROPDOWN (Ringkas, Bisa Centang Banyak Opsi + Pencarian)
@@ -640,66 +981,60 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           </div>
         )}
 
-        {/* Filter Utama 1: Kelompok Dai (PJ Dai) */}
+        {/* Filter Utama 1: Kelompok Dai (PJ Dai) — Searchable Autocomplete */}
         {showKelompokInline && (
           <div className="inline-flex items-center gap-1 shrink-0 min-w-0">
-            <div
-              className="inline-flex items-center h-9 rounded-lg border px-2 transition-colors duration-150 max-w-[185px] xl:max-w-[225px]"
-              style={{
-                backgroundColor: hasKelompokActive ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
-                borderColor: hasKelompokActive ? 'var(--accent-primary)' : 'var(--border-subtle)',
-              }}
-            >
-              <UsersRound
-                className="h-3.5 w-3.5 shrink-0 mr-1.5"
-                style={{
-                  color: hasKelompokActive ? 'var(--accent-primary)' : 'var(--text-muted)',
-                }}
-              />
-              <select
-                aria-label="Filter Kelompok Dai (PJ Dai)"
-                value={kelompokCtx.activeKelompokFilter}
-                onChange={(e) => kelompokCtx.setActiveKelompokFilter(e.target.value)}
-                className="bg-transparent text-xs font-semibold outline-none cursor-pointer truncate w-full py-1"
-                style={{ color: 'var(--text-primary)' }}
-              >
-                <option value={KELOMPOK_FILTER_ALL}>
-                  Semua Kelompok ({formatNumberId(kelompokCtx.totalRoleScopedCount)})
-                </option>
-                {kelompokCtx.myPjKelompoks.length > 1 && (
-                  <option value={KELOMPOK_FILTER_MY_PJ}>
-                    ★ Semua PJ Saya ({kelompokCtx.myPjKelompoks.length} Klp)
-                  </option>
-                )}
-                {kelompokCtx.myPjKelompoks.length > 0 ? (
-                  <>
-                    <optgroup label="Kelompok PJ Saya">
-                      {kelompokCtx.myPjKelompoks.map((klp) => (
-                        <option key={klp.id} value={klp.id}>
-                          ★ {klp.namaKelompok} · PJ {klp.pjNama} ({klp.memberIds.length})
-                        </option>
-                      ))}
-                    </optgroup>
-                    {otherKelompoks.length > 0 && (
-                      <optgroup label="Kelompok Dai Lainnya">
-                        {otherKelompoks.map((klp) => (
-                          <option key={klp.id} value={klp.id}>
-                            {klp.namaKelompok} · PJ {klp.pjNama} ({klp.memberIds.length})
-                          </option>
-                        ))}
-                      </optgroup>
-                    )}
-                  </>
-                ) : (
-                  kelompokCtx.kelompokList.map((klp) => (
-                    <option key={klp.id} value={klp.id}>
-                      {klp.namaKelompok} · PJ {klp.pjNama} ({klp.memberIds.length})
-                    </option>
-                  ))
-                )}
-                <option value={KELOMPOK_FILTER_UNASSIGNED}>Belum Masuk Kelompok</option>
-              </select>
-            </div>
+            <SearchableSelectDropdown
+              ariaLabel="Filter Kelompok Dai (PJ Dai)"
+              value={kelompokCtx.activeKelompokFilter}
+              onChange={(v) => kelompokCtx.setActiveKelompokFilter(v)}
+              isActive={hasKelompokActive}
+              placeholder="Cari Kelompok / PJ..."
+              className="w-[180px] xl:w-[220px]"
+              leadingIcon={
+                <UsersRound
+                  className="h-3.5 w-3.5"
+                  style={{
+                    color: hasKelompokActive ? 'var(--accent-primary)' : 'var(--text-muted)',
+                  }}
+                />
+              }
+              options={[
+                {
+                  value: KELOMPOK_FILTER_ALL,
+                  label: `Semua Kelompok (${formatNumberId(kelompokCtx.totalRoleScopedCount)})`,
+                },
+                ...(kelompokCtx.myPjKelompoks.length > 1
+                  ? [
+                      {
+                        value: KELOMPOK_FILTER_MY_PJ,
+                        label: `★ Semua PJ Saya (${kelompokCtx.myPjKelompoks.length} Klp)`,
+                      },
+                    ]
+                  : []),
+                ...(kelompokCtx.myPjKelompoks.length > 0
+                  ? [
+                      ...kelompokCtx.myPjKelompoks.map((klp) => ({
+                        value: klp.id,
+                        label: `★ ${klp.namaKelompok} · PJ ${klp.pjNama}`,
+                        count: klp.memberIds.length,
+                        group: 'Kelompok PJ Saya',
+                      })),
+                      ...otherKelompoks.map((klp) => ({
+                        value: klp.id,
+                        label: `${klp.namaKelompok} · PJ ${klp.pjNama}`,
+                        count: klp.memberIds.length,
+                        group: 'Kelompok Dai Lainnya',
+                      })),
+                    ]
+                  : kelompokCtx.kelompokList.map((klp) => ({
+                      value: klp.id,
+                      label: `${klp.namaKelompok} · PJ ${klp.pjNama}`,
+                      count: klp.memberIds.length,
+                    }))),
+                { value: KELOMPOK_FILTER_UNASSIGNED, label: 'Belum Masuk Kelompok' },
+              ]}
+            />
 
             {kelompokCtx.selectedKelompok?.pjWa && (
               <a
@@ -778,24 +1113,16 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           if (field.type === 'select') {
             const active = isFieldActive(field);
             return (
-              <select
+              <SearchableSelectDropdown
                 key={field.id}
-                aria-label={field.label}
+                ariaLabel={field.label}
                 value={field.value}
-                onChange={(e) => field.onChange(e.target.value)}
-                className={`input-field !min-h-0 h-9 py-1 px-2 text-xs font-semibold cursor-pointer shrink-0 transition-colors duration-150 ${field.minWidthClass || 'max-w-[145px]'}`}
-                style={{
-                  borderColor: active ? 'var(--accent-primary)' : undefined,
-                  backgroundColor: active ? 'var(--accent-soft)' : undefined,
-                }}
-              >
-                {field.options.map((opt) => (
-                  <option key={opt.value} value={opt.value}>
-                    {opt.label}
-                    {typeof opt.count === 'number' ? ` (${opt.count})` : ''}
-                  </option>
-                ))}
-              </select>
+                options={field.options}
+                onChange={field.onChange}
+                isActive={active}
+                placeholder={field.placeholder || `Cari ${field.label.toLowerCase()}...`}
+                className={`shrink-0 ${field.minWidthClass || 'w-[155px]'}`}
+              />
             );
           }
 
@@ -1128,23 +1455,15 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                             >
                               {field.label}
                             </label>
-                            <select
+                            <SearchableSelectDropdown
                               id={`ufb-modal-${field.id}`}
+                              ariaLabel={field.label}
                               value={field.value}
-                              onChange={(e) => field.onChange(e.target.value)}
-                              className="input-field !min-h-0 h-9 w-full py-1 px-2.5 text-xs font-medium cursor-pointer transition-colors"
-                              style={{
-                                borderColor: active ? 'var(--accent-primary)' : undefined,
-                                backgroundColor: active ? 'var(--accent-soft)' : undefined,
-                              }}
-                            >
-                              {field.options.map((opt) => (
-                                <option key={opt.value} value={opt.value}>
-                                  {opt.label}
-                                  {typeof opt.count === 'number' ? ` (${opt.count})` : ''}
-                                </option>
-                              ))}
-                            </select>
+                              options={field.options}
+                              onChange={field.onChange}
+                              isActive={active}
+                              placeholder={field.placeholder || `Ketik cari ${field.label.toLowerCase()}...`}
+                            />
                           </div>
                         );
                       }

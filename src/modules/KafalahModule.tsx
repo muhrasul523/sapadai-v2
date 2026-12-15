@@ -377,9 +377,11 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
 
   // Filter admin
   const [searchQuery, setSearchQuery] = useState('');
+  const [statusKeaktifanFilter, setStatusKeaktifanFilter] = useState<'AKTIF' | 'ALL' | 'NONAKTIF'>('AKTIF');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [provinsiFilter, setProvinsiFilter] = useState<string>('ALL');
   const [terminFilter, setTerminFilter] = useState<string>('ALL');
+  const [daiFilter, setDaiFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<
     | 'ALL'
     | 'SUDAH_LAPOR'
@@ -442,10 +444,10 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
 
     const candidates = scopedUsers.filter((u) => {
       if (u.role !== 'dai' && u.role !== 'daiyah') return false;
-      if (isActiveDaiStatus(u.statusKeaktifan)) return true;
-      const daiKey = String(u.id || '').trim().toUpperCase();
-      if (reportMaps.byDaiAndYm.has(`${daiKey}::${selectedYm}`)) return true;
-      return false;
+      const isAktif = isActiveDaiStatus(u.statusKeaktifan);
+      if (statusKeaktifanFilter === 'AKTIF') return isAktif;
+      if (statusKeaktifanFilter === 'NONAKTIF') return !isAktif;
+      return true;
     });
 
     return candidates.map((user) => {
@@ -468,6 +470,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     isPersonalRole,
     currentUser,
     scopedUsers,
+    statusKeaktifanFilter,
     selectedYm,
     normalizedConfig,
     tanggunganRules,
@@ -500,6 +503,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     const q = searchQuery.trim().toLowerCase();
     const list = allMonthRows.filter((row) => {
       if (isSuperAdmin && genderFilter !== 'ALL' && row.gender !== genderFilter) return false;
+      if (daiFilter !== 'ALL' && row.daiId !== daiFilter) return false;
       if (provinsiFilter !== 'ALL' && row.provinsiPenempatan !== provinsiFilter) return false;
       if (terminFilter === 'TANPA_TERMIN' && row.terminLabel) return false;
       if (terminFilter !== 'ALL' && terminFilter !== 'TANPA_TERMIN' && row.terminLabel !== terminFilter) {
@@ -544,6 +548,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     allMonthRows,
     isSuperAdmin,
     genderFilter,
+    daiFilter,
     provinsiFilter,
     terminFilter,
     statusFilter,
@@ -556,7 +561,9 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     resetDeps: [
       selectedYm,
       searchQuery,
+      statusKeaktifanFilter,
       genderFilter,
+      daiFilter,
       provinsiFilter,
       terminFilter,
       statusFilter,
@@ -567,14 +574,18 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
 
   const hasActiveAdminFilters =
     Boolean(searchQuery.trim()) ||
+    statusKeaktifanFilter !== 'AKTIF' ||
     genderFilter !== 'ALL' ||
+    daiFilter !== 'ALL' ||
     provinsiFilter !== 'ALL' ||
     terminFilter !== 'ALL' ||
     statusFilter !== 'ALL';
 
   const resetAdminFilters = () => {
     setSearchQuery('');
+    setStatusKeaktifanFilter('AKTIF');
     setGenderFilter('ALL');
+    setDaiFilter('ALL');
     setProvinsiFilter('ALL');
     setTerminFilter('ALL');
     setStatusFilter('ALL');
@@ -2394,17 +2405,20 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
       {/* Tab Switcher: Rekap Bulanan vs Daftar & Grafik per Bulan */}
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div
-          className="inline-flex h-10 items-center rounded-xl border p-1 text-xs font-extrabold"
+          className="inline-flex h-9 items-center rounded-xl border p-1 text-xs font-extrabold"
           style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
         >
           <button
             type="button"
             onClick={() => setAdminViewTab('rekap_bulanan')}
-            className={`inline-flex h-full items-center gap-1.5 px-3.5 rounded-lg transition cursor-pointer whitespace-nowrap ${
-              adminViewTab === 'rekap_bulanan'
-                ? 'bg-teal-600 text-white shadow-xs'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
+            className="inline-flex h-full items-center gap-1.5 px-3.5 rounded-lg transition cursor-pointer whitespace-nowrap"
+            style={{
+              backgroundColor: adminViewTab === 'rekap_bulanan' ? 'var(--accent-primary)' : 'transparent',
+              color:
+                adminViewTab === 'rekap_bulanan'
+                  ? 'var(--accent-on-primary, #ffffff)'
+                  : 'var(--text-secondary)',
+            }}
           >
             <Calendar className="h-3.5 w-3.5 shrink-0" />
             Rekap Bulanan
@@ -2412,11 +2426,14 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           <button
             type="button"
             onClick={() => setAdminViewTab('tren_bulanan')}
-            className={`inline-flex h-full items-center gap-1.5 px-3.5 rounded-lg transition cursor-pointer whitespace-nowrap ${
-              adminViewTab === 'tren_bulanan'
-                ? 'bg-teal-600 text-white shadow-xs'
-                : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-            }`}
+            className="inline-flex h-full items-center gap-1.5 px-3.5 rounded-lg transition cursor-pointer whitespace-nowrap"
+            style={{
+              backgroundColor: adminViewTab === 'tren_bulanan' ? 'var(--accent-primary)' : 'transparent',
+              color:
+                adminViewTab === 'tren_bulanan'
+                  ? 'var(--accent-on-primary, #ffffff)'
+                  : 'var(--text-secondary)',
+            }}
           >
             <BarChart3 className="h-3.5 w-3.5 shrink-0" />
             Daftar &amp; Grafik per Bulan
@@ -2449,33 +2466,34 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
       ) : (
         <>
       {/* 4 Kartu Rekap KPI Utama (Tetap di atas, tidak ikut terscroll bersama tabel) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-2.5">
         {/* Card 1: Ditanggung Lajnah Dai DPP (Prioritas Utama) */}
         <div
-          className="surface-card p-4 space-y-1.5 border-2"
+          className="surface-card p-3.5 space-y-1 border-2 min-w-0"
           style={{ borderColor: 'var(--accent-primary)', backgroundColor: 'var(--accent-soft)' }}
         >
           <div className="flex items-center justify-between gap-2 text-[11px] font-extrabold uppercase tracking-wider" style={{ color: 'var(--accent-primary)' }}>
             <span className="truncate">Ditanggung Lajnah Dai DPP</span>
             <Building2 className="h-4 w-4 shrink-0" />
           </div>
-          <div className="text-xl sm:text-2xl font-black tabular-nums" style={{ color: 'var(--accent-primary)' }}>
+          <div className="text-lg sm:text-xl font-black tabular-nums truncate" style={{ color: 'var(--accent-primary)' }}>
             {formatRupiah(totals.tanggunganDpp)}
           </div>
-          <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-            Dari total kafalah <strong>{formatRupiah(totals.totalKafalah)}</strong> ({formatNumberId(totals.count)} {terms.dai})
+          <div className="text-[11px] tabular-nums truncate" style={{ color: 'var(--text-secondary)' }}>
+            Total <strong>{formatRupiah(totals.totalKafalah)}</strong> · {formatNumberId(totals.count)} {terms.dai}
           </div>
         </div>
 
         {/* Card 2: Total Tanggungan Pihak Lain & Persaudaraan */}
-        <div className="surface-card p-4 space-y-1.5">
+        <div className="surface-card p-3.5 space-y-1 min-w-0">
           <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             <span className="truncate">Tanggungan DPW/DPD &amp; Persaudaraan</span>
             {onNavigateToTanggungan ? (
               <button
                 type="button"
                 onClick={onNavigateToTanggungan}
-                className="text-[10px] font-bold underline cursor-pointer text-teal-700 dark:text-teal-400 shrink-0"
+                className="text-[10px] font-bold underline cursor-pointer shrink-0"
+                style={{ color: 'var(--accent-primary)' }}
               >
                 Kelola
               </button>
@@ -2483,45 +2501,45 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
               <HeartHandshake className="h-4 w-4 text-indigo-600 shrink-0" />
             )}
           </div>
-          <div className="text-xl sm:text-2xl font-black tabular-nums text-indigo-700 dark:text-indigo-400">
+          <div className="text-lg sm:text-xl font-black tabular-nums text-indigo-700 dark:text-indigo-400 truncate">
             {formatRupiah(totals.tanggunganPihakLain + totals.tanggunganPersaudaraan)}
           </div>
-          <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+          <div className="text-[11px] tabular-nums truncate" style={{ color: 'var(--text-secondary)' }}>
             DPW/DPD {formatRupiah(totals.tanggunganPihakLain)} · Persaudaraan {formatRupiah(totals.tanggunganPersaudaraan)}
           </div>
         </div>
 
         {/* Card 3: Pokok, Tunjangan Kinerja & Bonus KUD */}
-        <div className="surface-card p-4 space-y-1.5">
+        <div className="surface-card p-3.5 space-y-1 min-w-0">
           <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             <span className="truncate">Kinerja &amp; Bonus KUD</span>
             <Award className="h-4 w-4 text-amber-600 shrink-0" />
           </div>
-          <div className="text-xl sm:text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
+          <div className="text-lg sm:text-xl font-black tabular-nums truncate" style={{ color: 'var(--text-primary)' }}>
             {formatRupiah(totals.tunjanganKinerja + totals.bonusKud)}
           </div>
-          <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-            Tunj. Kinerja {formatRupiah(totals.tunjanganKinerja)} · Bonus KUD {formatRupiah(totals.bonusKud)}
+          <div className="text-[11px] tabular-nums truncate" style={{ color: 'var(--text-secondary)' }}>
+            Kinerja {formatRupiah(totals.tunjanganKinerja)} · KUD {formatRupiah(totals.bonusKud)}
           </div>
         </div>
 
         {/* Card 4: Izin, Khusus & Batas Maksimal */}
-        <div className="surface-card p-4 space-y-1.5">
+        <div className="surface-card p-3.5 space-y-1 min-w-0">
           <div className="flex items-center justify-between gap-2 text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
             <span className="truncate">Izin &amp; Batas Maks</span>
             <CalendarOff className="h-4 w-4 text-rose-600 shrink-0" />
           </div>
-          <div className="flex items-baseline gap-2.5 flex-wrap">
-            <span className="text-xl font-black tabular-nums text-rose-600 dark:text-rose-400">
+          <div className="flex items-baseline gap-2 flex-wrap">
+            <span className="text-lg sm:text-xl font-black tabular-nums text-rose-600 dark:text-rose-400">
               -{formatRupiah(totals.potonganIzin)}
             </span>
-            <span className="text-xs font-bold tabular-nums text-amber-700 dark:text-amber-300">
+            <span className="text-[11px] font-bold tabular-nums text-amber-700 dark:text-amber-300">
               ({formatNumberId(totals.khususCount)} Khusus
-              {totals.kenaBatasCount > 0 ? ` · ${formatNumberId(totals.kenaBatasCount)} Kena Batas` : ''})
+              {totals.kenaBatasCount > 0 ? ` · ${formatNumberId(totals.kenaBatasCount)} Batas` : ''})
             </span>
           </div>
-          <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-            {formatNumberId(totals.izinPotongCount)} {terms.dai} terpotong izin · Rata² Nilai {formatScoreId(totals.avgNilai)}
+          <div className="text-[11px] tabular-nums truncate" style={{ color: 'var(--text-secondary)' }}>
+            {formatNumberId(totals.izinPotongCount)} {terms.dai} izin · Rata² Nilai {formatScoreId(totals.avgNilai)}
           </div>
         </div>
       </div>
@@ -2571,7 +2589,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
         )}
 
       {/* Baris Filter & Urutan Terpadu (1 Baris) + Tabel Berhalaman */}
-      <section className="surface-card p-4 sm:p-5 space-y-3.5">
+      <section className="surface-card p-3 sm:p-4 space-y-3">
         <UnifiedFilterBar
           searchValue={searchQuery}
           onSearchChange={setSearchQuery}
@@ -2580,33 +2598,47 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           fields={[
             {
               type: 'segmented',
+              id: 'kaf-keaktifan',
+              label: 'Status Keaktifan',
+              value: statusKeaktifanFilter,
+              defaultValue: 'AKTIF',
+              placement: 'inline',
+              options: [
+                { value: 'AKTIF', label: 'Aktif' },
+                { value: 'ALL', label: 'Semua' },
+                { value: 'NONAKTIF', label: 'Nonaktif' },
+              ],
+              onChange: (v) => setStatusKeaktifanFilter(v as 'AKTIF' | 'ALL' | 'NONAKTIF'),
+            },
+            {
+              type: 'segmented',
               id: 'kaf-gender',
-              label: 'Kategori',
+              label: 'Kategori (Dai / Daiyah)',
               value: genderFilter,
               defaultValue: 'ALL',
-              placement: 'inline',
+              placement: 'popover',
               hidden: !isSuperAdmin,
               options: [
                 { value: 'ALL', label: 'Semua' },
-                { value: 'L', label: 'Dai' },
-                { value: 'P', label: 'Daiyah' },
+                { value: 'L', label: 'Dai Saja' },
+                { value: 'P', label: 'Daiyah Saja' },
               ],
               onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
             },
             {
               type: 'segmented',
               id: 'kaf-status',
-              label: 'Status & Kondisi Kafalah',
+              label: 'Cakupan Laporan & Kondisi Kafalah',
               value: statusFilter,
               defaultValue: 'ALL',
               placement: 'popover',
               options: [
                 { value: 'ALL', label: 'Semua' },
-                { value: 'SUDAH_LAPOR', label: 'Lapor' },
-                { value: 'BELUM_LAPOR', label: 'Belum' },
-                { value: 'DITERIMA', label: 'Diterima' },
+                { value: 'SUDAH_LAPOR', label: 'Mengisi Laporan' },
+                { value: 'DITERIMA', label: 'Terverifikasi' },
+                { value: 'BELUM_LAPOR', label: 'Belum Lapor' },
                 { value: 'KHUSUS', label: 'Khusus' },
-                { value: 'ADA_IZIN', label: 'Izin' },
+                { value: 'ADA_IZIN', label: 'Ada Izin' },
                 { value: 'KENA_BATAS', label: 'Kena Batas' },
                 { value: 'ADA_TANGGUNGAN', label: 'Ada Tanggungan' },
               ],
@@ -2639,6 +2671,24 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
               ],
               onChange: setTerminFilter,
             },
+            {
+              type: 'select',
+              id: 'kaf-dai',
+              label: `Fokus ${terms.dai} Tertentu`,
+              value: daiFilter,
+              defaultValue: 'ALL',
+              placement: 'popover',
+              options: [
+                { value: 'ALL', label: `Semua ${terms.dai} (${formatNumberId(allMonthRows.length)})` },
+                ...[...allMonthRows]
+                  .sort((a, b) => a.namaDai.localeCompare(b.namaDai, 'id'))
+                  .map((r) => ({
+                    value: r.daiId,
+                    label: `${r.namaDai} (${r.daiId})`,
+                  })),
+              ],
+              onChange: setDaiFilter,
+            },
           ]}
           sort={{
             sortKey: sortState.key,
@@ -2652,7 +2702,11 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
               { value: 'tanggunganPihakLain', label: 'Urut: Tangg. DPW/DPD' },
               { value: 'tanggunganPersaudaraan', label: 'Urut: Persaudaraan' },
             ],
-            onChangeKey: (k) => toggleSort(k as KafalahSortKey),
+            onChangeKey: (k) =>
+              setSortState({
+                key: k as KafalahSortKey,
+                dir: k === 'namaDai' || k === 'daiId' ? 'asc' : 'desc',
+              }),
             onToggleDir: () => toggleSort(sortState.key),
           }}
           resultCount={filteredRows.length}

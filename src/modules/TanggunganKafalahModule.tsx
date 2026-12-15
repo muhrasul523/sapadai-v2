@@ -1200,25 +1200,25 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
   const DAY_OF_MONTH_OPTIONS = Array.from({ length: 31 }, (_, i) => i + 1);
 
   return (
-    <div className="space-y-5">
+    <div className="space-y-3.5">
       {/* =====================================================================
           HEADER & PEMILIH BULAN DINAMIS + TOMBOL IZIN EDIT TERPISAH
          ===================================================================== */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
         <div className="min-w-0 space-y-0.5">
           <h1
-            className="text-xl sm:text-2xl font-extrabold tracking-tight"
+            className="text-lg sm:text-xl font-extrabold tracking-tight"
             style={{ color: 'var(--text-primary)' }}
           >
             Tanggungan &amp; Penyesuaian Kafalah
           </h1>
-          <p className="text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
+          <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
             Atur termin, penambah/pengurang, kafalah khusus, tanggungan pihak lain, dan persaudaraan per bulan.
           </p>
         </div>
 
         {/* Pemilih Bulan Aktif + Aksi Utama */}
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <div className="flex flex-wrap items-center gap-1.5 min-w-0">
           <div
             className="inline-flex items-center gap-1 rounded-xl border p-1"
             style={{
@@ -1332,7 +1332,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
             <button
               type="button"
               onClick={() => openAddModal()}
-              className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
+              className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer whitespace-nowrap"
             >
               <Plus className="h-4 w-4" />
               <span>Tambah Data</span>
@@ -1345,15 +1345,15 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
           BAR HAK AKSES EDIT (SUPER ADMIN: 2 TOMBOL TERPISAH; ADMIN: STATUS MODE)
          ===================================================================== */}
       {isSuperAdmin ? (
-        <div className="surface-card px-4 py-3 flex flex-col md:flex-row md:items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
+        <div className="surface-card px-3.5 py-2.5 flex flex-col md:flex-row md:items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2 min-w-0">
             <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
             <div className="text-xs">
               <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                Kontrol Izin Edit Pengelola:
+                Izin Edit Pengelola:
               </span>{' '}
               <span style={{ color: 'var(--text-secondary)' }}>
-                Aktifkan atau nonaktifkan izin edit secara terpisah untuk Admin (Dai) dan Admin Muslimah (Daiyah).
+                Atur akses edit terpisah untuk Admin (Dai) dan Admin Muslimah (Daiyah).
               </span>
             </div>
           </div>

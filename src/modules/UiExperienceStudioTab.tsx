@@ -8,6 +8,7 @@ import {
   MousePointerClick,
   Palette,
   RotateCcw,
+  Shuffle,
   Sparkles,
   ToggleRight,
 } from 'lucide-react';
@@ -31,6 +32,7 @@ import {
   getThemeDefinition,
   LOADER_CATALOG,
   normalizeUiExperienceConfig,
+  pickRandomPaletteForTheme,
   SIDEBAR_CATALOG,
   THEME_CATALOG,
   TOGGLE_STYLE_CATALOG,
@@ -362,19 +364,50 @@ export const UiExperienceStudioTab: React.FC<UiExperienceStudioTabProps> = ({
               </div>
             )}
 
-            <div
-              className="rounded-xl border px-3 py-2.5 flex items-center text-[11px] leading-snug"
-              style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-surface-muted)',
-                color: 'var(--text-secondary)',
-              }}
-            >
-              Pengguna di semua role tetap dapat memilih tema secara manual dari daftar tema yang{' '}
-              <strong className="mx-1" style={{ color: 'var(--text-primary)' }}>
-                diaktifkan
-              </strong>{' '}
-              di bawah ini.
+            <div>
+              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                Acak Warna Palet Tiap Tema
+              </label>
+              <div className="flex items-center gap-1.5">
+                <select
+                  value={draft.paletteRotationMode || 'random_with_theme'}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      paletteRotationMode: e.target.value as NonNullable<
+                        UiExperienceConfig['paletteRotationMode']
+                      >,
+                    }))
+                  }
+                  className="input-field text-xs flex-1 min-w-0"
+                >
+                  <option value="random_with_theme">Acak Warna Saat Tema Berganti</option>
+                  <option value="scheduled_random">Acak Warna Berkala Otomatis</option>
+                  <option value="fixed">Tetap (Sesuai Default Tiap Tema)</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const nextPalettes: Record<string, string> = {};
+                    THEME_CATALOG.forEach((t) => {
+                      nextPalettes[t.id] = pickRandomPaletteForTheme(
+                        t.id,
+                        draft.defaultPaletteByTheme[t.id]
+                      );
+                    });
+                    setDraft((p) => ({ ...p, defaultPaletteByTheme: nextPalettes }));
+                    if (onPreviewTheme) {
+                      onPreviewTheme(draft.defaultTheme, nextPalettes[draft.defaultTheme]);
+                    }
+                    onToast('Warna palet seluruh tema diacak! Klik Simpan untuk menerapkan ke semua pengguna.');
+                  }}
+                  className="btn-secondary !min-h-0 h-9 px-2.5 text-xs shrink-0 whitespace-nowrap"
+                  title="Acak warna default untuk setiap tema sekarang"
+                >
+                  <Shuffle className="h-3.5 w-3.5" />
+                  <span>Acak</span>
+                </button>
+              </div>
             </div>
           </div>
 

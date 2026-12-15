@@ -660,6 +660,7 @@ export const DEFAULT_UI_EXPERIENCE_CONFIG: UiExperienceConfig = {
   themeOrder: [...ALL_THEME_IDS],
   themeRotationMode: 'manual',
   themeRotationInterval: 'daily',
+  paletteRotationMode: 'random_with_theme',
   defaultTheme: 'glass',
   defaultPaletteByTheme: {},
   enabledSidebars: [...ALL_SIDEBAR_IDS],
@@ -783,6 +784,12 @@ function isValidInterval(val: unknown): val is UiRotationInterval {
   return val === 'hourly' || val === 'daily' || val === 'weekly' || val === 'per_session';
 }
 
+function isValidPaletteRotationMode(
+  val: unknown
+): val is NonNullable<UiExperienceConfig['paletteRotationMode']> {
+  return val === 'fixed' || val === 'random_with_theme' || val === 'scheduled_random';
+}
+
 export function normalizeUiExperienceConfig(
   raw?: Partial<UiExperienceConfig> | null
 ): UiExperienceConfig {
@@ -873,6 +880,9 @@ export function normalizeUiExperienceConfig(
     themeRotationInterval: isValidInterval(src.themeRotationInterval)
       ? src.themeRotationInterval
       : DEFAULT_UI_EXPERIENCE_CONFIG.themeRotationInterval,
+    paletteRotationMode: isValidPaletteRotationMode(src.paletteRotationMode)
+      ? src.paletteRotationMode
+      : DEFAULT_UI_EXPERIENCE_CONFIG.paletteRotationMode,
     defaultTheme,
     defaultPaletteByTheme,
     enabledSidebars,
@@ -983,6 +993,35 @@ export function resolveSystemTheme(cfg: UiExperienceConfig, nowMs = Date.now()):
   return pool[idx];
 }
 
+export function pickRandomPaletteForTheme(
+  themeId: ThemeId,
+  excludePaletteId?: string | null
+): string {
+  const def = getThemeDefinition(themeId);
+  if (def.palettes.length <= 1) return def.palettes[0].id;
+  const candidates = excludePaletteId
+    ? def.palettes.filter((p) => p.id !== excludePaletteId)
+    : def.palettes;
+  const pool = candidates.length > 0 ? candidates : def.palettes;
+  return pool[Math.floor(Math.random() * pool.length)].id;
+}
+
+export function pickRandomThemeAndPalette(
+  cfg: UiExperienceConfig,
+  excludeThemeId?: ThemeId | null,
+  excludePaletteId?: string | null
+): { theme: ThemeId; paletteId: string } {
+  const pool = getOrderedEnabledThemes(cfg);
+  const themeCandidates =
+    pool.length > 1 && excludeThemeId ? pool.filter((id) => id !== excludeThemeId) : pool;
+  const chosenTheme = themeCandidates[Math.floor(Math.random() * themeCandidates.length)] || pool[0];
+  const chosenPalette = pickRandomPaletteForTheme(
+    chosenTheme,
+    chosenTheme === excludeThemeId ? excludePaletteId : null
+  );
+  return { theme: chosenTheme, paletteId: chosenPalette };
+}
+
 export function resolveEffectiveThemeAndPalette(
   cfg: UiExperienceConfig,
   userOverrideTheme: ThemeId | null,
@@ -1000,10 +1039,20 @@ export function resolveEffectiveThemeAndPalette(
   const theme = canUseOverride ? (userOverrideTheme as ThemeId) : systemTheme;
   const def = getThemeDefinition(theme);
   const validPaletteIds = new Set(def.palettes.map((p) => p.id));
+  const paletteMode = cfg.paletteRotationMode || 'random_with_theme';
 
   let paletteId = def.palettes[0].id;
   if (canUseOverride && userOverridePalette && validPaletteIds.has(userOverridePalette)) {
     paletteId = userOverridePalette;
+  } else if (
+    !canUseOverride &&
+    def.palettes.length > 1 &&
+    (paletteMode === 'scheduled_random' ||
+      (paletteMode === 'random_with_theme' && cfg.themeRotationMode !== 'manual'))
+  ) {
+    const bucket = getTimeBucket(cfg.themeRotationInterval, nowMs);
+    const pIdx = stableHash(`palette:${theme}:${bucket}`) % def.palettes.length;
+    paletteId = def.palettes[pIdx].id;
   } else if (cfg.defaultPaletteByTheme[theme] && validPaletteIds.has(cfg.defaultPaletteByTheme[theme])) {
     paletteId = cfg.defaultPaletteByTheme[theme];
   }
