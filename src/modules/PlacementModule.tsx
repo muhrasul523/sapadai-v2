@@ -283,7 +283,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
   // Filter states
   const [searchQuery, setSearchQuery] = useState('');
   const [filterGender, setFilterGender] = useState<'ALL' | GenderCode>('ALL');
-  const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Tidak Aktif'>('ALL');
+  const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Tidak Aktif'>('Aktif');
   const [filterPulau, setFilterPulau] = useState('');
   const [filterProvinsiList, setFilterProvinsiList] = useState<string[]>([]);
   const [filterUnitList, setFilterUnitList] = useState<string[]>([]);
@@ -1664,12 +1664,12 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                 id: 'pl-status',
                 label: 'Status',
                 value: filterStatus,
-                defaultValue: 'ALL',
+                defaultValue: 'Aktif',
                 placement: 'inline',
                 options: [
-                  { value: 'ALL', label: 'Semua' },
                   { value: 'Aktif', label: 'Aktif' },
-                  { value: 'Tidak Aktif', label: 'Tidak Aktif' },
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'Tidak Aktif', label: 'Nonaktif' },
                 ],
                 onChange: (v) => {
                   setFilterStatus(v as 'ALL' | 'Aktif' | 'Tidak Aktif');
@@ -1716,7 +1716,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
               {
                 type: 'multiselect',
                 id: 'pl-unit',
-                label: 'Unit Penempatan (Pilihan Ganda)',
+                label: 'Unit Penempatan',
                 values: filterUnitList,
                 options: unitList.map((u) => ({
                   value: u.unit,
@@ -1730,7 +1730,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
               {
                 type: 'multiselect',
                 id: 'pl-provinsi',
-                label: 'Provinsi (Pilihan Ganda)',
+                label: 'Provinsi',
                 values: filterProvinsiList,
                 options: distinctProvinsi.map((p) => ({ value: p, label: p })),
                 onChange: (vals) => {
@@ -1749,12 +1749,21 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                 { value: 'provinsiPenempatan', label: 'Urut: Wilayah' },
                 { value: 'skPenempatan', label: 'Urut: SK' },
               ],
-              onChangeKey: (k) => placementTable.toggleSort(k as SortKey),
+              onChangeKey: (k) => placementTable.setSort(k as SortKey, 'asc'),
               onToggleDir: () => placementTable.toggleSort(placementTable.sortKey),
             }}
             resultCount={visibleList.length}
             totalCount={scopedUsers.length}
             resultLabel="Dai"
+            onResetAll={() => {
+              setSearchQuery('');
+              setFilterGender('ALL');
+              setFilterStatus('Aktif');
+              setFilterPulau('');
+              setFilterProvinsiList([]);
+              setFilterUnitList([]);
+              placementTable.setPage(1);
+            }}
             resetKelompokOnReset
           />
 

@@ -16,7 +16,6 @@ import {
   FileSpreadsheet,
   Filter,
   Heart,
-  IdCard,
   Image as ImageIcon,
   Loader2,
   Lock,
@@ -2214,7 +2213,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
   const [alumniFilterList, setAlumniFilterList] = useState<string[]>([]);
   const [tahunDiutusFilterList, setTahunDiutusFilterList] = useState<string[]>([]);
   const [provinsiFilterList, setProvinsiFilterList] = useState<string[]>([]);
-  const [statusAktifFilter, setStatusAktifFilter] = useState<string>('ALL');
+  const [statusAktifFilter, setStatusAktifFilter] = useState<string>('Aktif');
   const gTerms = useMemo(() => getGenderTerms(role, genderFilter), [role, genderFilter]);
 
   const daiKelompokMap = useMemo(() => buildDaiKelompokMap(kelompokList), [kelompokList]);
@@ -2253,13 +2252,14 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
   }, [scopedUsers]);
 
   const handleResetFilters = () => {
+    setSearch('');
     setGenderFilter('ALL');
     setCompletenessFilter('ALL');
     setStatusNikahFilter('ALL');
     setAlumniFilterList([]);
     setTahunDiutusFilterList([]);
     setProvinsiFilterList([]);
-    setStatusAktifFilter('ALL');
+    setStatusAktifFilter('Aktif');
     if (onChangeKelompokFilter) {
       onChangeKelompokFilter(KELOMPOK_FILTER_ALL);
     }
@@ -2318,8 +2318,11 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
         const pv = String(u.provinsiPenempatan || u.profil?.domisiliProvinsi || '').trim();
         if (!provinsiFilterList.includes(pv)) return false;
       }
-      if (statusAktifFilter !== 'ALL' && u.statusKeaktifan !== statusAktifFilter) {
-        return false;
+      if (statusAktifFilter !== 'ALL') {
+        const normalizedStatus = (u.statusKeaktifan || 'Aktif').trim().toLowerCase();
+        if (normalizedStatus !== statusAktifFilter.toLowerCase()) {
+          return false;
+        }
       }
       if (!q) return true;
       const p = u.profil || ({} as UserAccount['profil']);
@@ -2384,16 +2387,23 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
     let lengkap = 0;
     let sebagian = 0;
     let belum = 0;
-    let punyaFoto = 0;
-    for (const u of scopedUsers) {
+    const provinsiSet = new Set<string>();
+    for (const u of filteredDirectory) {
       const c = computeProfileCompleteness(u);
       if (c.label === 'Lengkap') lengkap++;
       else if (c.label === 'Sebagian') sebagian++;
       else belum++;
-      if (u.profil?.fotoWajahUrl && u.profil?.fotoKtpUrl) punyaFoto++;
+      const prov = String(u.provinsiPenempatan || u.profil?.domisiliProvinsi || '').trim();
+      if (prov) provinsiSet.add(prov);
     }
-    return { total: scopedUsers.length, lengkap, sebagian, belum, punyaFoto };
-  }, [scopedUsers]);
+    return {
+      total: filteredDirectory.length,
+      lengkap,
+      sebagian,
+      belum,
+      provinsiCount: provinsiSet.size,
+    };
+  }, [filteredDirectory]);
 
   const handleExportExcel = () => {
     const rows = filteredDirectory.map((u) => {
@@ -2675,11 +2685,11 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
             </div>
             <div className="surface-card p-4">
               <div className="flex items-center justify-between text-xs" style={{ color: 'var(--text-muted)' }}>
-                <span>Foto KTP &amp; Wajah Ada</span>
-                <IdCard className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                <span>Sebaran Provinsi</span>
+                <MapPin className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
               </div>
               <p className="mt-1.5 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                {formatNumberId(stats.punyaFoto)}
+                {formatNumberId(stats.provinsiCount)}
               </p>
             </div>
             <div className="surface-card p-4">
@@ -2697,16 +2707,32 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
           <UnifiedFilterBar
             searchValue={search}
             onSearchChange={setSearch}
-            searchPlaceholder="Cari nama, ID Dai, NIK, email, domisili, alumni, tahun diutus, atau PJ..."
+            searchPlaceholder="Cari nama, ID Dai, NIK, domisili, alumni, atau PJ..."
             enableKelompokFilter
             fields={[
               {
+                type: 'select',
+                id: 'prof-aktif',
+                label: 'Status Keaktifan',
+                value: statusAktifFilter,
+                defaultValue: 'Aktif',
+                placement: 'inline',
+                options: [
+                  { value: 'Aktif', label: 'Aktif' },
+                  { value: 'ALL', label: 'Semua Status' },
+                  { value: 'Cuti', label: 'Cuti' },
+                  { value: 'Tugas Belajar', label: 'Tugas Belajar' },
+                  { value: 'Nonaktif', label: 'Nonaktif' },
+                ],
+                onChange: setStatusAktifFilter,
+              },
+              {
                 type: 'segmented',
                 id: 'prof-completeness',
-                label: 'Kelengkapan',
+                label: 'Kelengkapan Profil',
                 value: completenessFilter,
                 defaultValue: 'ALL',
-                placement: 'inline',
+                placement: 'popover',
                 options: [
                   { value: 'ALL', label: 'Semua' },
                   { value: 'Lengkap', label: 'Lengkap' },
@@ -2732,22 +2758,6 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                 onChange: (v) => setGenderFilter(v as 'ALL' | 'L' | 'P'),
               },
               {
-                type: 'segmented',
-                id: 'prof-aktif',
-                label: 'Status Keaktifan',
-                value: statusAktifFilter,
-                defaultValue: 'ALL',
-                placement: 'popover',
-                options: [
-                  { value: 'ALL', label: 'Semua' },
-                  { value: 'Aktif', label: 'Aktif' },
-                  { value: 'Cuti', label: 'Cuti' },
-                  { value: 'Tugas Belajar', label: 'Tugas Belajar' },
-                  { value: 'Nonaktif', label: 'Nonaktif' },
-                ],
-                onChange: setStatusAktifFilter,
-              },
-              {
                 type: 'select',
                 id: 'prof-nikah',
                 label: 'Status Pernikahan',
@@ -2763,7 +2773,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
               {
                 type: 'multiselect',
                 id: 'prof-alumni',
-                label: 'Alumni / Jenis Dai (Pilihan Ganda)',
+                label: 'Alumni / Jenis Dai',
                 values: alumniFilterList,
                 options: [
                   ...alumniFilterOptions.map((al) => ({ value: al, label: al })),
@@ -2774,7 +2784,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
               {
                 type: 'multiselect',
                 id: 'prof-tahun',
-                label: 'Tahun Diutus (Pilihan Ganda)',
+                label: 'Tahun Diutus',
                 values: tahunDiutusFilterList,
                 options: [
                   ...tahunDiutusFilterOptions.map((th) => ({ value: th, label: `Tahun ${th}` })),
@@ -2785,7 +2795,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
               {
                 type: 'multiselect',
                 id: 'prof-provinsi',
-                label: 'Provinsi Penempatan / Domisili (Pilihan Ganda)',
+                label: 'Provinsi Penempatan / Domisili',
                 values: provinsiFilterList,
                 options: provinsiFilterOptions.map((pv) => ({ value: pv, label: pv })),
                 onChange: setProvinsiFilterList,
@@ -2803,8 +2813,9 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                 { value: 'updated', label: 'Urut: Pembaruan' },
               ],
               onChangeKey: (k) =>
-                table.toggleSort(
-                  k as 'nama' | 'id' | 'domisili' | 'alumni' | 'kelengkapan' | 'updated'
+                table.setSort(
+                  k as 'nama' | 'id' | 'domisili' | 'alumni' | 'kelengkapan' | 'updated',
+                  k === 'updated' || k === 'kelengkapan' ? 'desc' : 'asc'
                 ),
               onToggleDir: () => table.toggleSort(table.sortKey),
             }}
@@ -3000,7 +3011,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                               </span>
                             </div>
                             <p className="text-[10px] mt-0.5 truncate" style={{ color: 'var(--text-muted)' }}>
-                              {p.fotoKtpUrl && p.fotoWajahUrl ? 'Foto KTP & Wajah ✓' : 'Foto belum lengkap'}
+                              {u.statusKeaktifan || 'Aktif'} · {comp.label}
                             </p>
                           </td>
                           <td className="py-3 px-4 text-right whitespace-nowrap">

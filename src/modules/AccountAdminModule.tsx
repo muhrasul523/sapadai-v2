@@ -148,7 +148,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   // Filters
   const [search, setSearch] = useState('');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'AKTIF' | 'NONAKTIF'>('ALL');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'AKTIF' | 'NONAKTIF'>('AKTIF');
   const [passFilter, setPassFilter] = useState<'ALL' | 'CUSTOM' | 'DEFAULT'>('ALL');
 
   // Edit Modal
@@ -712,11 +712,11 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
             id: 'acc-status',
             label: 'Status Akun',
             value: statusFilter,
-            defaultValue: 'ALL',
+            defaultValue: 'AKTIF',
             placement: 'inline',
             options: [
-              { value: 'ALL', label: 'Semua' },
               { value: 'AKTIF', label: 'Aktif' },
+              { value: 'ALL', label: 'Semua' },
               { value: 'NONAKTIF', label: 'Nonaktif' },
             ],
             onChange: (v) => setStatusFilter(v as 'ALL' | 'AKTIF' | 'NONAKTIF'),
@@ -784,7 +784,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         onResetAll={() => {
           setSearch('');
           setGenderFilter('ALL');
-          setStatusFilter('ALL');
+          setStatusFilter('AKTIF');
           setPassFilter('ALL');
         }}
         resetKelompokOnReset

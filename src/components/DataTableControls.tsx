@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useDeferredValue, useEffect, useMemo, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
@@ -69,7 +69,11 @@ export function useDataTable<T, K extends string>({
   const [sortDir, setSortDir] = useState<SortDirection>(initialSortDir);
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSizeState] = useState<PageSizeOption>(defaultPageSize);
-  const isTransitioning = false;
+  const deferredItems = useDeferredValue(items);
+  const deferredSortKey = useDeferredValue(sortKey);
+  const deferredSortDir = useDeferredValue(sortDir);
+  const isTransitioning =
+    deferredItems !== items || deferredSortKey !== sortKey || deferredSortDir !== sortDir;
 
   const toggleSort = (key: K) => {
     if (sortKey === key) {
@@ -82,10 +86,12 @@ export function useDataTable<T, K extends string>({
   };
 
   const sortedItems = useMemo(() => {
-    const copy = [...items];
-    copy.sort((a, b) => compareSortValues(getSortValue(a, sortKey), getSortValue(b, sortKey), sortDir));
+    const copy = [...deferredItems];
+    copy.sort((a, b) =>
+      compareSortValues(getSortValue(a, deferredSortKey), getSortValue(b, deferredSortKey), deferredSortDir)
+    );
     return copy;
-  }, [items, sortKey, sortDir, getSortValue]);
+  }, [deferredItems, deferredSortKey, deferredSortDir, getSortValue]);
 
   // Reset segera ke halaman 1 secara sinkron saat hasil filter berubah
   const itemsSig = `${items.length}:${items.length > 0 ? String((items[0] as Record<string, unknown>)?.id ?? '') : ''}`;
@@ -166,6 +172,8 @@ export function useTablePagination<T>(
   const [page, setPage] = useState<number>(1);
   const [pageSize, setPageSizeState] = useState<PageSizeOption>(defaultPageSize);
 
+  const deferredItems = useDeferredValue(items);
+
   // Reset to page 1 when filter/sort dependencies change
   const resetKey = resetDeps
     .map((d) => (d === null || d === undefined ? '' : String(d)))
@@ -174,7 +182,7 @@ export function useTablePagination<T>(
     setPage(1);
   }, [resetKey]);
 
-  const totalItems = items.length;
+  const totalItems = deferredItems.length;
   const effectiveSize = pageSize === 'ALL' ? Math.max(1, totalItems) : Math.max(1, pageSize);
   const totalPages = Math.max(1, Math.ceil(totalItems / effectiveSize));
   const safePage = Math.min(Math.max(1, page), totalPages);
@@ -201,9 +209,9 @@ export function useTablePagination<T>(
   const endIndex = pageSize === 'ALL' ? totalItems : Math.min(totalItems, startIndex + effectiveSize);
 
   const paginatedItems = useMemo(() => {
-    if (pageSize === 'ALL') return items;
-    return items.slice(startIndex, endIndex);
-  }, [items, pageSize, startIndex, endIndex]);
+    if (pageSize === 'ALL') return deferredItems;
+    return deferredItems.slice(startIndex, endIndex);
+  }, [deferredItems, pageSize, startIndex, endIndex]);
 
   return {
     page: safePage,
@@ -215,6 +223,7 @@ export function useTablePagination<T>(
     startIndex,
     endIndex,
     paginatedItems,
+    isTransitioning: deferredItems !== items,
   };
 }
 

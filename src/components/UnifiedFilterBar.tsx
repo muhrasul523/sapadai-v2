@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import {
   ArrowDown,
   ArrowUp,
   ArrowUpDown,
   Check,
+  ChevronDown,
   MessageCircle,
   RotateCcw,
   Search,
@@ -35,7 +37,7 @@ export interface SegmentedFilterField {
   defaultValue?: string;
   options: FilterOption[];
   onChange: (value: string) => void;
-  /** Tampilkan langsung di baris utama (inline) atau di dalam panel Filter */
+  /** Tampilkan langsung di baris utama (inline) atau di dalam modal Filter */
   placement?: 'inline' | 'popover';
   /** Sembunyikan field ini secara kondisional */
   hidden?: boolean;
@@ -99,7 +101,7 @@ export interface UnifiedFilterBarProps {
   onSearchChange?: (value: string) => void;
   searchPlaceholder?: string;
 
-  /** Daftar field filter (otomatis dipisah antara inline & popover sesuai `placement`) */
+  /** Daftar field filter (otomatis dipisah antara inline & modal Filter sesuai `placement`) */
   fields?: UnifiedFilterField[];
 
   /** Tampilkan selector Kelompok Dai (PJ Dai) terintegrasi di baris yang sama */
@@ -176,9 +178,37 @@ function clearField(field: UnifiedFilterField) {
   }
 }
 
-const MultiSelectPopoverControl: React.FC<{ field: MultiSelectFilterField }> = ({ field }) => {
+/* ============================================================================
+   MULTI-SELECT CHECKBOX DROPDOWN (Ringkas, Bisa Centang Banyak Opsi + Pencarian)
+   ============================================================================ */
+const MultiSelectDropdownControl: React.FC<{
+  field: MultiSelectFilterField;
+  isOpen: boolean;
+  onToggleOpen: () => void;
+  onClose: () => void;
+}> = ({ field, isOpen, onToggleOpen, onClose }) => {
   const [innerQuery, setInnerQuery] = useState('');
-  const showSearch = field.searchable ?? field.options.length > 8;
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+  const showSearch = field.searchable ?? field.options.length > 5;
+
+  useEffect(() => {
+    if (!isOpen) {
+      setInnerQuery('');
+      return;
+    }
+    const timer = window.setTimeout(() => searchInputRef.current?.focus(), 40);
+    const handlePointerDown = (e: MouseEvent) => {
+      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+        onClose();
+      }
+    };
+    document.addEventListener('mousedown', handlePointerDown);
+    return () => {
+      window.clearTimeout(timer);
+      document.removeEventListener('mousedown', handlePointerDown);
+    };
+  }, [isOpen, onClose]);
 
   const filteredOptions = useMemo(() => {
     const q = innerQuery.trim().toLowerCase();
@@ -199,109 +229,209 @@ const MultiSelectPopoverControl: React.FC<{ field: MultiSelectFilterField }> = (
     }
   };
 
+  const selectAllFiltered = () => {
+    const merged = new Set(field.values);
+    filteredOptions.forEach((opt) => merged.add(opt.value));
+    field.onChange(Array.from(merged));
+  };
+
+  const summaryText = useMemo(() => {
+    if (field.values.length === 0) {
+      return field.placeholder || `Semua (${formatNumberId(field.options.length)} opsi)`;
+    }
+    const labels = field.values.map(
+      (v) => field.options.find((o) => o.value === v)?.label || v
+    );
+    if (labels.length <= 2) return labels.join(', ');
+    return `${labels.slice(0, 2).join(', ')} (+${labels.length - 2})`;
+  }, [field.values, field.options, field.placeholder]);
+
+  const active = field.values.length > 0;
+
   return (
-    <div className="space-y-2">
+    <div ref={wrapperRef} className="relative space-y-1.5">
       <div className="flex items-center justify-between gap-2">
         <span
-          className="text-[11px] font-bold tracking-wide"
+          className="text-[11px] font-bold tracking-wide truncate"
           style={{ color: 'var(--text-secondary)' }}
         >
-          {field.label}
-          {field.values.length > 0 && (
-            <span
-              className="ml-1.5 font-mono-code tabular-nums"
-              style={{ color: 'var(--accent-primary)' }}
-            >
-              ({field.values.length} dipilih)
-            </span>
-          )}
+          {field.label.replace(/\s*\(Pilihan Ganda\)/i, '')}
         </span>
-        {field.values.length > 0 && (
+        {active && (
           <button
             type="button"
             onClick={() => field.onChange([])}
-            className="text-[11px] font-semibold cursor-pointer hover:underline"
+            className="text-[11px] font-semibold cursor-pointer hover:underline shrink-0"
             style={{ color: 'var(--accent-primary)' }}
           >
-            Semua
+            Hapus ({field.values.length})
           </button>
         )}
       </div>
 
-      {showSearch && (
-        <div className="relative">
-          <Search
-            className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+      {/* Dropdown Trigger */}
+      <button
+        type="button"
+        onClick={onToggleOpen}
+        aria-expanded={isOpen}
+        className="w-full h-9 rounded-lg border px-2.5 text-xs font-medium flex items-center justify-between gap-2 cursor-pointer transition-all duration-150 text-left"
+        style={{
+          backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+          borderColor: isOpen || active ? 'var(--accent-primary)' : 'var(--border-subtle)',
+          color: active ? 'var(--text-primary)' : 'var(--text-secondary)',
+        }}
+      >
+        <span className="truncate flex-1">{summaryText}</span>
+        <div className="flex items-center gap-1.5 shrink-0">
+          {active && (
+            <span
+              className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-md text-[10px] font-bold tabular-nums"
+              style={{
+                backgroundColor: 'var(--accent-primary)',
+                color: 'var(--accent-on-primary, #ffffff)',
+              }}
+            >
+              {field.values.length}
+            </span>
+          )}
+          <ChevronDown
+            className={`h-3.5 w-3.5 transition-transform duration-150 ${isOpen ? 'rotate-180' : ''}`}
             style={{ color: 'var(--text-muted)' }}
           />
-          <input
-            type="text"
-            value={innerQuery}
-            onChange={(e) => setInnerQuery(e.target.value)}
-            placeholder={field.placeholder || `Cari ${field.label.toLowerCase()}...`}
-            className="input-field w-full pl-8 pr-7 py-1 text-xs"
-            style={{ minHeight: '30px' }}
-          />
-          {innerQuery && (
-            <button
-              type="button"
-              onClick={() => setInnerQuery('')}
-              className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
-              style={{ color: 'var(--text-muted)' }}
-              aria-label="Hapus pencarian filter"
-            >
-              <X className="h-3 w-3" />
-            </button>
+        </div>
+      </button>
+
+      {/* Dropdown Checklist Panel */}
+      {isOpen && (
+        <div
+          className="ufb-dropdown-in absolute left-0 right-0 top-full mt-1.5 z-50 rounded-xl border shadow-xl overflow-hidden"
+          style={{
+            backgroundColor: 'var(--bg-popover, var(--bg-surface))',
+            borderColor: 'var(--border-strong, var(--border-subtle))',
+          }}
+        >
+          {showSearch && (
+            <div className="p-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="relative">
+                <Search
+                  className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
+                  style={{ color: 'var(--text-muted)' }}
+                />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={innerQuery}
+                  onChange={(e) => setInnerQuery(e.target.value)}
+                  placeholder={`Cari ${field.label.replace(/\s*\(Pilihan Ganda\)/i, '').toLowerCase()}...`}
+                  className="input-field !min-h-0 h-8 w-full pl-8 pr-7 py-1 text-xs"
+                />
+                {innerQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setInnerQuery('')}
+                    className="absolute right-2 top-1/2 -translate-y-1/2 cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                    aria-label="Hapus pencarian"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                )}
+              </div>
+            </div>
           )}
+
+          {/* Quick Select / Clear Row */}
+          <div
+            className="px-2.5 py-1.5 border-b flex items-center justify-between gap-2 text-[11px]"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-muted)',
+            }}
+          >
+            <span className="tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              {formatNumberId(field.values.length)} / {formatNumberId(field.options.length)} dipilih
+            </span>
+            <div className="flex items-center gap-2.5">
+              {filteredOptions.length > 0 && filteredOptions.length <= 60 && (
+                <button
+                  type="button"
+                  onClick={selectAllFiltered}
+                  className="font-semibold cursor-pointer hover:underline"
+                  style={{ color: 'var(--accent-primary)' }}
+                >
+                  Pilih Semua
+                </button>
+              )}
+              {field.values.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => field.onChange([])}
+                  className="font-semibold cursor-pointer hover:underline"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Kosongkan
+                </button>
+              )}
+            </div>
+          </div>
+
+          {/* Scrollable Checkbox List */}
+          <div className="max-h-52 overflow-y-auto py-1" role="listbox" aria-multiselectable="true">
+            {filteredOptions.length === 0 ? (
+              <div className="px-3 py-4 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                Tidak ada opsi yang cocok.
+              </div>
+            ) : (
+              filteredOptions.map((opt) => {
+                const checked = selectedSet.has(opt.value);
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="option"
+                    aria-selected={checked}
+                    onClick={() => toggleValue(opt.value)}
+                    className="w-full px-2.5 py-1.5 text-left text-xs flex items-center gap-2.5 cursor-pointer transition-colors duration-100"
+                    style={{
+                      backgroundColor: checked ? 'var(--accent-soft)' : 'transparent',
+                      color: 'var(--text-primary)',
+                    }}
+                  >
+                    <span
+                      className="inline-flex h-4 w-4 items-center justify-center rounded border shrink-0 transition-colors duration-150"
+                      style={{
+                        borderColor: checked ? 'var(--accent-primary)' : 'var(--border-strong, var(--border-subtle))',
+                        backgroundColor: checked ? 'var(--accent-primary)' : 'var(--bg-surface)',
+                        color: 'var(--accent-on-primary, #ffffff)',
+                      }}
+                    >
+                      {checked && <Check className="h-3 w-3 stroke-[3]" />}
+                    </span>
+                    <span className={`truncate flex-1 ${checked ? 'font-semibold' : 'font-medium'}`}>
+                      {opt.label}
+                    </span>
+                    {typeof opt.count === 'number' && (
+                      <span
+                        className="text-[10px] tabular-nums shrink-0"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
+                        {formatNumberId(opt.count)}
+                      </span>
+                    )}
+                  </button>
+                );
+              })
+            )}
+          </div>
         </div>
       )}
-
-      <div
-        className="flex flex-wrap gap-1.5 max-h-36 overflow-y-auto pr-1"
-        role="group"
-        aria-label={field.label}
-      >
-        {filteredOptions.length === 0 ? (
-          <span className="text-[11px] py-1" style={{ color: 'var(--text-muted)' }}>
-            Tidak ada opsi cocok.
-          </span>
-        ) : (
-          filteredOptions.map((opt) => {
-            const active = selectedSet.has(opt.value);
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                onClick={() => toggleValue(opt.value)}
-                className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer whitespace-nowrap"
-                style={{
-                  backgroundColor: active ? 'var(--accent-primary)' : 'var(--bg-surface)',
-                  borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                  color: active ? 'var(--accent-on-primary, #ffffff)' : 'var(--text-primary)',
-                }}
-              >
-                <span
-                  className="inline-flex h-3.5 w-3.5 items-center justify-center rounded border shrink-0"
-                  style={{
-                    borderColor: active ? 'rgba(255,255,255,0.65)' : 'var(--border-subtle)',
-                    backgroundColor: active ? 'rgba(255,255,255,0.2)' : 'transparent',
-                  }}
-                >
-                  {active && <Check className="h-2.5 w-2.5 stroke-[3]" />}
-                </span>
-                <span className="truncate max-w-[180px]">{opt.label}</span>
-                {typeof opt.count === 'number' && (
-                  <span className="text-[10px] opacity-75 tabular-nums">({opt.count})</span>
-                )}
-              </button>
-            );
-          })
-        )}
-      </div>
     </div>
   );
 };
 
+/* ============================================================================
+   UNIFIED SINGLE-ROW FILTER BAR + CENTERED MODAL
+   ============================================================================ */
 export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
   searchValue,
   onSearchChange,
@@ -319,43 +449,47 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
   className = '',
 }) => {
   const kelompokCtx = useKelompokFilter();
-  const [popoverOpen, setPopoverOpen] = useState(false);
-  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [modalOpen, setModalOpen] = useState(false);
+  const [openDropdownId, setOpenDropdownId] = useState<string | null>(null);
+  const barRef = useRef<HTMLDivElement | null>(null);
+  const prevSwapSigRef = useRef<string | null>(null);
 
   const visibleFields = useMemo(() => fields.filter((f) => !f.hidden), [fields]);
   const inlineFields = useMemo(
     () => visibleFields.filter((f) => f.placement === 'inline'),
     [visibleFields]
   );
-  const popoverFields = useMemo(
+  const modalFields = useMemo(
     () => visibleFields.filter((f) => f.placement !== 'inline'),
     [visibleFields]
   );
 
   const showKelompokInline = enableKelompokFilter && kelompokCtx.canUseKelompokFilter;
 
-  // Close popover on outside click or Escape
+  // Close modal on Escape & lock body scroll cleanly
   useEffect(() => {
-    if (!popoverOpen) return;
-    const handlePointerDown = (e: MouseEvent) => {
-      if (containerRef.current && !containerRef.current.contains(e.target as Node)) {
-        setPopoverOpen(false);
+    if (!modalOpen) {
+      setOpenDropdownId(null);
+      return;
+    }
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        if (openDropdownId) {
+          setOpenDropdownId(null);
+        } else {
+          setModalOpen(false);
+        }
       }
     };
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setPopoverOpen(false);
-    };
-    document.addEventListener('mousedown', handlePointerDown);
     document.addEventListener('keydown', handleKeyDown);
     return () => {
-      document.removeEventListener('mousedown', handlePointerDown);
       document.removeEventListener('keydown', handleKeyDown);
     };
-  }, [popoverOpen]);
+  }, [modalOpen, openDropdownId]);
 
-  const activePopoverFields = useMemo(
-    () => popoverFields.filter(isFieldActive),
-    [popoverFields]
+  const activeModalFields = useMemo(
+    () => modalFields.filter(isFieldActive),
+    [modalFields]
   );
   const activeInlineFields = useMemo(
     () => inlineFields.filter(isFieldActive),
@@ -365,7 +499,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
   const hasSearch = Boolean(searchValue && searchValue.trim().length > 0);
   const hasKelompokActive = showKelompokInline && kelompokCtx.isKelompokFiltered;
   const totalActiveFilters =
-    activePopoverFields.length +
+    activeModalFields.length +
     activeInlineFields.length +
     (hasKelompokActive ? 1 : 0);
   const hasAnyResettable = totalActiveFilters > 0 || hasSearch;
@@ -410,36 +544,77 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
         onClear: () => kelompokCtx.setActiveKelompokFilter(KELOMPOK_FILTER_ALL),
       });
     }
-    for (const f of [...activeInlineFields, ...activePopoverFields]) {
+    for (const f of [...activeInlineFields, ...activeModalFields]) {
       tags.push({
         id: f.id,
-        label: f.label,
+        label: f.label.replace(/\s*\(Pilihan Ganda\)/i, ''),
         valueText: getFieldActiveText(f),
         onClear: () => clearField(f),
       });
     }
     return tags;
-  }, [hasKelompokActive, kelompokCtx, activeInlineFields, activePopoverFields]);
+  }, [hasKelompokActive, kelompokCtx, activeInlineFields, activeModalFields]);
+
+  const nonMultiModalFields = useMemo(
+    () => modalFields.filter((f) => f.type !== 'multiselect'),
+    [modalFields]
+  );
+  const multiModalFields = useMemo(
+    () => modalFields.filter((f): f is MultiSelectFilterField => f.type === 'multiselect'),
+    [modalFields]
+  );
+
+  // Transisi halus saat filter, kelompok, atau urutan (sort) berubah di semua menu
+  const filterSortSignature = useMemo(() => {
+    const fieldSig = visibleFields
+      .map((f) => {
+        if (f.type === 'multiselect') return `${f.id}:${f.values.join(',')}`;
+        if (f.type === 'switch') return `${f.id}:${f.checked ? '1' : '0'}`;
+        return `${f.id}:${f.value}`;
+      })
+      .join('|');
+    return `${kelompokCtx.activeKelompokFilter}||${sort?.sortKey || ''}:${sort?.sortDir || ''}||${fieldSig}`;
+  }, [visibleFields, kelompokCtx.activeKelompokFilter, sort?.sortKey, sort?.sortDir]);
+
+  useEffect(() => {
+    if (prevSwapSigRef.current === null) {
+      prevSwapSigRef.current = filterSortSignature;
+      return;
+    }
+    if (prevSwapSigRef.current === filterSortSignature) return;
+    prevSwapSigRef.current = filterSortSignature;
+
+    const sibling = barRef.current?.nextElementSibling as HTMLElement | null;
+    if (!sibling) return;
+    sibling.classList.remove('sapadai-smooth-swap');
+    // Force reflow agar animasi transisi selalu berjalan mulus pada setiap perubahan
+    void sibling.offsetWidth;
+    sibling.classList.add('sapadai-smooth-swap');
+    const timer = window.setTimeout(() => {
+      sibling.classList.remove('sapadai-smooth-swap');
+    }, 240);
+    return () => window.clearTimeout(timer);
+  }, [filterSortSignature]);
 
   return (
     <div
-      ref={containerRef}
-      className={`relative rounded-xl border transition-colors ${className}`}
+      ref={barRef}
+      className={`relative rounded-xl border transition-all duration-200 ${className}`}
       style={{
         backgroundColor: 'var(--bg-surface)',
         borderColor: 'var(--border-subtle)',
       }}
     >
-      {/* Baris Utama Tunggal: Semua Filter, Pencarian, Kelompok Dai, Tombol Filter, Sort, dan Hitungan */}
-      <div className="px-3 py-2 flex flex-wrap items-center gap-2">
-        {/* Optional Leading Slot (mis. navigasi bulan/periode) */}
+      {/* Baris Utama Tunggal: Selalu sejajar 1 baris rapi di desktop */}
+      <div className="px-2.5 py-2 flex flex-wrap lg:flex-nowrap items-center gap-1.5 min-w-0">
+        {/* Optional Leading Slot (mis. pemilih bulan/periode) */}
         {leadingSlot && <div className="flex items-center gap-1.5 shrink-0">{leadingSlot}</div>}
 
-        {/* Search Input */}
+        {/* Search Input (fleksibel agar elemen kanan tidak terdorong turun ke baris ke-2) */}
         {onSearchChange && (
-          <div className="relative flex-1 min-w-[190px] max-w-full">
+          <div className="relative flex-1 min-w-[140px]">
             <Search
-              className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+              className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 pointer-events-none"
               style={{ color: 'var(--text-muted)' }}
             />
             <input
@@ -447,15 +622,14 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
               value={searchValue ?? ''}
               onChange={(e) => onSearchChange(e.target.value)}
               placeholder={searchPlaceholder}
-              className="input-field w-full pl-8 pr-8 py-1.5 text-xs"
-              style={{ minHeight: '36px' }}
+              className="input-field !min-h-0 h-9 w-full pl-8 pr-7 py-1 text-xs transition-colors duration-150"
               aria-label={searchPlaceholder}
             />
             {hasSearch && (
               <button
                 type="button"
                 onClick={() => onSearchChange('')}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 p-0.5 rounded hover:opacity-80 cursor-pointer"
+                className="absolute right-2 top-1/2 -translate-y-1/2 p-0.5 rounded hover:opacity-80 cursor-pointer"
                 style={{ color: 'var(--text-muted)' }}
                 title="Hapus pencarian"
                 aria-label="Hapus pencarian"
@@ -466,13 +640,12 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           </div>
         )}
 
-        {/* Kelompok Dai (PJ Dai) Inline Selector — menyatu langsung di baris filter */}
+        {/* Filter Utama 1: Kelompok Dai (PJ Dai) */}
         {showKelompokInline && (
-          <div className="inline-flex items-center gap-1 shrink-0 max-w-full">
+          <div className="inline-flex items-center gap-1 shrink-0 min-w-0">
             <div
-              className="inline-flex items-center rounded-lg border px-2 transition-colors max-w-[260px] sm:max-w-[290px]"
+              className="inline-flex items-center h-9 rounded-lg border px-2 transition-colors duration-150 max-w-[185px] xl:max-w-[225px]"
               style={{
-                minHeight: '36px',
                 backgroundColor: hasKelompokActive ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
                 borderColor: hasKelompokActive ? 'var(--accent-primary)' : 'var(--border-subtle)',
               }}
@@ -487,7 +660,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                 aria-label="Filter Kelompok Dai (PJ Dai)"
                 value={kelompokCtx.activeKelompokFilter}
                 onChange={(e) => kelompokCtx.setActiveKelompokFilter(e.target.value)}
-                className="bg-transparent text-xs font-semibold outline-none cursor-pointer truncate max-w-[205px] sm:max-w-[235px] py-1"
+                className="bg-transparent text-xs font-semibold outline-none cursor-pointer truncate w-full py-1"
                 style={{ color: 'var(--text-primary)' }}
               >
                 <option value={KELOMPOK_FILTER_ALL}>
@@ -533,9 +706,8 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                 href={getWhatsAppUrl(kelompokCtx.selectedKelompok.pjWa)}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="inline-flex items-center justify-center rounded-lg border px-2 text-xs font-semibold transition-colors hover:opacity-85 shrink-0"
+                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border text-xs font-semibold transition-colors hover:opacity-85 shrink-0"
                 style={{
-                  minHeight: '36px',
                   backgroundColor: 'var(--bg-surface)',
                   borderColor: 'var(--border-subtle)',
                   color: 'var(--accent-primary)',
@@ -551,9 +723,8 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                 <button
                   type="button"
                   onClick={() => kelompokCtx.setActiveKelompokFilter(myDefaultFilter)}
-                  className="rounded-lg border px-2 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:opacity-85 shrink-0"
+                  className="h-9 rounded-lg border px-2 text-[11px] font-semibold whitespace-nowrap cursor-pointer hover:opacity-85 shrink-0 transition-colors"
                   style={{
-                    minHeight: '36px',
                     backgroundColor: 'var(--bg-surface)',
                     borderColor: 'var(--accent-primary)',
                     color: 'var(--accent-primary)',
@@ -566,7 +737,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           </div>
         )}
 
-        {/* Inline Quick Fields (Segmented Toggle, Compact Select, atau Inline Switch) */}
+        {/* Filter Utama 2 (Inline: Status Keaktifan / Toggle Ringkas) */}
         {inlineFields.map((field) => {
           if (field.type === 'segmented') {
             return (
@@ -574,9 +745,8 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                 key={field.id}
                 role="group"
                 aria-label={field.label}
-                className="inline-flex items-center rounded-lg border p-0.5 shrink-0"
+                className="inline-flex h-9 items-center rounded-lg border p-0.5 shrink-0"
                 style={{
-                  minHeight: '36px',
                   backgroundColor: 'var(--bg-surface-muted)',
                   borderColor: 'var(--border-subtle)',
                 }}
@@ -588,7 +758,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                       key={opt.value}
                       type="button"
                       onClick={() => field.onChange(opt.value)}
-                      className="px-2.5 py-1 rounded-md text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer"
+                      className="h-full px-2 rounded-md text-xs font-semibold transition-all duration-150 whitespace-nowrap cursor-pointer"
                       style={{
                         backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
                         color: active ? 'var(--accent-on-primary, #ffffff)' : 'var(--text-secondary)',
@@ -613,9 +783,8 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                 aria-label={field.label}
                 value={field.value}
                 onChange={(e) => field.onChange(e.target.value)}
-                className={`input-field py-1.5 px-2.5 text-xs font-semibold cursor-pointer shrink-0 ${field.minWidthClass || 'max-w-[190px]'}`}
+                className={`input-field !min-h-0 h-9 py-1 px-2 text-xs font-semibold cursor-pointer shrink-0 transition-colors duration-150 ${field.minWidthClass || 'max-w-[145px]'}`}
                 style={{
-                  minHeight: '36px',
                   borderColor: active ? 'var(--accent-primary)' : undefined,
                   backgroundColor: active ? 'var(--accent-soft)' : undefined,
                 }}
@@ -638,22 +807,21 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                 role="switch"
                 aria-checked={field.checked}
                 onClick={() => field.onChange(!field.checked)}
-                className="inline-flex items-center gap-2 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg border px-2 text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
                 style={{
-                  minHeight: '36px',
                   backgroundColor: field.checked ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
                   borderColor: field.checked ? 'var(--accent-primary)' : 'var(--border-subtle)',
                   color: field.checked ? 'var(--accent-primary)' : 'var(--text-secondary)',
                 }}
               >
                 <span
-                  className="relative inline-flex h-4 w-7 items-center rounded-full transition-colors shrink-0"
+                  className="relative inline-flex h-4 w-7 items-center rounded-full transition-colors duration-150 shrink-0"
                   style={{
                     backgroundColor: field.checked ? 'var(--accent-primary)' : 'var(--border-subtle)',
                   }}
                 >
                   <span
-                    className={`inline-block h-3 w-3 rounded-full bg-white shadow-sm transition-transform ${
+                    className={`inline-block h-3 w-3 rounded-full bg-white shadow-sm transition-transform duration-150 ${
                       field.checked ? 'translate-x-3.5' : 'translate-x-0.5'
                     }`}
                   />
@@ -666,32 +834,32 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           return null;
         })}
 
-        {/* Tombol Filter Terpadu (membuka popover dengan Dropdown, Toggle, Switch & Pilihan Ganda) */}
-        {popoverFields.length > 0 && (
+        {/* Tombol Filter Lanjutan (Membuka Pop-up Modal) */}
+        {modalFields.length > 0 && (
           <button
             type="button"
-            onClick={() => setPopoverOpen((prev) => !prev)}
-            aria-expanded={popoverOpen}
-            className="inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap shrink-0"
+            onClick={() => setModalOpen(true)}
+            aria-haspopup="dialog"
+            aria-expanded={modalOpen}
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap shrink-0"
             style={{
-              minHeight: '36px',
               backgroundColor:
-                popoverOpen || activePopoverFields.length > 0
+                modalOpen || activeModalFields.length > 0
                   ? 'var(--accent-primary)'
                   : 'var(--bg-surface-muted)',
               borderColor:
-                popoverOpen || activePopoverFields.length > 0
+                modalOpen || activeModalFields.length > 0
                   ? 'var(--accent-primary)'
                   : 'var(--border-subtle)',
               color:
-                popoverOpen || activePopoverFields.length > 0
+                modalOpen || activeModalFields.length > 0
                   ? 'var(--accent-on-primary, #ffffff)'
                   : 'var(--text-primary)',
             }}
           >
             <SlidersHorizontal className="h-3.5 w-3.5 shrink-0" />
             <span>Filter</span>
-            {activePopoverFields.length > 0 && (
+            {activeModalFields.length > 0 && (
               <span
                 className="inline-flex items-center justify-center min-w-[18px] h-[18px] px-1 rounded-md text-[10px] font-bold tabular-nums"
                 style={{
@@ -699,34 +867,33 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                   color: 'var(--accent-on-primary, #ffffff)',
                 }}
               >
-                {activePopoverFields.length}
+                {activeModalFields.length}
               </span>
             )}
           </button>
         )}
 
-        {/* Inline Sort Selector (opsional) */}
+        {/* Inline Sort Selector */}
         {sort && sort.options.length > 0 && (
           <div
-            className="inline-flex items-center rounded-lg border shrink-0 overflow-hidden"
+            className="inline-flex h-9 items-center rounded-lg border shrink-0 overflow-hidden transition-colors duration-150"
             style={{
-              minHeight: '36px',
               backgroundColor: 'var(--bg-surface-muted)',
               borderColor: 'var(--border-subtle)',
             }}
           >
-            <div className="inline-flex items-center pl-2 pr-1">
+            <div className="inline-flex items-center pl-2 pr-0.5 max-w-[130px] xl:max-w-[155px]">
               <ArrowUpDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
               <select
                 aria-label="Urutkan data"
                 value={sort.sortKey}
                 onChange={(e) => sort.onChangeKey(e.target.value)}
-                className="bg-transparent text-xs font-semibold outline-none cursor-pointer px-1.5 py-1"
+                className="bg-transparent text-xs font-semibold outline-none cursor-pointer px-1 py-1 truncate w-full"
                 style={{ color: 'var(--text-primary)' }}
               >
                 {sort.options.map((opt) => (
                   <option key={opt.value} value={opt.value}>
-                    {opt.label}
+                    {opt.label.replace(/^Urut:\s*/i, '')}
                   </option>
                 ))}
               </select>
@@ -735,13 +902,16 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
               <button
                 type="button"
                 onClick={sort.onToggleDir}
-                className="px-2 h-full border-l inline-flex items-center justify-center cursor-pointer hover:opacity-80"
+                className="px-2 h-full border-l inline-flex items-center justify-center cursor-pointer hover:opacity-80 transition-colors"
                 style={{
-                  minHeight: '34px',
                   borderColor: 'var(--border-subtle)',
                   color: 'var(--accent-primary)',
                 }}
-                title={sort.sortDir === 'asc' ? 'Urutan Naik (A-Z / Kecil-Besar)' : 'Urutan Turun (Z-A / Besar-Kecil)'}
+                title={
+                  sort.sortDir === 'asc'
+                    ? 'Urutan Naik (A-Z / Kecil-Besar)'
+                    : 'Urutan Turun (Z-A / Besar-Kecil)'
+                }
                 aria-label="Balik arah urutan"
               >
                 {sort.sortDir === 'asc' ? (
@@ -757,37 +927,36 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
         {/* Optional Trailing Slot */}
         {trailingSlot && <div className="flex items-center gap-1.5 shrink-0">{trailingSlot}</div>}
 
-        {/* Live Result Counter + Reset Button */}
+        {/* Hitungan Hasil + Tombol Reset — Selalu sejajar di kanan pada baris yang sama */}
         {(typeof resultCount === 'number' || hasAnyResettable) && (
-          <div className="flex items-center gap-2 ml-auto shrink-0">
+          <div className="flex items-center gap-1.5 ml-auto shrink-0 pl-1">
             {typeof resultCount === 'number' && (
               <span
-                className="text-xs font-medium tabular-nums whitespace-nowrap"
+                className="text-[11px] font-medium tabular-nums whitespace-nowrap transition-opacity duration-200"
                 style={{ color: 'var(--text-muted)' }}
               >
                 <strong style={{ color: 'var(--text-primary)' }}>
                   {formatNumberId(resultCount)}
                 </strong>
                 {typeof totalCount === 'number' && totalCount !== resultCount && (
-                  <> / {formatNumberId(totalCount)}</>
+                  <>/{formatNumberId(totalCount)}</>
                 )}{' '}
-                {resultLabel}
+                <span className="hidden xl:inline">{resultLabel}</span>
               </span>
             )}
             {hasAnyResettable && (
               <button
                 type="button"
                 onClick={handleResetEverything}
-                className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold cursor-pointer hover:opacity-85 whitespace-nowrap"
+                className="inline-flex h-8 items-center gap-1 rounded-lg border px-2 text-[11px] font-semibold cursor-pointer hover:opacity-85 whitespace-nowrap transition-all duration-150"
                 style={{
-                  minHeight: '30px',
                   backgroundColor: 'var(--bg-surface-muted)',
                   borderColor: 'var(--border-subtle)',
                   color: 'var(--text-secondary)',
                 }}
                 title="Reset semua filter aktif"
               >
-                <RotateCcw className="h-3 w-3" />
+                <RotateCcw className="h-3 w-3 shrink-0" />
                 <span>Reset</span>
               </button>
             )}
@@ -795,263 +964,326 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
         )}
       </div>
 
-      {/* Ringkasan Filter Aktif (menyatu di bagian bawah bar yang sama, muncul hanya saat ada filter aktif) */}
-      {activeTags.length > 0 && (
-        <div
-          className="px-3 py-1.5 border-t flex flex-wrap items-center gap-1.5 text-[11px]"
-          style={{
-            borderColor: 'var(--border-subtle)',
-            backgroundColor: 'var(--bg-surface-muted)',
-          }}
-        >
-          <span className="font-semibold mr-0.5" style={{ color: 'var(--text-muted)' }}>
-            Aktif:
-          </span>
-          {activeTags.map((tag) => (
-            <button
-              key={tag.id}
-              type="button"
-              onClick={tag.onClear}
-              className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium cursor-pointer transition-colors hover:opacity-85"
+      {/* Ringkasan Filter Aktif (Chips Halus dengan animasi tinggi smooth agar layar tidak loncat) */}
+      <div
+        className="grid transition-[grid-template-rows,opacity] duration-200 ease-out"
+        style={{
+          gridTemplateRows: activeTags.length > 0 ? '1fr' : '0fr',
+          opacity: activeTags.length > 0 ? 1 : 0,
+        }}
+        aria-hidden={activeTags.length === 0}
+      >
+        <div className="overflow-hidden">
+          {activeTags.length > 0 && (
+            <div
+              className="ufb-chips-strip px-2.5 py-1.5 border-t flex flex-wrap items-center gap-1.5 text-[11px]"
               style={{
-                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface-muted)',
+              }}
+            >
+              <span className="font-semibold mr-0.5" style={{ color: 'var(--text-muted)' }}>
+                Aktif:
+              </span>
+              {activeTags.map((tag) => (
+                <button
+                  key={tag.id}
+                  type="button"
+                  onClick={tag.onClear}
+                  className="ufb-chip-in inline-flex items-center gap-1 rounded-md border px-2 py-0.5 font-medium cursor-pointer transition-all duration-150 hover:opacity-85"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                  title={`Hapus filter ${tag.label}`}
+                >
+                  <span style={{ color: 'var(--text-muted)' }}>{tag.label}:</span>
+                  <span className="font-semibold truncate max-w-[180px]">{tag.valueText}</span>
+                  <X className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* POP-UP MODAL FILTER TERPADU (Menggunakan Portal agar tidak terpotong & tidak mendorong layar) */}
+      {modalOpen &&
+        modalFields.length > 0 &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            className="ufb-modal-backdrop fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-5"
+            style={{ backgroundColor: 'rgba(15, 23, 42, 0.52)', backdropFilter: 'blur(4px)' }}
+            onMouseDown={(e) => {
+              if (e.target === e.currentTarget) setModalOpen(false);
+            }}
+          >
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="Filter Data Lanjutan"
+              className="ufb-modal-card w-full max-w-2xl rounded-2xl border shadow-2xl flex flex-col max-h-[86vh]"
+              style={{
+                backgroundColor: 'var(--bg-popover, var(--bg-surface))',
                 borderColor: 'var(--border-subtle)',
                 color: 'var(--text-primary)',
               }}
-              title={`Hapus filter ${tag.label}`}
             >
-              <span style={{ color: 'var(--text-muted)' }}>{tag.label}:</span>
-              <span className="font-semibold truncate max-w-[180px]">{tag.valueText}</span>
-              <X className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-            </button>
-          ))}
-        </div>
-      )}
-
-      {/* Panel Popover Filter Terpadu — langsung aktif tanpa tombol Terapkan */}
-      {popoverOpen && popoverFields.length > 0 && (
-        <div
-          role="dialog"
-          aria-label="Panel Filter Lanjutan"
-          className="absolute left-0 right-0 top-full mt-2 z-40 rounded-xl border shadow-2xl p-4 space-y-4 max-h-[75vh] overflow-y-auto"
-          style={{
-            backgroundColor: 'var(--bg-popover, var(--bg-surface))',
-            borderColor: 'var(--border-subtle)',
-          }}
-        >
-          <div className="flex items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-            <div className="flex items-center gap-2">
-              <SlidersHorizontal className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-              <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                Filter Data
-              </span>
-              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                · Langsung diterapkan secara instan
-              </span>
-            </div>
-            <button
-              type="button"
-              onClick={() => setPopoverOpen(false)}
-              className="p-1 rounded-lg cursor-pointer hover:opacity-80"
-              style={{ color: 'var(--text-muted)' }}
-              aria-label="Tutup panel filter"
-            >
-              <X className="h-4 w-4" />
-            </button>
-          </div>
-
-          {/* Grid untuk Segmented, Select, dan Switch */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
-            {popoverFields
-              .filter((f) => f.type !== 'multiselect')
-              .map((field) => {
-                if (field.type === 'segmented') {
-                  return (
-                    <div key={field.id} className="space-y-1.5">
-                      <label
-                        className="block text-[11px] font-bold tracking-wide"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        {field.label}
-                      </label>
-                      <div
-                        className="flex flex-wrap items-center gap-1 rounded-lg border p-1"
-                        style={{
-                          backgroundColor: 'var(--bg-surface-muted)',
-                          borderColor: 'var(--border-subtle)',
-                        }}
-                      >
-                        {field.options.map((opt) => {
-                          const active = field.value === opt.value;
-                          return (
-                            <button
-                              key={opt.value}
-                              type="button"
-                              onClick={() => field.onChange(opt.value)}
-                              className="flex-1 min-w-fit px-2.5 py-1 rounded-md text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                              style={{
-                                backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
-                                color: active
-                                  ? 'var(--accent-on-primary, #ffffff)'
-                                  : 'var(--text-secondary)',
-                              }}
-                            >
-                              {opt.label}
-                              {typeof opt.count === 'number' && (
-                                <span className="ml-1 opacity-75 tabular-nums">({opt.count})</span>
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-                    </div>
-                  );
-                }
-
-                if (field.type === 'select') {
-                  const active = isFieldActive(field);
-                  return (
-                    <div key={field.id} className="space-y-1.5">
-                      <label
-                        htmlFor={`ufb-${field.id}`}
-                        className="block text-[11px] font-bold tracking-wide"
-                        style={{ color: 'var(--text-secondary)' }}
-                      >
-                        {field.label}
-                      </label>
-                      <select
-                        id={`ufb-${field.id}`}
-                        value={field.value}
-                        onChange={(e) => field.onChange(e.target.value)}
-                        className="input-field w-full py-1.5 px-2.5 text-xs font-medium cursor-pointer"
-                        style={{
-                          minHeight: '36px',
-                          borderColor: active ? 'var(--accent-primary)' : undefined,
-                          backgroundColor: active ? 'var(--accent-soft)' : undefined,
-                        }}
-                      >
-                        {field.options.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                            {typeof opt.count === 'number' ? ` (${opt.count})` : ''}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  );
-                }
-
-                if (field.type === 'switch') {
-                  return (
-                    <div key={field.id} className="space-y-1.5 flex flex-col justify-end">
-                      <button
-                        type="button"
-                        role="switch"
-                        aria-checked={field.checked}
-                        onClick={() => field.onChange(!field.checked)}
-                        className="w-full flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-colors cursor-pointer"
-                        style={{
-                          minHeight: '42px',
-                          backgroundColor: field.checked
-                            ? 'var(--accent-soft)'
-                            : 'var(--bg-surface-muted)',
-                          borderColor: field.checked
-                            ? 'var(--accent-primary)'
-                            : 'var(--border-subtle)',
-                        }}
-                      >
-                        <div className="min-w-0">
-                          <div
-                            className="text-xs font-semibold truncate"
-                            style={{ color: 'var(--text-primary)' }}
-                          >
-                            {field.label}
-                          </div>
-                          {field.description && (
-                            <div
-                              className="text-[11px] truncate"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              {field.description}
-                            </div>
-                          )}
-                        </div>
-                        <span
-                          className="relative inline-flex h-5 w-9 items-center rounded-full transition-colors shrink-0"
-                          style={{
-                            backgroundColor: field.checked
-                              ? 'var(--accent-primary)'
-                              : 'var(--border-subtle)',
-                          }}
-                        >
-                          <span
-                            className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform ${
-                              field.checked ? 'translate-x-4.5' : 'translate-x-0.5'
-                            }`}
-                          />
-                        </span>
-                      </button>
-                    </div>
-                  );
-                }
-
-                return null;
-              })}
-          </div>
-
-          {/* Pilihan Ganda (Multi-Select) */}
-          {popoverFields.some((f) => f.type === 'multiselect') && (
-            <div
-              className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-3 border-t"
-              style={{ borderColor: 'var(--border-subtle)' }}
-            >
-              {popoverFields
-                .filter((f): f is MultiSelectFilterField => f.type === 'multiselect')
-                .map((field) => (
-                  <MultiSelectPopoverControl key={field.id} field={field} />
-                ))}
-            </div>
-          )}
-
-          {/* Footer Panel */}
-          <div
-            className="pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 text-xs"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            <span className="tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-              {typeof resultCount === 'number' ? (
-                <>
-                  Hasil aktif:{' '}
-                  <strong style={{ color: 'var(--text-primary)' }}>
-                    {formatNumberId(resultCount)}
-                  </strong>{' '}
-                  {resultLabel}
-                </>
-              ) : (
-                'Filter aktif secara otomatis'
-              )}
-            </span>
-            <div className="flex items-center gap-2">
-              {activePopoverFields.length > 0 && (
+              {/* Modal Header */}
+              <div
+                className="px-5 py-3.5 border-b flex items-center justify-between gap-3 shrink-0"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="h-8 w-8 rounded-xl flex items-center justify-center shrink-0"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent-primary)',
+                    }}
+                  >
+                    <SlidersHorizontal className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <h3 className="text-sm font-extrabold truncate" style={{ color: 'var(--text-primary)' }}>
+                      Filter Data Lanjutan
+                    </h3>
+                    <p className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                      Setiap perubahan filter langsung diterapkan secara otomatis.
+                    </p>
+                  </div>
+                </div>
                 <button
                   type="button"
-                  onClick={() => popoverFields.forEach((f) => clearField(f))}
-                  className="btn-secondary px-3 py-1.5 text-xs"
+                  onClick={() => setModalOpen(false)}
+                  className="h-8 w-8 rounded-lg inline-flex items-center justify-center cursor-pointer transition-colors hover:opacity-80 shrink-0"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    color: 'var(--text-secondary)',
+                  }}
+                  aria-label="Tutup modal filter"
                 >
-                  Reset Filter Panel
+                  <X className="h-4 w-4" />
                 </button>
-              )}
-              <button
-                type="button"
-                onClick={() => setPopoverOpen(false)}
-                className="btn-primary px-3.5 py-1.5 text-xs"
+              </div>
+
+              {/* Modal Body — Rapi 2 Kolom + Multi-Select berbentuk Dropdown Checklist */}
+              <div className="p-5 overflow-y-auto space-y-4">
+                {nonMultiModalFields.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {nonMultiModalFields.map((field) => {
+                      if (field.type === 'segmented') {
+                        return (
+                          <div key={field.id} className="space-y-1.5">
+                            <label
+                              className="block text-[11px] font-bold tracking-wide"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {field.label}
+                            </label>
+                            <div
+                              className="flex flex-wrap items-center gap-1 rounded-lg border p-1"
+                              style={{
+                                backgroundColor: 'var(--bg-surface-muted)',
+                                borderColor: 'var(--border-subtle)',
+                              }}
+                            >
+                              {field.options.map((opt) => {
+                                const active = field.value === opt.value;
+                                return (
+                                  <button
+                                    key={opt.value}
+                                    type="button"
+                                    onClick={() => field.onChange(opt.value)}
+                                    className="flex-1 min-w-fit px-2.5 py-1.5 rounded-md text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap"
+                                    style={{
+                                      backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
+                                      color: active
+                                        ? 'var(--accent-on-primary, #ffffff)'
+                                        : 'var(--text-secondary)',
+                                    }}
+                                  >
+                                    {opt.label}
+                                    {typeof opt.count === 'number' && (
+                                      <span className="ml-1 opacity-75 tabular-nums">({opt.count})</span>
+                                    )}
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          </div>
+                        );
+                      }
+
+                      if (field.type === 'select') {
+                        const active = isFieldActive(field);
+                        return (
+                          <div key={field.id} className="space-y-1.5">
+                            <label
+                              htmlFor={`ufb-modal-${field.id}`}
+                              className="block text-[11px] font-bold tracking-wide"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              {field.label}
+                            </label>
+                            <select
+                              id={`ufb-modal-${field.id}`}
+                              value={field.value}
+                              onChange={(e) => field.onChange(e.target.value)}
+                              className="input-field !min-h-0 h-9 w-full py-1 px-2.5 text-xs font-medium cursor-pointer transition-colors"
+                              style={{
+                                borderColor: active ? 'var(--accent-primary)' : undefined,
+                                backgroundColor: active ? 'var(--accent-soft)' : undefined,
+                              }}
+                            >
+                              {field.options.map((opt) => (
+                                <option key={opt.value} value={opt.value}>
+                                  {opt.label}
+                                  {typeof opt.count === 'number' ? ` (${opt.count})` : ''}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        );
+                      }
+
+                      if (field.type === 'switch') {
+                        return (
+                          <div key={field.id} className="space-y-1.5 flex flex-col justify-end">
+                            <button
+                              type="button"
+                              role="switch"
+                              aria-checked={field.checked}
+                              onClick={() => field.onChange(!field.checked)}
+                              className="w-full flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-all duration-150 cursor-pointer"
+                              style={{
+                                minHeight: '42px',
+                                backgroundColor: field.checked
+                                  ? 'var(--accent-soft)'
+                                  : 'var(--bg-surface-muted)',
+                                borderColor: field.checked
+                                  ? 'var(--accent-primary)'
+                                  : 'var(--border-subtle)',
+                              }}
+                            >
+                              <div className="min-w-0">
+                                <div
+                                  className="text-xs font-semibold truncate"
+                                  style={{ color: 'var(--text-primary)' }}
+                                >
+                                  {field.label}
+                                </div>
+                                {field.description && (
+                                  <div
+                                    className="text-[11px] truncate"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  >
+                                    {field.description}
+                                  </div>
+                                )}
+                              </div>
+                              <span
+                                className="relative inline-flex h-5 w-9 items-center rounded-full transition-colors duration-150 shrink-0"
+                                style={{
+                                  backgroundColor: field.checked
+                                    ? 'var(--accent-primary)'
+                                    : 'var(--border-subtle)',
+                                }}
+                              >
+                                <span
+                                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                                    field.checked ? 'translate-x-4.5' : 'translate-x-0.5'
+                                  }`}
+                                />
+                              </span>
+                            </button>
+                          </div>
+                        );
+                      }
+
+                      return null;
+                    })}
+                  </div>
+                )}
+
+                {/* Pilihan Ganda — Berbentuk Dropdown Checklist Ringkas */}
+                {multiModalFields.length > 0 && (
+                  <div
+                    className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${
+                      nonMultiModalFields.length > 0 ? 'pt-3.5 border-t' : ''
+                    }`}
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    {multiModalFields.map((field) => (
+                      <MultiSelectDropdownControl
+                        key={field.id}
+                        field={field}
+                        isOpen={openDropdownId === field.id}
+                        onToggleOpen={() =>
+                          setOpenDropdownId((prev) => (prev === field.id ? null : field.id))
+                        }
+                        onClose={() =>
+                          setOpenDropdownId((prev) => (prev === field.id ? null : prev))
+                        }
+                      />
+                    ))}
+                  </div>
+                )}
+
+                {/* Extra bottom padding so dropdowns near bottom of modal have room */}
+                {multiModalFields.length > 0 && <div className="h-12" aria-hidden="true" />}
+              </div>
+
+              {/* Modal Footer */}
+              <div
+                className="px-5 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 rounded-b-2xl"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                }}
               >
-                Selesai
-              </button>
+                <span className="tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                  {typeof resultCount === 'number' ? (
+                    <>
+                      Menampilkan{' '}
+                      <strong style={{ color: 'var(--text-primary)' }}>
+                        {formatNumberId(resultCount)}
+                      </strong>
+                      {typeof totalCount === 'number' && (
+                        <> dari {formatNumberId(totalCount)}</>
+                      )}{' '}
+                      {resultLabel}
+                    </>
+                  ) : (
+                    'Filter diterapkan secara otomatis'
+                  )}
+                </span>
+                <div className="flex items-center gap-2">
+                  {activeModalFields.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => modalFields.forEach((f) => clearField(f))}
+                      className="btn-secondary !min-h-0 h-9 px-3 text-xs"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5" />
+                      Reset Filter
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setModalOpen(false)}
+                    className="btn-primary !min-h-0 h-9 px-4 text-xs"
+                  >
+                    Selesai
+                  </button>
+                </div>
+              </div>
             </div>
-          </div>
-        </div>
-      )}
+          </div>,
+          document.body
+        )}
     </div>
   );
 };

@@ -487,48 +487,6 @@ export const AppShell: React.FC<AppShellProps> = ({
           )}
         </div>
 
-        {/* Multi-Role Quick Switch Inside Sidebar (when ID holds multiple roles) */}
-        {!isMini && ownRoles.length > 1 && (
-          <div className="px-3 pt-3">
-            <div
-              className="rounded-xl p-2 border"
-              style={{
-                borderColor: 'var(--border-sidebar)',
-                backgroundColor: 'rgba(255,255,255,0.05)',
-              }}
-            >
-              <div
-                className="text-[10px] font-semibold mb-1.5 px-1"
-                style={{ color: 'var(--text-sidebar-muted)' }}
-              >
-                Pindah Peran ({currentUser.id})
-              </div>
-              <div className="flex flex-wrap gap-1">
-                {ownRoles.map((r) => {
-                  const isActive = role === r;
-                  return (
-                    <button
-                      key={r}
-                      type="button"
-                      onClick={() => {
-                        onSwitchOwnRole(r);
-                        if (isMobile) setMobileOpen(false);
-                      }}
-                      className="rounded-lg px-2 py-1 text-[11px] font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                      style={{
-                        backgroundColor: isActive ? 'var(--bg-sidebar-active)' : 'transparent',
-                        color: isActive ? 'var(--text-sidebar-active)' : 'var(--text-sidebar-muted)',
-                      }}
-                    >
-                      {ROLE_LABELS[r].replace(' (Ikhwan)', '').replace(' Utusan', '')}
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
-          </div>
-        )}
-
         {/* Navigation Links — Supports 5 Super Admin-Controlled Sidebar Styles */}
         {(() => {
           const handleNavPick = (key: MenuKey) => {

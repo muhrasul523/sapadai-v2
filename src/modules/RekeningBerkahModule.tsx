@@ -61,6 +61,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
   onToast,
 }) => {
   const [search, setSearch] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'AKTIF' | 'NONAKTIF'>('AKTIF');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [fillFilter, setFillFilter] = useState<'ALL' | 'FILLED' | 'EMPTY'>('ALL');
 
@@ -83,19 +84,12 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
     return map;
   }, [allUsers]);
 
-  const stats = useMemo(() => {
-    let filled = 0;
-    let empty = 0;
-    for (const u of allUsers) {
-      if (normalizeDigitsOnly(u.profil?.rekeningBerkahMobile)) filled++;
-      else empty++;
-    }
-    return { total: allUsers.length, filled, empty };
-  }, [allUsers]);
-
   const filteredUsers = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allUsers.filter((u) => {
+      const isAktif = (u.statusKeaktifan || 'Aktif').trim().toLowerCase() === 'aktif';
+      if (statusFilter === 'AKTIF' && !isAktif) return false;
+      if (statusFilter === 'NONAKTIF' && isAktif) return false;
       if (genderFilter !== 'ALL' && u.gender !== genderFilter) return false;
       const norek = normalizeDigitsOnly(u.profil?.rekeningBerkahMobile);
       if (fillFilter === 'FILLED' && !norek) return false;
@@ -110,7 +104,17 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
         (u.provinsiPenempatan || '').toLowerCase().includes(q)
       );
     });
-  }, [allUsers, search, genderFilter, fillFilter]);
+  }, [allUsers, search, statusFilter, genderFilter, fillFilter]);
+
+  const stats = useMemo(() => {
+    let filled = 0;
+    let empty = 0;
+    for (const u of filteredUsers) {
+      if (normalizeDigitsOnly(u.profil?.rekeningBerkahMobile)) filled++;
+      else empty++;
+    }
+    return { total: filteredUsers.length, filled, empty };
+  }, [filteredUsers]);
 
   const getSortValue = useMemo(
     () => (u: UserAccount, key: SortKey) => {
@@ -413,11 +417,25 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
         fields={[
           {
             type: 'segmented',
+            id: 'rek-status',
+            label: 'Status Keaktifan',
+            value: statusFilter,
+            defaultValue: 'AKTIF',
+            placement: 'inline',
+            options: [
+              { value: 'AKTIF', label: 'Aktif' },
+              { value: 'ALL', label: 'Semua' },
+              { value: 'NONAKTIF', label: 'Nonaktif' },
+            ],
+            onChange: (v) => setStatusFilter(v as 'ALL' | 'AKTIF' | 'NONAKTIF'),
+          },
+          {
+            type: 'segmented',
             id: 'rek-fill',
             label: 'Kelengkapan Rekening',
             value: fillFilter,
             defaultValue: 'ALL',
-            placement: 'inline',
+            placement: 'popover',
             options: [
               { value: 'ALL', label: 'Semua' },
               { value: 'FILLED', label: 'Sudah Diisi' },
@@ -457,6 +475,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
         resultLabel="SDM"
         onResetAll={() => {
           setSearch('');
+          setStatusFilter('AKTIF');
           setGenderFilter('ALL');
           setFillFilter('ALL');
         }}

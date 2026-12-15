@@ -103,7 +103,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   const [search, setSearch] = useState('');
   const [searchKelompok, setSearchKelompok] = useState('');
   const [filterGender, setFilterGender] = useState<'ALL' | GenderCode>('ALL');
-  const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Nonaktif'>('ALL');
+  const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Nonaktif'>('Aktif');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<AdminFormState>(EMPTY_FORM);
   const [showFormCode, setShowFormCode] = useState(false);
@@ -617,11 +617,11 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                 id: 'adm-status',
                 label: 'Status Akun',
                 value: filterStatus,
-                defaultValue: 'ALL',
+                defaultValue: 'Aktif',
                 placement: 'inline',
                 options: [
-                  { value: 'ALL', label: 'Semua' },
                   { value: 'Aktif', label: 'Aktif' },
+                  { value: 'ALL', label: 'Semua' },
                   { value: 'Nonaktif', label: 'Nonaktif' },
                 ],
                 onChange: (v) => setFilterStatus(v as 'ALL' | 'Aktif' | 'Nonaktif'),
@@ -663,7 +663,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
             onResetAll={() => {
               setSearch('');
               setFilterGender('ALL');
-              setFilterStatus('ALL');
+              setFilterStatus('Aktif');
             }}
           />
 

@@ -1448,6 +1448,119 @@ table tbody tr td.sticky-cell-zebra {
   font-variant-numeric: tabular-nums;
 }
 
+/* Smooth Filter Modal, Multi-Select Dropdown, Active Chips, and Table/List Transitions */
+@keyframes ufbBackdropFadeIn {
+  from {
+    opacity: 0;
+  }
+  to {
+    opacity: 1;
+  }
+}
+
+@keyframes ufbModalPopIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.975);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ufbDropdownSlideIn {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(0.985);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ufbChipFadeIn {
+  from {
+    opacity: 0;
+    transform: scale(0.94);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+@keyframes sapadaiRowSmoothIn {
+  from {
+    opacity: 0.45;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ufb-modal-backdrop {
+  animation: ufbBackdropFadeIn 170ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ufb-modal-card {
+  animation: ufbModalPopIn 210ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ufb-dropdown-in {
+  transform-origin: top center;
+  animation: ufbDropdownSlideIn 150ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.ufb-chips-strip {
+  animation: ufbBackdropFadeIn 180ms ease-out forwards;
+}
+
+.ufb-chip-in {
+  animation: ufbChipFadeIn 160ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Global smooth transition saat filter / sort / pagination berubah di seluruh menu */
+table tbody {
+  transition: opacity 180ms ease-out;
+}
+
+table tbody tr {
+  transition: background-color 160ms ease, opacity 180ms ease-out;
+  animation: sapadaiRowSmoothIn 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.surface-card {
+  transition: box-shadow 200ms ease, border-color 200ms ease, background-color 200ms ease, opacity 200ms ease;
+}
+
+@keyframes sapadaiSwapIn {
+  0% {
+    opacity: 0.58;
+    transform: translateY(4px);
+  }
+  100% {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.sapadai-smooth-swap {
+  animation: sapadaiSwapIn 220ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: opacity, transform;
+}
+
+.data-transition-wrap {
+  transition: opacity 190ms cubic-bezier(0.22, 1, 0.36, 1), transform 190ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.data-transition-wrap[data-transitioning="true"] {
+  opacity: 0.68;
+}
+
 /* Subtle custom scrollbars */
 ::-webkit-scrollbar {
   width: 7px;

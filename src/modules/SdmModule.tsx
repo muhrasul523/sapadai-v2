@@ -176,7 +176,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
 
   const [search, setSearch] = useState('');
   const [filterGender, setFilterGender] = useState<'ALL' | GenderCode>('ALL');
-  const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Tidak Aktif'>('ALL');
+  const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Tidak Aktif'>('Aktif');
 
   // Single Add / Edit Modal state (strictly 4 fields: ID, Jenis Kelamin, Nama Lengkap, Nomor WA)
   const [modalOpen, setModalOpen] = useState(false);
@@ -244,12 +244,12 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
   });
 
   const stats = useMemo(() => {
-    const base = scopedUsers;
+    const base = sdmList;
     const total = base.length;
     const laki = base.filter((u) => u.gender === 'L').length;
     const perempuan = base.filter((u) => u.gender === 'P').length;
     return { total, laki, perempuan };
-  }, [scopedUsers]);
+  }, [sdmList]);
 
   // Compute live preview rows with sequential auto-ID & duplicate detection
   const importPreview = useMemo(() => {
@@ -790,11 +790,11 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
             id: 'sdm-status',
             label: 'Status',
             value: filterStatus,
-            defaultValue: 'ALL',
+            defaultValue: 'Aktif',
             placement: 'inline',
             options: [
-              { value: 'ALL', label: 'Semua' },
               { value: 'Aktif', label: 'Aktif' },
+              { value: 'ALL', label: 'Semua' },
               { value: 'Tidak Aktif', label: 'Nonaktif' },
             ],
             onChange: (v) => {
@@ -832,12 +832,21 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
             { value: 'statusKeaktifan', label: 'Urut: Status' },
           ],
           onChangeKey: (k) =>
-            sdmTable.toggleSort(k as 'id' | 'namaLengkap' | 'gender' | 'whatsapp' | 'statusKeaktifan'),
+            sdmTable.setSort(
+              k as 'id' | 'namaLengkap' | 'gender' | 'whatsapp' | 'statusKeaktifan',
+              'asc'
+            ),
           onToggleDir: () => sdmTable.toggleSort(sdmTable.sortKey),
         }}
         resultCount={sdmList.length}
         totalCount={scopedUsers.length}
         resultLabel="SDM"
+        onResetAll={() => {
+          setSearch('');
+          setFilterGender('ALL');
+          setFilterStatus('Aktif');
+          sdmTable.setPage(1);
+        }}
         resetKelompokOnReset
       />
 
