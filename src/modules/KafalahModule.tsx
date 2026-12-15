@@ -117,6 +117,7 @@ interface KafalahModuleProps {
 
 type KafalahSortKey =
   | 'namaDai'
+  | 'daiId'
   | 'nilaiKinerja'
   | 'kafalahPokok'
   | 'tunjanganKinerja'
@@ -528,6 +529,8 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
       let cmp = 0;
       if (sortState.key === 'namaDai') {
         cmp = a.namaDai.localeCompare(b.namaDai, 'id', { sensitivity: 'base' });
+      } else if (sortState.key === 'daiId') {
+        cmp = (a.daiId || '').localeCompare(b.daiId || '', 'id', { numeric: true, sensitivity: 'base' });
       } else {
         cmp = a[sortState.key] - b[sortState.key];
       }
@@ -746,7 +749,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
       if (prev.key === key) {
         return { key, dir: prev.dir === 'asc' ? 'desc' : 'asc' };
       }
-      return { key, dir: key === 'namaDai' ? 'asc' : 'desc' };
+      return { key, dir: key === 'namaDai' || key === 'daiId' ? 'asc' : 'desc' };
     });
   };
 
@@ -2715,15 +2718,41 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   >
                     No.
                   </th>
-                  <SortableHeader
-                    label={terms.dai}
-                    sortKey="namaDai"
-                    activeKey={sortState.key}
-                    direction={sortState.dir}
-                    onToggle={toggleSort}
-                    className="py-2.5 px-2.5 sm:px-3 min-w-[155px] max-w-[180px] sm:min-w-[215px] sm:max-w-[250px] sticky left-0 sm:left-11 z-30 border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                  <th
+                    className="py-2.5 px-2.5 sm:px-3 min-w-[155px] max-w-[180px] sm:min-w-[215px] sm:max-w-[250px] sticky left-0 sm:left-11 z-30 border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)] text-left"
                     style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}
-                  />
+                  >
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleSort('namaDai')}
+                        className="inline-flex items-center gap-1 font-semibold cursor-pointer hover:opacity-80"
+                        style={{
+                          color: sortState.key === 'namaDai' ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                        }}
+                      >
+                        <span>{terms.dai}</span>
+                        <span className="text-[10px]">
+                          {sortState.key === 'namaDai' ? (sortState.dir === 'asc' ? '↑' : '↓') : '↕'}
+                        </span>
+                      </button>
+                      <span className="opacity-35">·</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleSort('daiId')}
+                        className="inline-flex items-center gap-1 font-semibold cursor-pointer hover:opacity-80"
+                        style={{
+                          color: sortState.key === 'daiId' ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                        }}
+                        title="Urutkan berdasarkan ID Dai"
+                      >
+                        <span>ID Dai</span>
+                        <span className="text-[10px]">
+                          {sortState.key === 'daiId' ? (sortState.dir === 'asc' ? '↑' : '↓') : '↕'}
+                        </span>
+                      </button>
+                    </div>
+                  </th>
                   <SortableHeader
                     label="Nilai"
                     sortKey="nilaiKinerja"

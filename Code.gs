@@ -770,7 +770,7 @@ function readSheetObjects_(sheetName, createIfMissing, skipHeavyJson) {
   if (lastRow < 2) return [];
   var hm = getHeaderMap_(sheet);
   var lowerName = String(sheetName || '').trim().toLowerCase();
-  var isPlainTextSheet = lowerName === 'akun' || lowerName === 'admin' || lowerName === '04_akun_dai' || lowerName === '13_admin';
+  var isPlainTextSheet = lowerName === 'akun' || lowerName === 'admin' || lowerName === '04_akun_dai' || lowerName === '13_admin' || lowerName === 'kelompokdai' || lowerName === '18_kelompok_dai';
   var range = sheet.getRange(2, 1, lastRow - 1, hm.headers.length);
   var values = isPlainTextSheet ? range.getDisplayValues() : range.getValues();
   return values.map(function(row) {
@@ -6752,8 +6752,7 @@ function ensureKelompokTextColumns_(sheet, hm) {
   var textCols = ['id', 'pjAdminId', 'pjWa', 'memberIdsJson'];
   var maxRows = Math.max(sheet.getMaxRows(), 200);
   textCols.forEach(function(colKey) {
-    var keyLower = colKey.toLowerCase();
-    var idx = hm.map[keyLower];
+    var idx = hm.map[colKey];
     if (idx !== undefined) {
       try {
         sheet.getRange(2, idx + 1, maxRows - 1, 1).setNumberFormat('@');
@@ -6764,26 +6763,19 @@ function ensureKelompokTextColumns_(sheet, hm) {
 
 function listKelompokDai_() {
   try {
-    var ss = getSpreadsheet_();
-    var sheet = ensureSheetWithHeaders_(ss, 'KelompokDai', SAPADAI_SHEETS.KelompokDai);
-    var lastRow = sheet.getLastRow();
-    if (lastRow < 2) {
-      return { ok: true, items: [], timestamp: nowWita_() };
-    }
-    var hm = getHeaderMap_(sheet);
-    var vals = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getDisplayValues();
+    var rows = readSheetObjects_('KelompokDai', false);
     var items = [];
-    for (var i = 0; i < vals.length; i++) {
-      var row = vals[i];
-      var id = cleanSheetText_(getValByHeader_(row, hm, ['id'])).toUpperCase();
-      var namaKelompok = cleanSheetText_(getValByHeader_(row, hm, ['namaKelompok', 'nama_kelompok']));
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var id = cleanSheetText_(r.id || r.ID || '').toUpperCase();
+      var namaKelompok = cleanSheetText_(r.namaKelompok || r.nama_kelompok || '');
       if (!id && !namaKelompok) continue;
 
-      var pjAdminId = cleanSheetText_(getValByHeader_(row, hm, ['pjAdminId', 'pj_admin_id'])).toUpperCase();
-      var pjNama = cleanSheetText_(getValByHeader_(row, hm, ['pjNama', 'pj_nama']));
-      var pjWa = normalizeWa_(cleanSheetText_(getValByHeader_(row, hm, ['pjWa', 'pj_wa'])));
-      var pjEmail = cleanSheetText_(getValByHeader_(row, hm, ['pjEmail', 'pj_email'])).toLowerCase();
-      var rawMembers = cleanSheetText_(getValByHeader_(row, hm, ['memberIdsJson', 'member_ids_json', 'memberIds']));
+      var pjAdminId = cleanSheetText_(r.pjAdminId || r.pj_admin_id || '').toUpperCase();
+      var pjNama = cleanSheetText_(r.pjNama || r.pj_nama || '');
+      var pjWa = normalizeWhatsApp_(cleanSheetText_(r.pjWa || r.pj_wa || ''));
+      var pjEmail = cleanSheetText_(r.pjEmail || r.pj_email || '').toLowerCase();
+      var rawMembers = cleanSheetText_(r.memberIdsJson || r.member_ids_json || r.memberIds || '');
       var memberIds = [];
       if (rawMembers) {
         try {
@@ -6814,10 +6806,10 @@ function listKelompokDai_() {
         pjWa: pjWa,
         pjEmail: pjEmail,
         memberIds: memberIds,
-        catatan: cleanSheetText_(getValByHeader_(row, hm, ['catatan'])),
-        createdAt: cleanSheetText_(getValByHeader_(row, hm, ['createdAt', 'created_at'])),
-        updatedAt: cleanSheetText_(getValByHeader_(row, hm, ['updatedAt', 'updated_at'])),
-        updatedBy: cleanSheetText_(getValByHeader_(row, hm, ['updatedBy', 'updated_by']))
+        catatan: cleanSheetText_(r.catatan || ''),
+        createdAt: cleanSheetText_(r.createdAt || r.created_at || ''),
+        updatedAt: cleanSheetText_(r.updatedAt || r.updated_at || ''),
+        updatedBy: cleanSheetText_(r.updatedBy || r.updated_by || '')
       });
     }
     return { ok: true, items: items, timestamp: nowWita_() };
@@ -6834,12 +6826,26 @@ function saveKelompokDai_(payload) {
     var namaKelompok = cleanSheetText_(data.namaKelompok || data.nama_kelompok || '');
     var pjAdminId = cleanSheetText_(data.pjAdminId || data.pj_admin_id || '').toUpperCase();
     var pjNama = cleanSheetText_(data.pjNama || data.pj_nama || '');
-    var pjWa = normalizeWa_(data.pjWa || data.pj_wa || '');
+    var pjWa = normalizeWhatsApp_(data.pjWa || data.pj_wa || '');
     var pjEmail = cleanSheetText_(data.pjEmail || data.pj_email || '').toLowerCase();
     var catatan = cleanSheetText_(data.catatan || '');
 
+    // Lengkapi identitas PJ otomatis dari Sheet 13_Admin bila pjAdminId dipilih
+    if (pjAdminId) {
+      var adminsRes = listAdmins_();
+      var adminRows = (adminsRes && Array.isArray(adminsRes.admins)) ? adminsRes.admins : [];
+      for (var aIdx = 0; aIdx < adminRows.length; aIdx++) {
+        if (String(adminRows[aIdx].id || '').trim().toUpperCase() === pjAdminId) {
+          pjNama = adminRows[aIdx].nama || pjNama;
+          pjWa = normalizeWhatsApp_(adminRows[aIdx].whatsapp || pjWa);
+          pjEmail = String(adminRows[aIdx].email || pjEmail || '').trim().toLowerCase();
+          break;
+        }
+      }
+    }
+
     if (!namaKelompok) return { ok: false, error: 'Nama Kelompok Dai wajib diisi.' };
-    if (!pjNama) return { ok: false, error: 'Nama PJ Dai wajib diisi.' };
+    if (!pjAdminId && !pjNama) return { ok: false, error: 'Akun Admin PJ Dai wajib dipilih.' };
 
     var rawMembers = Array.isArray(data.memberIds) ? data.memberIds : [];
     var memberIds = [];
@@ -6950,11 +6956,11 @@ function deleteKelompokDai_(payload) {
     var ss = getSpreadsheet_();
     var sheet = resolveSheet_(ss, 'KelompokDai');
     if (!sheet || sheet.getLastRow() < 2) {
-      return { ok: false, error: 'Data Kelompok Dai tidak ditemukan.' };
+      return { ok: true, items: [], timestamp: nowWita_() };
     }
     var hm = getHeaderMap_(sheet);
     var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
-    var namaCol = hm.map['namakelompok'] !== undefined ? hm.map['namakelompok'] : 1;
+    var namaCol = hm.map['namaKelompok'] !== undefined ? hm.map['namaKelompok'] : 1;
     var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
     var deletedName = targetId;
     var foundRow = -1;
@@ -6965,7 +6971,9 @@ function deleteKelompokDai_(payload) {
         break;
       }
     }
-    if (foundRow === -1) return { ok: false, error: 'ID Kelompok Dai ' + targetId + ' tidak ditemukan.' };
+    if (foundRow === -1) {
+      return { ok: true, items: listKelompokDai_().items, timestamp: nowWita_() };
+    }
     sheet.deleteRow(foundRow);
 
     var actorName = String(payload.actorName || 'Super Admin');

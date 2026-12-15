@@ -3112,14 +3112,38 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                     }}
                   >
                     <th className="py-3 pl-4 pr-2 font-bold w-12">No</th>
-                    <SortableHeader
-                      label={`${gTerms.dai} & NIK`}
-                      sortKey="nama"
-                      activeKey={table.sortKey}
-                      direction={table.sortDir}
-                      onToggle={table.toggleSort}
-                      className="py-3 px-3"
-                    />
+                    <th className="py-3 px-3">
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => table.toggleSort('nama')}
+                          className="inline-flex items-center gap-1 font-bold uppercase tracking-wider cursor-pointer hover:opacity-80"
+                          style={{
+                            color: table.sortKey === 'nama' ? 'var(--accent-primary)' : 'var(--text-muted)',
+                          }}
+                        >
+                          <span>{gTerms.dai}</span>
+                          <span className="text-[10px]">
+                            {table.sortKey === 'nama' ? (table.sortDir === 'asc' ? '↑' : '↓') : '↕'}
+                          </span>
+                        </button>
+                        <span className="opacity-35">·</span>
+                        <button
+                          type="button"
+                          onClick={() => table.toggleSort('id')}
+                          className="inline-flex items-center gap-1 font-bold uppercase tracking-wider cursor-pointer hover:opacity-80"
+                          style={{
+                            color: table.sortKey === 'id' ? 'var(--accent-primary)' : 'var(--text-muted)',
+                          }}
+                          title="Urutkan berdasarkan ID Dai"
+                        >
+                          <span>ID Dai</span>
+                          <span className="text-[10px]">
+                            {table.sortKey === 'id' ? (table.sortDir === 'asc' ? '↑' : '↓') : '↕'}
+                          </span>
+                        </button>
+                      </div>
+                    </th>
                     <SortableHeader
                       label="Domisili & Asal"
                       sortKey="domisili"

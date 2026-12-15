@@ -73,6 +73,7 @@ interface PlacementModuleProps {
 
 type SortKey =
   | 'namaLengkap'
+  | 'id'
   | 'unitPenempatan'
   | 'provinsiPenempatan'
   | 'skPenempatan';
@@ -375,6 +376,8 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
       switch (key) {
         case 'namaLengkap':
           return u.namaLengkap;
+        case 'id':
+          return u.id || '';
         case 'unitPenempatan':
           return u.unitPenempatan || '';
         case 'provinsiPenempatan':
@@ -1788,13 +1791,38 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                     }}
                   >
                     <th className="py-3 px-4 font-semibold w-10 text-center">No</th>
-                    <SortableHeader
-                      label="Nama, ID & Status"
-                      sortKey="namaLengkap"
-                      activeKey={placementTable.sortKey}
-                      direction={placementTable.sortDir}
-                      onToggle={placementTable.toggleSort}
-                    />
+                    <th className="py-3 px-4 font-semibold">
+                      <div className="inline-flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => placementTable.toggleSort('namaLengkap')}
+                          className="inline-flex items-center gap-1 font-semibold cursor-pointer hover:opacity-80"
+                          style={{
+                            color: placementTable.sortKey === 'namaLengkap' ? 'var(--accent-primary)' : 'var(--text-muted)',
+                          }}
+                        >
+                          <span>Nama & Status</span>
+                          <span className="text-[10px]">
+                            {placementTable.sortKey === 'namaLengkap' ? (placementTable.sortDir === 'asc' ? '↑' : '↓') : '↕'}
+                          </span>
+                        </button>
+                        <span className="opacity-35">·</span>
+                        <button
+                          type="button"
+                          onClick={() => placementTable.toggleSort('id')}
+                          className="inline-flex items-center gap-1 font-semibold cursor-pointer hover:opacity-80"
+                          style={{
+                            color: placementTable.sortKey === 'id' ? 'var(--accent-primary)' : 'var(--text-muted)',
+                          }}
+                          title="Urutkan berdasarkan ID Dai"
+                        >
+                          <span>ID Dai</span>
+                          <span className="text-[10px]">
+                            {placementTable.sortKey === 'id' ? (placementTable.sortDir === 'asc' ? '↑' : '↓') : '↕'}
+                          </span>
+                        </button>
+                      </div>
+                    </th>
                     <SortableHeader
                       label="Unit & Kode"
                       sortKey="unitPenempatan"

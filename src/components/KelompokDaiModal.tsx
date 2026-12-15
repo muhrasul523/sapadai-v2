@@ -1,10 +1,10 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  ArrowUpDown,
   Check,
   CheckSquare,
   Filter,
   Info,
-  Phone,
   Search,
   Square,
   UserCheck,
@@ -18,6 +18,8 @@ import { SyariAvatar } from './BrandMark';
 import { formatNumberId, normalizeWhatsApp } from '../utils/formatters';
 import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
 import { buildDaiKelompokMap } from '../utils/kelompokHelpers';
+
+type DaiPickerSortKey = 'id_asc' | 'id_desc' | 'nama_asc' | 'nama_desc' | 'prov_asc';
 
 interface KelompokDaiModalProps {
   open: boolean;
@@ -48,14 +50,11 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
 }) => {
   const [namaKelompok, setNamaKelompok] = useState('');
   const [pjAdminId, setPjAdminId] = useState('');
-  const [pjNama, setPjNama] = useState('');
-  const [pjWa, setPjWa] = useState('');
-  const [pjEmail, setPjEmail] = useState('');
-  const [catatan, setCatatan] = useState('');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
 
-  // Picker filters
+  // Picker filters & sorting
   const [searchDai, setSearchDai] = useState('');
+  const [sortBy, setSortBy] = useState<DaiPickerSortKey>('nama_asc');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [provFilter, setProvFilter] = useState<string>('ALL');
   const [alumniFilter, setAlumniFilter] = useState<string>('ALL');
@@ -67,6 +66,23 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
 
   const [saveState, setSaveState] = useState<SaveVisualState>('idle');
   const [formError, setFormError] = useState('');
+
+  // Hitung berapa kelompok yang sudah dipimpin tiap Admin (1 Admin boleh jadi PJ di 2+ kelompok)
+  const adminGroupCountMap = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const k of kelompokList) {
+      if (editingKelompok && k.id === editingKelompok.id) continue;
+      const aid = String(k.pjAdminId || '').trim().toUpperCase();
+      if (aid) counts.set(aid, (counts.get(aid) || 0) + 1);
+    }
+    return counts;
+  }, [kelompokList, editingKelompok]);
+
+  const selectedAdmin = useMemo(() => {
+    const target = pjAdminId.trim().toUpperCase();
+    if (!target) return null;
+    return admins.find((a) => a.id.trim().toUpperCase() === target) || null;
+  }, [admins, pjAdminId]);
 
   // Reset form state whenever modal opens
   useEffect(() => {
@@ -82,71 +98,65 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
 
     if (editingKelompok) {
       setNamaKelompok(editingKelompok.namaKelompok || '');
-      setPjAdminId(editingKelompok.pjAdminId || '');
-      setPjNama(editingKelompok.pjNama || '');
-      setPjWa(editingKelompok.pjWa || '');
-      setPjEmail(editingKelompok.pjEmail || '');
-      setCatatan(editingKelompok.catatan || '');
+      const matchedAdmin =
+        admins.find(
+          (a) =>
+            a.id.trim().toUpperCase() ===
+            String(editingKelompok.pjAdminId || '').trim().toUpperCase()
+        ) ||
+        admins.find(
+          (a) =>
+            normalizeWhatsApp(a.whatsapp) &&
+            normalizeWhatsApp(a.whatsapp) === normalizeWhatsApp(editingKelompok.pjWa || '')
+        ) ||
+        null;
+      setPjAdminId(matchedAdmin?.id || editingKelompok.pjAdminId || '');
       setSelectedIds(
         Array.from(
           new Set((editingKelompok.memberIds || []).map((id) => String(id).trim().toUpperCase()))
         )
       );
-      const matchedAdmin = admins.find(
-        (a) => a.id.toUpperCase() === (editingKelompok.pjAdminId || '').toUpperCase()
-      );
       setGenderFilter(matchedAdmin ? matchedAdmin.gender : 'ALL');
     } else if (preselectedAdmin) {
-      setNamaKelompok(`Kelompok ${preselectedAdmin.nama}`);
+      const existingCount = kelompokList.filter(
+        (k) => k.pjAdminId.trim().toUpperCase() === preselectedAdmin.id.trim().toUpperCase()
+      ).length;
+      setNamaKelompok(
+        existingCount > 0
+          ? `Kelompok ${preselectedAdmin.nama} ${existingCount + 1}`
+          : `Kelompok ${preselectedAdmin.nama}`
+      );
       setPjAdminId(preselectedAdmin.id);
-      setPjNama(preselectedAdmin.nama);
-      setPjWa(preselectedAdmin.whatsapp);
-      setPjEmail(preselectedAdmin.email || '');
-      setCatatan('');
       setSelectedIds([]);
       setGenderFilter(preselectedAdmin.gender);
     } else {
       setNamaKelompok('');
       setPjAdminId('');
-      setPjNama('');
-      setPjWa('');
-      setPjEmail('');
-      setCatatan('');
       setSelectedIds([]);
       setGenderFilter('ALL');
     }
-  }, [open, editingKelompok, preselectedAdmin, admins]);
+  }, [open, editingKelompok, preselectedAdmin, admins, kelompokList]);
 
   const handleSelectAdmin = (adminId: string) => {
     setPjAdminId(adminId);
     const adm = admins.find((a) => a.id === adminId);
-    if (adm) {
-      setPjNama(adm.nama);
-      setPjWa(adm.whatsapp);
-      setPjEmail(adm.email || '');
-      if (!namaKelompok.trim()) {
-        setNamaKelompok(`Kelompok ${adm.nama}`);
-      }
-      if (!editingKelompok) {
-        setGenderFilter(adm.gender);
-      }
+    if (adm && !editingKelompok) {
+      setGenderFilter(adm.gender);
     }
   };
 
-  // Master Dai/Daiyah list (exclude non-dai accounts if any, keep all Dai & Daiyah)
+  // Master Dai/Daiyah list
   const daiUsers = useMemo(() => {
-    return allUsers
-      .filter(
-        (u) =>
-          u.role === 'dai' ||
-          u.role === 'daiyah' ||
-          u.roles?.includes('dai') ||
-          u.roles?.includes('daiyah')
-      )
-      .sort((a, b) => getCanonicalDaiName(a).localeCompare(getCanonicalDaiName(b), 'id'));
+    return allUsers.filter(
+      (u) =>
+        u.role === 'dai' ||
+        u.role === 'daiyah' ||
+        u.roles?.includes('dai') ||
+        u.roles?.includes('daiyah')
+    );
   }, [allUsers]);
 
-  // Map every Dai ID -> list of ALL KelompokDai (excluding the currently edited one for "other groups" display)
+  // Map every Dai ID -> list of ALL KelompokDai
   const daiKelompokMap = useMemo(() => buildDaiKelompokMap(kelompokList), [kelompokList]);
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -183,7 +193,7 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
 
   const filteredDai = useMemo(() => {
     const q = searchDai.trim().toLowerCase();
-    return daiUsers.filter((u) => {
+    const matched = daiUsers.filter((u) => {
       const uid = u.id.trim().toUpperCase();
       if (genderFilter !== 'ALL' && u.gender !== genderFilter) return false;
       if (provFilter !== 'ALL' && String(u.provinsiPenempatan || '').trim() !== provFilter) {
@@ -226,6 +236,26 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
       }
       return true;
     });
+
+    return [...matched].sort((a, b) => {
+      switch (sortBy) {
+        case 'id_asc':
+          return a.id.localeCompare(b.id, 'id', { numeric: true });
+        case 'id_desc':
+          return b.id.localeCompare(a.id, 'id', { numeric: true });
+        case 'nama_desc':
+          return getCanonicalDaiName(b).localeCompare(getCanonicalDaiName(a), 'id');
+        case 'prov_asc': {
+          const pa = String(a.provinsiPenempatan || '');
+          const pb = String(b.provinsiPenempatan || '');
+          const cmp = pa.localeCompare(pb, 'id');
+          return cmp !== 0 ? cmp : getCanonicalDaiName(a).localeCompare(getCanonicalDaiName(b), 'id');
+        }
+        case 'nama_asc':
+        default:
+          return getCanonicalDaiName(a).localeCompare(getCanonicalDaiName(b), 'id');
+      }
+    });
   }, [
     daiUsers,
     genderFilter,
@@ -234,6 +264,7 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
     tahunFilter,
     membershipFilter,
     searchDai,
+    sortBy,
     daiKelompokMap,
     editingKelompok,
     selectedSet,
@@ -273,27 +304,33 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
       setFormError('Nama Kelompok Dai wajib diisi.');
       return;
     }
-    if (!pjNama.trim()) {
-      setFormError('Nama PJ Dai wajib diisi.');
+    const resolvedAdmin = selectedAdmin;
+    const finalPjNama = resolvedAdmin?.nama || editingKelompok?.pjNama || '';
+    const finalPjWa = normalizeWhatsApp(resolvedAdmin?.whatsapp || editingKelompok?.pjWa || '');
+    const finalPjEmail = (resolvedAdmin?.email || editingKelompok?.pjEmail || '').trim().toLowerCase();
+
+    if (!pjAdminId.trim() || !finalPjNama) {
+      setFormError('Silakan pilih PJ Dai dari daftar akun Admin.');
       return;
     }
+
     setSaveState('saving');
     const res = await onSave({
       id: editingKelompok?.id || undefined,
       namaKelompok: namaKelompok.trim(),
       pjAdminId: pjAdminId.trim().toUpperCase(),
-      pjNama: pjNama.trim(),
-      pjWa: normalizeWhatsApp(pjWa),
-      pjEmail: pjEmail.trim().toLowerCase(),
+      pjNama: finalPjNama,
+      pjWa: finalPjWa,
+      pjEmail: finalPjEmail,
       memberIds: selectedIds,
-      catatan: catatan.trim(),
+      catatan: '',
     });
     if (res.ok) {
       setSaveState('saved');
       window.setTimeout(() => {
         setSaveState('idle');
         onClose();
-      }, 450);
+      }, 400);
     } else {
       setSaveState('idle');
       setFormError(res.error || 'Gagal menyimpan Kelompok Dai.');
@@ -312,7 +349,7 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
           ? `Tetapkan PJ Dai · ${preselectedAdmin.nama}`
           : 'Tambah Kelompok Dai (PJ Dai)'
       }
-      subtitle="Atur nama kelompok, penanggung jawab (PJ), dan pilih daftar Dai/Daiyah binaan. Satu Dai dapat masuk ke lebih dari satu Kelompok PJ."
+      subtitle="1 Admin dapat menjadi PJ di 2 kelompok atau lebih, dan 1 Dai dapat masuk ke beberapa Kelompok PJ sekaligus."
       onSubmit={handleSubmit}
       footer={
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -344,7 +381,7 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
           </div>
         )}
 
-        {/* Bagian 1: Identitas Kelompok & PJ Dai */}
+        {/* Bagian 1: Nama Kelompok & Pilih Akun Admin PJ Dai */}
         <div
           className="rounded-xl border p-3.5 space-y-3"
           style={{
@@ -367,70 +404,32 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
                 required
                 value={namaKelompok}
                 onChange={(e) => setNamaKelompok(e.target.value)}
-                placeholder="Contoh: Kelompok Sulawesi 1 / PJ Ustadz Ahmad"
+                placeholder="Contoh: Dai 2026 / Kelompok Sulawesi 1"
                 className="input-field text-xs"
               />
             </div>
 
             <div>
               <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Pilih dari Akun Admin (Opsional — Otomatis Isi PJ)
+                Pilih PJ Dai (dari Akun Admin) <span className="text-rose-500">*</span>
               </label>
               <select
+                required
                 value={pjAdminId}
                 onChange={(e) => handleSelectAdmin(e.target.value)}
                 className="input-field text-xs"
               >
-                <option value="">-- Pilih Admin sebagai PJ Dai --</option>
-                {admins.map((adm) => (
-                  <option key={adm.id} value={adm.id}>
-                    {adm.nama} ({adm.gender === 'P' ? 'Admin Muslimah' : 'Admin'} · {adm.whatsapp})
-                  </option>
-                ))}
+                <option value="">-- Pilih Akun Admin sebagai PJ Dai --</option>
+                {admins.map((adm) => {
+                  const ledCount = adminGroupCountMap.get(adm.id.trim().toUpperCase()) || 0;
+                  return (
+                    <option key={adm.id} value={adm.id}>
+                      {adm.nama} ({adm.gender === 'P' ? 'Admin Muslimah' : 'Admin'} · {adm.whatsapp}
+                      {ledCount > 0 ? ` · PJ di ${ledCount} klp` : ''})
+                    </option>
+                  );
+                })}
               </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Nama PJ Dai <span className="text-rose-500">*</span>
-              </label>
-              <input
-                type="text"
-                required
-                value={pjNama}
-                onChange={(e) => setPjNama(e.target.value)}
-                placeholder="Nama lengkap PJ"
-                className="input-field text-xs"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Nomor WhatsApp PJ
-              </label>
-              <div className="relative">
-                <Phone className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2" style={{ color: 'var(--text-muted)' }} />
-                <input
-                  type="tel"
-                  value={pjWa}
-                  onChange={(e) => setPjWa(e.target.value)}
-                  placeholder="62812xxxxxxxx"
-                  className="input-field pl-9 text-xs font-mono-code"
-                />
-              </div>
-            </div>
-            <div>
-              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
-                Catatan (Opsional)
-              </label>
-              <input
-                type="text"
-                value={catatan}
-                onChange={(e) => setCatatan(e.target.value)}
-                placeholder="Mis. Wilayah timur / angkatan 2024"
-                className="input-field text-xs"
-              />
             </div>
           </div>
         </div>
@@ -443,7 +442,7 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
             backgroundColor: 'var(--bg-surface)',
           }}
         >
-          {/* Toolbar Search + Filter + Bulk Actions */}
+          {/* Toolbar Search + Sort + Filter + Bulk Actions */}
           <div
             className="p-3 border-b space-y-2.5"
             style={{
@@ -467,6 +466,23 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
               </div>
 
               <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex items-center gap-1">
+                  <ArrowUpDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  <select
+                    aria-label="Urutkan daftar Dai"
+                    value={sortBy}
+                    onChange={(e) => setSortBy(e.target.value as DaiPickerSortKey)}
+                    className="input-field text-[11px] py-1 px-2"
+                    style={{ minHeight: '30px' }}
+                  >
+                    <option value="nama_asc">Urut: Nama (A-Z)</option>
+                    <option value="nama_desc">Urut: Nama (Z-A)</option>
+                    <option value="id_asc">Urut: ID Dai (A-Z)</option>
+                    <option value="id_desc">Urut: ID Dai (Z-A)</option>
+                    <option value="prov_asc">Urut: Provinsi (A-Z)</option>
+                  </select>
+                </div>
+
                 <button
                   type="button"
                   onClick={() => setShowFilters((v) => !v)}
@@ -520,7 +536,7 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
                 type="text"
                 value={searchDai}
                 onChange={(e) => setSearchDai(e.target.value)}
-                placeholder="Cari nama Dai/Daiyah, ID, provinsi, kabupaten, atau nama kelompok lain..."
+                placeholder="Cari nama Dai/Daiyah, ID Dai, provinsi, kabupaten, atau nama kelompok lain..."
                 className="input-field pl-9 pr-8 text-xs"
               />
               {searchDai && (

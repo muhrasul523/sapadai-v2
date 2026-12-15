@@ -418,6 +418,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
 
   type MatrixSortKey =
     | 'nama'
+    | 'daiId'
     | 'termin'
     | 'penambah'
     | 'pengurang'
@@ -431,7 +432,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
       setMatrixSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setMatrixSortKey(key);
-      setMatrixSortDir(key === 'nama' || key === 'termin' ? 'asc' : 'desc');
+      setMatrixSortDir(key === 'nama' || key === 'daiId' || key === 'termin' ? 'asc' : 'desc');
     }
   };
 
@@ -442,6 +443,8 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
         switch (matrixSortKey) {
           case 'nama':
             return row.nama;
+          case 'daiId':
+            return row.user.id || '';
           case 'termin':
             return row.summary.terminRule?.terminTanggal || null;
           case 'penambah':
@@ -469,7 +472,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
   });
 
   // Daftar Aturan & Riwayat (Flat)
-  type DaftarSortKey = 'nama' | 'kategori' | 'nominal' | 'detail' | 'periode';
+  type DaftarSortKey = 'nama' | 'daiId' | 'kategori' | 'nominal' | 'detail' | 'periode';
   const [daftarSortKey, setDaftarSortKey] = useState<DaftarSortKey>('periode');
   const [daftarSortDir, setDaftarSortDir] = useState<SortDirection>('desc');
   const toggleDaftarSort = (key: DaftarSortKey) => {
@@ -511,6 +514,8 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
           switch (daftarSortKey) {
             case 'nama':
               return u ? getCanonicalDaiName(u) : r.namaDai || r.daiId;
+            case 'daiId':
+              return r.daiId || '';
             case 'kategori':
               return CATEGORY_META_MAP[r.kategori]?.shortLabel || r.kategori;
             case 'nominal':
@@ -1805,18 +1810,44 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                   >
                     No.
                   </th>
-                  <SortableHeader
-                    label="Dai / Daiyah"
-                    sortKey="nama"
-                    activeKey={matrixSortKey}
-                    direction={matrixSortDir}
-                    onToggle={toggleMatrixSort}
+                  <th
                     className="py-3 px-3.5 min-w-[205px] max-w-[240px] sticky left-11 z-20 border-r"
                     style={{
                       backgroundColor: 'var(--bg-popover-muted)',
                       borderColor: 'var(--border-subtle)',
                     }}
-                  />
+                  >
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleMatrixSort('nama')}
+                        className="inline-flex items-center gap-1 font-semibold cursor-pointer hover:opacity-80"
+                        style={{
+                          color: matrixSortKey === 'nama' ? 'var(--accent-primary)' : 'var(--text-muted)',
+                        }}
+                      >
+                        <span>Dai / Daiyah</span>
+                        <span className="text-[10px]">
+                          {matrixSortKey === 'nama' ? (matrixSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                        </span>
+                      </button>
+                      <span className="opacity-35">·</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleMatrixSort('daiId')}
+                        className="inline-flex items-center gap-1 font-semibold cursor-pointer hover:opacity-80"
+                        style={{
+                          color: matrixSortKey === 'daiId' ? 'var(--accent-primary)' : 'var(--text-muted)',
+                        }}
+                        title="Urutkan berdasarkan ID Dai"
+                      >
+                        <span>ID Dai</span>
+                        <span className="text-[10px]">
+                          {matrixSortKey === 'daiId' ? (matrixSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                        </span>
+                      </button>
+                    </div>
+                  </th>
                   <SortableHeader
                     label="Termin"
                     sortKey="termin"
@@ -2075,14 +2106,38 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                   }}
                 >
                   <th className="py-3 px-3 w-11 text-center font-semibold">No.</th>
-                  <SortableHeader
-                    label="Dai / Daiyah"
-                    sortKey="nama"
-                    activeKey={daftarSortKey}
-                    direction={daftarSortDir}
-                    onToggle={toggleDaftarSort}
-                    className="py-3 px-3.5 min-w-[190px]"
-                  />
+                  <th className="py-3 px-3.5 min-w-[190px]">
+                    <div className="inline-flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => toggleDaftarSort('nama')}
+                        className="inline-flex items-center gap-1 font-semibold cursor-pointer hover:opacity-80"
+                        style={{
+                          color: daftarSortKey === 'nama' ? 'var(--accent-primary)' : 'var(--text-muted)',
+                        }}
+                      >
+                        <span>Dai / Daiyah</span>
+                        <span className="text-[10px]">
+                          {daftarSortKey === 'nama' ? (daftarSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                        </span>
+                      </button>
+                      <span className="opacity-35">·</span>
+                      <button
+                        type="button"
+                        onClick={() => toggleDaftarSort('daiId')}
+                        className="inline-flex items-center gap-1 font-semibold cursor-pointer hover:opacity-80"
+                        style={{
+                          color: daftarSortKey === 'daiId' ? 'var(--accent-primary)' : 'var(--text-muted)',
+                        }}
+                        title="Urutkan berdasarkan ID Dai"
+                      >
+                        <span>ID Dai</span>
+                        <span className="text-[10px]">
+                          {daftarSortKey === 'daiId' ? (daftarSortDir === 'asc' ? '↑' : '↓') : '↕'}
+                        </span>
+                      </button>
+                    </div>
+                  </th>
                   <SortableHeader
                     label="Kategori"
                     sortKey="kategori"

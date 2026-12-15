@@ -366,13 +366,14 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
     if (!deletingKelompok || !onDeleteKelompok) return;
     setIsDeletingKelompok(true);
     try {
+      const targetName = deletingKelompok.namaKelompok;
       const res = await onDeleteKelompok(deletingKelompok.id);
       if (res.ok) {
-        onToast(`Kelompok Dai "${deletingKelompok.namaKelompok}" berhasil dihapus.`);
-        setDeletingKelompok(null);
+        onToast(`Kelompok Dai "${targetName}" berhasil dihapus.`);
       } else {
         onToast(res.error || 'Gagal menghapus Kelompok Dai.');
       }
+      setDeletingKelompok(null);
     } finally {
       setIsDeletingKelompok(false);
     }
@@ -1104,17 +1105,6 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                             </span>
                           )}
                         </div>
-                        {klp.catatan && (
-                          <div
-                            className="pt-1 border-t text-[11px]"
-                            style={{
-                              borderColor: 'var(--border-subtle)',
-                              color: 'var(--text-secondary)',
-                            }}
-                          >
-                            {klp.catatan}
-                          </div>
-                        )}
                       </div>
 
                       {/* Preview Anggota */}

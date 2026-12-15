@@ -3486,7 +3486,18 @@ export const apiService = {
       };
     }
 
-    // Fallback lokal jika GAS belum di-deploy versi terbaru
+    // Jika endpoint GAS aktif namun gagal menyimpan, JANGAN buat data bayangan di cache lokal
+    const hasGas = Boolean(this.getConfig().gasEndpointUrl.trim());
+    if (hasGas) {
+      return {
+        ok: false,
+        items: localList,
+        error:
+          res.error ||
+          'Gagal menyimpan Kelompok Dai ke Google Sheets. Pastikan Code.gs sudah di-deploy versi baru.',
+      };
+    }
+
     const existingIdx = localList.findIndex((x) => x.id === optimistic.id);
     if (existingIdx >= 0) localList[existingIdx] = optimistic;
     else localList.push(optimistic);
@@ -3496,12 +3507,9 @@ export const apiService = {
       // ignore
     }
     return {
-      ok: false,
+      ok: true,
       item: optimistic,
       items: localList,
-      error:
-        res.error ||
-        'Tersimpan lokal, gagal sinkron ke Google Sheets. Pastikan Code.gs sudah di-deploy versi baru.',
     };
   },
 
@@ -3525,11 +3533,22 @@ export const apiService = {
       this.saveLocalSnapshot({ ...snap, kelompokDai: items });
       return { ok: true, items };
     }
+    // Bersihkan dari cache lokal bila data memang sudah tidak ada di server/sheet
     const localList = this.getCachedKelompokDai().filter((x) => x.id !== id);
     try {
       localStorage.setItem('sapadai_kelompok_dai_cache_v1', JSON.stringify(localList));
     } catch {
       // ignore
+    }
+    const snap = this.loadLocalSnapshot();
+    this.saveLocalSnapshot({ ...snap, kelompokDai: localList });
+
+    const errMsg = String(res.error || '');
+    const isAlreadyMissing =
+      !this.getConfig().gasEndpointUrl.trim() ||
+      /tidak ditemukan/i.test(errMsg);
+    if (isAlreadyMissing) {
+      return { ok: true, items: localList };
     }
     return {
       ok: false,
