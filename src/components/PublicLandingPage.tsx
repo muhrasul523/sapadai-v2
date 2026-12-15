@@ -15,6 +15,8 @@ import type {
   ContactPerson,
   DocumentItem,
   ThemeId,
+  ToggleStyleId,
+  UiExperienceConfig,
 } from '../types/sapadai';
 import { formatDateId, formatWhatsAppDisplay, getWhatsAppUrl } from '../utils/formatters';
 import { BrandMark } from './BrandMark';
@@ -29,9 +31,16 @@ interface PublicLandingPageProps {
   branding?: AppBrandingSettings;
   onOpenLogin: () => void;
   theme: ThemeId;
-  setTheme: (t: ThemeId) => void;
+  paletteId?: string;
+  isUserOverride?: boolean;
+  systemTheme?: ThemeId;
+  setTheme: (t: ThemeId, paletteId?: string) => void;
+  setPalette?: (paletteId: string) => void;
+  clearUserThemeOverride?: () => void;
   mode: ColorMode;
   toggleMode: () => void;
+  uiConfig?: UiExperienceConfig;
+  activeToggleStyle?: ToggleStyleId;
 }
 
 export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
@@ -40,9 +49,16 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   branding = DEFAULT_BRANDING,
   onOpenLogin,
   theme,
+  paletteId,
+  isUserOverride,
+  systemTheme,
   setTheme,
+  setPalette,
+  clearUserThemeOverride,
   mode,
   toggleMode,
+  uiConfig,
+  activeToggleStyle,
 }) => {
   const [heroImgFailed, setHeroImgFailed] = useState(false);
 
@@ -413,7 +429,19 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <ThemeControls theme={theme} setTheme={setTheme} mode={mode} toggleMode={toggleMode} />
+            <ThemeControls
+              theme={theme}
+              paletteId={paletteId}
+              isUserOverride={isUserOverride}
+              systemTheme={systemTheme}
+              setTheme={setTheme}
+              setPalette={setPalette}
+              clearUserThemeOverride={clearUserThemeOverride}
+              mode={mode}
+              toggleMode={toggleMode}
+              uiConfig={uiConfig}
+              activeToggleStyle={activeToggleStyle}
+            />
             <button
               type="button"
               onClick={onOpenLogin}

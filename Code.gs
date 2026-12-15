@@ -1088,6 +1088,21 @@ function syncAllSettingsToSheet_(actorName) {
     diperbarui_oleh: lc.updatedBy || actor
   });
 
+  // 3b. Pengaturan Tema, Sidebar, Loading, Tombol & Toggle (UI Experience)
+  var uiRes = getUiExperienceConfig_();
+  var uic = (uiRes && uiRes.config) ? uiRes.config : null;
+  if (uic) {
+    rows.push({
+      kode: 'UI_EXPERIENCE_CONFIG',
+      menu: 'Pengaturan',
+      nama_pengaturan: 'Tema Multi-Gaya, Sidebar, Loading, Tombol & Toggle',
+      ringkasan_nilai: buildUiExperienceSummary_(uic),
+      nilai_json: JSON.stringify(uic),
+      diperbarui_pada: uic.updatedAt || nowStr,
+      diperbarui_oleh: uic.updatedBy || actor
+    });
+  }
+
   // 4. Pengaturan Laporan Kinerja (Bulan, Amanah, Jadwal & Insidentil)
   var kinInit = getKinerjaInitData_();
   var allBulan = Array.isArray(kinInit.allBulan) ? kinInit.allBulan : [];
@@ -4284,6 +4299,9 @@ function doGet(e) {
   if (action === 'getDriveFolders') {
     return jsonOut_({ ok: true, folders: getDriveFoldersConfig_(), timestamp: nowWita_() });
   }
+  if (action === 'getUiExperienceConfig') {
+    return jsonOut_(getUiExperienceConfig_());
+  }
   return jsonOut_({ ok: false, error: 'Action GET tidak dikenal: ' + action });
 }
 
@@ -5505,6 +5523,80 @@ function saveLeaveConfig_(payload) {
   }
 }
 
+function buildUiExperienceSummary_(cfg) {
+  if (!cfg || typeof cfg !== 'object') return 'Pengaturan UI standar';
+  var tCount = Array.isArray(cfg.enabledThemes) ? cfg.enabledThemes.length : 0;
+  var sCount = Array.isArray(cfg.enabledSidebars) ? cfg.enabledSidebars.length : 0;
+  var lCount = Array.isArray(cfg.enabledLoaders) ? cfg.enabledLoaders.length : 0;
+  var bCount = Array.isArray(cfg.enabledButtonStyles) ? cfg.enabledButtonStyles.length : 0;
+  var tgCount = Array.isArray(cfg.enabledToggleStyles) ? cfg.enabledToggleStyles.length : 0;
+  return (
+    tCount + ' Tema (' + String(cfg.themeRotationMode || 'manual') + ': ' + String(cfg.defaultTheme || 'glass') + ') | ' +
+    sCount + ' Sidebar (' + String(cfg.activeSidebar || 'classic') + ') | ' +
+    lCount + ' Loading | ' + bCount + ' Tombol | ' + tgCount + ' Toggle'
+  );
+}
+
+function getUiExperienceConfig_() {
+  try {
+    var parsed = readSettingJsonFromSheet_('UI_EXPERIENCE_CONFIG');
+    if (!parsed || typeof parsed !== 'object') {
+      var raw = PropertiesService.getScriptProperties().getProperty('UI_EXPERIENCE_CONFIG_JSON');
+      if (raw) parsed = JSON.parse(raw);
+    }
+    return {
+      ok: true,
+      config: (parsed && typeof parsed === 'object') ? parsed : null,
+      savedToSheet: '17_Pengaturan_Sistem',
+      timestamp: nowWita_()
+    };
+  } catch (e) {
+    return { ok: true, config: null, timestamp: nowWita_() };
+  }
+}
+
+function saveUiExperienceConfig_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var incoming = (payload && payload.config) ? payload.config : payload;
+    if (!incoming || typeof incoming !== 'object') {
+      return { ok: false, error: 'Konfigurasi tampilan tidak valid.' };
+    }
+    var nowStr = nowWita_();
+    var actorStr = String((payload && payload.actorName) || 'Super Admin');
+    var toSave = Object.assign({}, incoming, {
+      updatedAt: nowStr,
+      updatedBy: actorStr
+    });
+    upsertSettingRowsToSheet_([{
+      kode: 'UI_EXPERIENCE_CONFIG',
+      menu: 'Pengaturan',
+      nama_pengaturan: 'Tema Multi-Gaya, Sidebar, Loading, Tombol & Toggle',
+      ringkasan_nilai: buildUiExperienceSummary_(toSave),
+      nilai_json: JSON.stringify(toSave),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorStr
+    }]);
+    try { PropertiesService.getScriptProperties().setProperty('UI_EXPERIENCE_CONFIG_JSON', JSON.stringify(toSave)); } catch (eUi) {}
+    logActivity_({
+      actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
+      actorName: actorStr,
+      actorRole: 'super_admin',
+      module: 'Pengaturan',
+      action: 'EDIT',
+      targetId: 'UI_EXPERIENCE_CONFIG',
+      summary: 'Memperbarui Pengaturan UI: ' + buildUiExperienceSummary_(toSave),
+      status: 'BERHASIL'
+    });
+    return { ok: true, config: toSave, savedToSheet: '17_Pengaturan_Sistem', timestamp: nowStr };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan pengaturan UI: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 /* ============================================================================
    TANGGUNGAN & PENYESUAIAN KAFALAH BULANAN (16_Tanggungan_Kafalah + Config)
    ============================================================================ */
@@ -6683,6 +6775,12 @@ function doPost(e) {
   }
   if (action === 'saveLeaveConfig') {
     return jsonOut_(saveLeaveConfig_(body.payload || {}));
+  }
+  if (action === 'getUiExperienceConfig') {
+    return jsonOut_(getUiExperienceConfig_());
+  }
+  if (action === 'saveUiExperienceConfig') {
+    return jsonOut_(saveUiExperienceConfig_(body.payload || {}));
   }
   // Tanggungan & Penyesuaian Kafalah Bulanan (16_Tanggungan_Kafalah + Izin Edit Admin Terpisah)
   if (action === 'listKafalahTanggungan') {

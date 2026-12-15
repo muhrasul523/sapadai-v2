@@ -67,6 +67,7 @@ import type {
   ProfileSaveExtras,
   SapadaiStateSnapshot,
   SuperAdminSuiteState,
+  UiExperienceConfig,
   UserAccount,
   UserRole,
 } from './types/sapadai';
@@ -121,7 +122,23 @@ function getDefaultUserIdForRole(role: UserRole, users: UserAccount[]): string {
 }
 
 export default function App() {
-  const { theme, setTheme, mode, toggleMode } = useTheme();
+  const [activeMenu, setActiveMenu] = useState<MenuKey>('dashboard');
+  const [uiExperienceConfig, setUiExperienceConfig] = useState<UiExperienceConfig>(() =>
+    apiService.getCachedUiExperienceConfig()
+  );
+  const {
+    theme,
+    paletteId,
+    isUserOverride,
+    systemTheme,
+    setTheme,
+    setPalette,
+    clearUserThemeOverride,
+    mode,
+    toggleMode,
+    activeSidebar,
+    activeToggleStyle,
+  } = useTheme(uiExperienceConfig, activeMenu);
 
   const [snapshot, setSnapshot] = useState<SapadaiStateSnapshot>(() =>
     apiService.loadLocalSnapshot()
@@ -172,7 +189,6 @@ export default function App() {
     return { role: 'public', userId: '' };
   });
 
-  const [activeMenu, setActiveMenu] = useState<MenuKey>('dashboard');
   const [slideDir, setSlideDir] = useState<number>(1);
   const [navTransitioning, setNavTransitioning] = useState(false);
   const [syncingOverlay, setSyncingOverlay] = useState<{
@@ -274,6 +290,11 @@ export default function App() {
     void apiService.getLeaveConfig().then((lRes) => {
       if (!cancelled && lRes.config) {
         setLeaveConfig(lRes.config);
+      }
+    });
+    void apiService.getUiExperienceConfig().then((uiRes) => {
+      if (!cancelled && uiRes.config) {
+        setUiExperienceConfig(uiRes.config);
       }
     });
     void apiService.listKafalahTanggungan().then((ktRes) => {
@@ -1278,6 +1299,22 @@ export default function App() {
             suite={suite}
             branding={branding}
             onSaveBranding={handleSaveBranding}
+            uiExperienceConfig={uiExperienceConfig}
+            onSaveUiExperienceConfig={async (nextUiCfg) => {
+              setUiExperienceConfig(nextUiCfg);
+              const res = await apiService.saveUiExperienceConfig(nextUiCfg, {
+                actorId: currentUser.id,
+                actorName: currentUser.namaLengkap,
+              });
+              setUiExperienceConfig(res.config);
+              if (!res.ok && res.error) {
+                showToast(res.error);
+              }
+              return true;
+            }}
+            onPreviewTheme={(tId, palId) => {
+              setTheme(tId, palId);
+            }}
             scoringConfig={kinerjaScoringConfig}
             savingScoringConfig={savingScoringConfig}
             onSaveScoringConfig={async (nextCfg) => {
@@ -1340,9 +1377,16 @@ export default function App() {
               branding={branding}
               onOpenLogin={() => setLoginModalOpen(true)}
               theme={theme}
+              paletteId={paletteId}
+              isUserOverride={isUserOverride}
+              systemTheme={systemTheme}
               setTheme={setTheme}
+              setPalette={setPalette}
+              clearUserThemeOverride={clearUserThemeOverride}
               mode={mode}
               toggleMode={toggleMode}
+              uiConfig={uiExperienceConfig}
+              activeToggleStyle={activeToggleStyle}
             />
           </motion.div>
         ) : (
@@ -1364,9 +1408,17 @@ export default function App() {
               onLogoutToPublic={() => handleSelectSession('public')}
               activeGroupJob={null}
               theme={theme}
+              paletteId={paletteId}
+              isUserOverride={isUserOverride}
+              systemTheme={systemTheme}
               setTheme={setTheme}
+              setPalette={setPalette}
+              clearUserThemeOverride={clearUserThemeOverride}
               mode={mode}
               toggleMode={toggleMode}
+              sidebarStyle={activeSidebar}
+              uiConfig={uiExperienceConfig}
+              activeToggleStyle={activeToggleStyle}
             >
               <SmoothPageSlide
                 pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}

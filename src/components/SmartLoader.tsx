@@ -1,323 +1,388 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { motion } from 'motion/react';
-import { Clock } from 'lucide-react';
-import { BrandMark } from './BrandMark';
+import { Compass, Database, Layers, Sparkles, ShieldCheck, Zap } from 'lucide-react';
+import type { LoaderStyleId } from '../types/sapadai';
+import {
+  getLiveUiExperienceConfig,
+  resolveEffectiveLoader,
+} from '../utils/uiExperience';
 
 export type LoaderVariant =
-  | 'circle'
-  | 'bar'
-  | 'dots'
-  | 'time'
-  | 'wifi'
-  | 'icon'
-  | 'skeleton'
-  | 'orbit'
+  | LoaderStyleId
+  | 'auto'
   | 'percent'
-  | 'bouncing'
-  | 'pulse_grid';
-
-export const ALL_LOADER_VARIANTS: { id: LoaderVariant; label: string; idealFor: string }[] = [
-  { id: 'circle', label: 'Circle Ring', idealFor: 'Aksi tombol & simpan cepat' },
-  { id: 'bar', label: 'Sliding Bar', idealFor: 'Pindah halaman & pembaruan data' },
-  { id: 'dots', label: 'Wave Dots', idealFor: 'Memproses pesan & balasan' },
-  { id: 'time', label: 'Time / Clock', idealFor: 'Kode verifikasi & penjadwalan' },
-  { id: 'wifi', label: 'Wi-Fi Signal', idealFor: 'Pemeriksaan koneksi jaringan' },
-  { id: 'icon', label: 'Emblem SAPADAI', idealFor: 'Perpindahan peran & portal' },
-  { id: 'skeleton', label: 'Card Skeleton', idealFor: 'Memuat tabel & dasbor data' },
-  { id: 'orbit', label: 'Orbital Ring', idealFor: 'Pemrosesan layanan otomatis' },
-  { id: 'percent', label: 'Percent Bar', idealFor: 'Pengiriman massal & unduh rekap' },
-  { id: 'bouncing', label: 'Bouncing Pillars', idealFor: 'Pemrosesan dokumen & verifikasi' },
-  { id: 'pulse_grid', label: 'Mosaic Grid', idealFor: 'Pembaruan data menyeluruh' },
-];
-
-export type LoaderContext =
-  | 'navigation'
-  | 'network'
-  | 'ai'
-  | 'otp'
-  | 'batch'
-  | 'save'
-  | 'data'
-  | 'general';
-
-const CONTEXT_POOLS: Record<LoaderContext, LoaderVariant[]> = {
-  navigation: ['bar', 'icon', 'orbit', 'bouncing', 'dots', 'pulse_grid'],
-  network: ['wifi', 'orbit', 'circle', 'bar', 'pulse_grid'],
-  ai: ['dots', 'orbit', 'bouncing', 'pulse_grid', 'icon'],
-  otp: ['time', 'percent', 'wifi', 'orbit', 'circle'],
-  batch: ['percent', 'bar', 'bouncing', 'pulse_grid'],
-  save: ['circle', 'dots', 'bouncing', 'icon', 'bar'],
-  data: ['skeleton', 'pulse_grid', 'bar', 'orbit'],
-  general: ['circle', 'bar', 'dots', 'time', 'wifi', 'icon', 'orbit', 'percent', 'bouncing', 'pulse_grid'],
-};
-
-/**
- * Memilih variasi animasi loading secara dinamis & bergantian untuk setiap Dai
- * berdasarkan ID pengguna, slot waktu (menit/jam), konteks lokasi, dan seed perpindahan.
- */
-export function pickLoaderVariant(
-  userId = 'GUEST',
-  context: LoaderContext = 'general',
-  stepSeed = 0
-): LoaderVariant {
-  const pool = CONTEXT_POOLS[context] || CONTEXT_POOLS.general;
-  const now = new Date();
-  const timeSlot = now.getHours() * 60 + now.getMinutes();
-  let hash = 0;
-  for (let i = 0; i < userId.length; i++) {
-    hash = (hash * 31 + userId.charCodeAt(i)) >>> 0;
-  }
-  const index = (hash + timeSlot + stepSeed) % pool.length;
-  return pool[index];
-}
+  | 'dots'
+  | 'spinner'
+  | 'square'
+  | 'wave'
+  | 'ring'
+  | 'sparkle';
 
 interface SmartLoaderProps {
   variant?: LoaderVariant;
+  seed?: string | number;
   userId?: string;
-  context?: LoaderContext;
-  stepSeed?: number;
+  context?: string;
+  stepSeed?: string | number;
+  percent?: number;
+  inline?: boolean;
   label?: string;
-  percent?: number; // optional controlled 0..100 for 'percent' variant
+  sublabel?: string;
   size?: 'sm' | 'md' | 'lg';
   className?: string;
 }
 
+export function pickLoaderVariant(seed: string | number = 0): LoaderStyleId {
+  const cfg = getLiveUiExperienceConfig();
+  return resolveEffectiveLoader(cfg, seed);
+}
+
+const LEGACY_VARIANT_MAP: Record<string, LoaderStyleId> = {
+  percent: 'striped_progress',
+  dots: 'dots_wave',
+  spinner: 'circle',
+  square: 'sliding_puzzle',
+  wave: 'dots_elastic',
+  ring: 'dots_orbit',
+  sparkle: 'text_shimmer',
+};
+
+const MORPH_ICONS = [Sparkles, Database, ShieldCheck, Compass, Layers, Zap];
+
 export const SmartLoader: React.FC<SmartLoaderProps> = ({
-  variant,
+  variant = 'auto',
+  seed,
   userId,
-  context = 'general',
-  stepSeed = 0,
-  label,
+  context,
+  stepSeed,
   percent,
+  inline = false,
+  label,
+  sublabel,
   size = 'md',
   className = '',
 }) => {
-  const resolvedVariant = variant || pickLoaderVariant(userId, context, stepSeed);
-  const [autoPct, setAutoPct] = useState(14);
+  const effectiveSeed = useMemo(() => {
+    if (seed !== undefined) return seed;
+    if (userId || context || stepSeed !== undefined) {
+      return `${userId || ''}:${context || ''}:${stepSeed ?? 0}`;
+    }
+    return 0;
+  }, [seed, userId, context, stepSeed]);
+
+  const resolved: LoaderStyleId = useMemo(() => {
+    if (!variant || variant === 'auto') {
+      return pickLoaderVariant(effectiveSeed);
+    }
+    if (LEGACY_VARIANT_MAP[variant]) {
+      return LEGACY_VARIANT_MAP[variant];
+    }
+    return variant as LoaderStyleId;
+  }, [variant, effectiveSeed]);
+
+  const [progressPct, setProgressPct] = useState(24);
+  const [iconIdx, setIconIdx] = useState(0);
+  const displayPct =
+    typeof percent === 'number' && Number.isFinite(percent)
+      ? Math.max(0, Math.min(100, Math.round(percent)))
+      : progressPct;
 
   useEffect(() => {
-    if (resolvedVariant !== 'percent' || percent !== undefined) return;
-    setAutoPct(14);
+    if (resolved !== 'striped_progress' && resolved !== 'block_hp') return;
     const id = window.setInterval(() => {
-      setAutoPct((prev) => (prev >= 94 ? 94 : prev + Math.max(2, Math.round((96 - prev) * 0.18))));
-    }, 140);
+      setProgressPct((prev) => (prev >= 96 ? 18 : prev + 7));
+    }, 320);
     return () => window.clearInterval(id);
-  }, [resolvedVariant, percent]);
+  }, [resolved]);
 
-  const displayPct = Math.min(100, Math.max(0, Math.round(percent ?? autoPct)));
-  const iconDim = size === 'sm' ? 18 : size === 'lg' ? 36 : 26;
+  useEffect(() => {
+    if (resolved !== 'icons') return;
+    const id = window.setInterval(() => {
+      setIconIdx((prev) => (prev + 1) % MORPH_ICONS.length);
+    }, 520);
+    return () => window.clearInterval(id);
+  }, [resolved]);
+
+  const dim = size === 'sm' ? 24 : size === 'lg' ? 44 : 34;
 
   const renderGraphic = () => {
-    switch (resolvedVariant) {
-      case 'circle':
+    switch (resolved) {
+      case 'block_hp': {
+        const blocks = 8;
+        const filled = Math.max(1, Math.round((displayPct / 100) * blocks));
         return (
-          <motion.div
-            className="rounded-full border-2 border-t-transparent"
-            style={{
-              width: iconDim,
-              height: iconDim,
-              borderColor: 'var(--border-subtle)',
-              borderTopColor: 'var(--accent-primary)',
-              borderRightColor: 'var(--accent-secondary)',
-            }}
-            animate={{ rotate: 360 }}
-            transition={{ duration: 0.85, repeat: Infinity, ease: 'linear' }}
-          />
-        );
-
-      case 'bar':
-        return (
-          <div
-            className="relative overflow-hidden rounded-full"
-            style={{
-              width: size === 'sm' ? 88 : size === 'lg' ? 192 : 140,
-              height: size === 'sm' ? 4 : 6,
-              backgroundColor: 'var(--bg-surface-muted)',
-            }}
-          >
-            <motion.div
-              className="absolute inset-y-0 rounded-full"
-              style={{
-                width: '42%',
-                background: 'linear-gradient(90deg, var(--accent-primary), var(--accent-gold))',
-              }}
-              animate={{ x: ['-100%', '260%'] }}
-              transition={{ duration: 1.15, repeat: Infinity, ease: [0.4, 0, 0.2, 1] }}
-            />
-          </div>
-        );
-
-      case 'dots':
-        return (
-          <div className="inline-flex items-center gap-1.5">
-            {[0, 1, 2].map((i) => (
-              <motion.span
-                key={i}
-                className="rounded-full block"
+          <div className="flex items-center gap-1" aria-hidden="true">
+            {Array.from({ length: blocks }).map((_, idx) => (
+              <span
+                key={idx}
+                className="rounded-xs transition-all duration-200"
                 style={{
-                  width: size === 'sm' ? 6 : size === 'lg' ? 10 : 8,
-                  height: size === 'sm' ? 6 : size === 'lg' ? 10 : 8,
-                  backgroundColor: i === 1 ? 'var(--accent-gold)' : 'var(--accent-primary)',
+                  width: size === 'sm' ? 6 : 8,
+                  height: size === 'sm' ? 14 : 18,
+                  backgroundColor:
+                    idx < filled ? 'var(--accent-primary)' : 'var(--bg-surface-muted)',
+                  border: '1px solid var(--border-subtle)',
+                  opacity: idx < filled ? 1 : 0.45,
                 }}
-                animate={{ y: [0, -6, 0], opacity: [0.45, 1, 0.45], scale: [0.85, 1.15, 0.85] }}
-                transition={{ duration: 0.78, repeat: Infinity, delay: i * 0.14, ease: 'easeInOut' }}
               />
             ))}
           </div>
         );
+      }
 
-      case 'time':
-        return (
-          <div className="relative inline-flex items-center justify-center" style={{ width: iconDim + 6, height: iconDim + 6 }}>
-            <motion.div
-              className="absolute inset-0 rounded-full border-2 border-dashed"
-              style={{ borderColor: 'var(--accent-primary)', opacity: 0.45 }}
-              animate={{ rotate: 360 }}
-              transition={{ duration: 6, repeat: Infinity, ease: 'linear' }}
-            />
-            <motion.div
-              animate={{ rotate: [0, 180, 360] }}
-              transition={{ duration: 2.2, repeat: Infinity, ease: [0.22, 1, 0.36, 1] }}
-              style={{ color: 'var(--accent-primary)' }}
-            >
-              <Clock style={{ width: iconDim * 0.78, height: iconDim * 0.78 }} />
-            </motion.div>
-          </div>
-        );
-
-      case 'wifi':
+      case 'sand_timer':
         return (
           <svg
-            width={iconDim + 4}
-            height={iconDim + 4}
-            viewBox="0 0 28 28"
-            fill="none"
+            width={dim}
+            height={dim}
+            viewBox="0 0 36 36"
+            className="loader-sand-flip"
             aria-hidden="true"
           >
-            <motion.path
-              d="M4 11.5C9.5 6.5 18.5 6.5 24 11.5"
+            <path
+              d="M9 5h18M9 31h18M11 5c0 7 7 9.5 7 13s-7 6-7 13M25 5c0 7-7 9.5-7 13s7 6 7 13"
+              fill="none"
               stroke="var(--accent-primary)"
               strokeWidth="2.4"
               strokeLinecap="round"
-              animate={{ opacity: [0.2, 1, 0.2] }}
-              transition={{ duration: 1.2, repeat: Infinity, delay: 0.32 }}
+              strokeLinejoin="round"
             />
-            <motion.path
-              d="M7.5 15.5C11.2 12 16.8 12 20.5 15.5"
-              stroke="var(--accent-secondary)"
-              strokeWidth="2.4"
+            <polygon points="14,9 22,9 18,15" fill="var(--accent-gold, #d9a404)" opacity="0.85" />
+            <polygon points="13,29 23,29 18,22" fill="var(--accent-secondary)" opacity="0.85" />
+          </svg>
+        );
+
+      case 'paper_line':
+        return (
+          <svg width={dim * 2.1} height={dim} viewBox="0 0 84 36" aria-hidden="true">
+            <path
+              d="M4 22 C 14 6, 24 6, 32 18 S 50 30, 58 14 S 72 8, 80 20"
+              fill="none"
+              stroke="var(--accent-primary)"
+              strokeWidth="2.6"
               strokeLinecap="round"
-              animate={{ opacity: [0.2, 1, 0.2] }}
-              transition={{ duration: 1.2, repeat: Infinity, delay: 0.16 }}
-            />
-            <motion.circle
-              cx="14"
-              cy="20.5"
-              r="2.2"
-              fill="var(--accent-gold)"
-              animate={{ scale: [0.8, 1.25, 0.8], opacity: [0.5, 1, 0.5] }}
-              transition={{ duration: 1.2, repeat: Infinity }}
+              className="loader-paper-path"
             />
           </svg>
         );
 
-      case 'icon':
+      case 'sliding_puzzle':
         return (
-          <motion.div
-            animate={{ scale: [0.94, 1.07, 0.94], rotate: [0, 8, -8, 0] }}
-            transition={{ duration: 1.6, repeat: Infinity, ease: 'easeInOut' }}
-            className="inline-flex items-center justify-center"
+          <div
+            className="relative"
+            style={{ width: dim, height: dim }}
+            aria-hidden="true"
           >
-            <BrandMark size={size === 'sm' ? 22 : size === 'lg' ? 40 : 30} />
-          </motion.div>
-        );
-
-      case 'orbit':
-        return (
-          <div className="relative inline-flex items-center justify-center" style={{ width: iconDim + 6, height: iconDim + 6 }}>
-            <div
-              className="rounded-full"
-              style={{
-                width: Math.max(6, iconDim * 0.28),
-                height: Math.max(6, iconDim * 0.28),
-                backgroundColor: 'var(--accent-primary)',
-              }}
-            />
-            <motion.div
-              className="absolute inset-0 rounded-full border"
-              style={{ borderColor: 'var(--border-subtle)' }}
-              animate={{ rotate: 360 }}
-              transition={{ duration: 1.35, repeat: Infinity, ease: 'linear' }}
-            >
-              <span
-                className="block rounded-full absolute -top-1 left-1/2 -translate-x-1/2"
-                style={{ width: 6, height: 6, backgroundColor: 'var(--accent-primary)' }}
-              />
-              <span
-                className="block rounded-full absolute -bottom-1 left-1/2 -translate-x-1/2"
-                style={{ width: 5, height: 5, backgroundColor: 'var(--accent-gold)' }}
-              />
-            </motion.div>
-          </div>
-        );
-
-      case 'percent':
-        return (
-          <div className="w-full max-w-[220px] space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-bold tabular-nums">
-              <span style={{ color: 'var(--text-secondary)' }}>{label || 'Memproses...'}</span>
-              <span style={{ color: 'var(--accent-primary)' }}>{displayPct}%</span>
-            </div>
-            <div
-              className="w-full h-2 rounded-full overflow-hidden"
-              style={{ backgroundColor: 'var(--bg-surface-muted)' }}
-            >
-              <motion.div
-                className="h-full rounded-full"
-                style={{
-                  background: 'linear-gradient(90deg, var(--accent-primary), var(--accent-gold))',
-                }}
-                animate={{ width: `${displayPct}%` }}
-                transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-              />
-            </div>
-          </div>
-        );
-
-      case 'bouncing':
-        return (
-          <div className="inline-flex items-end gap-1" style={{ height: iconDim * 0.85 }}>
-            {[0, 1, 2, 3].map((i) => (
+            {[
+              { x: [0, 52, 52, 0, 0], y: [0, 0, 52, 52, 0], color: 'var(--accent-primary)' },
+              { x: [52, 52, 0, 0, 52], y: [0, 52, 52, 0, 0], color: 'var(--accent-secondary)' },
+              { x: [0, 0, 52, 52, 0], y: [52, 0, 0, 52, 52], color: 'var(--accent-gold, #d9a404)' },
+            ].map((tile, idx) => (
               <motion.span
-                key={i}
-                className="rounded-sm block"
+                key={idx}
+                className="absolute rounded-[4px]"
                 style={{
-                  width: size === 'sm' ? 3 : 5,
-                  backgroundColor: i % 2 === 0 ? 'var(--accent-primary)' : 'var(--accent-gold)',
+                  width: '44%',
+                  height: '44%',
+                  backgroundColor: tile.color,
+                  left: 0,
+                  top: 0,
                 }}
-                animate={{ height: ['28%', '100%', '28%'] }}
-                transition={{ duration: 0.82, repeat: Infinity, delay: i * 0.12, ease: 'easeInOut' }}
+                animate={{
+                  left: tile.x.map((v) => `${v}%`),
+                  top: tile.y.map((v) => `${v}%`),
+                }}
+                transition={{ duration: 2.0, repeat: Infinity, ease: 'easeInOut' }}
               />
             ))}
           </div>
         );
 
-      case 'pulse_grid':
+      case 'heartbeat':
         return (
-          <div className="grid grid-cols-3 gap-1" style={{ width: iconDim, height: iconDim }}>
-            {[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) => (
+          <svg width={dim * 2.2} height={dim} viewBox="0 0 92 36" aria-hidden="true">
+            <polyline
+              points="2,20 20,20 28,20 35,6 44,31 52,13 59,20 90,20"
+              fill="none"
+              stroke="var(--accent-primary)"
+              strokeWidth="2.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              className="loader-heartbeat-path"
+            />
+          </svg>
+        );
+
+      case 'striped_progress':
+        return (
+          <div className="flex items-center gap-2.5" aria-hidden="true">
+            <div
+              className="relative overflow-hidden rounded-full border"
+              style={{
+                width: size === 'sm' ? 92 : size === 'lg' ? 168 : 132,
+                height: size === 'sm' ? 8 : 11,
+                backgroundColor: 'var(--bg-surface-muted)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div
+                className="h-full rounded-full loader-striped-bar transition-all duration-300"
+                style={{ width: `${displayPct}%` }}
+              />
+            </div>
+            <span
+              className="text-[11px] font-bold tabular-nums"
+              style={{ color: 'var(--accent-primary)' }}
+            >
+              {displayPct}%
+            </span>
+          </div>
+        );
+
+      case 'newton_cradle':
+        return (
+          <div className="flex items-start justify-center gap-0.5 pt-1" aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => (
+              <div
+                key={i}
+                className={`flex flex-col items-center ${
+                  i === 0 ? 'loader-newton-left' : i === 3 ? 'loader-newton-right' : ''
+                }`}
+              >
+                <span
+                  className="block w-[1.5px]"
+                  style={{
+                    height: size === 'sm' ? 10 : 14,
+                    backgroundColor: 'var(--border-strong)',
+                  }}
+                />
+                <span
+                  className="block rounded-full"
+                  style={{
+                    width: size === 'sm' ? 7 : 9,
+                    height: size === 'sm' ? 7 : 9,
+                    backgroundColor: i === 0 || i === 3 ? 'var(--accent-primary)' : 'var(--accent-secondary)',
+                  }}
+                />
+              </div>
+            ))}
+          </div>
+        );
+
+      case 'ellipsis_text':
+        return (
+          <div className="inline-flex items-baseline gap-1 font-bold text-xs" style={{ color: 'var(--accent-primary)' }}>
+            <span>Memproses</span>
+            {[0, 1, 2].map((i) => (
               <motion.span
                 key={i}
-                className="rounded-[2px] block"
+                className="inline-block"
+                animate={{ y: [0, -4, 0], opacity: [0.35, 1, 0.35] }}
+                transition={{ duration: 0.9, repeat: Infinity, delay: i * 0.16 }}
+              >
+                .
+              </motion.span>
+            ))}
+          </div>
+        );
+
+      case 'icons': {
+        const ActiveIcon = MORPH_ICONS[iconIdx];
+        return (
+          <motion.div
+            key={iconIdx}
+            initial={{ scale: 0.72, opacity: 0.3, rotate: -18 }}
+            animate={{ scale: 1, opacity: 1, rotate: 0 }}
+            transition={{ duration: 0.28 }}
+            className="inline-flex items-center justify-center rounded-xl border"
+            style={{
+              width: dim,
+              height: dim,
+              backgroundColor: 'var(--accent-soft)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--accent-primary)',
+            }}
+          >
+            <ActiveIcon className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-5 w-5'} />
+          </motion.div>
+        );
+      }
+
+      case 'dots_wave':
+        return (
+          <div className="flex items-center gap-1.5" aria-hidden="true">
+            {[0, 1, 2, 3].map((i) => (
+              <motion.span
+                key={i}
+                className="rounded-full"
                 style={{
-                  backgroundColor: i === 4 ? 'var(--accent-gold)' : 'var(--accent-primary)',
+                  width: size === 'sm' ? 6 : 8,
+                  height: size === 'sm' ? 6 : 8,
+                  backgroundColor: i % 2 === 0 ? 'var(--accent-primary)' : 'var(--accent-secondary)',
                 }}
-                animate={{ opacity: [0.22, 1, 0.22], scale: [0.8, 1, 0.8] }}
-                transition={{
-                  duration: 1.05,
-                  repeat: Infinity,
-                  delay: ((i % 3) + Math.floor(i / 3)) * 0.12,
-                  ease: 'easeInOut',
+                animate={{ y: [0, -7, 0], opacity: [0.5, 1, 0.5] }}
+                transition={{ duration: 0.85, repeat: Infinity, delay: i * 0.12, ease: 'easeInOut' }}
+              />
+            ))}
+          </div>
+        );
+
+      case 'dots_orbit':
+        return (
+          <motion.div
+            className="relative"
+            style={{ width: dim, height: dim }}
+            animate={{ rotate: 360 }}
+            transition={{ duration: 1.3, repeat: Infinity, ease: 'linear' }}
+            aria-hidden="true"
+          >
+            {[0, 90, 180, 270].map((deg, idx) => (
+              <span
+                key={deg}
+                className="absolute left-1/2 top-1/2 rounded-full"
+                style={{
+                  width: size === 'sm' ? 5 : 7,
+                  height: size === 'sm' ? 5 : 7,
+                  backgroundColor: idx % 2 === 0 ? 'var(--accent-primary)' : 'var(--accent-secondary)',
+                  transform: `translate(-50%, -50%) rotate(${deg}deg) translateY(-${dim * 0.34}px)`,
+                  opacity: 1 - idx * 0.18,
+                }}
+              />
+            ))}
+          </motion.div>
+        );
+
+      case 'dots_pulse':
+        return (
+          <div className="flex items-center gap-2" aria-hidden="true">
+            {[0, 1, 2].map((i) => (
+              <motion.span
+                key={i}
+                className="rounded-full"
+                style={{
+                  width: size === 'sm' ? 7 : 9,
+                  height: size === 'sm' ? 7 : 9,
+                  backgroundColor: 'var(--accent-primary)',
+                }}
+                animate={{ scale: [0.55, 1.2, 0.55], opacity: [0.35, 1, 0.35] }}
+                transition={{ duration: 1.0, repeat: Infinity, delay: i * 0.18 }}
+              />
+            ))}
+          </div>
+        );
+
+      case 'dots_elastic':
+        return (
+          <div className="flex items-center gap-1.5" aria-hidden="true">
+            {[0, 1, 2, 3, 4].map((i) => (
+              <span
+                key={i}
+                className="rounded-full loader-dots-elastic"
+                style={{
+                  width: size === 'sm' ? 4 : 5,
+                  height: size === 'sm' ? 12 : 16,
+                  backgroundColor: i % 2 === 0 ? 'var(--accent-primary)' : 'var(--accent-secondary)',
+                  animationDelay: `${i * 0.11}s`,
                 }}
               />
             ))}
@@ -326,55 +391,155 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
 
       case 'skeleton':
         return (
-          <div className="w-full space-y-2.5">
+          <div
+            className="flex flex-col gap-1.5"
+            style={{ width: size === 'sm' ? 96 : 156 }}
+            aria-hidden="true"
+          >
+            <div className="h-2.5 w-3/4 rounded-full animate-pulse" style={{ backgroundColor: 'var(--border-strong)' }} />
+            <div className="h-2 w-full rounded-full animate-pulse" style={{ backgroundColor: 'var(--border-subtle)' }} />
+            <div className="h-2 w-2/3 rounded-full animate-pulse" style={{ backgroundColor: 'var(--border-subtle)' }} />
+          </div>
+        );
+
+      case 'text_shimmer':
+        return (
+          <div className="inline-flex items-center gap-1.5">
+            <Sparkles className="h-4 w-4 animate-pulse" style={{ color: 'var(--accent-primary)' }} />
+            <span className="text-xs sm:text-sm font-extrabold tracking-wide loader-text-shimmer">
+              {label || 'Menyiapkan data SAPADAI...'}
+            </span>
+          </div>
+        );
+
+      case 'bar':
+        return (
+          <div
+            className="relative overflow-hidden rounded-full"
+            style={{
+              width: size === 'sm' ? 88 : size === 'lg' ? 168 : 132,
+              height: size === 'sm' ? 5 : 7,
+              backgroundColor: 'var(--bg-surface-muted)',
+            }}
+          >
             <motion.div
-              className="h-3.5 w-1/3 rounded-md"
-              style={{ backgroundColor: 'var(--bg-surface-muted)' }}
-              animate={{ opacity: [0.45, 0.9, 0.45] }}
-              transition={{ duration: 1.2, repeat: Infinity, ease: 'easeInOut' }}
+              className="absolute inset-y-0 rounded-full"
+              style={{
+                width: '45%',
+                background: 'linear-gradient(90deg, var(--accent-primary), var(--accent-secondary))',
+              }}
+              animate={{ x: ['-100%', '240%'] }}
+              transition={{ duration: 1.15, repeat: Infinity, ease: 'easeInOut' }}
             />
-            <motion.div
-              className="h-10 w-full rounded-xl"
-              style={{ backgroundColor: 'var(--bg-surface-muted)' }}
-              animate={{ opacity: [0.45, 0.9, 0.45] }}
-              transition={{ duration: 1.2, repeat: Infinity, delay: 0.15, ease: 'easeInOut' }}
+          </div>
+        );
+
+      case 'time':
+        return (
+          <svg width={dim} height={dim} viewBox="0 0 36 36" aria-hidden="true">
+            <circle cx="18" cy="18" r="14" fill="none" stroke="var(--border-strong)" strokeWidth="2.4" />
+            <motion.line
+              x1="18"
+              y1="18"
+              x2="18"
+              y2="9"
+              stroke="var(--accent-primary)"
+              strokeWidth="2.4"
+              strokeLinecap="round"
+              style={{ transformOrigin: '18px 18px' }}
+              animate={{ rotate: 360 }}
+              transition={{ duration: 1.5, repeat: Infinity, ease: 'linear' }}
             />
-            <div className="grid grid-cols-3 gap-2">
-              {[0, 1, 2].map((i) => (
-                <motion.div
-                  key={i}
-                  className="h-8 rounded-lg"
-                  style={{ backgroundColor: 'var(--bg-surface-muted)' }}
-                  animate={{ opacity: [0.45, 0.9, 0.45] }}
-                  transition={{ duration: 1.2, repeat: Infinity, delay: 0.25 + i * 0.1, ease: 'easeInOut' }}
-                />
-              ))}
-            </div>
+            <motion.line
+              x1="18"
+              y1="18"
+              x2="24"
+              y2="18"
+              stroke="var(--accent-secondary)"
+              strokeWidth="2"
+              strokeLinecap="round"
+              style={{ transformOrigin: '18px 18px' }}
+              animate={{ rotate: 360 }}
+              transition={{ duration: 6, repeat: Infinity, ease: 'linear' }}
+            />
+          </svg>
+        );
+
+      case 'wifi':
+        return (
+          <svg width={dim} height={dim} viewBox="0 0 36 36" aria-hidden="true">
+            {[
+              { d: 'M15 24.5a4.5 4.5 0 0 1 6 0', delay: 0 },
+              { d: 'M11 20.5a10 10 0 0 1 14 0', delay: 0.2 },
+              { d: 'M7 16.5a16 16 0 0 1 22 0', delay: 0.4 },
+            ].map((arc, i) => (
+              <motion.path
+                key={i}
+                d={arc.d}
+                fill="none"
+                stroke="var(--accent-primary)"
+                strokeWidth="2.4"
+                strokeLinecap="round"
+                animate={{ opacity: [0.22, 1, 0.22] }}
+                transition={{ duration: 1.1, repeat: Infinity, delay: arc.delay }}
+              />
+            ))}
+            <circle cx="18" cy="28" r="2.2" fill="var(--accent-secondary)" />
+          </svg>
+        );
+
+      case 'pulse_grid':
+        return (
+          <div className="grid grid-cols-3 gap-1" style={{ width: dim * 0.88, height: dim * 0.88 }} aria-hidden="true">
+            {Array.from({ length: 9 }).map((_, idx) => (
+              <motion.span
+                key={idx}
+                className="rounded-xs"
+                style={{ backgroundColor: idx % 2 === 0 ? 'var(--accent-primary)' : 'var(--accent-secondary)' }}
+                animate={{ opacity: [0.25, 1, 0.25], scale: [0.78, 1, 0.78] }}
+                transition={{ duration: 1.1, repeat: Infinity, delay: (idx % 3) * 0.14 + Math.floor(idx / 3) * 0.1 }}
+              />
+            ))}
+          </div>
+        );
+
+      case 'circle':
+      default:
+        return (
+          <div className="relative" style={{ width: dim, height: dim }} aria-hidden="true">
+            <motion.span
+              className="absolute inset-0 rounded-full border-[3px]"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                borderTopColor: 'var(--accent-primary)',
+                borderRightColor: 'var(--accent-secondary)',
+              }}
+              animate={{ rotate: 360 }}
+              transition={{ duration: 0.9, repeat: Infinity, ease: 'linear' }}
+            />
           </div>
         );
     }
   };
 
-  if (resolvedVariant === 'skeleton' || resolvedVariant === 'percent') {
-    return (
-      <div className={`flex flex-col items-start gap-2 ${className}`} role="status" aria-live="polite">
-        {renderGraphic()}
-        {resolvedVariant === 'skeleton' && label && (
-          <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
-            {label}
-          </span>
-        )}
-      </div>
-    );
-  }
-
   return (
-    <div className={`inline-flex items-center gap-2.5 ${className}`} role="status" aria-live="polite">
+    <div
+      className={`inline-flex items-center justify-center gap-2 ${
+        inline ? 'flex-row text-left' : 'flex-col text-center'
+      } ${className}`}
+      role="status"
+      aria-live="polite"
+    >
       {renderGraphic()}
-      {label && (
-        <span className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>
+      {label && resolved !== 'text_shimmer' && (
+        <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
           {label}
-        </span>
+        </div>
+      )}
+      {sublabel && (
+        <div className="text-[11px] max-w-xs" style={{ color: 'var(--text-muted)' }}>
+          {sublabel}
+        </div>
       )}
     </div>
   );

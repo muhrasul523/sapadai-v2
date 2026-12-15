@@ -54,7 +54,7 @@ import type {
   TerminOptionItem,
   UserAccount,
 } from '../types/sapadai';
-import { exportToCSV, formatRupiah } from '../utils/formatters';
+import { exportToCSV, formatNumberId, formatRupiah } from '../utils/formatters';
 import {
   CATEGORY_META_MAP,
   KAFALAH_TANGGUNGAN_CATEGORIES,
@@ -1416,44 +1416,44 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
       )}
 
       {/* =====================================================================
-          4 KARTU REKAP BULAN AKTIF (TERMIN, KHUSUS, PENAMBAH, TANGGUNGAN)
+          6 KARTU REKAP BULAN AKTIF (TERMIN, KHUSUS, PENAMBAH, PENGURANG, TANGGUNGAN, PERSAUDARAAN)
          ===================================================================== */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3">
         {/* 1. TERMIN */}
-        <div className="surface-card p-4 flex flex-col justify-between gap-2.5">
+        <div className="surface-card p-3.5 flex flex-col gap-2 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span
-              className="text-[11px] font-extrabold uppercase tracking-wider"
+              className="text-[11px] font-extrabold uppercase tracking-wider truncate"
               style={{ color: 'var(--text-muted)' }}
             >
               Termin
             </span>
             <CalendarClock className="h-4 w-4 text-sky-600 dark:text-sky-400 shrink-0" />
           </div>
-          <div className="space-y-1.5">
+          <div className="space-y-1">
             {kpi.terminBreakdown.map(({ option, count }) => (
               <div
                 key={option.id}
-                className="flex items-center justify-between gap-2 text-xs"
+                className="flex items-center justify-between gap-2 text-xs min-w-0"
               >
-                <span className="truncate font-medium" style={{ color: 'var(--text-secondary)' }}>
+                <span className="truncate font-medium min-w-0" style={{ color: 'var(--text-secondary)' }}>
                   <strong style={{ color: 'var(--text-primary)' }}>{option.nama}</strong>{' '}
                   <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                     ({formatTerminDateRange(option)})
                   </span>
                 </span>
-                <span className="font-extrabold tabular-nums text-sky-700 dark:text-sky-300 shrink-0">
-                  {count} orang
+                <span className="font-extrabold tabular-nums text-sky-700 dark:text-sky-300 shrink-0 whitespace-nowrap">
+                  {formatNumberId(count)} org
                 </span>
               </div>
             ))}
             {kpi.unmatchedTerminCount > 0 && (
               <div className="flex items-center justify-between gap-2 text-xs">
-                <span className="font-medium" style={{ color: 'var(--text-muted)' }}>
+                <span className="font-medium truncate" style={{ color: 'var(--text-muted)' }}>
                   Lainnya
                 </span>
-                <span className="font-bold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                  {kpi.unmatchedTerminCount} orang
+                <span className="font-bold tabular-nums shrink-0 whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                  {formatNumberId(kpi.unmatchedTerminCount)} org
                 </span>
               </div>
             )}
@@ -1461,106 +1461,122 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
         </div>
 
         {/* 2. KHUSUS */}
-        <div className="surface-card p-4 flex flex-col justify-between gap-2.5">
+        <div className="surface-card p-3.5 flex flex-col gap-1.5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span
-              className="text-[11px] font-extrabold uppercase tracking-wider"
+              className="text-[11px] font-extrabold uppercase tracking-wider truncate"
               style={{ color: 'var(--text-muted)' }}
             >
               Khusus
             </span>
             <Sparkles className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
           </div>
-          <div className="space-y-1">
-            <div className="text-lg sm:text-xl font-extrabold tabular-nums text-amber-700 dark:text-amber-300">
-              {formatRupiah(kpi.totalKhusus)}
-            </div>
-            <div className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-              {kpi.countKhususDai} orang
-            </div>
+          <div className="text-base sm:text-lg font-extrabold tabular-nums text-amber-700 dark:text-amber-300 truncate">
+            {formatRupiah(kpi.totalKhusus)}
           </div>
-          <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-            Kafalah khusus non-kinerja · {formatYearMonthShortId(selectedMonth)}
+          <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+            <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              {formatNumberId(kpi.countKhususDai)} orang
+            </span>
+            <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+              {formatYearMonthShortId(selectedMonth)}
+            </span>
           </div>
         </div>
 
         {/* 3. PENAMBAH */}
-        <div className="surface-card p-4 flex flex-col justify-between gap-2.5">
+        <div className="surface-card p-3.5 flex flex-col gap-1.5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span
-              className="text-[11px] font-extrabold uppercase tracking-wider"
+              className="text-[11px] font-extrabold uppercase tracking-wider truncate"
               style={{ color: 'var(--text-muted)' }}
             >
               Penambah
             </span>
             <PlusCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
           </div>
-          <div className="space-y-1">
-            <div className="text-lg sm:text-xl font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
-              {formatRupiah(kpi.totalPenambah)}
-            </div>
-            <div className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-              {kpi.countPenambahDai} orang
-            </div>
+          <div className="text-base sm:text-lg font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400 truncate">
+            +{formatRupiah(kpi.totalPenambah)}
           </div>
-          <div
-            className="pt-2 border-t flex items-center justify-between gap-2 text-[11px] tabular-nums"
-            style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
-          >
-            <span className="inline-flex items-center gap-1">
-              <MinusCircle className="h-3 w-3 text-rose-600 dark:text-rose-400" />
-              Pengurang ({kpi.countPengurangDai} org)
+          <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+            <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              {formatNumberId(kpi.countPenambahDai)} orang
             </span>
-            <span className="font-bold text-rose-700 dark:text-rose-400">
-              -{formatRupiah(kpi.totalPengurang)}
+            <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+              Faktor (+)
             </span>
           </div>
         </div>
 
-        {/* 4. TANGGUNGAN (DPW/DPD & PERSAUDARAAN) */}
-        <div className="surface-card p-4 flex flex-col justify-between gap-2.5">
+        {/* 4. PENGURANG */}
+        <div className="surface-card p-3.5 flex flex-col gap-1.5 min-w-0">
           <div className="flex items-center justify-between gap-2">
             <span
-              className="text-[11px] font-extrabold uppercase tracking-wider"
+              className="text-[11px] font-extrabold uppercase tracking-wider truncate"
+              style={{ color: 'var(--text-muted)' }}
+            >
+              Pengurang
+            </span>
+            <MinusCircle className="h-4 w-4 text-rose-600 dark:text-rose-400 shrink-0" />
+          </div>
+          <div className="text-base sm:text-lg font-extrabold tabular-nums text-rose-700 dark:text-rose-400 truncate">
+            -{formatRupiah(kpi.totalPengurang)}
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+            <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              {formatNumberId(kpi.countPengurangDai)} orang
+            </span>
+            <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+              Faktor (−)
+            </span>
+          </div>
+        </div>
+
+        {/* 5. TANGGUNGAN (DPW / DPD & LAINNYA) */}
+        <div className="surface-card p-3.5 flex flex-col gap-1.5 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="text-[11px] font-extrabold uppercase tracking-wider truncate"
               style={{ color: 'var(--text-muted)' }}
             >
               Tanggungan
             </span>
-            <div className="inline-flex items-center gap-1 shrink-0">
-              <Building2 className="h-3.5 w-3.5 text-indigo-600 dark:text-indigo-400" />
-              <HeartHandshake className="h-3.5 w-3.5 text-teal-600 dark:text-teal-400" />
-            </div>
+            <Building2 className="h-4 w-4 text-indigo-600 dark:text-indigo-400 shrink-0" />
           </div>
-          <div className="space-y-2">
-            <div className="flex items-baseline justify-between gap-2">
-              <div className="min-w-0">
-                <div className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
-                  DPW / DPD &amp; Lainnya
-                </div>
-                <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                  {kpi.countTanggunganDai} orang
-                </div>
-              </div>
-              <div className="text-sm font-extrabold tabular-nums text-indigo-700 dark:text-indigo-300 shrink-0">
-                {formatRupiah(kpi.totalTanggungan)}
-              </div>
-            </div>
-            <div
-              className="pt-2 border-t flex items-baseline justify-between gap-2"
-              style={{ borderColor: 'var(--border-subtle)' }}
+          <div className="text-base sm:text-lg font-extrabold tabular-nums text-indigo-700 dark:text-indigo-300 truncate">
+            {formatRupiah(kpi.totalTanggungan)}
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+            <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              {formatNumberId(kpi.countTanggunganDai)} orang
+            </span>
+            <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+              DPW / DPD
+            </span>
+          </div>
+        </div>
+
+        {/* 6. PERSAUDARAAN */}
+        <div className="surface-card p-3.5 flex flex-col gap-1.5 min-w-0">
+          <div className="flex items-center justify-between gap-2">
+            <span
+              className="text-[11px] font-extrabold uppercase tracking-wider truncate"
+              style={{ color: 'var(--text-muted)' }}
             >
-              <div className="min-w-0">
-                <div className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
-                  Persaudaraan
-                </div>
-                <div className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                  {kpi.countPersaudaraanDai} orang
-                </div>
-              </div>
-              <div className="text-sm font-extrabold tabular-nums text-teal-700 dark:text-teal-300 shrink-0">
-                {formatRupiah(kpi.totalPersaudaraan)}
-              </div>
-            </div>
+              Persaudaraan
+            </span>
+            <HeartHandshake className="h-4 w-4 text-teal-600 dark:text-teal-400 shrink-0" />
+          </div>
+          <div className="text-base sm:text-lg font-extrabold tabular-nums text-teal-700 dark:text-teal-300 truncate">
+            {formatRupiah(kpi.totalPersaudaraan)}
+          </div>
+          <div className="flex items-center justify-between gap-2 text-[11px] tabular-nums">
+            <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
+              {formatNumberId(kpi.countPersaudaraanDai)} orang
+            </span>
+            <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+              DPW / DPD
+            </span>
           </div>
         </div>
       </div>

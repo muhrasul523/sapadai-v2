@@ -8,8 +8,100 @@ export type UserRole =
 
 export type AuthRole = Exclude<UserRole, 'public'>;
 
-export type ThemeId = 'emerald' | 'glass' | 'classic';
+export type ThemeId =
+  | 'emerald'
+  | 'glass'
+  | 'bento'
+  | 'tactile3d'
+  | 'neumorphism'
+  | 'retro_windows'
+  | 'swiss_editorial'
+  | 'skeuomorphism'
+  | 'minimalist'
+  | 'warm_editorial'
+  | 'terminal_mono'
+  | 'aura_glow'
+  | 'studio_stage'
+  | 'classic';
+
 export type ColorMode = 'light' | 'dark';
+
+export type SidebarStyleId =
+  | 'classic'
+  | 'drilldown'
+  | 'stack3d'
+  | 'workspaces'
+  | 'search';
+
+export type LoaderStyleId =
+  | 'block_hp'
+  | 'sand_timer'
+  | 'paper_line'
+  | 'sliding_puzzle'
+  | 'heartbeat'
+  | 'striped_progress'
+  | 'newton_cradle'
+  | 'ellipsis_text'
+  | 'icons'
+  | 'dots_wave'
+  | 'dots_orbit'
+  | 'dots_pulse'
+  | 'dots_elastic'
+  | 'skeleton'
+  | 'text_shimmer'
+  | 'circle'
+  | 'bar'
+  | 'time'
+  | 'wifi'
+  | 'pulse_grid';
+
+export type ButtonStyleId =
+  | 'classic'
+  | 'motion'
+  | 'reveal'
+  | 'hover'
+  | 'feedback'
+  | 'liquid_morph';
+
+export type ToggleStyleId =
+  | 'preferences_switch'
+  | 'lock_unlock'
+  | 'neon'
+  | 'day_night'
+  | 'neumorphic'
+  | 'on_off'
+  | 'check_cross';
+
+export type UiRotationMode = 'manual' | 'scheduled_ordered' | 'scheduled_random';
+export type UiEffectMode = 'fixed' | 'random_per_menu' | 'scheduled_random';
+export type UiRotationInterval = 'hourly' | 'daily' | 'weekly' | 'per_session';
+
+export interface UiExperienceConfig {
+  enabledThemes: ThemeId[];
+  themeOrder: ThemeId[];
+  themeRotationMode: UiRotationMode;
+  themeRotationInterval: UiRotationInterval;
+  defaultTheme: ThemeId;
+  defaultPaletteByTheme: Record<string, string>;
+  enabledSidebars: SidebarStyleId[];
+  sidebarRotationMode: UiRotationMode;
+  sidebarRotationInterval: UiRotationInterval;
+  activeSidebar: SidebarStyleId;
+  enabledLoaders: LoaderStyleId[];
+  loaderMode: UiEffectMode;
+  loaderInterval: UiRotationInterval;
+  defaultLoader: LoaderStyleId;
+  enabledButtonStyles: ButtonStyleId[];
+  buttonMode: UiEffectMode;
+  buttonInterval: UiRotationInterval;
+  defaultButtonStyle: ButtonStyleId;
+  enabledToggleStyles: ToggleStyleId[];
+  toggleMode: UiEffectMode;
+  toggleInterval: UiRotationInterval;
+  defaultToggleStyle: ToggleStyleId;
+  updatedAt?: string;
+  updatedBy?: string;
+}
 
 export type GenderCode = 'L' | 'P';
 

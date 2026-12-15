@@ -34,6 +34,7 @@ import type {
   PlacementUnitItem,
   ProfileSaveExtras,
   SapadaiStateSnapshot,
+  UiExperienceConfig,
   UserAccount,
   UserRole,
   VerifikatorAssignment,
@@ -46,6 +47,11 @@ import {
   sanitizeRule,
 } from '../utils/kafalahTanggunganHelpers';
 import { normalizeKinerjaScoringConfig } from '../utils/kinerjaScoring';
+import {
+  loadCachedUiExperienceConfig,
+  normalizeUiExperienceConfig,
+  setLiveUiExperienceConfig,
+} from '../utils/uiExperience';
 import {
   buildProfileFlatRecord,
   mergeFlatProfileIntoUser,
@@ -1249,6 +1255,66 @@ export const apiService = {
       ok: false,
       config,
       error: res.error || 'Tersimpan lokal, gagal menyinkronkan ke layanan pusat.',
+    };
+  },
+
+  getCachedUiExperienceConfig(): UiExperienceConfig {
+    return loadCachedUiExperienceConfig();
+  },
+
+  async getUiExperienceConfig(): Promise<{
+    ok: boolean;
+    config: UiExperienceConfig;
+    error?: string;
+  }> {
+    const cfg = this.getConfig();
+    const cached = loadCachedUiExperienceConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, config: cached };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=getUiExperienceConfig&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && json.config && typeof json.config === 'object') {
+          const next = setLiveUiExperienceConfig(
+            normalizeUiExperienceConfig(json.config as Partial<UiExperienceConfig>)
+          );
+          return { ok: true, config: next };
+        }
+      }
+    } catch {
+      // fallback to local cache
+    }
+    return { ok: false, config: cached };
+  },
+
+  async saveUiExperienceConfig(
+    config: UiExperienceConfig,
+    actor?: { actorId?: string; actorName?: string }
+  ): Promise<{ ok: boolean; config: UiExperienceConfig; error?: string }> {
+    const localSaved = setLiveUiExperienceConfig(config);
+    const res = await this.postToGasIfEnabled('saveUiExperienceConfig', {
+      config: localSaved,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+    });
+    if (res.ok && res.data && res.data.config) {
+      const next = setLiveUiExperienceConfig(
+        normalizeUiExperienceConfig(res.data.config as Partial<UiExperienceConfig>)
+      );
+      return { ok: true, config: next };
+    }
+    return {
+      ok: false,
+      config: localSaved,
+      error:
+        res.error ||
+        'Tersimpan di perangkat ini. Perbarui deploy Code.gs (New Version) agar tersimpan ke Sheet 17_Pengaturan_Sistem.',
     };
   },
 

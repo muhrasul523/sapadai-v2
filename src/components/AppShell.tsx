@@ -1,7 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { SMOOTH_EASE } from './SmoothTransition';
 import {
+  ArrowLeft,
   ArrowLeftRight,
   CalendarClock,
   ChevronDown,
@@ -12,12 +13,14 @@ import {
   FolderOpen,
   HeartHandshake,
   History,
+  Layers,
   LayoutDashboard,
   LogOut,
   MapPin,
   Menu,
   PanelLeftClose,
   PanelLeftOpen,
+  Search,
   Settings,
   ShieldCheck,
   SlidersHorizontal,
@@ -36,7 +39,10 @@ import type {
   AuthRole,
   ColorMode,
   MenuKey,
+  SidebarStyleId,
   ThemeId,
+  ToggleStyleId,
+  UiExperienceConfig,
   UserAccount,
   UserRole,
 } from '../types/sapadai';
@@ -198,9 +204,17 @@ interface AppShellProps {
   onLogoutToPublic: () => void;
   activeGroupJob?: ActiveGroupJobBanner | null;
   theme: ThemeId;
-  setTheme: (t: ThemeId) => void;
+  paletteId?: string;
+  isUserOverride?: boolean;
+  systemTheme?: ThemeId;
+  setTheme: (t: ThemeId, paletteId?: string) => void;
+  setPalette?: (paletteId: string) => void;
+  clearUserThemeOverride?: () => void;
   mode: ColorMode;
   toggleMode: () => void;
+  sidebarStyle?: SidebarStyleId;
+  uiConfig?: UiExperienceConfig;
+  activeToggleStyle?: ToggleStyleId;
   children: React.ReactNode;
 }
 
@@ -215,9 +229,17 @@ export const AppShell: React.FC<AppShellProps> = ({
   onLogoutToPublic,
   activeGroupJob,
   theme,
+  paletteId,
+  isUserOverride,
+  systemTheme,
   setTheme,
+  setPalette,
+  clearUserThemeOverride,
   mode,
   toggleMode,
+  sidebarStyle = 'classic',
+  uiConfig,
+  activeToggleStyle,
   children,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -230,7 +252,11 @@ export const AppShell: React.FC<AppShellProps> = ({
   });
   const [mobileOpen, setMobileOpen] = useState(false);
   const [roleMenuOpen, setRoleMenuOpen] = useState(false);
+  const [sidebarSearch, setSidebarSearch] = useState('');
+  const [drillGroupId, setDrillGroupId] = useState<string | null>(null);
+  const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('utama');
   const roleMenuRef = useRef<HTMLDivElement>(null);
+  const searchInputRef = useRef<HTMLInputElement>(null);
 
   const toggleSidebarHidden = () => {
     setSidebarHidden((prev) => {
@@ -254,7 +280,86 @@ export const AppShell: React.FC<AppShellProps> = ({
     return () => document.removeEventListener('mousedown', close);
   }, []);
 
-  const visibleItems = SIDEBAR_NAV_ITEMS.filter((item) => item.roles.includes(role));
+  const visibleItems = useMemo(
+    () => SIDEBAR_NAV_ITEMS.filter((item) => item.roles.includes(role)),
+    [role]
+  );
+
+  // Semantic menu groups derived cleanly from visibleItems for Drill-Down & Workspaces sidebars
+  const navGroups = useMemo(() => {
+    const groups: {
+      id: string;
+      title: string;
+      shortTitle: string;
+      icon: React.FC<{ className?: string }>;
+      items: NavItem[];
+    }[] = [];
+
+    const classify = (item: NavItem): { id: string; title: string; shortTitle: string; icon: React.FC<{ className?: string }> } => {
+      if (
+        item.key === 'dashboard' ||
+        item.key === 'sdm' ||
+        item.key === 'penempatan' ||
+        item.key === 'akun' ||
+        item.key === 'profil'
+      ) {
+        return { id: 'utama', title: 'Utama & Profil SDM', shortTitle: 'Utama', icon: LayoutDashboard };
+      }
+      if (
+        item.key === 'laporan' ||
+        item.key === 'verifikasi_laporan' ||
+        item.key === 'tren_kinerja' ||
+        item.key === 'kinerja_kafalah' ||
+        item.key === 'tanggungan_kafalah' ||
+        item.key === 'bobot_kinerja'
+      ) {
+        return { id: 'kinerja', title: 'Kinerja & Kafalah', shortTitle: 'Kinerja', icon: Wallet };
+      }
+      if (
+        item.key === 'perizinan' ||
+        item.key === 'rekening_berkah' ||
+        item.key === 'dokumen' ||
+        item.key === 'narahubung'
+      ) {
+        return { id: 'layanan', title: 'Layanan & Arsip', shortTitle: 'Layanan', icon: FolderOpen };
+      }
+      return { id: 'sistem', title: 'Administrasi & Sistem', shortTitle: 'Sistem', icon: Settings };
+    };
+
+    for (const item of visibleItems) {
+      const meta = classify(item);
+      let existing = groups.find((g) => g.id === meta.id);
+      if (!existing) {
+        existing = { ...meta, items: [] };
+        groups.push(existing);
+      }
+      existing.items.push(item);
+    }
+    return groups;
+  }, [visibleItems]);
+
+  // Keep active workspace synced when activeMenu changes externally
+  useEffect(() => {
+    const owner = navGroups.find((g) => g.items.some((i) => i.key === activeMenu));
+    if (owner) {
+      setActiveWorkspaceId(owner.id);
+    }
+  }, [activeMenu, navGroups]);
+
+  // Keyboard shortcut "/" focuses search when sidebarStyle === 'search'
+  useEffect(() => {
+    if (sidebarStyle !== 'search') return;
+    const onKey = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+      if (e.key === '/') {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [sidebarStyle]);
 
   const getRoleNavLabel = (item: NavItem): string => item.label;
 
@@ -385,52 +490,358 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         )}
 
-        {/* Navigation Links (Exact Linear Top-to-Bottom Order — Independent Scroll) */}
-        <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-1">
-          {visibleItems.map((item) => {
-            const Icon = item.icon;
-            const active = activeMenu === item.key;
-            const labelOverride = getRoleNavLabel(item);
+        {/* Navigation Links — Supports 5 Super Admin-Controlled Sidebar Styles */}
+        {(() => {
+          const handleNavPick = (key: MenuKey) => {
+            onSelectMenu(key);
+            setMobileOpen(false);
+          };
+
+          // 1. SEARCH-FIRST SIDEBAR
+          if (sidebarStyle === 'search' && !isMini) {
+            const q = sidebarSearch.trim().toLowerCase();
+            const filtered = q
+              ? visibleItems.filter((item) =>
+                  getRoleNavLabel(item).toLowerCase().includes(q)
+                )
+              : visibleItems;
 
             return (
-              <React.Fragment key={item.key}>
-                {item.dividerBefore && (
+              <div className="flex-1 min-h-0 flex flex-col overflow-hidden">
+                <div className="px-3 pt-3 pb-2 shrink-0">
                   <div
-                    className="my-2.5 pt-2.5 border-t"
-                    style={{ borderColor: 'var(--border-sidebar)' }}
+                    className="flex items-center gap-2 rounded-xl px-2.5 h-9 border"
+                    style={{
+                      backgroundColor: 'rgba(255,255,255,0.08)',
+                      borderColor: 'var(--border-sidebar)',
+                    }}
                   >
-                    {!isMini && item.sectionTitle && (
-                      <div
-                        className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider"
-                        style={{ color: 'var(--text-sidebar-muted)' }}
+                    <Search className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--text-sidebar-muted)' }} />
+                    <input
+                      ref={searchInputRef}
+                      type="text"
+                      value={sidebarSearch}
+                      onChange={(e) => setSidebarSearch(e.target.value)}
+                      placeholder="Cari menu... (tekan /)"
+                      className="w-full bg-transparent text-xs focus:outline-none placeholder:opacity-70"
+                      style={{ color: 'var(--text-sidebar)' }}
+                    />
+                    {sidebarSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setSidebarSearch('')}
+                        className="p-0.5 rounded hover:bg-white/10 cursor-pointer"
+                        aria-label="Hapus pencarian"
                       >
-                        {item.sectionTitle}
-                      </div>
+                        <X className="h-3 w-3" style={{ color: 'var(--text-sidebar-muted)' }} />
+                      </button>
                     )}
                   </div>
+                </div>
+                <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 pb-3 space-y-1">
+                  {filtered.length === 0 ? (
+                    <div
+                      className="px-3 py-6 text-center text-xs"
+                      style={{ color: 'var(--text-sidebar-muted)' }}
+                    >
+                      Menu &ldquo;{sidebarSearch}&rdquo; tidak ditemukan.
+                    </div>
+                  ) : (
+                    filtered.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeMenu === item.key;
+                      const labelOverride = getRoleNavLabel(item);
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => handleNavPick(item.key)}
+                          className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                          style={{
+                            backgroundColor: active ? 'var(--bg-sidebar-active)' : 'transparent',
+                            color: active ? 'var(--text-sidebar)' : 'var(--text-sidebar-muted)',
+                          }}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{labelOverride}</span>
+                        </button>
+                      );
+                    })
+                  )}
+                </nav>
+              </div>
+            );
+          }
+
+          // 2. DRILL-DOWN SIDEBAR
+          if (sidebarStyle === 'drilldown' && !isMini) {
+            const activeDrillGroup = drillGroupId
+              ? navGroups.find((g) => g.id === drillGroupId) || null
+              : null;
+
+            return (
+              <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-1.5">
+                {!activeDrillGroup ? (
+                  <>
+                    <div
+                      className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider flex items-center gap-1.5"
+                      style={{ color: 'var(--text-sidebar-muted)' }}
+                    >
+                      <Layers className="h-3 w-3" />
+                      Kategori Navigasi
+                    </div>
+                    {navGroups.map((grp) => {
+                      const GrpIcon = grp.icon;
+                      const hasActiveChild = grp.items.some((i) => i.key === activeMenu);
+                      return (
+                        <button
+                          key={grp.id}
+                          type="button"
+                          onClick={() => setDrillGroupId(grp.id)}
+                          className="w-full flex items-center justify-between gap-2.5 rounded-xl px-3 py-3 text-left transition-all cursor-pointer border"
+                          style={{
+                            backgroundColor: hasActiveChild
+                              ? 'var(--bg-sidebar-active)'
+                              : 'rgba(255,255,255,0.04)',
+                            borderColor: hasActiveChild
+                              ? 'rgba(255,255,255,0.22)'
+                              : 'var(--border-sidebar)',
+                            color: 'var(--text-sidebar)',
+                          }}
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <GrpIcon className="h-4 w-4 shrink-0" />
+                            <div className="min-w-0">
+                              <div className="text-xs font-bold truncate">{grp.title}</div>
+                              <div
+                                className="text-[10px] truncate"
+                                style={{ color: 'var(--text-sidebar-muted)' }}
+                              >
+                                {grp.items.length} menu
+                              </div>
+                            </div>
+                          </div>
+                          <ChevronRight className="h-4 w-4 shrink-0 opacity-75" />
+                        </button>
+                      );
+                    })}
+                  </>
+                ) : (
+                  <div className="space-y-1.5">
+                    <button
+                      type="button"
+                      onClick={() => setDrillGroupId(null)}
+                      className="w-full flex items-center gap-2 rounded-xl px-3 py-2 text-xs font-bold transition-colors cursor-pointer border mb-2"
+                      style={{
+                        borderColor: 'var(--border-sidebar)',
+                        backgroundColor: 'rgba(255,255,255,0.07)',
+                        color: 'var(--text-sidebar)',
+                      }}
+                    >
+                      <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
+                      <span className="truncate">Semua Kategori</span>
+                    </button>
+                    <div
+                      className="px-2 pb-1 text-[10px] font-bold uppercase tracking-wider"
+                      style={{ color: 'var(--text-sidebar-muted)' }}
+                    >
+                      {activeDrillGroup.title}
+                    </div>
+                    {activeDrillGroup.items.map((item) => {
+                      const Icon = item.icon;
+                      const active = activeMenu === item.key;
+                      return (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => handleNavPick(item.key)}
+                          className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                          style={{
+                            backgroundColor: active ? 'var(--bg-sidebar-active)' : 'transparent',
+                            color: active ? 'var(--text-sidebar)' : 'var(--text-sidebar-muted)',
+                          }}
+                        >
+                          <Icon className="h-4 w-4 shrink-0" />
+                          <span className="truncate">{getRoleNavLabel(item)}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 )}
-                <button
-                  type="button"
-                  title={isMini ? labelOverride : undefined}
-                  onClick={() => {
-                    onSelectMenu(item.key);
-                    setMobileOpen(false);
-                  }}
-                  className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
-                    isMini ? 'justify-center px-2' : ''
-                  }`}
+              </nav>
+            );
+          }
+
+          // 3. WORKSPACES SIDEBAR (Dual-pane Icon Rail + Contextual Submenu)
+          if (sidebarStyle === 'workspaces' && !isMini) {
+            const currentWs =
+              navGroups.find((g) => g.id === activeWorkspaceId) || navGroups[0];
+
+            return (
+              <div className="flex-1 min-h-0 flex overflow-hidden">
+                {/* Left Workspace Rail */}
+                <div
+                  className="w-13 shrink-0 border-r py-2.5 flex flex-col items-center gap-2 overflow-y-auto"
                   style={{
-                    backgroundColor: active ? 'var(--bg-sidebar-active)' : 'transparent',
-                    color: active ? 'var(--text-sidebar-active)' : 'var(--text-sidebar)',
+                    borderColor: 'var(--border-sidebar)',
+                    backgroundColor: 'rgba(0,0,0,0.16)',
                   }}
                 >
-                  <Icon className="h-4 w-4 shrink-0" />
-                  {!isMini && <span className="truncate">{labelOverride}</span>}
-                </button>
-              </React.Fragment>
+                  {navGroups.map((grp) => {
+                    const GrpIcon = grp.icon;
+                    const wsActive = currentWs?.id === grp.id;
+                    return (
+                      <button
+                        key={grp.id}
+                        type="button"
+                        onClick={() => setActiveWorkspaceId(grp.id)}
+                        title={grp.title}
+                        className="h-10 w-10 rounded-xl flex flex-col items-center justify-center gap-0.5 transition-all cursor-pointer border"
+                        style={{
+                          backgroundColor: wsActive ? 'var(--bg-sidebar-active)' : 'transparent',
+                          borderColor: wsActive ? 'rgba(255,255,255,0.28)' : 'transparent',
+                          color: wsActive ? 'var(--text-sidebar)' : 'var(--text-sidebar-muted)',
+                        }}
+                      >
+                        <GrpIcon className="h-4 w-4 shrink-0" />
+                      </button>
+                    );
+                  })}
+                </div>
+                {/* Right Workspace Items */}
+                <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-2.5 py-3 space-y-1">
+                  {currentWs && (
+                    <div
+                      className="px-2 pb-1.5 text-[10px] font-bold uppercase tracking-wider truncate"
+                      style={{ color: 'var(--text-sidebar-muted)' }}
+                    >
+                      {currentWs.title}
+                    </div>
+                  )}
+                  {(currentWs?.items || []).map((item) => {
+                    const Icon = item.icon;
+                    const active = activeMenu === item.key;
+                    return (
+                      <button
+                        key={item.key}
+                        type="button"
+                        onClick={() => handleNavPick(item.key)}
+                        className="w-full flex items-center gap-2.5 rounded-xl px-2.5 py-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                        style={{
+                          backgroundColor: active ? 'var(--bg-sidebar-active)' : 'transparent',
+                          color: active ? 'var(--text-sidebar)' : 'var(--text-sidebar-muted)',
+                        }}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span className="truncate">{getRoleNavLabel(item)}</span>
+                      </button>
+                    );
+                  })}
+                </nav>
+              </div>
             );
-          })}
-        </nav>
+          }
+
+          // 4. 3D STACK SIDEBAR
+          if (sidebarStyle === 'stack3d') {
+            return (
+              <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-1.5">
+                {visibleItems.map((item) => {
+                  const Icon = item.icon;
+                  const active = activeMenu === item.key;
+                  const labelOverride = getRoleNavLabel(item);
+
+                  return (
+                    <React.Fragment key={item.key}>
+                      {item.dividerBefore && (
+                        <div
+                          className="my-2 pt-2 border-t"
+                          style={{ borderColor: 'var(--border-sidebar)' }}
+                        >
+                          {!isMini && item.sectionTitle && (
+                            <div
+                              className="px-2 mb-1 text-[10px] font-bold uppercase tracking-wider"
+                              style={{ color: 'var(--text-sidebar-muted)' }}
+                            >
+                              {item.sectionTitle}
+                            </div>
+                          )}
+                        </div>
+                      )}
+                      <button
+                        type="button"
+                        data-active={active ? 'true' : 'false'}
+                        title={isMini ? labelOverride : undefined}
+                        onClick={() => handleNavPick(item.key)}
+                        className={`sidebar-stack3d-item w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap border ${
+                          isMini ? 'justify-center px-2' : ''
+                        }`}
+                        style={{
+                          backgroundColor: active
+                            ? 'var(--bg-sidebar-active)'
+                            : 'rgba(255,255,255,0.04)',
+                          borderColor: active
+                            ? 'rgba(255,255,255,0.26)'
+                            : 'rgba(255,255,255,0.08)',
+                          color: active ? 'var(--text-sidebar)' : 'var(--text-sidebar-muted)',
+                        }}
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        {!isMini && <span className="truncate">{labelOverride}</span>}
+                      </button>
+                    </React.Fragment>
+                  );
+                })}
+              </nav>
+            );
+          }
+
+          // 5. CLASSIC SIDEBAR (DEFAULT)
+          return (
+            <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-1">
+              {visibleItems.map((item) => {
+                const Icon = item.icon;
+                const active = activeMenu === item.key;
+                const labelOverride = getRoleNavLabel(item);
+
+                return (
+                  <React.Fragment key={item.key}>
+                    {item.dividerBefore && (
+                      <div
+                        className="my-2.5 pt-2.5 border-t"
+                        style={{ borderColor: 'var(--border-sidebar)' }}
+                      >
+                        {!isMini && item.sectionTitle && (
+                          <div
+                            className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider"
+                            style={{ color: 'var(--text-sidebar-muted)' }}
+                          >
+                            {item.sectionTitle}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      title={isMini ? labelOverride : undefined}
+                      onClick={() => handleNavPick(item.key)}
+                      className={`w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap ${
+                        isMini ? 'justify-center px-2' : ''
+                      }`}
+                      style={{
+                        backgroundColor: active ? 'var(--bg-sidebar-active)' : 'transparent',
+                        color: active ? 'var(--text-sidebar)' : 'var(--text-sidebar-muted)',
+                      }}
+                    >
+                      <Icon className="h-4 w-4 shrink-0" />
+                      {!isMini && <span className="truncate">{labelOverride}</span>}
+                    </button>
+                  </React.Fragment>
+                );
+              })}
+            </nav>
+          );
+        })()}
 
         {/* Footer Actions inside Sidebar */}
         <div
@@ -457,13 +868,15 @@ export const AppShell: React.FC<AppShellProps> = ({
     );
   };
 
+  const expandedDesktopWidth = sidebarStyle === 'workspaces' ? 'w-[288px]' : 'w-[258px]';
+
   return (
     <div className="min-h-screen flex">
       {/* Desktop Collapsible & Hideable Left Sidebar */}
       {!sidebarHidden && (
         <aside
           className={`hidden lg:flex flex-col surface-sidebar sticky top-0 h-screen max-h-screen overflow-hidden shrink-0 transition-[width] duration-200 ${
-            collapsed ? 'w-[76px]' : 'w-[258px]'
+            collapsed ? 'w-[76px]' : expandedDesktopWidth
           }`}
         >
           {renderSidebarBody(false)}
@@ -561,7 +974,19 @@ export const AppShell: React.FC<AppShellProps> = ({
 
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
             <PWAInstallControl variant="topbar" />
-            <ThemeControls theme={theme} setTheme={setTheme} mode={mode} toggleMode={toggleMode} />
+            <ThemeControls
+              theme={theme}
+              paletteId={paletteId}
+              isUserOverride={isUserOverride}
+              systemTheme={systemTheme}
+              setTheme={setTheme}
+              setPalette={setPalette}
+              clearUserThemeOverride={clearUserThemeOverride}
+              mode={mode}
+              toggleMode={toggleMode}
+              uiConfig={uiConfig}
+              activeToggleStyle={activeToggleStyle}
+            />
 
             {/* Account & Instant Multi-Role Dropdown */}
             <div className="relative" ref={roleMenuRef}>

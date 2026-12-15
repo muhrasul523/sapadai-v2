@@ -41,6 +41,7 @@ import { BrandMark } from '../components/BrandMark';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
 import { SmoothTabPanel } from '../components/SmoothTransition';
+import { UiExperienceStudioTab } from './UiExperienceStudioTab';
 import {
   GAS_CODE_GS_TEMPLATE,
   GOOGLE_SHEETS_SCHEMA_REFERENCE,
@@ -71,11 +72,14 @@ import type {
   NotificationLogEntry,
   SuperAdminSuiteState,
   TerminOptionItem,
+  ThemeId,
+  UiExperienceConfig,
   WaGatewaySettings,
 } from '../types/sapadai';
 import { downloadTextFile, formatNumberId, formatRupiah } from '../utils/formatters';
 import { extractDriveFolderIdFromUrl } from '../utils/kinerjaHelpers';
 import { DEFAULT_KAFALAH_TARIFF_CONFIG } from '../utils/kinerjaScoring';
+import { DEFAULT_UI_EXPERIENCE_CONFIG } from '../utils/uiExperience';
 
 interface BackendConfigModuleProps {
   suite: SuperAdminSuiteState;
@@ -83,6 +87,9 @@ interface BackendConfigModuleProps {
   onSaveBranding?: (
     next: Partial<AppBrandingSettings>
   ) => Promise<{ branding: AppBrandingSettings; synced: boolean; message: string }>;
+  uiExperienceConfig?: UiExperienceConfig;
+  onSaveUiExperienceConfig?: (next: UiExperienceConfig) => Promise<boolean>;
+  onPreviewTheme?: (themeId: ThemeId, paletteId?: string) => void;
   scoringConfig?: KinerjaScoringConfig;
   onSaveScoringConfig?: (next: KinerjaScoringConfig) => Promise<boolean>;
   savingScoringConfig?: boolean;
@@ -101,6 +108,9 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   suite,
   branding = DEFAULT_BRANDING,
   onSaveBranding,
+  uiExperienceConfig = DEFAULT_UI_EXPERIENCE_CONFIG,
+  onSaveUiExperienceConfig,
+  onPreviewTheme,
   scoringConfig,
   onSaveScoringConfig,
   savingScoringConfig = false,
@@ -192,7 +202,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   }));
 
   const [activeTab, setActiveTab] = useState<
-    'kinerja_kafalah' | 'tanggungan_perizinan' | 'branding' | 'drive' | 'backend' | 'notifications' | 'codegs'
+    'kinerja_kafalah' | 'tanggungan_perizinan' | 'ui_experience' | 'branding' | 'drive' | 'backend' | 'notifications' | 'codegs'
   >('kinerja_kafalah');
 
   // Super Admin: Kelola Folder Penyimpanan Google Drive
@@ -802,7 +812,8 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         {[
           { id: 'kinerja_kafalah' as const, label: 'Kinerja & Kafalah', icon: Wallet },
           { id: 'tanggungan_perizinan' as const, label: 'Tanggungan & Perizinan', icon: CalendarOff },
-          { id: 'branding' as const, label: 'Tampilan & PWA', icon: Palette },
+          { id: 'ui_experience' as const, label: 'Tema, Sidebar & Efek UI', icon: Sparkles },
+          { id: 'branding' as const, label: 'Branding & PWA', icon: Palette },
           { id: 'drive' as const, label: 'Folder Drive', icon: FolderOpen },
           { id: 'backend' as const, label: 'Backend GAS', icon: Database },
           { id: 'notifications' as const, label: 'WA & Email', icon: Mail },
@@ -829,6 +840,21 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       </div>
 
       <SmoothTabPanel tabKey={activeTab}>
+        {/* ================================================================
+            TAB UI EXPERIENCE: TEMA MULTI-GAYA, SIDEBAR, LOADING, TOMBOL & TOGGLE
+            ================================================================ */}
+        {activeTab === 'ui_experience' && (
+          <UiExperienceStudioTab
+            uiConfig={uiExperienceConfig}
+            onSaveUiConfig={async (next) => {
+              if (!onSaveUiExperienceConfig) return false;
+              return onSaveUiExperienceConfig(next);
+            }}
+            onPreviewTheme={onPreviewTheme}
+            onToast={onToast}
+          />
+        )}
+
         {/* ================================================================
             TAB 1: PENGATURAN KINERJA & KAFALAH (TERPUSAT)
             ================================================================ */}
