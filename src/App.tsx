@@ -54,6 +54,7 @@ import type {
   KafalahRecord,
   KafalahTanggunganConfig,
   KafalahTanggunganRule,
+  KelompokDai,
   KinerjaInitData,
   KinerjaReportRecord,
   KinerjaScoringConfig,
@@ -71,6 +72,14 @@ import type {
   UserAccount,
   UserRole,
 } from './types/sapadai';
+import {
+  filterRecordsByDaiIds,
+  filterUsersByKelompok,
+  getKelompokAllowedDaiIdSet,
+  getKelompokForUser,
+  KELOMPOK_FILTER_ALL,
+  KELOMPOK_FILTER_MY_PJ,
+} from './utils/kelompokHelpers';
 
 const SESSION_KEY = 'sapadai_session_v1';
 
@@ -210,6 +219,13 @@ export default function App() {
   const [toast, setToast] = useState<string | null>(null);
   const navTimerRef = useRef<number | null>(null);
 
+  // Kelompok Dai (PJ Dai) state & global filter across ALL menus
+  const [kelompokList, setKelompokList] = useState<KelompokDai[]>(() =>
+    apiService.getCachedKelompokDai()
+  );
+  const [activeKelompokFilter, setActiveKelompokFilter] = useState<string>(KELOMPOK_FILTER_ALL);
+  const pjAutoScopeAppliedRef = useRef<string>('');
+
   const showToast = useCallback((msg: string) => {
     setToast(msg);
   }, []);
@@ -303,6 +319,11 @@ export default function App() {
         if (ktRes.config) setKafalahTanggunganConfig(ktRes.config);
       }
     });
+    void apiService.listKelompokDai().then((klpRes) => {
+      if (!cancelled && Array.isArray(klpRes.items)) {
+        setKelompokList(klpRes.items);
+      }
+    });
 
     apiService
       .bootstrap({ lite: true })
@@ -310,6 +331,9 @@ export default function App() {
         if (cancelled) return;
         liveArrived = true;
         setSnapshot(res.data);
+        if (Array.isArray(res.data.kelompokDai)) {
+          setKelompokList(res.data.kelompokDai);
+        }
         if (res.data.branding) {
           setBranding(res.data.branding);
         }
@@ -436,26 +460,124 @@ export default function App() {
     }
   }, [session.role, activeMenu]);
 
-  // Strictly RBAC-scoped data views
-  const scopedUsers = useMemo(
+  // Strictly RBAC-scoped data views (pre-Kelompok filter)
+  const roleScopedUsers = useMemo(
     () => filterUsersByRole(snapshot.users, session.role, currentUser?.id || ''),
     [snapshot.users, session.role, currentUser?.id]
   );
 
-  const scopedReports = useMemo(
+  const roleScopedReports = useMemo(
     () => filterRecordsByRole(snapshot.reports, session.role, currentUser?.id || ''),
     [snapshot.reports, session.role, currentUser?.id]
   );
 
-  const scopedKafalah = useMemo(
+  const roleScopedKafalah = useMemo(
     () => filterRecordsByRole(snapshot.kafalah, session.role, currentUser?.id || ''),
     [snapshot.kafalah, session.role, currentUser?.id]
   );
 
-  const scopedLeaves = useMemo(
+  const roleScopedLeaves = useMemo(
     () => filterRecordsByRole(snapshot.leaves, session.role, currentUser?.id || ''),
     [snapshot.leaves, session.role, currentUser?.id]
   );
+
+  // Kelompok Dai yang dipimpin oleh user yang sedang login (PJ Dai)
+  const myPjKelompoks = useMemo(() => {
+    if (session.role === 'public') return [];
+    return getKelompokForUser(kelompokList, currentUser, session.role);
+  }, [kelompokList, currentUser, session.role]);
+
+  // Saat PJ Dai (Admin / Admin Muslimah) login, default filter otomatis menampilkan Dai yang menjadi PJ-nya saja
+  useEffect(() => {
+    if (session.role === 'public') {
+      pjAutoScopeAppliedRef.current = '';
+      setActiveKelompokFilter(KELOMPOK_FILTER_ALL);
+      return;
+    }
+    const isAdminPjRole = session.role === 'admin' || session.role === 'admin_muslimah';
+    const sessionScopeKey = `${session.role}:${currentUser.id.toUpperCase()}:${myPjKelompoks.map((k) => k.id).join(',')}`;
+
+    if (pjAutoScopeAppliedRef.current === sessionScopeKey) return;
+
+    if (isAdminPjRole && myPjKelompoks.length > 0) {
+      const defaultVal =
+        myPjKelompoks.length === 1 ? myPjKelompoks[0].id : KELOMPOK_FILTER_MY_PJ;
+      setActiveKelompokFilter(defaultVal);
+      pjAutoScopeAppliedRef.current = sessionScopeKey;
+    } else if (!pjAutoScopeAppliedRef.current.startsWith(`${session.role}:${currentUser.id.toUpperCase()}:`)) {
+      setActiveKelompokFilter(KELOMPOK_FILTER_ALL);
+      pjAutoScopeAppliedRef.current = sessionScopeKey;
+    }
+  }, [session.role, currentUser.id, myPjKelompoks]);
+
+  // Set ID Dai yang aktif sesuai Filter Kelompok Dai (null = tampilkan semua sesuai role)
+  const allowedKelompokDaiIds = useMemo(() => {
+    if (session.role === 'public' || session.role === 'dai' || session.role === 'daiyah') {
+      return null;
+    }
+    return getKelompokAllowedDaiIdSet(
+      activeKelompokFilter,
+      kelompokList,
+      myPjKelompoks,
+      roleScopedUsers
+    );
+  }, [session.role, activeKelompokFilter, kelompokList, myPjKelompoks, roleScopedUsers]);
+
+  // Effective filtered views applied consistently across ALL menus
+  const scopedUsers = useMemo(
+    () => filterUsersByKelompok(roleScopedUsers, allowedKelompokDaiIds),
+    [roleScopedUsers, allowedKelompokDaiIds]
+  );
+
+  const scopedReports = useMemo(
+    () => filterRecordsByDaiIds(roleScopedReports, allowedKelompokDaiIds, (r) => r.userId),
+    [roleScopedReports, allowedKelompokDaiIds]
+  );
+
+  const scopedKafalah = useMemo(
+    () => filterRecordsByDaiIds(roleScopedKafalah, allowedKelompokDaiIds, (k) => k.userId),
+    [roleScopedKafalah, allowedKelompokDaiIds]
+  );
+
+  const scopedLeaves = useMemo(
+    () => filterRecordsByDaiIds(roleScopedLeaves, allowedKelompokDaiIds, (l) => l.userId),
+    [roleScopedLeaves, allowedKelompokDaiIds]
+  );
+
+  const effectiveKinerjaReports = useMemo(
+    () => filterRecordsByDaiIds(kinerjaReports, allowedKelompokDaiIds, (r) => r.id_pengguna),
+    [kinerjaReports, allowedKelompokDaiIds]
+  );
+
+  const effectiveKinerjaVerifikasi = useMemo(
+    () => filterRecordsByDaiIds(kinerjaVerifikasi, allowedKelompokDaiIds, (v) => v.id_dai),
+    [kinerjaVerifikasi, allowedKelompokDaiIds]
+  );
+
+  const effectiveTanggunganRules = useMemo(
+    () => filterRecordsByDaiIds(kafalahTanggunganRules, allowedKelompokDaiIds, (r) => r.daiId),
+    [kafalahTanggunganRules, allowedKelompokDaiIds]
+  );
+
+  const effectivePlacementHistory = useMemo(
+    () =>
+      filterRecordsByDaiIds(
+        snapshot.placementHistory || [],
+        allowedKelompokDaiIds,
+        (h) => h.idDai
+      ),
+    [snapshot.placementHistory, allowedKelompokDaiIds]
+  );
+
+  const effectiveActivityLogs = useMemo(() => {
+    const logs = snapshot.activityLogs || [];
+    if (!allowedKelompokDaiIds) return logs;
+    return logs.filter((log) => {
+      const target = String(log.targetId || '').trim().toUpperCase();
+      const actor = String(log.actorId || '').trim().toUpperCase();
+      return allowedKelompokDaiIds.has(target) || allowedKelompokDaiIds.has(actor);
+    });
+  }, [snapshot.activityLogs, allowedKelompokDaiIds]);
 
   const triggerBriefLoader = useCallback((label: string, durationMs = 360) => {
     setSyncingOverlay((prev) => ({ active: true, label, seed: prev.seed + 1 }));
@@ -465,9 +587,15 @@ export default function App() {
   }, []);
 
   const handleRefreshAdmins = useCallback(async () => {
-    const res = await apiService.listAdmins();
-    if (res.ok) {
-      setSnapshot((prev) => ({ ...prev, admins: res.admins }));
+    const [admRes, klpRes] = await Promise.all([
+      apiService.listAdmins(),
+      apiService.listKelompokDai(),
+    ]);
+    if (admRes.ok) {
+      setSnapshot((prev) => ({ ...prev, admins: admRes.admins }));
+    }
+    if (Array.isArray(klpRes.items)) {
+      setKelompokList(klpRes.items);
     }
   }, []);
 
@@ -480,7 +608,7 @@ export default function App() {
       if (res.ok) {
         setSnapshot((prev) => ({ ...prev, admins: res.admins }));
       }
-      return { ok: res.ok, error: res.error };
+      return { ok: res.ok, admin: res.admin, error: res.error };
     },
     [currentUser.id, currentUser.namaLengkap]
   );
@@ -497,6 +625,43 @@ export default function App() {
       return { ok: res.ok, error: res.error };
     },
     [currentUser.id, currentUser.namaLengkap]
+  );
+
+  const handleSaveKelompok = useCallback(
+    async (
+      payload: Partial<KelompokDai> & {
+        namaKelompok: string;
+        pjNama: string;
+        memberIds: string[];
+      }
+    ) => {
+      const res = await apiService.saveKelompokDai(payload, {
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+      });
+      if (Array.isArray(res.items)) {
+        setKelompokList(res.items);
+      }
+      return { ok: res.ok, error: res.error };
+    },
+    [currentUser.id, currentUser.namaLengkap]
+  );
+
+  const handleDeleteKelompok = useCallback(
+    async (id: string) => {
+      const res = await apiService.deleteKelompokDai(id, {
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+      });
+      if (Array.isArray(res.items)) {
+        setKelompokList(res.items);
+      }
+      if (activeKelompokFilter === id) {
+        setActiveKelompokFilter(KELOMPOK_FILTER_ALL);
+      }
+      return { ok: res.ok, error: res.error };
+    },
+    [currentUser.id, currentUser.namaLengkap, activeKelompokFilter]
   );
 
   const handleSelectSession = (role: UserRole, userId?: string, syncedUser?: UserAccount) => {
@@ -851,8 +1016,8 @@ export default function App() {
             scopedKafalah={scopedKafalah}
             scopedLeaves={scopedLeaves}
             kinerjaInit={kinerjaInit}
-            kinerjaReports={kinerjaReports}
-            kinerjaVerifikasi={kinerjaVerifikasi}
+            kinerjaReports={effectiveKinerjaReports}
+            kinerjaVerifikasi={effectiveKinerjaVerifikasi}
             requireVerifiedForNilaiAndKafalah={Boolean(
               kinerjaScoringConfig.kafalahTariff?.requireVerifiedForNilaiAndKafalah
             )}
@@ -880,7 +1045,7 @@ export default function App() {
             allUsers={snapshot.users}
             scopedUsers={scopedUsers}
             units={snapshot.units || []}
-            placementHistory={snapshot.placementHistory || []}
+            placementHistory={effectivePlacementHistory}
             isLoading={isDataLoading}
             onSavePlacement={handleSavePlacement}
             onBatchImportPlacements={handleBatchImportPlacements}
@@ -892,7 +1057,7 @@ export default function App() {
       case 'akun':
         return session.role === 'super_admin' ? (
           <AccountAdminModule
-            allUsers={snapshot.users}
+            allUsers={allowedKelompokDaiIds ? scopedUsers : snapshot.users}
             currentUser={currentUser}
             gateway={suite.gateway}
             isLoading={isDataLoading}
@@ -917,6 +1082,16 @@ export default function App() {
             role={session.role}
             currentUser={currentUser}
             scopedUsers={scopedUsers}
+            kelompokList={kelompokList}
+            activeKelompokFilter={activeKelompokFilter}
+            onChangeKelompokFilter={
+              session.role === 'super_admin' ||
+              session.role === 'admin' ||
+              session.role === 'admin_muslimah'
+                ? setActiveKelompokFilter
+                : undefined
+            }
+            myPjKelompoks={myPjKelompoks}
             isLoading={isDataLoading}
             onSaveDetailedProfile={handleSaveDetailedProfile}
             onBatchImportProfiles={handleBatchImportProfiles}
@@ -973,8 +1148,8 @@ export default function App() {
             currentUser={currentUser}
             scopedUsers={scopedUsers}
             kinerjaInit={kinerjaInit}
-            reports={kinerjaReports}
-            verifikasiList={kinerjaVerifikasi}
+            reports={effectiveKinerjaReports}
+            verifikasiList={effectiveKinerjaVerifikasi}
             scoringConfig={kinerjaScoringConfig}
             leaves={scopedLeaves}
             quotaCutiSemester={leaveConfig.jatahCutiSemester}
@@ -1056,12 +1231,12 @@ export default function App() {
             currentUser={currentUser}
             scopedUsers={scopedUsers}
             kinerjaInit={kinerjaInit}
-            reports={kinerjaReports}
-            verifikasiList={kinerjaVerifikasi}
+            reports={effectiveKinerjaReports}
+            verifikasiList={effectiveKinerjaVerifikasi}
             scoringConfig={kinerjaScoringConfig}
-            tanggunganRules={kafalahTanggunganRules}
+            tanggunganRules={effectiveTanggunganRules}
             leaves={scopedLeaves}
-            placementHistory={snapshot.placementHistory || []}
+            placementHistory={effectivePlacementHistory}
             kafalahRecords={scopedKafalah}
             quotaCutiSemester={leaveConfig.jatahCutiSemester}
             isLoading={isDataLoading}
@@ -1182,7 +1357,7 @@ export default function App() {
             role={session.role}
             currentUser={currentUser}
             scopedUsers={scopedUsers}
-            rules={kafalahTanggunganRules}
+            rules={effectiveTanggunganRules}
             config={kafalahTanggunganConfig}
             isLoading={isDataLoading}
             onSaveRules={handleSaveKafalahTanggunganRules}
@@ -1249,7 +1424,7 @@ export default function App() {
       case 'kelola_akun':
         return session.role === 'super_admin' ? (
           <AccountAdminModule
-            allUsers={snapshot.users}
+            allUsers={allowedKelompokDaiIds ? scopedUsers : snapshot.users}
             currentUser={currentUser}
             gateway={suite.gateway}
             isLoading={isDataLoading}
@@ -1262,7 +1437,7 @@ export default function App() {
       case 'rekening_berkah':
         return session.role === 'super_admin' ? (
           <RekeningBerkahModule
-            allUsers={snapshot.users}
+            allUsers={allowedKelompokDaiIds ? scopedUsers : snapshot.users}
             isLoading={isDataLoading}
             onBatchUpdateBerkah={handleBatchUpdateBerkahMobile}
             onToast={showToast}
@@ -1271,7 +1446,7 @@ export default function App() {
       case 'riwayat_aktivitas':
         return session.role === 'super_admin' ? (
           <ActivityLogModule
-            initialLogs={snapshot.activityLogs || []}
+            initialLogs={effectiveActivityLogs}
             isLoading={isDataLoading}
             onLogsRefreshed={(logs) =>
               setSnapshot((prev) => ({
@@ -1286,10 +1461,14 @@ export default function App() {
         return session.role === 'super_admin' ? (
           <AdminAccessModule
             admins={snapshot.admins || []}
+            allUsers={snapshot.users}
+            kelompokList={kelompokList}
             isLoading={isDataLoading}
             onRefreshAdmins={handleRefreshAdmins}
             onSaveAdmin={handleSaveAdmin}
             onDeleteAdmin={handleDeleteAdmin}
+            onSaveKelompok={handleSaveKelompok}
+            onDeleteKelompok={handleDeleteKelompok}
             onToast={showToast}
           />
         ) : null;
@@ -1419,6 +1598,12 @@ export default function App() {
               sidebarStyle={activeSidebar}
               uiConfig={uiExperienceConfig}
               activeToggleStyle={activeToggleStyle}
+              kelompokList={kelompokList}
+              myPjKelompoks={myPjKelompoks}
+              activeKelompokFilter={activeKelompokFilter}
+              onChangeKelompokFilter={setActiveKelompokFilter}
+              totalRoleScopedCount={roleScopedUsers.length}
+              filteredScopedCount={scopedUsers.length}
             >
               <SmoothPageSlide
                 pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}

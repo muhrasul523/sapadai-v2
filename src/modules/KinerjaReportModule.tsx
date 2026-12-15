@@ -296,11 +296,21 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
     return map;
   }, [allUsers]);
 
+  const scopedUserIdSet = useMemo(() => {
+    const set = new Set<string>();
+    scopedUsers.forEach((u) => {
+      const id = String(u.id || '').trim().toUpperCase();
+      if (id) set.add(id);
+    });
+    return set;
+  }, [scopedUsers]);
+
   const scopedKinerjaReports = useMemo(() => {
     const myIdUpper = currentUser.id.toUpperCase();
     return reports.filter((rec) => {
       const recUid = String(rec.id_pengguna || '').toUpperCase();
       if (isDaiRole) return recUid === myIdUpper;
+      if (!scopedUserIdSet.has(recUid)) return false;
       if (isSuperAdmin) return true;
       const u = userById.get(recUid);
       const gender = rec.gender || u?.gender || '';
@@ -308,7 +318,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
       if (role === 'admin_muslimah') return gender === 'P';
       return true;
     });
-  }, [reports, currentUser.id, isDaiRole, isSuperAdmin, role, userById]);
+  }, [reports, currentUser.id, isDaiRole, isSuperAdmin, role, userById, scopedUserIdSet]);
 
   const availableMonths = useMemo(() => {
     const fromInit = (initData?.allBulan || []).map((b) => b.nama_bulan);

@@ -787,9 +787,26 @@ export interface BackendConfig {
   lastSyncedAt: string | null;
 }
 
+export interface KelompokDai {
+  id: string;
+  namaKelompok: string;
+  pjAdminId: string;
+  pjNama: string;
+  pjWa: string; // normalized 628...
+  pjEmail?: string;
+  memberIds: string[]; // Uppercase Dai IDs; a Dai can belong to multiple Kelompok Dai
+  catatan?: string;
+  createdAt?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type KelompokFilterValue = 'ALL' | '__MY_PJ__' | '__UNASSIGNED__' | string;
+
 export interface SapadaiStateSnapshot {
   users: UserAccount[];
   admins?: AdminAccount[];
+  kelompokDai?: KelompokDai[];
   units?: PlacementUnitItem[];
   placementHistory?: PlacementHistoryItem[];
   reports: MonthlyReport[];

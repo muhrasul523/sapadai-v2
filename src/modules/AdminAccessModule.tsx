@@ -15,7 +15,10 @@ import {
   Sparkles,
   Trash2,
   UserCheck,
+  UserPlus,
   Users,
+  UsersRound,
+  X,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
 import { SyariAvatar } from '../components/BrandMark';
@@ -25,23 +28,36 @@ import {
   TableSkeletonRows,
   useDataTable,
 } from '../components/DataTableControls';
+import { KelompokDaiModal } from '../components/KelompokDaiModal';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
-import type { AdminAccount, GenderCode } from '../types/sapadai';
+import type { AdminAccount, GenderCode, KelompokDai, UserAccount } from '../types/sapadai';
 import {
   formatDateId,
+  formatNumberId,
   formatWhatsAppDisplay,
   getWhatsAppUrl,
   normalizeWhatsApp,
 } from '../utils/formatters';
+import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
 
 interface AdminAccessModuleProps {
   admins: AdminAccount[];
+  allUsers?: UserAccount[];
+  kelompokList?: KelompokDai[];
   isLoading?: boolean;
   onRefreshAdmins?: () => Promise<void>;
   onSaveAdmin: (
     payload: Omit<AdminAccount, 'id' | 'role'> & { id?: string }
-  ) => Promise<{ ok: boolean; error?: string }>;
+  ) => Promise<{ ok: boolean; admin?: AdminAccount; error?: string }>;
   onDeleteAdmin: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  onSaveKelompok?: (
+    payload: Partial<KelompokDai> & {
+      namaKelompok: string;
+      pjNama: string;
+      memberIds: string[];
+    }
+  ) => Promise<{ ok: boolean; error?: string }>;
+  onDeleteKelompok?: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onToast: (msg: string) => void;
 }
 
@@ -73,13 +89,19 @@ function generateAccessCode(): string {
 
 export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   admins,
+  allUsers = [],
+  kelompokList = [],
   isLoading = false,
   onRefreshAdmins,
   onSaveAdmin,
   onDeleteAdmin,
+  onSaveKelompok,
+  onDeleteKelompok,
   onToast,
 }) => {
+  const [activeTab, setActiveTab] = useState<'admins' | 'kelompok'>('admins');
   const [search, setSearch] = useState('');
+  const [searchKelompok, setSearchKelompok] = useState('');
   const [filterGender, setFilterGender] = useState<'ALL' | GenderCode>('ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Nonaktif'>('ALL');
   const [modalOpen, setModalOpen] = useState(false);
@@ -93,8 +115,57 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   const [isDeleting, setIsDeleting] = useState(false);
   const [refreshing, setRefreshing] = useState(false);
 
+  // PJ Dai / Kelompok Dai states
+  const [newlyCreatedAdmin, setNewlyCreatedAdmin] = useState<AdminAccount | null>(null);
+  const [kelompokModalOpen, setKelompokModalOpen] = useState(false);
+  const [editingKelompok, setEditingKelompok] = useState<KelompokDai | null>(null);
+  const [preselectedAdmin, setPreselectedAdmin] = useState<AdminAccount | null>(null);
+  const [deletingKelompok, setDeletingKelompok] = useState<KelompokDai | null>(null);
+  const [isDeletingKelompok, setIsDeletingKelompok] = useState(false);
+
+  // Peta Admin -> daftar Kelompok Dai yang dipimpinnya
+  const kelompokByAdminMap = useMemo(() => {
+    const map = new Map<string, KelompokDai[]>();
+    for (const adm of admins) {
+      const admId = adm.id.trim().toUpperCase();
+      const admWa = normalizeWhatsApp(adm.whatsapp || '');
+      const admEmail = (adm.email || '').trim().toLowerCase();
+      const matched = kelompokList.filter((k) => {
+        if (k.pjAdminId && k.pjAdminId.trim().toUpperCase() === admId) return true;
+        if (admWa && admWa.length >= 9 && normalizeWhatsApp(k.pjWa || '') === admWa) return true;
+        if (admEmail && (k.pjEmail || '').trim().toLowerCase() === admEmail) return true;
+        return false;
+      });
+      map.set(adm.id, matched);
+    }
+    return map;
+  }, [admins, kelompokList]);
+
+  const userByIdMap = useMemo(() => {
+    const m = new Map<string, UserAccount>();
+    for (const u of allUsers) {
+      m.set(u.id.trim().toUpperCase(), u);
+    }
+    return m;
+  }, [allUsers]);
+
+  const filteredKelompok = useMemo(() => {
+    const q = searchKelompok.trim().toLowerCase();
+    if (!q) return kelompokList;
+    return kelompokList.filter((k) => {
+      const memberNames = (k.memberIds || [])
+        .map((id) => {
+          const u = userByIdMap.get(id.toUpperCase());
+          return u ? `${getCanonicalDaiName(u)} ${u.id}` : id;
+        })
+        .join(' ');
+      const hay = `${k.id} ${k.namaKelompok} ${k.pjNama} ${k.pjWa} ${k.catatan || ''} ${memberNames}`.toLowerCase();
+      return hay.includes(q);
+    });
+  }, [kelompokList, searchKelompok, userByIdMap]);
+
   const stats = useMemo(() => {
-    let total = admins.length;
+    const total = admins.length;
     let ikhwan = 0;
     let akhwat = 0;
     let aktif = 0;
@@ -103,8 +174,21 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       else ikhwan++;
       if (a.status === 'Aktif') aktif++;
     }
-    return { total, ikhwan, akhwat, aktif };
-  }, [admins]);
+    const uniqueDaiAssigned = new Set<string>();
+    for (const k of kelompokList) {
+      for (const id of k.memberIds || []) {
+        if (id) uniqueDaiAssigned.add(id.toUpperCase());
+      }
+    }
+    return {
+      total,
+      ikhwan,
+      akhwat,
+      aktif,
+      totalKelompok: kelompokList.length,
+      totalDaiInKelompok: uniqueDaiAssigned.size,
+    };
+  }, [admins, kelompokList]);
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -212,9 +296,26 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
         return;
       }
       setSaveState('saved');
+      const isNew = !form.id;
+      const createdAdminObj: AdminAccount | null = isNew
+        ? res.admin || {
+            id: `ADM-${Date.now()}`,
+            nama,
+            whatsapp: wa,
+            kodeAkses,
+            gender: form.gender,
+            role: form.gender === 'P' ? 'admin_muslimah' : 'admin',
+            email: form.email.trim(),
+            kodeVerifikator: form.kodeVerifikator.trim().toUpperCase(),
+            status: form.status,
+          }
+        : null;
       window.setTimeout(() => {
         setSaveState('idle');
         setModalOpen(false);
+        if (createdAdminObj) {
+          setNewlyCreatedAdmin(createdAdminObj);
+        }
       }, 380);
       onToast(
         form.id
@@ -224,6 +325,56 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
     } catch {
       setFormError('Terjadi kendala saat menyimpan data Admin.');
       setSaveState('idle');
+    }
+  };
+
+  const openCreateKelompokForAdmin = (admin?: AdminAccount | null) => {
+    setEditingKelompok(null);
+    setPreselectedAdmin(admin || null);
+    setKelompokModalOpen(true);
+  };
+
+  const openEditKelompok = (kelompok: KelompokDai) => {
+    setPreselectedAdmin(null);
+    setEditingKelompok(kelompok);
+    setKelompokModalOpen(true);
+  };
+
+  const handleSaveKelompokInternal = async (
+    payload: Partial<KelompokDai> & {
+      namaKelompok: string;
+      pjNama: string;
+      memberIds: string[];
+    }
+  ) => {
+    if (!onSaveKelompok) {
+      return { ok: false, error: 'Handler simpan Kelompok Dai belum tersedia.' };
+    }
+    const res = await onSaveKelompok(payload);
+    if (res.ok) {
+      setNewlyCreatedAdmin(null);
+      onToast(
+        payload.id
+          ? `Kelompok Dai "${payload.namaKelompok}" berhasil diperbarui.`
+          : `Kelompok Dai "${payload.namaKelompok}" (PJ: ${payload.pjNama}) berhasil ditambahkan.`
+      );
+    }
+    return res;
+  };
+
+  const handleConfirmDeleteKelompok = async () => {
+    if (!deletingKelompok || !onDeleteKelompok) return;
+    setIsDeletingKelompok(true);
+    try {
+      const res = await onDeleteKelompok(deletingKelompok.id);
+      if (res.ok) {
+        onToast(`Kelompok Dai "${deletingKelompok.namaKelompok}" berhasil dihapus.`);
+        setDeletingKelompok(null);
+      } else {
+        onToast(res.error || 'Gagal menghapus Kelompok Dai.');
+      }
+    } finally {
+      setIsDeletingKelompok(false);
     }
   };
 
@@ -288,7 +439,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           {onRefreshAdmins && (
             <button
               type="button"
@@ -302,6 +453,19 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
           )}
           <button
             type="button"
+            onClick={() => openCreateKelompokForAdmin(null)}
+            className="btn-secondary text-xs"
+            style={{
+              borderColor: 'var(--accent-primary)',
+              color: 'var(--accent-primary)',
+              backgroundColor: 'var(--accent-soft)',
+            }}
+          >
+            <UsersRound className="h-3.5 w-3.5" />
+            Tambah Kelompok Dai
+          </button>
+          <button
+            type="button"
             onClick={openCreateModal}
             className="btn-primary text-xs"
           >
@@ -311,33 +475,73 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
         </div>
       </div>
 
+      {/* Quick Banner: Setelah Menambah Admin, tawarkan langsung Tetapkan PJ Dai */}
+      {newlyCreatedAdmin && (
+        <div
+          className="rounded-xl border px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs"
+          style={{
+            borderColor: 'var(--accent-primary)',
+            backgroundColor: 'var(--accent-soft)',
+            color: 'var(--text-primary)',
+          }}
+        >
+          <div className="flex items-start sm:items-center gap-2.5">
+            <UserPlus className="h-4 w-4 shrink-0 mt-0.5 sm:mt-0" style={{ color: 'var(--accent-primary)' }} />
+            <div>
+              <span className="font-bold">Admin {newlyCreatedAdmin.nama} berhasil ditambahkan.</span>{' '}
+              <span style={{ color: 'var(--text-secondary)' }}>
+                Ingin langsung menetapkannya sebagai Penanggung Jawab (PJ Dai) dan memilih daftar Dai binaannya?
+              </span>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => openCreateKelompokForAdmin(newlyCreatedAdmin)}
+              className="btn-primary text-xs px-3 py-1.5"
+            >
+              <UsersRound className="h-3.5 w-3.5" />
+              Tetapkan sebagai PJ Dai
+            </button>
+            <button
+              type="button"
+              onClick={() => setNewlyCreatedAdmin(null)}
+              className="p-1.5 rounded-lg hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+              title="Tutup"
+            >
+              <X className="h-4 w-4" />
+            </button>
+          </div>
+        </div>
+      )}
+
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="surface-card p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Total Admin</span>
             <ShieldCheck className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
           </div>
           <div className="mt-2 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-            {stats.total}
+            {formatNumberId(stats.total)}
           </div>
         </div>
         <div className="surface-card p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Admin (Laki-laki · Dai)</span>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Admin (Laki-laki)</span>
             <Shield className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
           </div>
           <div className="mt-2 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
-            {stats.ikhwan}
+            {formatNumberId(stats.ikhwan)}
           </div>
         </div>
         <div className="surface-card p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Admin Muslimah (Daiyah)</span>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Admin Muslimah</span>
             <Users className="h-4 w-4" style={{ color: 'var(--accent-secondary)' }} />
           </div>
           <div className="mt-2 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--accent-secondary)' }}>
-            {stats.akhwat}
+            {formatNumberId(stats.akhwat)}
           </div>
         </div>
         <div className="surface-card p-4">
@@ -346,12 +550,62 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
             <UserCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
-            {stats.aktif}
+            {formatNumberId(stats.aktif)}
+          </div>
+        </div>
+        <div className="surface-card p-4 col-span-2 lg:col-span-1">
+          <div className="flex items-center justify-between">
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Kelompok Dai (PJ)</span>
+            <UsersRound className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+          </div>
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+              {formatNumberId(stats.totalKelompok)}
+            </span>
+            <span className="text-[11px] font-medium tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              ({formatNumberId(stats.totalDaiInKelompok)} Dai)
+            </span>
           </div>
         </div>
       </div>
 
-      {/* Filter & Search */}
+      {/* Mode Switch Tabs: Daftar Admin vs Kelompok Dai (PJ Dai) */}
+      <div
+        className="inline-flex items-center gap-1 p-1 rounded-xl border"
+        style={{
+          backgroundColor: 'var(--bg-surface-muted)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <button
+          type="button"
+          onClick={() => setActiveTab('admins')}
+          className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold cursor-pointer transition-colors"
+          style={{
+            backgroundColor: activeTab === 'admins' ? 'var(--accent-primary)' : 'transparent',
+            color: activeTab === 'admins' ? '#ffffff' : 'var(--text-secondary)',
+          }}
+        >
+          <ShieldCheck className="h-3.5 w-3.5" />
+          <span>Daftar Admin ({formatNumberId(admins.length)})</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('kelompok')}
+          className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold cursor-pointer transition-colors"
+          style={{
+            backgroundColor: activeTab === 'kelompok' ? 'var(--accent-primary)' : 'transparent',
+            color: activeTab === 'kelompok' ? '#ffffff' : 'var(--text-secondary)',
+          }}
+        >
+          <UsersRound className="h-3.5 w-3.5" />
+          <span>Kelompok Dai / PJ Dai ({formatNumberId(kelompokList.length)})</span>
+        </button>
+      </div>
+
+      {activeTab === 'admins' ? (
+        <>
+          {/* Filter & Search */}
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-2">
           <div
@@ -486,6 +740,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                   direction={adminTable.sortDir}
                   onToggle={adminTable.toggleSort}
                 />
+                <th className="py-3 px-4 font-semibold">Kelompok PJ Dai</th>
                 <SortableHeader
                   label="Status"
                   sortKey="status"
@@ -505,11 +760,12 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {isLoading && adminTable.paginatedItems.length === 0 ? (
-                <TableSkeletonRows rows={5} columns={9} />
+                <TableSkeletonRows rows={5} columns={10} />
               ) : (
                 <>
                   {adminTable.paginatedItems.map((a, idx) => {
                     const isRevealed = Boolean(revealedIds[a.id]);
+                    const ledGroups = kelompokByAdminMap.get(a.id) || [];
                     return (
                       <tr key={a.id} className="hover:bg-black/[0.015] dark:hover:bg-white/[0.02]">
                         <td className="py-3.5 px-4 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
@@ -585,6 +841,34 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                             {a.kodeVerifikator || '-'}
                           </span>
                         </td>
+                        <td className="py-3.5 px-4">
+                          {ledGroups.length > 0 ? (
+                            <div className="flex flex-wrap gap-1 max-w-[230px]">
+                              {ledGroups.map((g) => (
+                                <button
+                                  key={g.id}
+                                  type="button"
+                                  onClick={() => openEditKelompok(g)}
+                                  className="inline-flex items-center gap-1 rounded-md border px-2 py-0.5 text-[11px] font-semibold cursor-pointer hover:opacity-85 transition-opacity"
+                                  style={{
+                                    borderColor: 'var(--accent-primary)',
+                                    backgroundColor: 'var(--accent-soft)',
+                                    color: 'var(--accent-primary)',
+                                  }}
+                                  title="Klik untuk kelola anggota kelompok ini"
+                                >
+                                  <UsersRound className="h-3 w-3 shrink-0" />
+                                  <span className="truncate max-w-[130px]">{g.namaKelompok}</span>
+                                  <span className="tabular-nums opacity-80">({g.memberIds.length})</span>
+                                </button>
+                              ))}
+                            </div>
+                          ) : (
+                            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              Belum jadi PJ
+                            </span>
+                          )}
+                        </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           <span
                             className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
@@ -601,6 +885,24 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                         </td>
                         <td className="py-3.5 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => openCreateKelompokForAdmin(a)}
+                              className="btn-secondary text-[11px] px-2.5 py-1.5"
+                              style={{
+                                borderColor: 'var(--accent-primary)',
+                                color: 'var(--accent-primary)',
+                                backgroundColor: 'var(--accent-soft)',
+                              }}
+                              title={
+                                ledGroups.length > 0
+                                  ? 'Tambah Kelompok Dai baru untuk PJ ini'
+                                  : 'Tetapkan Admin ini sebagai PJ Dai & pilih Dai binaannya'
+                              }
+                            >
+                              <UsersRound className="h-3.5 w-3.5" />
+                              {ledGroups.length > 0 ? '+ Kelompok PJ' : 'Tetapkan PJ Dai'}
+                            </button>
                             <button
                               type="button"
                               onClick={() => handleCopyCredentials(a)}
@@ -638,7 +940,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                   })}
                   {adminTable.paginatedItems.length === 0 && (
                     <tr>
-                      <td colSpan={9} className="py-12 text-center" style={{ color: 'var(--text-muted)' }}>
+                      <td colSpan={10} className="py-12 text-center" style={{ color: 'var(--text-muted)' }}>
                         <div className="space-y-2">
                           <p className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
                             Belum ada akun Admin terdaftar.
@@ -667,6 +969,227 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
           itemLabel="admin"
         />
       </div>
+        </>
+      ) : (
+        /* TAB 2: KELOMPOK DAI / PJ DAI */
+        <div className="space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="relative w-full sm:w-96">
+              <Search
+                className="h-4 w-4 absolute left-3.5 top-1/2 -translate-y-1/2"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <input
+                type="text"
+                value={searchKelompok}
+                onChange={(e) => setSearchKelompok(e.target.value)}
+                placeholder="Cari nama kelompok, nama PJ, nomor WA, atau nama Dai..."
+                className="input-field w-full pl-10 pr-4 py-2 text-xs"
+              />
+            </div>
+            <button
+              type="button"
+              onClick={() => openCreateKelompokForAdmin(null)}
+              className="btn-primary text-xs shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              Tambah Kelompok Dai
+            </button>
+          </div>
+
+          {filteredKelompok.length === 0 ? (
+            <div className="surface-card p-10 text-center space-y-2.5">
+              <UsersRound
+                className="h-9 w-9 mx-auto opacity-50"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                {kelompokList.length === 0
+                  ? 'Belum ada Kelompok Dai (PJ Dai) yang dibuat'
+                  : 'Tidak ada Kelompok Dai yang cocok dengan pencarian'}
+              </p>
+              <p className="text-xs max-w-md mx-auto" style={{ color: 'var(--text-secondary)' }}>
+                Buat Kelompok Dai untuk menetapkan Admin sebagai PJ Dai dan memilih Dai binaannya. Saat PJ login, data seluruh menu akan otomatis menampilkan Dai kelompoknya terlebih dahulu.
+              </p>
+              <div className="pt-1">
+                <button
+                  type="button"
+                  onClick={() => openCreateKelompokForAdmin(null)}
+                  className="btn-primary text-xs"
+                >
+                  <Plus className="h-4 w-4" />
+                  Buat Kelompok Dai Pertama
+                </button>
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
+              {filteredKelompok.map((klp) => {
+                const memberUsers = (klp.memberIds || [])
+                  .map((id) => userByIdMap.get(id.toUpperCase()))
+                  .filter((u): u is UserAccount => Boolean(u));
+                const previewMembers = memberUsers.slice(0, 6);
+                const extraCount = Math.max(0, (klp.memberIds || []).length - previewMembers.length);
+
+                return (
+                  <div
+                    key={klp.id}
+                    className="surface-card p-4 flex flex-col justify-between gap-3.5"
+                  >
+                    <div className="space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="font-mono-code text-[10px] font-bold px-1.5 py-0.5 rounded"
+                              style={{
+                                backgroundColor: 'var(--accent-soft)',
+                                color: 'var(--accent-primary)',
+                              }}
+                            >
+                              {klp.id}
+                            </span>
+                            <span
+                              className="text-[11px] font-bold tabular-nums px-2 py-0.5 rounded-full"
+                              style={{
+                                backgroundColor: 'var(--bg-surface-muted)',
+                                color: 'var(--text-primary)',
+                              }}
+                            >
+                              {formatNumberId(klp.memberIds.length)} Dai
+                            </span>
+                          </div>
+                          <h3
+                            className="mt-1.5 text-sm font-extrabold leading-snug break-words"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
+                            {klp.namaKelompok}
+                          </h3>
+                        </div>
+                      </div>
+
+                      <div
+                        className="rounded-lg border px-3 py-2 text-xs space-y-1"
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-surface-muted)',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            PJ Dai
+                          </span>
+                          <span className="font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                            {klp.pjNama}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            WhatsApp PJ
+                          </span>
+                          {klp.pjWa ? (
+                            <a
+                              href={getWhatsAppUrl(klp.pjWa)}
+                              target="_blank"
+                              rel="noopener noreferrer"
+                              className="inline-flex items-center gap-1 font-mono-code text-[11px] font-semibold hover:underline"
+                              style={{ color: 'var(--accent-primary)' }}
+                            >
+                              <MessageCircle className="h-3 w-3" />
+                              {formatWhatsAppDisplay(klp.pjWa)}
+                            </a>
+                          ) : (
+                            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              -
+                            </span>
+                          )}
+                        </div>
+                        {klp.catatan && (
+                          <div
+                            className="pt-1 border-t text-[11px]"
+                            style={{
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            {klp.catatan}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Preview Anggota */}
+                      <div>
+                        <div className="text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-muted)' }}>
+                          Daftar Anggota ({formatNumberId(klp.memberIds.length)}):
+                        </div>
+                        {previewMembers.length > 0 ? (
+                          <div className="flex flex-wrap gap-1">
+                            {previewMembers.map((u) => (
+                              <span
+                                key={u.id}
+                                className="inline-flex items-center rounded-md border px-2 py-0.5 text-[10px] font-medium"
+                                style={{
+                                  borderColor: 'var(--border-subtle)',
+                                  backgroundColor: 'var(--bg-surface)',
+                                  color: 'var(--text-secondary)',
+                                }}
+                              >
+                                {getCanonicalDaiName(u)}
+                              </span>
+                            ))}
+                            {extraCount > 0 && (
+                              <span
+                                className="inline-flex items-center rounded-md px-2 py-0.5 text-[10px] font-bold tabular-nums"
+                                style={{
+                                  backgroundColor: 'var(--accent-soft)',
+                                  color: 'var(--accent-primary)',
+                                }}
+                              >
+                                +{formatNumberId(extraCount)} lainnya
+                              </span>
+                            )}
+                          </div>
+                        ) : klp.memberIds.length > 0 ? (
+                          <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                            {formatNumberId(klp.memberIds.length)} ID Dai terdaftar.
+                          </p>
+                        ) : (
+                          <p className="text-[11px] italic" style={{ color: 'var(--text-muted)' }}>
+                            Belum ada Dai dipilih. Klik Kelola Anggota untuk memilih Dai.
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div
+                      className="pt-3 border-t flex items-center justify-between gap-2"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <button
+                        type="button"
+                        onClick={() => openEditKelompok(klp)}
+                        className="btn-secondary text-[11px] px-3 py-1.5 flex-1 justify-center"
+                        style={{ color: 'var(--accent-primary)' }}
+                      >
+                        <Edit3 className="h-3.5 w-3.5" />
+                        Kelola Anggota &amp; PJ
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDeletingKelompok(klp)}
+                        className="btn-secondary text-[11px] px-2.5 py-1.5 text-rose-600 dark:text-rose-400"
+                        title="Hapus Kelompok Dai"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Modal Tambah / Edit Admin */}
       <AppModal
@@ -897,6 +1420,61 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
         <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
           Akun <strong>{deletingAdmin?.nama}</strong> tidak akan lagi dapat masuk sebagai{' '}
           <strong>{deletingAdmin?.gender === 'P' ? 'Admin Muslimah' : 'Admin'}</strong>. Data SDM Dai/Daiyah dan riwayat verifikasi sebelumnya tetap aman.
+        </p>
+      </AppModal>
+
+      {/* Modal Tambah / Edit Kelompok Dai (PJ Dai) */}
+      <KelompokDaiModal
+        open={kelompokModalOpen}
+        onClose={() => {
+          setKelompokModalOpen(false);
+          setEditingKelompok(null);
+          setPreselectedAdmin(null);
+        }}
+        editingKelompok={editingKelompok}
+        preselectedAdmin={preselectedAdmin}
+        admins={admins}
+        allUsers={allUsers}
+        kelompokList={kelompokList}
+        onSave={handleSaveKelompokInternal}
+      />
+
+      {/* Modal Konfirmasi Hapus Kelompok Dai */}
+      <AppModal
+        open={Boolean(deletingKelompok)}
+        onClose={() => !isDeletingKelompok && setDeletingKelompok(null)}
+        maxWidthClass="max-w-md"
+        title="Hapus Kelompok Dai?"
+        subtitle={
+          deletingKelompok
+            ? `${deletingKelompok.namaKelompok} · PJ ${deletingKelompok.pjNama}`
+            : undefined
+        }
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              disabled={isDeletingKelompok}
+              onClick={() => setDeletingKelompok(null)}
+              className="btn-secondary text-xs"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              disabled={isDeletingKelompok}
+              onClick={handleConfirmDeleteKelompok}
+              className="btn-primary text-xs bg-rose-600 hover:bg-rose-700"
+              style={{ backgroundColor: '#dc2626', color: '#ffffff' }}
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+              {isDeletingKelompok ? 'Menghapus...' : 'Ya, Hapus Kelompok'}
+            </button>
+          </div>
+        }
+      >
+        <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          Kelompok <strong>{deletingKelompok?.namaKelompok}</strong> akan dihapus. Akun Admin PJ dan data SDM Dai/Daiyah tetap aman dan tidak ikut terhapus.
         </p>
       </AppModal>
     </div>

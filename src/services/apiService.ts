@@ -18,6 +18,7 @@ import type {
   KafalahRecord,
   KafalahTanggunganConfig,
   KafalahTanggunganRule,
+  KelompokDai,
   KinerjaConfig,
   KinerjaInitData,
   KinerjaMonthItem,
@@ -56,6 +57,7 @@ import {
   buildProfileFlatRecord,
   mergeFlatProfileIntoUser,
 } from '../utils/profileHelpers';
+import { normalizeKelompokDai } from '../utils/kelompokHelpers';
 
 export const SUPER_ADMIN_PRIMARY_ID = 'SDI140420260100';
 export const DEFAULT_DRIVE_FOLDERS: DriveFolderEntry[] = [
@@ -3385,6 +3387,154 @@ export const apiService = {
       ok: false,
       admins: loadCachedAdminsSafe(),
       error: res.error || 'Gagal menghapus data Admin.',
+    };
+  },
+
+  /* ==========================================================================
+     MANAJEMEN KELOMPOK DAI / PJ DAI (Sheet 18_Kelompok_Dai)
+     ========================================================================== */
+
+  getCachedKelompokDai(): KelompokDai[] {
+    try {
+      const raw = localStorage.getItem('sapadai_kelompok_dai_cache_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed.map((item) => normalizeKelompokDai(item));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    const snap = this.loadLocalSnapshot();
+    return Array.isArray(snap.kelompokDai)
+      ? snap.kelompokDai.map((item) => normalizeKelompokDai(item as unknown as Record<string, unknown>))
+      : [];
+  },
+
+  async listKelompokDai(): Promise<{ ok: boolean; items: KelompokDai[]; error?: string }> {
+    const cfg = this.getConfig();
+    const cached = this.getCachedKelompokDai();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, items: cached };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=listKelompokDai&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && Array.isArray(json.items)) {
+          const items = json.items.map((x: Record<string, unknown>) => normalizeKelompokDai(x));
+          try {
+            localStorage.setItem('sapadai_kelompok_dai_cache_v1', JSON.stringify(items));
+          } catch {
+            // ignore
+          }
+          const snap = this.loadLocalSnapshot();
+          this.saveLocalSnapshot({ ...snap, kelompokDai: items });
+          return { ok: true, items };
+        }
+      }
+    } catch {
+      // fallback to cache
+    }
+    return { ok: false, items: cached };
+  },
+
+  async saveKelompokDai(
+    kelompok: Partial<KelompokDai> & { namaKelompok: string; pjNama: string; memberIds: string[] },
+    actor?: { actorId?: string; actorName?: string }
+  ): Promise<{ ok: boolean; item?: KelompokDai; items: KelompokDai[]; error?: string }> {
+    const localList = [...this.getCachedKelompokDai()];
+    const cleanInput = normalizeKelompokDai(kelompok as unknown as Record<string, unknown>);
+    const tempId =
+      cleanInput.id || `KLP-${String(localList.length + 1).padStart(3, '0')}`;
+    const optimistic: KelompokDai = {
+      ...cleanInput,
+      id: tempId,
+      updatedAt: new Date().toISOString().slice(0, 19).replace('T', ' '),
+      updatedBy: actor?.actorName || 'Super Admin',
+    };
+
+    const res = await this.postToGasIfEnabled('saveKelompokDai', {
+      kelompok: {
+        ...cleanInput,
+        id: cleanInput.id || '',
+      },
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+    });
+
+    if (res.ok && res.data && Array.isArray(res.data.items)) {
+      const items = res.data.items.map((x: Record<string, unknown>) => normalizeKelompokDai(x));
+      try {
+        localStorage.setItem('sapadai_kelompok_dai_cache_v1', JSON.stringify(items));
+      } catch {
+        // ignore
+      }
+      const snap = this.loadLocalSnapshot();
+      this.saveLocalSnapshot({ ...snap, kelompokDai: items });
+      return {
+        ok: true,
+        item: res.data.item
+          ? normalizeKelompokDai(res.data.item as Record<string, unknown>)
+          : optimistic,
+        items,
+      };
+    }
+
+    // Fallback lokal jika GAS belum di-deploy versi terbaru
+    const existingIdx = localList.findIndex((x) => x.id === optimistic.id);
+    if (existingIdx >= 0) localList[existingIdx] = optimistic;
+    else localList.push(optimistic);
+    try {
+      localStorage.setItem('sapadai_kelompok_dai_cache_v1', JSON.stringify(localList));
+    } catch {
+      // ignore
+    }
+    return {
+      ok: false,
+      item: optimistic,
+      items: localList,
+      error:
+        res.error ||
+        'Tersimpan lokal, gagal sinkron ke Google Sheets. Pastikan Code.gs sudah di-deploy versi baru.',
+    };
+  },
+
+  async deleteKelompokDai(
+    id: string,
+    actor?: { actorId?: string; actorName?: string }
+  ): Promise<{ ok: boolean; items: KelompokDai[]; error?: string }> {
+    const res = await this.postToGasIfEnabled('deleteKelompokDai', {
+      id,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+    });
+    if (res.ok && res.data && Array.isArray(res.data.items)) {
+      const items = res.data.items.map((x: Record<string, unknown>) => normalizeKelompokDai(x));
+      try {
+        localStorage.setItem('sapadai_kelompok_dai_cache_v1', JSON.stringify(items));
+      } catch {
+        // ignore
+      }
+      const snap = this.loadLocalSnapshot();
+      this.saveLocalSnapshot({ ...snap, kelompokDai: items });
+      return { ok: true, items };
+    }
+    const localList = this.getCachedKelompokDai().filter((x) => x.id !== id);
+    try {
+      localStorage.setItem('sapadai_kelompok_dai_cache_v1', JSON.stringify(localList));
+    } catch {
+      // ignore
+    }
+    return {
+      ok: false,
+      items: localList,
+      error: res.error || 'Gagal menghapus Kelompok Dai di server.',
     };
   },
 };

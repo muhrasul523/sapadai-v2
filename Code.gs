@@ -49,7 +49,8 @@ var SAPADAI_SHEET_ORDER = [
   'Aktivitas',
   'Riwayat_Login',
   'TanggunganKafalah',
-  'PengaturanSistem'
+  'PengaturanSistem',
+  'KelompokDai'
 ];
 
 var SAPADAI_SHEET_CONFIG = {
@@ -70,6 +71,7 @@ var SAPADAI_SHEET_CONFIG = {
   Riwayat_Login:      { name: '15_Riwayat_Login',       aliases: ['Riwayat_Login'] },
   TanggunganKafalah:  { name: '16_Tanggungan_Kafalah',  aliases: ['TanggunganKafalah', 'Tanggungan_Kafalah'] },
   PengaturanSistem:   { name: '17_Pengaturan_Sistem',   aliases: ['PengaturanSistem', 'Pengaturan_Sistem'] },
+  KelompokDai:        { name: '18_Kelompok_Dai',        aliases: ['KelompokDai', 'Kelompok_Dai'] },
   LaporanKinerja:     { name: 'LaporanKinerja',         aliases: ['LaporanKinerja'] }
 };
 
@@ -193,6 +195,10 @@ var SAPADAI_SHEETS = {
   ],
   PengaturanSistem: [
     'kode', 'menu', 'nama_pengaturan', 'ringkasan_nilai', 'nilai_json', 'diperbarui_pada', 'diperbarui_oleh'
+  ],
+  KelompokDai: [
+    'id', 'namaKelompok', 'pjAdminId', 'pjNama', 'pjWa', 'pjEmail',
+    'memberIdsJson', 'jumlahAnggota', 'catatan', 'createdAt', 'updatedAt', 'updatedBy'
   ]
 };
 
@@ -1102,6 +1108,21 @@ function syncAllSettingsToSheet_(actorName) {
       diperbarui_oleh: uic.updatedBy || actor
     });
   }
+
+  // 3c. Ringkasan Kelompok Dai (PJ Dai)
+  var klpRes = listKelompokDai_();
+  var klpList = (klpRes && Array.isArray(klpRes.items)) ? klpRes.items : [];
+  rows.push({
+    kode: 'KELOMPOK_DAI_RINGKASAN',
+    menu: 'Admin / PJ Dai',
+    nama_pengaturan: 'Ringkasan Kelompok Dai & Penanggung Jawab (PJ Dai)',
+    ringkasan_nilai: klpList.length + ' Kelompok Dai aktif (detail lengkap tersimpan di sheet 18_Kelompok_Dai)',
+    nilai_json: JSON.stringify(klpList.map(function(k) {
+      return { id: k.id, namaKelompok: k.namaKelompok, pjAdminId: k.pjAdminId, pjNama: k.pjNama, jumlahAnggota: (k.memberIds || []).length };
+    })),
+    diperbarui_pada: nowStr,
+    diperbarui_oleh: actor
+  });
 
   // 4. Pengaturan Laporan Kinerja (Bulan, Amanah, Jadwal & Insidentil)
   var kinInit = getKinerjaInitData_();
@@ -4237,6 +4258,7 @@ function doGet(e) {
       data: {
         users: mergeSdmAndPenempatan_({ lite: isLite }),
         admins: listAdmins_().admins,
+        kelompokDai: listKelompokDai_().items,
         units: pub.units,
         placementHistory: isLite ? [] : readPlacementHistoryForApp_(),
         reports: readSheetObjects_('LaporanKinerja', false),
@@ -4269,6 +4291,9 @@ function doGet(e) {
   }
   if (action === 'listAdmins') {
     return jsonOut_(listAdmins_());
+  }
+  if (action === 'listKelompokDai') {
+    return jsonOut_(listKelompokDai_());
   }
   if (action === 'getKinerjaInit') {
     return jsonOut_(getKinerjaInitData_());
@@ -6719,6 +6744,252 @@ function deleteAdmin_(payload) {
   }
 }
 
+/* ============================================================================
+   KELOMPOK DAI / PENANGGUNG JAWAB (PJ DAI) — Sheet 18_Kelompok_Dai
+   ============================================================================ */
+
+function ensureKelompokTextColumns_(sheet, hm) {
+  var textCols = ['id', 'pjAdminId', 'pjWa', 'memberIdsJson'];
+  var maxRows = Math.max(sheet.getMaxRows(), 200);
+  textCols.forEach(function(colKey) {
+    var keyLower = colKey.toLowerCase();
+    var idx = hm.map[keyLower];
+    if (idx !== undefined) {
+      try {
+        sheet.getRange(2, idx + 1, maxRows - 1, 1).setNumberFormat('@');
+      } catch (e) {}
+    }
+  });
+}
+
+function listKelompokDai_() {
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'KelompokDai', SAPADAI_SHEETS.KelompokDai);
+    var lastRow = sheet.getLastRow();
+    if (lastRow < 2) {
+      return { ok: true, items: [], timestamp: nowWita_() };
+    }
+    var hm = getHeaderMap_(sheet);
+    var vals = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getDisplayValues();
+    var items = [];
+    for (var i = 0; i < vals.length; i++) {
+      var row = vals[i];
+      var id = cleanSheetText_(getValByHeader_(row, hm, ['id'])).toUpperCase();
+      var namaKelompok = cleanSheetText_(getValByHeader_(row, hm, ['namaKelompok', 'nama_kelompok']));
+      if (!id && !namaKelompok) continue;
+
+      var pjAdminId = cleanSheetText_(getValByHeader_(row, hm, ['pjAdminId', 'pj_admin_id'])).toUpperCase();
+      var pjNama = cleanSheetText_(getValByHeader_(row, hm, ['pjNama', 'pj_nama']));
+      var pjWa = normalizeWa_(cleanSheetText_(getValByHeader_(row, hm, ['pjWa', 'pj_wa'])));
+      var pjEmail = cleanSheetText_(getValByHeader_(row, hm, ['pjEmail', 'pj_email'])).toLowerCase();
+      var rawMembers = cleanSheetText_(getValByHeader_(row, hm, ['memberIdsJson', 'member_ids_json', 'memberIds']));
+      var memberIds = [];
+      if (rawMembers) {
+        try {
+          var parsed = JSON.parse(rawMembers);
+          if (Array.isArray(parsed)) {
+            var seen = {};
+            parsed.forEach(function(m) {
+              var cleanId = String(m || '').trim().toUpperCase();
+              if (cleanId && !seen[cleanId]) {
+                seen[cleanId] = true;
+                memberIds.push(cleanId);
+              }
+            });
+          }
+        } catch (errParse) {
+          rawMembers.split(/[,;\n]+/).forEach(function(m) {
+            var cleanId = String(m || '').trim().toUpperCase();
+            if (cleanId && memberIds.indexOf(cleanId) === -1) memberIds.push(cleanId);
+          });
+        }
+      }
+
+      items.push({
+        id: id || ('KLP-' + (i + 1)),
+        namaKelompok: namaKelompok,
+        pjAdminId: pjAdminId,
+        pjNama: pjNama,
+        pjWa: pjWa,
+        pjEmail: pjEmail,
+        memberIds: memberIds,
+        catatan: cleanSheetText_(getValByHeader_(row, hm, ['catatan'])),
+        createdAt: cleanSheetText_(getValByHeader_(row, hm, ['createdAt', 'created_at'])),
+        updatedAt: cleanSheetText_(getValByHeader_(row, hm, ['updatedAt', 'updated_at'])),
+        updatedBy: cleanSheetText_(getValByHeader_(row, hm, ['updatedBy', 'updated_by']))
+      });
+    }
+    return { ok: true, items: items, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, items: [], error: 'Gagal memuat Kelompok Dai: ' + err.message };
+  }
+}
+
+function saveKelompokDai_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var data = payload.kelompok || payload || {};
+    var namaKelompok = cleanSheetText_(data.namaKelompok || data.nama_kelompok || '');
+    var pjAdminId = cleanSheetText_(data.pjAdminId || data.pj_admin_id || '').toUpperCase();
+    var pjNama = cleanSheetText_(data.pjNama || data.pj_nama || '');
+    var pjWa = normalizeWa_(data.pjWa || data.pj_wa || '');
+    var pjEmail = cleanSheetText_(data.pjEmail || data.pj_email || '').toLowerCase();
+    var catatan = cleanSheetText_(data.catatan || '');
+
+    if (!namaKelompok) return { ok: false, error: 'Nama Kelompok Dai wajib diisi.' };
+    if (!pjNama) return { ok: false, error: 'Nama PJ Dai wajib diisi.' };
+
+    var rawMembers = Array.isArray(data.memberIds) ? data.memberIds : [];
+    var memberIds = [];
+    var seen = {};
+    rawMembers.forEach(function(m) {
+      var cleanId = String(m || '').trim().toUpperCase();
+      if (cleanId && !seen[cleanId]) {
+        seen[cleanId] = true;
+        memberIds.push(cleanId);
+      }
+    });
+
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'KelompokDai', SAPADAI_SHEETS.KelompokDai);
+    var hm = getHeaderMap_(sheet);
+    ensureKelompokTextColumns_(sheet, hm);
+
+    var existingList = listKelompokDai_().items || [];
+    var targetId = cleanSheetText_(data.id || '').toUpperCase();
+    var isEdit = false;
+    var rowIdx = -1;
+    var existingCreatedAt = '';
+
+    for (var i = 0; i < existingList.length; i++) {
+      var item = existingList[i];
+      if (targetId && item.id.toUpperCase() === targetId) {
+        isEdit = true;
+        rowIdx = i + 2;
+        existingCreatedAt = item.createdAt || '';
+      } else if (item.namaKelompok.toLowerCase() === namaKelompok.toLowerCase()) {
+        return { ok: false, error: 'Nama kelompok "' + namaKelompok + '" sudah digunakan.' };
+      }
+    }
+
+    if (!targetId) {
+      var maxNum = 0;
+      existingList.forEach(function(it) {
+        var m = String(it.id || '').match(/(\d+)$/);
+        if (m) {
+          var n = parseInt(m[1], 10);
+          if (!isNaN(n) && n > maxNum) maxNum = n;
+        }
+      });
+      var nextNum = maxNum + 1;
+      targetId = 'KLP-' + (nextNum < 10 ? '00' : nextNum < 100 ? '0' : '') + nextNum;
+    }
+
+    var tsNow = nowWita_();
+    var actorName = String(payload.actorName || 'Super Admin');
+    var rowObj = {
+      id: "'" + targetId,
+      namaKelompok: namaKelompok,
+      pjAdminId: pjAdminId ? ("'" + pjAdminId) : '',
+      pjNama: pjNama,
+      pjWa: pjWa ? asSheetTextPhone_(pjWa) : '',
+      pjEmail: pjEmail,
+      memberIdsJson: "'" + JSON.stringify(memberIds),
+      jumlahAnggota: memberIds.length,
+      catatan: catatan,
+      createdAt: existingCreatedAt || tsNow,
+      updatedAt: tsNow,
+      updatedBy: actorName
+    };
+    writeRowByHeaderMap_(sheet, hm, rowIdx, rowObj);
+
+    var savedItem = {
+      id: targetId,
+      namaKelompok: namaKelompok,
+      pjAdminId: pjAdminId,
+      pjNama: pjNama,
+      pjWa: pjWa,
+      pjEmail: pjEmail,
+      memberIds: memberIds,
+      catatan: catatan,
+      createdAt: existingCreatedAt || tsNow,
+      updatedAt: tsNow,
+      updatedBy: actorName
+    };
+
+    logActivity_({
+      actorId: String(payload.actorId || SUPER_ADMIN_PRIMARY_ID),
+      actorName: actorName,
+      actorRole: 'super_admin',
+      module: 'Admin / PJ Dai',
+      action: isEdit ? 'EDIT' : 'TAMBAH',
+      targetId: targetId,
+      summary: (isEdit ? 'Memperbarui' : 'Menambahkan') + ' Kelompok Dai "' + namaKelompok + '" (PJ: ' + pjNama + ', ' + memberIds.length + ' Dai)',
+      status: 'BERHASIL',
+      waInfo: pjWa
+    });
+
+    try { syncAllSettingsToSheet_(actorName); } catch (eSync) {}
+
+    return { ok: true, item: savedItem, items: listKelompokDai_().items, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan Kelompok Dai: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteKelompokDai_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var targetId = cleanSheetText_(payload.id || '').toUpperCase();
+    if (!targetId) return { ok: false, error: 'ID Kelompok Dai wajib diisi.' };
+    var ss = getSpreadsheet_();
+    var sheet = resolveSheet_(ss, 'KelompokDai');
+    if (!sheet || sheet.getLastRow() < 2) {
+      return { ok: false, error: 'Data Kelompok Dai tidak ditemukan.' };
+    }
+    var hm = getHeaderMap_(sheet);
+    var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
+    var namaCol = hm.map['namakelompok'] !== undefined ? hm.map['namakelompok'] : 1;
+    var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
+    var deletedName = targetId;
+    var foundRow = -1;
+    for (var i = 0; i < vals.length; i++) {
+      if (cleanSheetText_(vals[i][idCol]).toUpperCase() === targetId) {
+        foundRow = i + 2;
+        deletedName = String(vals[i][namaCol] || targetId).trim();
+        break;
+      }
+    }
+    if (foundRow === -1) return { ok: false, error: 'ID Kelompok Dai ' + targetId + ' tidak ditemukan.' };
+    sheet.deleteRow(foundRow);
+
+    var actorName = String(payload.actorName || 'Super Admin');
+    logActivity_({
+      actorId: String(payload.actorId || SUPER_ADMIN_PRIMARY_ID),
+      actorName: actorName,
+      actorRole: 'super_admin',
+      module: 'Admin / PJ Dai',
+      action: 'HAPUS',
+      targetId: targetId,
+      summary: 'Menghapus Kelompok Dai "' + deletedName + '" (' + targetId + ')',
+      status: 'BERHASIL'
+    });
+
+    try { syncAllSettingsToSheet_(actorName); } catch (eSync) {}
+
+    return { ok: true, items: listKelompokDai_().items, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menghapus Kelompok Dai: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function doPost(e) {
   var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
   var body = {};
@@ -6858,6 +7129,11 @@ function doPost(e) {
   if (action === 'listAdmins') return jsonOut_(listAdmins_());
   if (action === 'saveAdmin') return jsonOut_(saveAdmin_(body.payload || {}));
   if (action === 'deleteAdmin') return jsonOut_(deleteAdmin_(body.payload || {}));
+
+  // Manajemen Kelompok Dai / PJ Dai (Sheet 18_Kelompok_Dai)
+  if (action === 'listKelompokDai') return jsonOut_(listKelompokDai_());
+  if (action === 'saveKelompokDai') return jsonOut_(saveKelompokDai_(body.payload || {}));
+  if (action === 'deleteKelompokDai') return jsonOut_(deleteKelompokDai_(body.payload || {}));
 
   // Pengaturan Bobot Indikator Kinerja, 4 Level & Nominal Karya Unggulan (Super Admin)
   if (action === 'getKinerjaScoringConfig') {

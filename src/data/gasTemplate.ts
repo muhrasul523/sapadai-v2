@@ -95,4 +95,9 @@ export const GOOGLE_SHEETS_SCHEMA_REFERENCE: GoogleSheetSchemaRef[] = [
     purpose: 'Penyimpanan terpusat & transparan untuk seluruh pengaturan semua menu (Bobot Indikator, 4 Level, Bonus KUD, Tarif Kafalah, Tunjangan Amanah, Tunjangan Wilayah, Tanggungan & Termin, Perizinan, Laporan Kinerja, Pembagian Verifikator, Folder Drive, & Konfigurasi Gateway).',
     headers: ['kode', 'menu', 'nama_pengaturan', 'ringkasan_nilai', 'nilai_json', 'diperbarui_pada', 'diperbarui_oleh'],
   },
+  {
+    sheetName: '18_Kelompok_Dai',
+    purpose: 'Pengelompokan Dai/Daiyah di bawah Penanggung Jawab (PJ Dai) dari daftar Admin, mendukung multi-kelompok per Dai dan filter global di seluruh menu.',
+    headers: ['id', 'namaKelompok', 'pjAdminId', 'pjNama', 'pjWa', 'pjEmail', 'memberIdsJson', 'jumlahAnggota', 'catatan', 'createdAt', 'updatedAt', 'updatedBy'],
+  },
 ];
