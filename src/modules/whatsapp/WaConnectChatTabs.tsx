@@ -100,9 +100,55 @@ function extractQrPayloadFromUrl(rawUrl: string): string {
   return '';
 }
 
-function normalizeQrImageDataUri(rawValue: string): string {
-  const trimmed = String(rawValue || '').trim();
-  if (!trimmed) return '';
+function sanitizeSvgToDataUri(rawSvg: string): string {
+  const m = String(rawSvg || '').match(/<svg[\s\S]*?<\/svg>/i);
+  if (!m || !m[0]) return '';
+  let svg = m[0];
+  if (!/xmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/i.test(svg)) {
+    svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+  }
+  try {
+    const bytes = new TextEncoder().encode(svg);
+    let bin = '';
+    for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+    return `data:image/svg+xml;base64,${window.btoa(bin)}`;
+  } catch {
+    return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+  }
+}
+
+function cleanBase64String(raw: string): string {
+  let s = String(raw || '').trim().replace(/^base64,/i, '');
+  if (/%[0-9A-Fa-f]{2}/.test(s)) {
+    try {
+      s = decodeURIComponent(s);
+    } catch {
+      // ignore malformed percent sequence
+    }
+  }
+  s = s.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/').replace(/[^A-Za-z0-9+/=]/g, '');
+  const rem = s.length % 4;
+  if (rem === 2) s += '==';
+  else if (rem === 3) s += '=';
+  return s;
+}
+
+function detectImageMimeFromBytes(bytes: Uint8Array): string {
+  if (bytes.length < 12) return '';
+  if (bytes[0] === 0x89 && bytes[1] === 0x50 && bytes[2] === 0x4e && bytes[3] === 0x47) return 'image/png';
+  if (bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) return 'image/jpeg';
+  if (bytes[0] === 0x47 && bytes[1] === 0x49 && bytes[2] === 0x46) return 'image/gif';
+  if (bytes[0] === 0x52 && bytes[1] === 0x49 && bytes[2] === 0x46 && bytes[3] === 0x46) return 'image/webp';
+  return '';
+}
+
+function inspectAndRepairDataUri(
+  rawValue: string,
+  depth = 0
+): { imageUrl: string; extractedQrText: string } {
+  if (depth > 3) return { imageUrl: '', extractedQrText: '' };
+  const trimmed = String(rawValue || '').trim().replace(/\\\//g, '/');
+  if (!trimmed) return { imageUrl: '', extractedQrText: '' };
 
   // Fix accidental double data URI prefix
   const doublePrefixMatch = trimmed.match(
@@ -110,42 +156,95 @@ function normalizeQrImageDataUri(rawValue: string): string {
   );
   const cleaned = doublePrefixMatch ? doublePrefixMatch[1].trim() : trimmed;
 
-  if (/^data:image\//i.test(cleaned)) {
-    const commaIdx = cleaned.indexOf(',');
-    if (commaIdx > 0) {
-      const header = cleaned.slice(0, commaIdx + 1);
-      const body = cleaned.slice(commaIdx + 1).replace(/\s+/g, '');
-      return body.length >= 24 ? `${header}${body}` : '';
+  // Raw <svg> or HTML <img src="data:image/...">
+  if (!/^data:image\//i.test(cleaned)) {
+    if (cleaned.includes('<img') || cleaned.includes('<svg')) {
+      const srcMatch = cleaned.match(/src\s*=\s*["'](data:image\/[^"']+)["']/i);
+      if (srcMatch && srcMatch[1]) {
+        return inspectAndRepairDataUri(srcMatch[1], depth + 1);
+      }
+      const fixedSvg = sanitizeSvgToDataUri(cleaned);
+      if (fixedSvg) return { imageUrl: fixedSvg, extractedQrText: '' };
     }
-    return '';
-  }
-
-  if (cleaned.startsWith('<svg') || cleaned.startsWith('<?xml')) {
-    try {
-      const encoded = window.btoa(unescape(encodeURIComponent(cleaned)));
-      return `data:image/svg+xml;base64,${encoded}`;
-    } catch {
-      return '';
+    if (/^https?:\/\//i.test(cleaned)) {
+      const embedded = extractQrPayloadFromUrl(cleaned);
+      if (embedded) return { imageUrl: '', extractedQrText: embedded };
+      return { imageUrl: cleaned, extractedQrText: '' };
     }
-  }
-
-  // Raw unprefixed base64 image signatures
-  const compact = cleaned.replace(/\s+/g, '');
-  if (compact.length >= 40 && /^[A-Za-z0-9+/=_-]+$/.test(compact)) {
-    if (compact.startsWith('iVBORw0KGgo')) return `data:image/png;base64,${compact}`;
-    if (compact.startsWith('/9j/')) return `data:image/jpeg;base64,${compact}`;
-    if (compact.startsWith('PHN2Zy') || compact.startsWith('PD94bW')) {
-      return `data:image/svg+xml;base64,${compact}`;
+    // Raw unprefixed base64
+    const maybeB64 = cleanBase64String(cleaned);
+    if (maybeB64.length >= 60 && /^[A-Za-z0-9+/=]+$/.test(maybeB64)) {
+      return inspectAndRepairDataUri(`data:image/png;base64,${maybeB64}`, depth + 1);
     }
-    if (compact.startsWith('R0lGOD')) return `data:image/gif;base64,${compact}`;
-    if (compact.startsWith('UklGR')) return `data:image/webp;base64,${compact}`;
+    return { imageUrl: '', extractedQrText: '' };
   }
 
-  if (/^https?:\/\//i.test(cleaned)) {
-    return cleaned;
+  const commaIdx = cleaned.indexOf(',');
+  if (commaIdx <= 0) return { imageUrl: '', extractedQrText: '' };
+  const header = cleaned.slice(0, commaIdx).toLowerCase();
+  const bodyRaw = cleaned.slice(commaIdx + 1);
+
+  // A) Non-base64 Data URI (e.g. data:image/svg+xml;utf8,<svg ...> or %3Csvg...)
+  //    CRITICAL: Never strip whitespace from raw XML SVG!
+  if (!header.includes(';base64')) {
+    let decoded = bodyRaw;
+    if (/%[0-9A-Fa-f]{2}/.test(decoded)) {
+      try {
+        decoded = decodeURIComponent(decoded);
+      } catch {
+        // keep as-is
+      }
+    }
+    const fixedSvg = sanitizeSvgToDataUri(decoded);
+    return { imageUrl: fixedSvg, extractedQrText: '' };
   }
 
-  return '';
+  // B) Base64 Data URI — decode & verify actual magic bytes in browser!
+  const b64 = cleanBase64String(bodyRaw);
+  if (b64.length < 24) return { imageUrl: '', extractedQrText: '' };
+  try {
+    const bin = window.atob(b64);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+
+    const trueMime = detectImageMimeFromBytes(bytes);
+    if (trueMime) {
+      return { imageUrl: `data:${trueMime};base64,${b64}`, extractedQrText: '' };
+    }
+
+    const decodedText = new TextDecoder('utf-8', { fatal: false }).decode(bytes).trim();
+    if (decodedText) {
+      if (decodedText.includes('<svg')) {
+        const fixedSvg = sanitizeSvgToDataUri(decodedText);
+        if (fixedSvg) return { imageUrl: fixedSvg, extractedQrText: '' };
+      }
+      if (/^data:image\//i.test(decodedText)) {
+        return inspectAndRepairDataUri(decodedText, depth + 1);
+      }
+      if (/^https?:\/\//i.test(decodedText)) {
+        const embedded = extractQrPayloadFromUrl(decodedText);
+        if (embedded) return { imageUrl: '', extractedQrText: embedded };
+        return { imageUrl: decodedText, extractedQrText: '' };
+      }
+      if (
+        /^[0-9]+@[^\s]{12,}/.test(decodedText) ||
+        (decodedText.length >= 16 &&
+          !decodedText.includes('<html') &&
+          !decodedText.includes('<!DOCTYPE') &&
+          !/[\x00-\x08\x0E-\x1F]/.test(decodedText))
+      ) {
+        return { imageUrl: '', extractedQrText: decodedText };
+      }
+    }
+  } catch {
+    // Ignore atob error and fall back below
+  }
+
+  const mimeMatch = header.match(/^data:(image\/[a-z0-9.+-]+)/i);
+  return {
+    imageUrl: mimeMatch ? `data:${mimeMatch[1]};base64,${b64}` : '',
+    extractedQrText: '',
+  };
 }
 
 async function resolveRenderableQr(
@@ -159,33 +258,33 @@ async function resolveRenderableQr(
   const rawStr = String(qrString || '').trim();
   const rawImg = String(qrImage || '').trim();
 
-  // Extract raw QR payload if present directly or embedded inside an external QR generator URL
+  // Inspect qrImage/qrString in case a base64 wrapper actually holds raw QR text or corrupted SVG
+  const inspectedImg = rawImg ? inspectAndRepairDataUri(rawImg) : { imageUrl: '', extractedQrText: '' };
+  const inspectedStr = rawStr ? inspectAndRepairDataUri(rawStr) : { imageUrl: '', extractedQrText: '' };
+
   let candidateQrString = '';
   if (
     rawStr &&
     !/^data:image\//i.test(rawStr) &&
     !/^https?:\/\//i.test(rawStr) &&
-    !rawStr.startsWith('<svg') &&
+    !rawStr.includes('<svg') &&
     !rawStr.startsWith('iVBORw0KGgo')
   ) {
     candidateQrString = rawStr;
   }
-  if (!candidateQrString && /^https?:\/\//i.test(rawImg)) {
-    const embedded = extractQrPayloadFromUrl(rawImg);
-    if (embedded) candidateQrString = embedded;
+  if (!candidateQrString && inspectedStr.extractedQrText) {
+    candidateQrString = inspectedStr.extractedQrText;
+  }
+  if (!candidateQrString && inspectedImg.extractedQrText) {
+    candidateQrString = inspectedImg.extractedQrText;
   }
   if (
     !candidateQrString &&
     rawImg &&
+    !inspectedImg.imageUrl &&
     !/^data:image\//i.test(rawImg) &&
     !/^https?:\/\//i.test(rawImg) &&
-    !rawImg.startsWith('<svg') &&
-    !rawImg.startsWith('<?xml') &&
-    !rawImg.startsWith('iVBORw0KGgo') &&
-    !rawImg.startsWith('/9j/') &&
-    !rawImg.startsWith('PHN2Zy') &&
-    !rawImg.startsWith('R0lGOD') &&
-    !rawImg.startsWith('UklGR') &&
+    !rawImg.includes('<svg') &&
     rawImg.length >= 16
   ) {
     candidateQrString = rawImg;
@@ -208,15 +307,15 @@ async function resolveRenderableQr(
         };
       }
     } catch {
-      // Fall through to server image if QRCode library throws on unexpected payload
+      // Fall through to verified image if QRCode library throws on unexpected payload
     }
   }
 
-  // Otherwise use sanitized image Data URI (or URL) from server
-  const normalizedImg = normalizeQrImageDataUri(rawImg || rawStr);
-  if (normalizedImg) {
+  // Otherwise use verified & repaired image Data URI
+  const finalImg = inspectedImg.imageUrl || inspectedStr.imageUrl;
+  if (finalImg) {
     return {
-      dataUrl: normalizedImg,
+      dataUrl: finalImg,
       source: 'server-image',
       rawQrString: candidateQrString,
     };
@@ -393,7 +492,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
   }, [qrImageUrl, connected, qrLoading, qrCountdownSec]);
 
   const handleQrImageError = async () => {
-    // If remote/server image failed to render in browser, fall back to local QRCode canvas immediately
+    // 1) If raw QR string is available, render locally on canvas immediately
     if (qrFallbackString) {
       try {
         const localUrl = await QRCode.toDataURL(qrFallbackString, {
@@ -409,14 +508,38 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
           return;
         }
       } catch {
-        // Ignore fallback failure and show clear retry UI
+        // Continue to next fallback
       }
     }
+
+    // 2) If base64 SVG failed, retry once as UTF-8 encoded SVG data URI
+    if (qrImageUrl.startsWith('data:image/svg+xml;base64,')) {
+      try {
+        const rawSvg = window.atob(qrImageUrl.slice('data:image/svg+xml;base64,'.length));
+        if (rawSvg.includes('<svg')) {
+          const utf8Url = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(rawSvg)}`;
+          if (utf8Url !== qrImageUrl) {
+            setQrImageUrl(utf8Url);
+            return;
+          }
+        }
+      } catch {
+        // Continue to error display
+      }
+    }
+
+    const headerSig = qrImageUrl.startsWith('data:')
+      ? qrImageUrl.slice(0, Math.min(36, qrImageUrl.indexOf(',') > 0 ? qrImageUrl.indexOf(',') : 36))
+      : qrImageUrl.startsWith('http')
+        ? 'remote-url'
+        : 'unknown';
+    const lenInfo = qrImageUrl.length;
+
     setQrImageUrl('');
     setQrRenderSource('none');
     setQrCountdownSec(0);
     setQrMessage(
-      'Gambar QR gagal dimuat oleh browser. Pastikan Code.gs terbaru sudah di-deploy lalu klik "Tampilkan QR Code".'
+      `Gambar QR tidak dapat didekode browser (${headerSig}, ${lenInfo} karakter). Pastikan Code.gs terbaru sudah di-deploy (New version), lalu klik "Tampilkan QR Code".`
     );
   };
 

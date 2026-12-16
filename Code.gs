@@ -3891,32 +3891,129 @@ function waExtractQrFields_(raw) {
     return (b.priority ? 1 : 0) - (a.priority ? 1 : 0);
   });
 
+  function waSanitizeSvgToDataUri_(svgRaw) {
+    var m = String(svgRaw || '').match(/<svg[\s\S]*?<\/svg>/i);
+    if (!m || !m[0]) return '';
+    var svg = m[0];
+    // Chrome menolak render <svg> di dalam <img> jika atribut xmlns tidak ada
+    if (!/xmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/i.test(svg)) {
+      svg = svg.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+    }
+    var utf8Bytes = Utilities.newBlob(svg, 'image/svg+xml').getBytes();
+    return 'data:image/svg+xml;base64,' + Utilities.base64Encode(utf8Bytes);
+  }
+
+  function waNormalizeBase64Payload_(rawB64) {
+    var s = String(rawB64 || '').trim().replace(/^base64,/i, '');
+    if (/%[0-9A-Fa-f]{2}/.test(s)) {
+      try { s = decodeURIComponent(s); } catch (e) {}
+    }
+    s = s.replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/');
+    s = s.replace(/[^A-Za-z0-9+/=]/g, '');
+    var rem = s.length % 4;
+    if (rem === 2) s += '==';
+    else if (rem === 3) s += '=';
+    return s;
+  }
+
+  function waInspectAndFixDataUri_(rawUri, depth) {
+    if (depth > 3) return { qrImage: '', qrString: '' };
+    var s = String(rawUri || '').trim();
+    if (!s) return { qrImage: '', qrString: '' };
+    // Perbaiki double-prefix data:image/...;base64,data:image/...
+    var secondIdx = s.toLowerCase().indexOf('data:image/', 12);
+    if (secondIdx !== -1 && s.toLowerCase().indexOf('data:image/') === 0) {
+      s = s.slice(secondIdx);
+    }
+
+    var commaIdx = s.indexOf(',');
+    if (commaIdx === -1) return { qrImage: '', qrString: '' };
+    var header = s.slice(0, commaIdx).toLowerCase();
+    var bodyRaw = s.slice(commaIdx + 1);
+
+    // A) Non-base64 Data URI (mis. data:image/svg+xml;utf8,<svg ...> atau %3Csvg...)
+    //    JANGAN pernah menghapus spasi dari XML SVG!
+    if (header.indexOf(';base64') === -1) {
+      var decodedNonB64 = bodyRaw;
+      if (/%[0-9A-Fa-f]{2}/.test(decodedNonB64)) {
+        try { decodedNonB64 = decodeURIComponent(decodedNonB64); } catch (e) {}
+      }
+      var fixedSvg = waSanitizeSvgToDataUri_(decodedNonB64);
+      if (fixedSvg) return { qrImage: fixedSvg, qrString: '' };
+      return { qrImage: '', qrString: '' };
+    }
+
+    // B) Base64 Data URI — decode dan verifikasi magic bytes asli!
+    var cleanB64 = waNormalizeBase64Payload_(bodyRaw);
+    if (cleanB64.length < 24) return { qrImage: '', qrString: '' };
+    try {
+      var decodedBytes = Utilities.base64Decode(cleanB64);
+      var trueMime = waDetectImageMimeFromBytes_(decodedBytes);
+      if (trueMime) {
+        return {
+          qrImage: 'data:' + trueMime + ';base64,' + Utilities.base64Encode(decodedBytes),
+          qrString: ''
+        };
+      }
+      var decodedText = '';
+      try {
+        decodedText = Utilities.newBlob(decodedBytes).getDataAsString('UTF-8').trim();
+      } catch (eStr) {}
+      if (decodedText) {
+        if (decodedText.indexOf('<svg') !== -1) {
+          var fixedFromB64Svg = waSanitizeSvgToDataUri_(decodedText);
+          if (fixedFromB64Svg) return { qrImage: fixedFromB64Svg, qrString: '' };
+        }
+        if (/^data:image\//i.test(decodedText)) {
+          return waInspectAndFixDataUri_(decodedText, depth + 1);
+        }
+        if (/^https?:\/\//i.test(decodedText)) {
+          var embUrl = waDecodeQueryParam_(decodedText, 'chl') || waDecodeQueryParam_(decodedText, 'data') || waDecodeQueryParam_(decodedText, 'text');
+          if (embUrl && embUrl.length >= 12) return { qrImage: '', qrString: embUrl };
+          var fetched = waFetchRemoteQrAsDataUrl_(decodedText, apiKey);
+          if (fetched) return { qrImage: fetched, qrString: '' };
+        }
+        if (/^[0-9]+@[^\s]{12,}/.test(decodedText) || (decodedText.length >= 16 && decodedText.indexOf('<html') === -1 && decodedText.indexOf('<!DOCTYPE') === -1 && !/[\x00-\x08\x0E-\x1F]/.test(decodedText))) {
+          return { qrImage: '', qrString: decodedText };
+        }
+      }
+    } catch (eDec) {}
+
+    // Fallback: tetap kembalikan bila header MIME standar valid
+    var mimeMatch = header.match(/^data:(image\/[a-z0-9.+-]+)/i);
+    if (mimeMatch && mimeMatch[1]) {
+      return { qrImage: 'data:' + mimeMatch[1] + ';base64,' + cleanB64, qrString: '' };
+    }
+    return { qrImage: '', qrString: '' };
+  }
+
   for (var c = 0; c < candidates.length; c++) {
     var cand = candidates[c];
     var val = String(cand.val || '').trim().replace(/\\\//g, '/');
     if (!val) continue;
 
-    // 0) HTML/snippet yang mengandung <img src="data:image/..."> atau <svg>...</svg>
-    if (val.indexOf('<img') !== -1 || val.indexOf('<svg') !== -1) {
-      var imgTagMatch = val.match(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+/i);
-      if (imgTagMatch && imgTagMatch[0]) {
-        if (!qrImage) qrImage = imgTagMatch[0].replace(/\s+/g, '');
-        continue;
-      }
-      var svgTagMatch = val.match(/<svg[\s\S]*?<\/svg>/i);
-      if (svgTagMatch && svgTagMatch[0]) {
-        if (!qrImage) qrImage = 'data:image/svg+xml;base64,' + Utilities.base64Encode(svgTagMatch[0]);
-        continue;
-      }
+    // 0) Data URI gambar (PNG/JPEG/SVG/WebP — termasuk SVG non-base64 & reparasi MIME/base64!)
+    if (/^data:image\//i.test(val)) {
+      var verified = waInspectAndFixDataUri_(val, 0);
+      if (verified.qrString && !qrString) qrString = verified.qrString;
+      if (verified.qrImage && !qrImage) qrImage = verified.qrImage;
+      continue;
     }
 
-    // 1) Data URI gambar (PNG/JPEG/SVG/WebP)
-    if (/^data:image\//i.test(val)) {
-      var cleaned = val.replace(/\s+/g, '');
-      var secondIdx = cleaned.toLowerCase().indexOf('data:image/', 12);
-      if (secondIdx !== -1) cleaned = cleaned.slice(secondIdx);
-      if (!qrImage) qrImage = cleaned;
-      continue;
+    // 1) HTML/snippet yang mengandung <img src="data:image/..."> atau <svg>...</svg>
+    if (val.indexOf('<img') !== -1 || val.indexOf('<svg') !== -1) {
+      var imgSrcMatch = val.match(/src\s*=\s*["'](data:image\/[^"']+)["']/i);
+      if (imgSrcMatch && imgSrcMatch[1]) {
+        var verImg = waInspectAndFixDataUri_(imgSrcMatch[1], 0);
+        if (verImg.qrString && !qrString) qrString = verImg.qrString;
+        if (verImg.qrImage && !qrImage) qrImage = verImg.qrImage;
+        continue;
+      }
+      var fixedRawSvg = waSanitizeSvgToDataUri_(val);
+      if (fixedRawSvg) {
+        if (!qrImage) qrImage = fixedRawSvg;
+        continue;
+      }
     }
 
     // 2) URL gambar atau generator QR (mis. chart.googleapis.com / qrserver / wapisender URL)
@@ -3928,32 +4025,25 @@ function waExtractQrFields_(raw) {
       }
       if (!qrImage && cand.priority) {
         var proxied = waFetchRemoteQrAsDataUrl_(val, apiKey);
-        if (proxied) qrImage = proxied;
+        if (proxied) {
+          var verProxied = waInspectAndFixDataUri_(proxied, 0);
+          if (verProxied.qrString && !qrString) qrString = verProxied.qrString;
+          if (verProxied.qrImage && !qrImage) qrImage = verProxied.qrImage;
+        }
       }
       continue;
     }
 
     // 3) Raw Base64 PNG/JPEG/GIF/WebP/SVG tanpa prefix data:image/
-    var compact = val.replace(/^base64,/i, '').replace(/\s+/g, '');
-    if (compact.length > 80 && /^[A-Za-z0-9+/=_-]+$/.test(compact)) {
-      if (compact.indexOf('iVBORw0KGgo') === 0) {
-        if (!qrImage) qrImage = 'data:image/png;base64,' + compact;
+    var compact = waNormalizeBase64Payload_(val);
+    if (compact.length > 80 && /^[A-Za-z0-9+/=]+$/.test(compact)) {
+      var verRawB64 = waInspectAndFixDataUri_('data:image/png;base64,' + compact, 0);
+      if (verRawB64.qrString && !qrString) {
+        qrString = verRawB64.qrString;
         continue;
       }
-      if (compact.indexOf('/9j/') === 0) {
-        if (!qrImage) qrImage = 'data:image/jpeg;base64,' + compact;
-        continue;
-      }
-      if (compact.indexOf('PHN2Zy') === 0 || compact.indexOf('PD94bW') === 0) {
-        if (!qrImage) qrImage = 'data:image/svg+xml;base64,' + compact;
-        continue;
-      }
-      if (compact.indexOf('R0lGOD') === 0) {
-        if (!qrImage) qrImage = 'data:image/gif;base64,' + compact;
-        continue;
-      }
-      if (compact.indexOf('UklGR') === 0) {
-        if (!qrImage) qrImage = 'data:image/webp;base64,' + compact;
+      if (verRawB64.qrImage && !qrImage) {
+        qrImage = verRawB64.qrImage;
         continue;
       }
     }
