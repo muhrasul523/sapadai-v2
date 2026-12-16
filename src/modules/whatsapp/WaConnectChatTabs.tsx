@@ -157,6 +157,15 @@ function detectImageMimeFromBytes(bytes: Uint8Array): string {
   return '';
 }
 
+function isWhatsAppQrPayload(rawValue: string): boolean {
+  const s = String(rawValue || '').trim();
+  return (
+    /^https?:\/\/(?:www\.)?wa\.me\/settings\/linked_devices#/i.test(s) ||
+    /#[0-9]+@[^\s]{12,}/.test(s) ||
+    /^[0-9]+@[^\s]{12,}/.test(s)
+  );
+}
+
 function inspectAndRepairDataUri(
   rawValue: string,
   depth = 0
@@ -164,6 +173,11 @@ function inspectAndRepairDataUri(
   if (depth > 3) return { imageUrl: '', extractedQrText: '' };
   const trimmed = String(rawValue || '').trim().replace(/\\\//g, '/');
   if (!trimmed) return { imageUrl: '', extractedQrText: '' };
+
+  // WhatsApp official QR payload (including https://wa.me/settings/linked_devices#2@...)
+  if (isWhatsAppQrPayload(trimmed)) {
+    return { imageUrl: '', extractedQrText: trimmed };
+  }
 
   // Fix accidental double data URI prefix
   const doublePrefixMatch = trimmed.match(
@@ -229,6 +243,9 @@ function inspectAndRepairDataUri(
 
     const decodedText = new TextDecoder('utf-8', { fatal: false }).decode(bytes).trim();
     if (decodedText) {
+      if (isWhatsAppQrPayload(decodedText)) {
+        return { imageUrl: '', extractedQrText: decodedText };
+      }
       if (decodedText.includes('<svg')) {
         const fixedSvg = sanitizeSvgToDataUri(decodedText);
         if (fixedSvg) return { imageUrl: fixedSvg, extractedQrText: '' };
@@ -242,11 +259,10 @@ function inspectAndRepairDataUri(
         return { imageUrl: decodedText, extractedQrText: '' };
       }
       if (
-        /^[0-9]+@[^\s]{12,}/.test(decodedText) ||
-        (decodedText.length >= 16 &&
-          !decodedText.includes('<html') &&
-          !decodedText.includes('<!DOCTYPE') &&
-          !/[\x00-\x08\x0E-\x1F]/.test(decodedText))
+        decodedText.length >= 16 &&
+        !decodedText.includes('<html') &&
+        !decodedText.includes('<!DOCTYPE') &&
+        !/[\x00-\x08\x0E-\x1F]/.test(decodedText)
       ) {
         return { imageUrl: '', extractedQrText: decodedText };
       }
@@ -278,7 +294,11 @@ async function resolveRenderableQr(
   const inspectedStr = rawStr ? inspectAndRepairDataUri(rawStr) : { imageUrl: '', extractedQrText: '' };
 
   let candidateQrString = '';
-  if (
+  if (isWhatsAppQrPayload(rawStr)) {
+    candidateQrString = rawStr;
+  } else if (isWhatsAppQrPayload(rawImg)) {
+    candidateQrString = rawImg;
+  } else if (
     rawStr &&
     !/^data:image\//i.test(rawStr) &&
     !/^https?:\/\//i.test(rawStr) &&

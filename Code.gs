@@ -4054,9 +4054,13 @@ function waExtractQrFields_(raw) {
     var val = String(cand.val || '').trim().replace(/\\\//g, '/');
     if (!val) continue;
 
-    // 0) Raw WhatsApp QR string HARUS dicek PERTAMA sebelum normalisasi Base64
-    //    (agar karakter '@' dan ',' tidak pernah terhapus!)
-    if (/^[0-9]+@[^\s]{12,}/.test(val)) {
+    // 0) Raw WhatsApp QR string HARUS dicek PERTAMA sebelum URL fetch & normalisasi Base64
+    //    Mendukung format modern "https://wa.me/settings/linked_devices#2@..." maupun klasik "2@..."
+    if (
+      /^https?:\/\/(?:www\.)?wa\.me\/settings\/linked_devices#/i.test(val) ||
+      /#[0-9]+@[^\s]{12,}/.test(val) ||
+      /^[0-9]+@[^\s]{12,}/.test(val)
+    ) {
       if (!qrString) qrString = val;
       continue;
     }
