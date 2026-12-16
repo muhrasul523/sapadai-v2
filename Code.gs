@@ -3567,6 +3567,20 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds, queryObj) {
 
     var res = UrlFetchApp.fetch(url, options);
     var code = res.getResponseCode();
+    var headers = res.getHeaders() || {};
+    var contentType = String(headers['Content-Type'] || headers['content-type'] || '').toLowerCase();
+
+    // Jika endpoint langsung mengembalikan gambar biner (mis. PNG/SVG QR Code)
+    if (code >= 200 && code < 300 && contentType.indexOf('image/') === 0) {
+      var mimeClean = contentType.split(';')[0].trim() || 'image/png';
+      var b64Img = Utilities.base64Encode(res.getBlob().getBytes());
+      return {
+        ok: true,
+        status: code,
+        data: { qr_image: 'data:' + mimeClean + ';base64,' + b64Img }
+      };
+    }
+
     var text = res.getContentText() || '';
     var parsed = null;
     try { parsed = JSON.parse(text); } catch (e) {}
@@ -3725,6 +3739,139 @@ function waExtractDevicesList_(raw) {
   return [];
 }
 
+function waDecodeQueryParam_(urlStr, paramName) {
+  var re = new RegExp('[?&]' + paramName + '=([^&#]+)', 'i');
+  var m = String(urlStr || '').match(re);
+  if (!m || !m[1]) return '';
+  try {
+    return decodeURIComponent(m[1].replace(/\+/g, ' '));
+  } catch (e) {
+    return m[1];
+  }
+}
+
+function waFetchRemoteQrAsDataUrl_(imgUrl, apiKey) {
+  try {
+    var fetchRes = UrlFetchApp.fetch(imgUrl, {
+      method: 'get',
+      headers: apiKey ? { Authorization: 'Bearer ' + apiKey } : {},
+      muteHttpExceptions: true,
+      followRedirects: true
+    });
+    var code = fetchRes.getResponseCode();
+    if (code >= 200 && code < 300) {
+      var h = fetchRes.getHeaders() || {};
+      var ct = String(h['Content-Type'] || h['content-type'] || '').toLowerCase();
+      if (ct.indexOf('image/') === 0) {
+        var mime = ct.split(';')[0].trim();
+        var bytes = fetchRes.getBlob().getBytes();
+        if (bytes && bytes.length > 64) {
+          return 'data:' + mime + ';base64,' + Utilities.base64Encode(bytes);
+        }
+      }
+      var bodyTxt = String(fetchRes.getContentText() || '').trim();
+      if (bodyTxt.indexOf('<svg') === 0) {
+        return 'data:image/svg+xml;base64,' + Utilities.base64Encode(bodyTxt);
+      }
+    }
+  } catch (e) {}
+  return '';
+}
+
+function waExtractQrFields_(raw) {
+  var qrString = '';
+  var qrImage = '';
+  var apiKey = getProp_('WAPISENDER_API_KEY', '').trim();
+
+  var candidates = [];
+  function collectFromObj(o, depth) {
+    if (!o || depth > 3) return;
+    if (typeof o === 'string') {
+      candidates.push({ key: 'raw', val: o });
+      return;
+    }
+    if (typeof o !== 'object' || Array.isArray(o)) return;
+    var keys = ['qr', 'qr_raw', 'qr_text', 'qr_string', 'qrString', 'qr_code', 'qrcode', 'code', 'qr_image', 'qrImage', 'qr_base64', 'qrBase64', 'image', 'base64', 'url'];
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i];
+      if (typeof o[k] === 'string' && o[k].trim()) {
+        candidates.push({ key: k, val: o[k].trim() });
+      }
+    }
+    if (o.data && typeof o.data === 'object') collectFromObj(o.data, depth + 1);
+    if (o.device && typeof o.device === 'object') collectFromObj(o.device, depth + 1);
+    if (o.result && typeof o.result === 'object') collectFromObj(o.result, depth + 1);
+  }
+  collectFromObj(raw, 0);
+
+  for (var c = 0; c < candidates.length; c++) {
+    var val = String(candidates[c].val || '').trim();
+    if (!val) continue;
+
+    // 1) Data URI gambar (PNG/JPEG/SVG/WebP)
+    if (val.indexOf('data:image/') === 0) {
+      var cleaned = val.replace(/\s+/g, '');
+      // Perbaiki double-prefix data:image/...;base64,data:image/...
+      var secondIdx = cleaned.indexOf('data:image/', 12);
+      if (secondIdx !== -1) cleaned = cleaned.slice(secondIdx);
+      if (!qrImage) qrImage = cleaned;
+      continue;
+    }
+
+    // 2) Raw SVG markup
+    if (val.indexOf('<svg') === 0) {
+      if (!qrImage) qrImage = 'data:image/svg+xml;base64,' + Utilities.base64Encode(val);
+      continue;
+    }
+
+    // 3) URL gambar atau generator QR (mis. chart.googleapis.com / qrserver / wapisender URL)
+    if (/^https?:\/\//i.test(val)) {
+      var embedded = waDecodeQueryParam_(val, 'chl') || waDecodeQueryParam_(val, 'data') || waDecodeQueryParam_(val, 'text');
+      if (embedded && embedded.length >= 12) {
+        if (!qrString) qrString = embedded;
+        continue;
+      }
+      if (!qrImage) {
+        var proxied = waFetchRemoteQrAsDataUrl_(val, apiKey);
+        if (proxied) qrImage = proxied;
+      }
+      continue;
+    }
+
+    // 4) Raw Base64 PNG/JPEG/GIF/WebP/SVG tanpa prefix data:image/
+    var compact = val.replace(/\s+/g, '');
+    if (compact.length > 120 && /^[A-Za-z0-9+/=]+$/.test(compact)) {
+      if (compact.indexOf('iVBORw0KGgo') === 0) {
+        if (!qrImage) qrImage = 'data:image/png;base64,' + compact;
+        continue;
+      }
+      if (compact.indexOf('/9j/') === 0) {
+        if (!qrImage) qrImage = 'data:image/jpeg;base64,' + compact;
+        continue;
+      }
+      if (compact.indexOf('PHN2Zy') === 0 || compact.indexOf('PD94bW') === 0) {
+        if (!qrImage) qrImage = 'data:image/svg+xml;base64,' + compact;
+        continue;
+      }
+      if (compact.indexOf('R0lGOD') === 0) {
+        if (!qrImage) qrImage = 'data:image/gif;base64,' + compact;
+        continue;
+      }
+      if (compact.indexOf('UklGR') === 0) {
+        if (!qrImage) qrImage = 'data:image/webp;base64,' + compact;
+        continue;
+      }
+    }
+
+    // 5) Raw WhatsApp QR string (contoh: "2@xxxx,xxxx,xxxx,xxxx")
+    if (val.length >= 16 && val.indexOf('<!DOCTYPE') === -1 && val.indexOf('<html') === -1) {
+      if (!qrString) qrString = val;
+    }
+  }
+
+  return { qrString: qrString, qrImage: qrImage };
+}
+
 function waGetStatus_(payload) {
   var guard = assertWaRole_(payload);
   if (!guard.ok) return guard;
@@ -3744,10 +3891,15 @@ function waGetStatus_(payload) {
   var availableDevices = [];
   var lastErr = '';
 
-  // 1) Coba ambil daftar device (/devices) agar langsung tahu status & bisa switch multi-device
-  var devListPaths = ['/devices', '/device/list'];
-  for (var d = 0; d < devListPaths.length; d++) {
-    var listRes = wapisenderApiRequest_('GET', devListPaths[d], null);
+  // 1) Coba ambil daftar device (GET/POST /devices) agar bisa multi-device switcher
+  var devListAttempts = [
+    { method: 'GET', path: '/devices' },
+    { method: 'POST', path: '/devices' },
+    { method: 'GET', path: '/device/list' },
+    { method: 'POST', path: '/device/list' }
+  ];
+  for (var d = 0; d < devListAttempts.length; d++) {
+    var listRes = wapisenderApiRequest_(devListAttempts[d].method, devListAttempts[d].path, devListAttempts[d].method === 'POST' ? {} : null);
     if (listRes.ok) {
       var listArr = waExtractDevicesList_(listRes.data);
       if (listArr.length > 0) {
@@ -3793,7 +3945,7 @@ function waGetStatus_(payload) {
             availableDevices: availableDevices,
             message: matched.connected
               ? 'Perangkat WhatsApp terhubung dan siap digunakan.'
-              : ('Status perangkat: ' + (matched.status || 'Terputus')),
+              : ('Status perangkat: ' + (matched.status || 'Belum terhubung — silakan Scan QR.')),
             gatewayMeta: meta,
             timestamp: nowWita_()
           };
@@ -3813,15 +3965,17 @@ function waGetStatus_(payload) {
     }
   }
 
-  // 2) Coba endpoint status/info standar Wapisender
+  // 2) Coba endpoint status/info standar Wapisender (GET & POST)
   var attempts = [
+    { method: 'POST', path: '/device/info' },
     { method: 'GET', path: '/device/info' },
-    { method: 'GET', path: '/device' },
+    { method: 'POST', path: '/device/status' },
     { method: 'GET', path: '/device/status' },
-    { method: 'GET', path: '/devices/' + encodeURIComponent(activeDeviceKey) }
+    { method: 'POST', path: '/device' },
+    { method: 'GET', path: '/device' }
   ];
   for (var i = 0; i < attempts.length; i++) {
-    var res = wapisenderApiRequest_(attempts[i].method, attempts[i].path, null);
+    var res = wapisenderApiRequest_(attempts[i].method, attempts[i].path, attempts[i].method === 'POST' ? {} : null);
     if (res.ok) {
       var obj = waExtractObj_(res.data);
       var rawState = String(obj.status || obj.connection_status || obj.state || obj.device_status || (res.data && res.data.status) || '').toLowerCase();
@@ -3843,7 +3997,7 @@ function waGetStatus_(payload) {
         pushName: String(obj.name || obj.push_name || obj.pushName || obj.device_name || obj.label || '').trim() || meta.lastDeviceName,
         platform: String(obj.platform || obj.os || '').trim(),
         availableDevices: availableDevices,
-        message: isConn ? 'Perangkat WhatsApp terhubung dan siap digunakan.' : ('Status perangkat: ' + (rawState || 'Terputus')),
+        message: isConn ? 'Perangkat WhatsApp terhubung dan siap digunakan.' : 'Perangkat belum terhubung. Silakan Scan QR atau gunakan Passkey.',
         gatewayMeta: meta,
         timestamp: nowWita_()
       };
@@ -3852,83 +4006,62 @@ function waGetStatus_(payload) {
     if (res.status === 401 || res.status === 403) break;
   }
 
-  // 3) Probe definitif Wapisender: GET /groups (endpoint yang pasti tersedia)
-  var grpProbe = wapisenderApiRequest_('GET', '/groups', null);
-  if (grpProbe.ok) {
-    var grpArr = Array.isArray(grpProbe.data)
-      ? grpProbe.data
-      : (grpProbe.data && Array.isArray(grpProbe.data.groups) ? grpProbe.data.groups
-      : (grpProbe.data && Array.isArray(grpProbe.data.data) ? grpProbe.data.data : []));
-    return {
-      ok: true,
-      connected: true,
-      status: 'connected',
-      phone: meta.lastDevicePhone,
-      pushName: meta.lastDeviceName,
-      groupCount: grpArr.length,
-      availableDevices: availableDevices,
-      message: 'Perangkat WhatsApp terhubung & aktif di Wapisender (' + grpArr.length + ' grup terdeteksi).',
-      gatewayMeta: meta,
-      timestamp: nowWita_()
-    };
-  }
-  var grpErr = String(grpProbe.error || '');
-  if (/already\s+connected/i.test(grpErr)) {
-    return {
-      ok: true,
-      connected: true,
-      status: 'connected',
-      phone: meta.lastDevicePhone,
-      pushName: meta.lastDeviceName,
-      availableDevices: availableDevices,
-      message: 'Perangkat WhatsApp terhubung dan aktif.',
-      gatewayMeta: meta,
-      timestamp: nowWita_()
-    };
-  }
-
-  // 4) Probe tambahan: GET /device/qr (mengembalikan "Device already connected" jika sudah konek!)
-  var qrProbe = wapisenderApiRequest_('GET', '/device/qr', null);
-  if (qrProbe.ok) {
-    var qObj = waExtractObj_(qrProbe.data);
-    var qState = String(qObj.status || qObj.state || '').toLowerCase();
-    var qConn = Boolean(qObj.connected === true || qState === 'connected' || qState === 'online');
-    return {
-      ok: true,
-      connected: qConn,
-      status: qConn ? 'connected' : 'need_scan',
-      phone: meta.lastDevicePhone,
-      pushName: meta.lastDeviceName,
-      availableDevices: availableDevices,
-      message: qConn ? 'Perangkat WhatsApp terhubung dan aktif.' : 'Perangkat belum terhubung. Silakan Scan QR atau minta Passkey.',
-      gatewayMeta: meta,
-      timestamp: nowWita_()
-    };
-  }
-  if (/already\s+connected/i.test(String(qrProbe.error || ''))) {
-    return {
-      ok: true,
-      connected: true,
-      status: 'connected',
-      phone: meta.lastDevicePhone,
-      pushName: meta.lastDeviceName,
-      availableDevices: availableDevices,
-      message: 'Perangkat WhatsApp sudah terhubung di Wapisender.',
-      gatewayMeta: meta,
-      timestamp: nowWita_()
-    };
-  }
-
-  if (/must\s+be\s+connected|not\s+connected|disconnected/i.test(grpErr)) {
-    return {
-      ok: true,
-      connected: false,
-      status: 'disconnected',
-      availableDevices: availableDevices,
-      message: 'Perangkat belum terhubung di Wapisender. Silakan Scan QR atau gunakan Passkey.',
-      gatewayMeta: meta,
-      timestamp: nowWita_()
-    };
+  // 3) Probe definitif Wapisender: /device/qr (GET & POST)
+  //    - Jika sudah konek -> Wapisender mengembalikan "Device already connected" (atau connected: true)
+  //    - Jika belum konek -> Wapisender mengembalikan QR Code (200 OK) -> status 'need_scan' (BUKAN error!)
+  var qrProbeAttempts = [
+    { method: 'GET', path: '/device/qr' },
+    { method: 'POST', path: '/device/qr' }
+  ];
+  for (var q = 0; q < qrProbeAttempts.length; q++) {
+    var qrProbe = wapisenderApiRequest_(qrProbeAttempts[q].method, qrProbeAttempts[q].path, qrProbeAttempts[q].method === 'POST' ? {} : null);
+    if (qrProbe.ok) {
+      var qObj = waExtractObj_(qrProbe.data);
+      var qState = String(qObj.status || qObj.connection_status || qObj.state || '').toLowerCase();
+      var qConn = Boolean(qObj.connected === true || qObj.is_connected === true || qState === 'connected' || qState === 'online');
+      var extracted = waExtractQrFields_(qrProbe.data);
+      return {
+        ok: true,
+        connected: qConn,
+        status: qConn ? 'connected' : 'need_scan',
+        phone: normalizeWhatsApp_(String(qObj.phone || qObj.number || '').split('@')[0].split(':')[0]) || meta.lastDevicePhone,
+        pushName: String(qObj.name || qObj.push_name || '').trim() || meta.lastDeviceName,
+        qrCode: extracted.qrImage || extracted.qrString || '',
+        availableDevices: availableDevices,
+        message: qConn
+          ? 'Perangkat WhatsApp terhubung dan aktif di Wapisender.'
+          : 'Perangkat siap ditautkan. Silakan Scan QR Code di bawah menggunakan WhatsApp HP.',
+        gatewayMeta: meta,
+        timestamp: nowWita_()
+      };
+    }
+    var qErr = String(qrProbe.error || '');
+    if (/already\s+connected/i.test(qErr)) {
+      return {
+        ok: true,
+        connected: true,
+        status: 'connected',
+        phone: meta.lastDevicePhone,
+        pushName: meta.lastDeviceName,
+        availableDevices: availableDevices,
+        message: 'Perangkat WhatsApp sudah terhubung & aktif di Wapisender.',
+        gatewayMeta: meta,
+        timestamp: nowWita_()
+      };
+    }
+    if (/must\s+be\s+connected|not\s+connected|disconnected/i.test(qErr)) {
+      return {
+        ok: true,
+        connected: false,
+        status: 'disconnected',
+        availableDevices: availableDevices,
+        message: 'Perangkat belum terhubung di Wapisender. Silakan Scan QR atau gunakan Passkey.',
+        gatewayMeta: meta,
+        timestamp: nowWita_()
+      };
+    }
+    lastErr = qErr || lastErr;
+    if (qrProbe.status === 401 || qrProbe.status === 403) break;
   }
 
   return {
@@ -3936,7 +4069,7 @@ function waGetStatus_(payload) {
     connected: false,
     status: 'error',
     availableDevices: availableDevices,
-    error: grpErr || lastErr || 'Gagal memeriksa status Wapisender.',
+    error: lastErr || 'Gagal memeriksa status Wapisender.',
     gatewayMeta: meta,
     timestamp: nowWita_()
   };
@@ -3959,23 +4092,23 @@ function waGetQr_(payload) {
       var obj = waExtractObj_(res.data);
       var rawState = String(obj.status || obj.connection_status || obj.state || '').toLowerCase();
       var isConn = Boolean(obj.connected === true || obj.is_connected === true || rawState === 'connected' || rawState === 'online');
-      var qrVal = String(
-        obj.qr_image || obj.qr_base64 || obj.qr || obj.qr_code || obj.qrcode ||
-        (res.data && (res.data.qr || res.data.qr_code || res.data.qr_image)) || ''
-      ).trim();
-      var isDataImg = qrVal.indexOf('data:image/') === 0 || /^https?:\/\//i.test(qrVal);
-      if (isConn || qrVal) {
+      var extracted = waExtractQrFields_(res.data);
+      if (isConn || extracted.qrString || extracted.qrImage) {
         return {
           ok: true,
           connected: isConn,
           status: isConn ? 'connected' : (rawState || 'need_scan'),
-          qrImage: isDataImg ? qrVal : '',
-          qrString: isDataImg ? '' : qrVal,
-          message: isConn ? 'Perangkat WhatsApp sudah terhubung.' : 'Scan QR Code melalui WhatsApp -> Perangkat Tertaut.',
+          qrImage: extracted.qrImage,
+          qrString: extracted.qrString,
+          message: isConn
+            ? 'Perangkat WhatsApp sudah terhubung.'
+            : 'Scan QR Code melalui WhatsApp -> Perangkat Tertaut -> Tautkan Perangkat.',
           gatewayMeta: meta,
           timestamp: nowWita_()
         };
       }
+      var keysFound = (obj && typeof obj === 'object') ? Object.keys(obj).join(', ') : typeof res.data;
+      lastErr = 'Respons QR Wapisender belum memuat gambar/kode QR (field: ' + keysFound + '). Coba klik Segarkan QR beberapa detik lagi.';
     } else {
       lastErr = String(res.error || '');
       if (/already\s+connected/i.test(lastErr)) {
@@ -4142,9 +4275,13 @@ function waListGroups_(payload) {
   var guard = assertWaRole_(payload, false);
   if (!guard.ok) return guard;
   var attempts = [
-    { method: 'GET', path: '/groups' },
+    { method: 'POST', path: '/group/list' },
     { method: 'GET', path: '/group/list' },
-    { method: 'POST', path: '/groups/list' }
+    { method: 'POST', path: '/groups/list' },
+    { method: 'GET', path: '/groups' },
+    { method: 'POST', path: '/groups' },
+    { method: 'GET', path: '/device/groups' },
+    { method: 'POST', path: '/device/groups' }
   ];
   var lastErr = '';
   for (var i = 0; i < attempts.length; i++) {

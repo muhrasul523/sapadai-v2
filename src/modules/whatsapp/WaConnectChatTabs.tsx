@@ -85,6 +85,146 @@ interface WaConnectTabProps {
   onToast: (msg: string) => void;
 }
 
+function extractQrPayloadFromUrl(rawUrl: string): string {
+  try {
+    const u = new URL(rawUrl);
+    for (const key of ['chl', 'data', 'text', 'qr', 'code']) {
+      const val = u.searchParams.get(key);
+      if (val && val.trim().length >= 16) {
+        return val.trim();
+      }
+    }
+  } catch {
+    // Not a parseable URL
+  }
+  return '';
+}
+
+function normalizeQrImageDataUri(rawValue: string): string {
+  const trimmed = String(rawValue || '').trim();
+  if (!trimmed) return '';
+
+  // Fix accidental double data URI prefix
+  const doublePrefixMatch = trimmed.match(
+    /^data:image\/[^;]+;base64,\s*(data:image\/[\s\S]+)$/i
+  );
+  const cleaned = doublePrefixMatch ? doublePrefixMatch[1].trim() : trimmed;
+
+  if (/^data:image\//i.test(cleaned)) {
+    const commaIdx = cleaned.indexOf(',');
+    if (commaIdx > 0) {
+      const header = cleaned.slice(0, commaIdx + 1);
+      const body = cleaned.slice(commaIdx + 1).replace(/\s+/g, '');
+      return body.length >= 24 ? `${header}${body}` : '';
+    }
+    return '';
+  }
+
+  if (cleaned.startsWith('<svg') || cleaned.startsWith('<?xml')) {
+    try {
+      const encoded = window.btoa(unescape(encodeURIComponent(cleaned)));
+      return `data:image/svg+xml;base64,${encoded}`;
+    } catch {
+      return '';
+    }
+  }
+
+  // Raw unprefixed base64 image signatures
+  const compact = cleaned.replace(/\s+/g, '');
+  if (compact.length >= 40 && /^[A-Za-z0-9+/=_-]+$/.test(compact)) {
+    if (compact.startsWith('iVBORw0KGgo')) return `data:image/png;base64,${compact}`;
+    if (compact.startsWith('/9j/')) return `data:image/jpeg;base64,${compact}`;
+    if (compact.startsWith('PHN2Zy') || compact.startsWith('PD94bW')) {
+      return `data:image/svg+xml;base64,${compact}`;
+    }
+    if (compact.startsWith('R0lGOD')) return `data:image/gif;base64,${compact}`;
+    if (compact.startsWith('UklGR')) return `data:image/webp;base64,${compact}`;
+  }
+
+  if (/^https?:\/\//i.test(cleaned)) {
+    return cleaned;
+  }
+
+  return '';
+}
+
+async function resolveRenderableQr(
+  qrString?: string,
+  qrImage?: string
+): Promise<{
+  dataUrl: string;
+  source: 'local-canvas' | 'server-image' | 'none';
+  rawQrString: string;
+}> {
+  const rawStr = String(qrString || '').trim();
+  const rawImg = String(qrImage || '').trim();
+
+  // Extract raw QR payload if present directly or embedded inside an external QR generator URL
+  let candidateQrString = '';
+  if (
+    rawStr &&
+    !/^data:image\//i.test(rawStr) &&
+    !/^https?:\/\//i.test(rawStr) &&
+    !rawStr.startsWith('<svg') &&
+    !rawStr.startsWith('iVBORw0KGgo')
+  ) {
+    candidateQrString = rawStr;
+  }
+  if (!candidateQrString && /^https?:\/\//i.test(rawImg)) {
+    const embedded = extractQrPayloadFromUrl(rawImg);
+    if (embedded) candidateQrString = embedded;
+  }
+  if (
+    !candidateQrString &&
+    rawImg &&
+    !/^data:image\//i.test(rawImg) &&
+    !/^https?:\/\//i.test(rawImg) &&
+    !rawImg.startsWith('<svg') &&
+    !rawImg.startsWith('<?xml') &&
+    !rawImg.startsWith('iVBORw0KGgo') &&
+    !rawImg.startsWith('/9j/') &&
+    !rawImg.startsWith('PHN2Zy') &&
+    !rawImg.startsWith('R0lGOD') &&
+    !rawImg.startsWith('UklGR') &&
+    rawImg.length >= 16
+  ) {
+    candidateQrString = rawImg;
+  }
+
+  // Always prefer local canvas rendering when raw QR string is available (100% reliable, never broken <img>)
+  if (candidateQrString) {
+    try {
+      const localDataUrl = await QRCode.toDataURL(candidateQrString, {
+        width: 280,
+        margin: 2,
+        errorCorrectionLevel: 'M',
+        color: { dark: '#0f172a', light: '#ffffff' },
+      });
+      if (localDataUrl) {
+        return {
+          dataUrl: localDataUrl,
+          source: 'local-canvas',
+          rawQrString: candidateQrString,
+        };
+      }
+    } catch {
+      // Fall through to server image if QRCode library throws on unexpected payload
+    }
+  }
+
+  // Otherwise use sanitized image Data URI (or URL) from server
+  const normalizedImg = normalizeQrImageDataUri(rawImg || rawStr);
+  if (normalizedImg) {
+    return {
+      dataUrl: normalizedImg,
+      source: 'server-image',
+      rawQrString: candidateQrString,
+    };
+  }
+
+  return { dataUrl: '', source: 'none', rawQrString: '' };
+}
+
 export const WaConnectTab: React.FC<WaConnectTabProps> = ({
   role,
   actor,
@@ -96,7 +236,10 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
   const isSuperAdmin = role === 'super_admin';
   const [qrLoading, setQrLoading] = useState(false);
   const [qrImageUrl, setQrImageUrl] = useState('');
+  const [qrFallbackString, setQrFallbackString] = useState('');
+  const [qrRenderSource, setQrRenderSource] = useState<'local-canvas' | 'server-image' | 'none'>('none');
   const [qrMessage, setQrMessage] = useState('');
+  const [qrCountdownSec, setQrCountdownSec] = useState(0);
   const [autoPoll, setAutoPoll] = useState(false);
 
   const [pairingPhone, setPairingPhone] = useState('');
@@ -122,6 +265,9 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
   const [copiedWebhookUrl, setCopiedWebhookUrl] = useState(false);
 
   const connected = Boolean(deviceStatus?.connected);
+  const statusKey = (deviceStatus?.status || '').toLowerCase();
+  const isNeedScan = !connected && (statusKey === 'need_scan' || statusKey === 'disconnected' || statusKey === 'connecting');
+  const isStatusError = !connected && statusKey === 'error';
   const meta = deviceStatus?.gatewayMeta;
   const availableDevices = deviceStatus?.availableDevices || [];
 
@@ -142,59 +288,136 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
     if (meta?.baseUrl) setCredBaseUrl(meta.baseUrl);
   }, [meta?.baseUrl]);
 
-  // Auto-poll status every 6 seconds while QR/Passkey is active and not yet connected
+  // Auto-render QR immediately if waGetStatus returned a fresh QR payload (status: 'need_scan')
+  useEffect(() => {
+    if (!isSuperAdmin || connected || qrImageUrl || qrLoading) return;
+    const initialQr = String(deviceStatus?.qrCode || '').trim();
+    if (!initialQr) return;
+    let cancelled = false;
+    void resolveRenderableQr(undefined, initialQr).then((resolved) => {
+      if (cancelled || !resolved.dataUrl) return;
+      setQrImageUrl(resolved.dataUrl);
+      setQrFallbackString(resolved.rawQrString);
+      setQrRenderSource(resolved.source);
+      setQrMessage('Scan QR Code melalui WhatsApp → Perangkat Tertaut → Tautkan Perangkat.');
+      setQrCountdownSec(45);
+      setAutoPoll(true);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [isSuperAdmin, connected, deviceStatus?.qrCode, qrImageUrl, qrLoading]);
+
+  // Auto-poll connection status every 5 seconds while QR/Passkey is active and not yet connected
   useEffect(() => {
     if (!autoPoll || connected) return;
     const timer = window.setInterval(() => {
       void onRefreshStatus();
-    }, 6000);
+    }, 5000);
     return () => window.clearInterval(timer);
   }, [autoPoll, connected, onRefreshStatus]);
 
+  // Stop polling & clear QR immediately when connection succeeds
   useEffect(() => {
-    if (connected && autoPoll) {
+    if (connected) {
+      if (autoPoll) {
+        onToast('WhatsApp berhasil terhubung ke Wapisender!');
+      }
       setAutoPoll(false);
       setQrImageUrl('');
+      setQrFallbackString('');
+      setQrRenderSource('none');
+      setQrCountdownSec(0);
       setPairingCode('');
     }
-  }, [connected, autoPoll]);
+  }, [connected, autoPoll, onToast]);
 
-  const handleLoadQr = async () => {
+  const handleLoadQr = async (silent = false) => {
     setQrLoading(true);
-    setQrMessage('');
+    if (!silent) setQrMessage('');
     try {
       const res = await apiService.waGetQr(actor);
       if (res.ok) {
         if (res.connected) {
           setQrImageUrl('');
+          setQrFallbackString('');
+          setQrRenderSource('none');
+          setQrCountdownSec(0);
           setQrMessage('Perangkat WhatsApp sudah terhubung.');
           await onRefreshStatus();
           return;
         }
-        if (res.qrImage) {
-          setQrImageUrl(res.qrImage);
-          setQrMessage(res.message || 'Scan QR Code melalui WhatsApp -> Perangkat Tertaut.');
-          setAutoPoll(true);
-        } else if (res.qrString) {
-          // Render locally on canvas/dataURL — NEVER send QR string to external web services
-          const dataUrl = await QRCode.toDataURL(res.qrString, {
-            width: 260,
-            margin: 2,
-            color: { dark: '#0f172a', light: '#ffffff' },
-          });
-          setQrImageUrl(dataUrl);
-          setQrMessage(res.message || 'Scan QR Code melalui WhatsApp -> Perangkat Tertaut.');
+        const resolved = await resolveRenderableQr(res.qrString, res.qrImage);
+        if (resolved.dataUrl) {
+          setQrImageUrl(resolved.dataUrl);
+          setQrFallbackString(resolved.rawQrString);
+          setQrRenderSource(resolved.source);
+          setQrMessage(
+            res.message || 'Scan QR Code melalui WhatsApp → Perangkat Tertaut → Tautkan Perangkat.'
+          );
+          setQrCountdownSec(45);
           setAutoPoll(true);
         } else {
-          setQrMessage('QR Code kosong. Coba klik segarkan kembali.');
+          setQrImageUrl('');
+          setQrRenderSource('none');
+          setQrCountdownSec(0);
+          const emptyMsg =
+            res.error ||
+            'QR Code belum siap atau format respons tidak dikenali. Klik Segarkan QR atau Sambung Ulang.';
+          setQrMessage(emptyMsg);
+          if (!silent) onToast(emptyMsg);
         }
       } else {
-        setQrMessage(res.error || 'Gagal memuat QR Code dari Wapisender.');
-        onToast(res.error || 'Gagal memuat QR Code.');
+        const errMsg = res.error || 'Gagal memuat QR Code dari Wapisender.';
+        setQrMessage(errMsg);
+        if (!silent) onToast(errMsg);
       }
     } finally {
       setQrLoading(false);
     }
+  };
+
+  // Keep WhatsApp QR fresh: countdown 45s and auto-refresh before token expires
+  useEffect(() => {
+    if (!qrImageUrl || connected || qrLoading) return;
+    if (qrCountdownSec <= 0) return;
+    const tick = window.setTimeout(() => {
+      if (qrCountdownSec <= 1) {
+        void handleLoadQr(true);
+      } else {
+        setQrCountdownSec((prev) => Math.max(0, prev - 1));
+      }
+    }, 1000);
+    return () => window.clearTimeout(tick);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [qrImageUrl, connected, qrLoading, qrCountdownSec]);
+
+  const handleQrImageError = async () => {
+    // If remote/server image failed to render in browser, fall back to local QRCode canvas immediately
+    if (qrFallbackString) {
+      try {
+        const localUrl = await QRCode.toDataURL(qrFallbackString, {
+          width: 280,
+          margin: 2,
+          errorCorrectionLevel: 'M',
+          color: { dark: '#0f172a', light: '#ffffff' },
+        });
+        if (localUrl && localUrl !== qrImageUrl) {
+          setQrImageUrl(localUrl);
+          setQrRenderSource('local-canvas');
+          setQrFallbackString('');
+          return;
+        }
+      } catch {
+        // Ignore fallback failure and show clear retry UI
+      }
+    }
+    setQrImageUrl('');
+    setQrRenderSource('none');
+    setQrCountdownSec(0);
+    setQrMessage(
+      'Gambar QR gagal dimuat oleh browser. Pastikan Code.gs terbaru sudah di-deploy lalu klik "Tampilkan QR Code".'
+    );
   };
 
   const handleRequestPairing = async (e: React.FormEvent) => {
@@ -234,6 +457,9 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         onToast(res.message || 'Perintah perangkat berhasil dikirim.');
         setConfirmLogoutOpen(false);
         setQrImageUrl('');
+        setQrFallbackString('');
+        setQrRenderSource('none');
+        setQrCountdownSec(0);
         setPairingCode('');
         await onRefreshStatus();
       } else {
@@ -262,6 +488,10 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         setCredApiKey('');
         setCredDeviceKey('');
         setCredModalOpen(false);
+        setQrImageUrl('');
+        setQrFallbackString('');
+        setQrRenderSource('none');
+        setQrCountdownSec(0);
         onToast('Kredensial Wapisender berhasil disimpan aman di Script Properties server.');
         await onRefreshStatus();
       } else {
@@ -289,6 +519,10 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         wapisenderDeviceKey: nextDeviceKey.trim(),
       });
       if (res.ok) {
+        setQrImageUrl('');
+        setQrFallbackString('');
+        setQrRenderSource('none');
+        setQrCountdownSec(0);
         onToast(`Perangkat aktif berhasil dialihkan ke ${nextDeviceKey}. Memeriksa status...`);
         await onRefreshStatus();
       } else {
@@ -338,6 +572,18 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
     }
   };
 
+  const statusBadgeLabel = connected
+    ? 'TERHUBUNG'
+    : statusKey === 'need_scan'
+      ? 'SIAP SCAN QR'
+      : statusKey === 'unconfigured'
+        ? 'BELUM DIKONFIGURASI'
+        : statusKey === 'disconnected'
+          ? 'BELUM TERHUBUNG'
+          : deviceStatus?.status
+            ? deviceStatus.status.toUpperCase()
+            : 'MENGECEK';
+
   return (
     <div className="space-y-4">
       {/* Status Banner */}
@@ -349,11 +595,19 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
               style={{
                 backgroundColor: connected
                   ? 'rgba(16, 185, 129, 0.14)'
-                  : 'rgba(244, 63, 94, 0.12)',
-                color: connected ? '#059669' : '#e11d48',
+                  : isNeedScan
+                    ? 'rgba(245, 158, 11, 0.14)'
+                    : 'rgba(244, 63, 94, 0.12)',
+                color: connected ? '#059669' : isNeedScan ? '#d97706' : '#e11d48',
               }}
             >
-              {connected ? <Wifi className="h-5 w-5" /> : <WifiOff className="h-5 w-5" />}
+              {connected ? (
+                <Wifi className="h-5 w-5" />
+              ) : isNeedScan ? (
+                <QrCode className="h-5 w-5" />
+              ) : (
+                <WifiOff className="h-5 w-5" />
+              )}
             </div>
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
@@ -363,20 +617,24 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
                 >
                   {connected
                     ? 'Perangkat WhatsApp Terhubung'
-                    : deviceStatus?.status === 'unconfigured'
+                    : statusKey === 'unconfigured'
                       ? 'Gateway Wapisender Belum Dikonfigurasi'
-                      : 'Perangkat WhatsApp Belum Terhubung'}
+                      : statusKey === 'need_scan'
+                        ? 'Menunggu Scan QR WhatsApp'
+                        : 'Perangkat WhatsApp Belum Terhubung'}
                 </h3>
                 <span
                   className="text-[11px] font-semibold px-2 py-0.5 rounded-md"
                   style={{
                     backgroundColor: connected
                       ? 'rgba(16, 185, 129, 0.14)'
-                      : 'rgba(245, 158, 11, 0.14)',
-                    color: connected ? '#047857' : '#b45309',
+                      : isStatusError
+                        ? 'rgba(244, 63, 94, 0.14)'
+                        : 'rgba(245, 158, 11, 0.14)',
+                    color: connected ? '#047857' : isStatusError ? '#be123c' : '#b45309',
                   }}
                 >
-                  {deviceStatus?.status ? deviceStatus.status.toUpperCase() : 'MENGECEK'}
+                  {statusBadgeLabel}
                 </span>
               </div>
               <p className="text-xs mt-0.5 break-words" style={{ color: 'var(--text-muted)' }}>
@@ -547,8 +805,11 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
                   </h4>
                 </div>
                 {autoPoll && !connected && (
-                  <span className="text-[11px] font-medium text-emerald-600 inline-flex items-center gap-1">
-                    <Loader2 className="h-3 w-3 animate-spin" /> Memantau koneksi...
+                  <span className="text-[11px] font-medium text-emerald-600 inline-flex items-center gap-1 tabular-nums">
+                    <Loader2 className="h-3 w-3 animate-spin" />
+                    {qrCountdownSec > 0
+                      ? `Memantau koneksi · segarkan ${qrCountdownSec}d`
+                      : 'Memantau koneksi...'}
                   </span>
                 )}
               </div>
@@ -558,7 +819,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
             </div>
 
             <div
-              className="rounded-xl border border-dashed p-4 flex flex-col items-center justify-center min-h-[240px]"
+              className="rounded-xl border border-dashed p-4 flex flex-col items-center justify-center min-h-[260px]"
               style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
             >
               {connected ? (
@@ -571,13 +832,24 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
                     {deviceStatus?.phone || 'Perangkat terhubung'}
                   </p>
                 </div>
-              ) : qrImageUrl ? (
+              ) : qrLoading && !qrImageUrl ? (
                 <div className="text-center space-y-2">
-                  <div className="bg-white p-2.5 rounded-xl inline-block shadow-sm">
+                  <Loader2
+                    className="h-9 w-9 mx-auto animate-spin"
+                    style={{ color: 'var(--accent-primary)' }}
+                  />
+                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Mengambil QR Code terbaru dari Wapisender...
+                  </p>
+                </div>
+              ) : qrImageUrl ? (
+                <div className="text-center space-y-2.5">
+                  <div className="bg-white p-3 rounded-xl inline-block shadow-sm border border-slate-200/80">
                     <img
                       src={qrImageUrl}
                       alt="QR Code WhatsApp Wapisender"
-                      className="w-52 h-52 object-contain"
+                      className="w-56 h-56 object-contain block"
+                      onError={() => void handleQrImageError()}
                     />
                   </div>
                   {qrMessage && (
@@ -598,11 +870,15 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                QR dirender lokal di perangkat Anda (aman dari pihak ketiga).
+                {qrRenderSource === 'local-canvas'
+                  ? 'QR dirender lokal di perangkat Anda (tajam & aman).'
+                  : qrRenderSource === 'server-image'
+                    ? 'QR diproses aman melalui server GAS.'
+                    : 'QR dirender lokal di perangkat Anda (aman dari pihak ketiga).'}
               </span>
               <button
                 type="button"
-                onClick={() => void handleLoadQr()}
+                onClick={() => void handleLoadQr(false)}
                 disabled={qrLoading || connected}
                 className="btn-primary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
               >
