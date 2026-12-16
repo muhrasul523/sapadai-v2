@@ -53,7 +53,8 @@ var SAPADAI_SHEET_ORDER = [
   'Riwayat_Login',
   'TanggunganKafalah',
   'PengaturanSistem',
-  'KelompokDai'
+  'KelompokDai',
+  'WAGrupAturan'
 ];
 
 var SAPADAI_SHEET_CONFIG = {
@@ -74,7 +75,8 @@ var SAPADAI_SHEET_CONFIG = {
   Riwayat_Login:      { name: '15_Riwayat_Login',       aliases: ['Riwayat_Login'] },
   TanggunganKafalah:  { name: '16_Tanggungan_Kafalah',  aliases: ['TanggunganKafalah', 'Tanggungan_Kafalah'] },
   PengaturanSistem:   { name: '17_Pengaturan_Sistem',   aliases: ['PengaturanSistem', 'Pengaturan_Sistem'] },
-  KelompokDai:        { name: '18_Kelompok_Dai',        aliases: ['KelompokDai', 'Kelompok_Dai'] }
+  KelompokDai:        { name: '18_Kelompok_Dai',        aliases: ['KelompokDai', 'Kelompok_Dai'] },
+  WAGrupAturan:       { name: '19_WA_Grup_Aturan',      aliases: ['WAGrupAturan', 'WA_Grup_Aturan'] }
 };
 
 var SAPADAI_SHEETS = {
@@ -201,11 +203,16 @@ var SAPADAI_SHEETS = {
   KelompokDai: [
     'id', 'namaKelompok', 'pjAdminId', 'pjNama', 'pjWa', 'pjEmail',
     'memberIdsJson', 'jumlahAnggota', 'catatan', 'createdAt', 'updatedAt', 'updatedBy'
+  ],
+  WAGrupAturan: [
+    'id', 'tipe', 'groupJid', 'nama', 'wa', 'kategori', 'configJson', 'catatan', 'updatedAt', 'updatedBy'
   ]
 };
 
-var DEFAULT_PERSETUJUAN_FOLDER_ID = '1ocg5Wg2vlQ_p0C5hVw3eBh6zJTkkf3AJ';
-var DEFAULT_PERIZINAN_FOLDER_ID = '10rQzRXG7d0-F6BUs24OkcX22BYTTVhsN';
+// ID Folder Google Drive TIDAK pernah hardcoded di repositori publik.
+// Atur lewat menu Super Admin -> Pengaturan -> Folder Penyimpanan Drive atau Script Properties GAS.
+var DEFAULT_PERSETUJUAN_FOLDER_ID = '';
+var DEFAULT_PERIZINAN_FOLDER_ID = '';
 
 var OFFICIAL_UNITS_SEED = [
   ['193', 'DPP'],
@@ -258,9 +265,9 @@ function formatDateIso_(val) {
   return String(val).trim();
 }
 
-var DEFAULT_DRAF_FOLDER_ID = '1Bdte_WQ0J8b1Apm67gAB3COaxgE17CSc';
-var DEFAULT_PHOTO_FOLDER_ID = '19N_E9c50XxvwDqnAGXZ8l2-69pKaeu2x';
-var DEFAULT_ARCHIVE_FOLDER_ID = DEFAULT_DRAF_FOLDER_ID;
+var DEFAULT_DRAF_FOLDER_ID = '';
+var DEFAULT_PHOTO_FOLDER_ID = '';
+var DEFAULT_ARCHIVE_FOLDER_ID = '';
 
 function extractDriveFolderIdFromAny_(raw) {
   var s = String(raw || '').trim();
@@ -274,12 +281,20 @@ function extractDriveFolderIdFromAny_(raw) {
 }
 
 function getDefaultDriveFolders_() {
+  var drafId = getProp_('DRIVE_DRAF_FOLDER_ID', getProp_('DRIVE_ARCHIVE_ID', ''));
+  var photoId = getProp_('DRIVE_PHOTO_FOLDER_ID', getProp_('DRIVE_FOLDER_ID', ''));
+  var persetujuanId = getProp_('DRIVE_PERSETUJUAN_FOLDER_ID', getProp_('PERSETUJUAN_FOLDER_ID', ''));
+  var perizinanId = getProp_('DRIVE_PERIZINAN_FOLDER_ID', getProp_('PERIZINAN_FOLDER_ID', ''));
+  var dokumenId = getProp_('DRIVE_DOKUMEN_FOLDER_ID', drafId);
+  var toUrl = function(fid) {
+    return fid ? ('https://drive.google.com/drive/folders/' + fid + '?usp=drive_link') : '';
+  };
   return [
     {
       key: 'draf',
       label: 'Draf (Semua File Asli)',
-      folderId: DEFAULT_DRAF_FOLDER_ID,
-      folderUrl: 'https://drive.google.com/drive/folders/' + DEFAULT_DRAF_FOLDER_ID + '?usp=drive_link',
+      folderId: drafId,
+      folderUrl: toUrl(drafId),
       role: 'draf',
       namingFormat: 'YYYYMMDD_HHmmss_<nama_file_asli>',
       description: 'Menyimpan seluruh file asli (mentah tanpa kompresi) dari setiap unggahan di aplikasi.',
@@ -289,8 +304,8 @@ function getDefaultDriveFolders_() {
     {
       key: 'ktp_wajah',
       label: 'Foto KTP dan Wajah',
-      folderId: DEFAULT_PHOTO_FOLDER_ID,
-      folderUrl: 'https://drive.google.com/drive/folders/' + DEFAULT_PHOTO_FOLDER_ID + '?usp=drive_link',
+      folderId: photoId,
+      folderUrl: toUrl(photoId),
       role: 'formatted',
       namingFormat: 'KTP / PASFOTO - <ID_DAI> - <NAMA_DAI>.<ext>',
       description: 'Salinan foto KTP dan Pas Foto Wajah Dai/Daiyah dengan nama file terformat rapi.',
@@ -300,8 +315,8 @@ function getDefaultDriveFolders_() {
     {
       key: 'persetujuan_pimpinan',
       label: 'Foto Screenshot Laporan (Persetujuan Pimpinan)',
-      folderId: DEFAULT_PERSETUJUAN_FOLDER_ID,
-      folderUrl: 'https://drive.google.com/drive/folders/' + DEFAULT_PERSETUJUAN_FOLDER_ID + '?usp=drive_link',
+      folderId: persetujuanId,
+      folderUrl: toUrl(persetujuanId),
       role: 'formatted',
       namingFormat: 'PERSETUJUAN - <BULAN> - <ID_DAI> - <NAMA_DAI> - <NO>.<ext>',
       description: 'Salinan screenshot persetujuan pimpinan pada Laporan Kinerja dengan nama file terformat rapi.',
@@ -311,8 +326,8 @@ function getDefaultDriveFolders_() {
     {
       key: 'perizinan_pimpinan',
       label: 'Bukti Persetujuan Perizinan & Cuti',
-      folderId: DEFAULT_PERIZINAN_FOLDER_ID,
-      folderUrl: 'https://drive.google.com/drive/folders/' + DEFAULT_PERIZINAN_FOLDER_ID + '?usp=drive_link',
+      folderId: perizinanId,
+      folderUrl: toUrl(perizinanId),
       role: 'formatted',
       namingFormat: 'IZIN - <TGL_MULAI> - <ID_DAI> - <NAMA_DAI> - <NO>.<ext>',
       description: 'Salinan foto bukti persetujuan pimpinan pada pengajuan Perizinan & Cuti Dai/Daiyah.',
@@ -322,8 +337,8 @@ function getDefaultDriveFolders_() {
     {
       key: 'dokumen_resmi',
       label: 'Dokumen & Panduan Resmi (PDF/JPG/PNG)',
-      folderId: DEFAULT_DRAF_FOLDER_ID,
-      folderUrl: 'https://drive.google.com/drive/folders/' + DEFAULT_DRAF_FOLDER_ID + '?usp=drive_link',
+      folderId: dokumenId,
+      folderUrl: toUrl(dokumenId),
       role: 'formatted',
       namingFormat: 'DOKUMEN - <KATEGORI> - <JUDUL>.<ext>',
       description: 'Menyimpan berkas PDF, JPG, atau PNG yang diunggah melalui menu Dokumen oleh Super Admin, Admin, dan Admin Muslimah.',
@@ -3454,37 +3469,91 @@ function batchUpdateBerkahMobile_(payload) {
    WAPISENDER GATEWAY CLIENT
    ============================================================================ */
 
-function wapisenderApiRequest_(method, path, bodyObj, overrideCreds) {
+function maskSecret_(raw) {
+  var s = String(raw || '').trim();
+  if (!s) return 'Belum diatur';
+  if (s.length <= 6) return '••••' + s.slice(-2);
+  return s.slice(0, 4) + '••••' + s.slice(-4);
+}
+
+function constantTimeEqual_(a, b) {
+  var sa = String(a || '');
+  var sb = String(b || '');
+  if (sa.length !== sb.length) return false;
+  var diff = 0;
+  for (var i = 0; i < sa.length; i++) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function verifyOptionalApiToken_(body) {
+  var expected = getProp_('SAPADAI_API_TOKEN', '').trim();
+  if (!expected) return { ok: true };
+  var provided = String((body && (body.adminToken || body.token || (body.payload && body.payload.adminToken))) || '').trim();
+  if (!provided || !constantTimeEqual_(provided, expected)) {
+    return { ok: false, error: 'Akses ditolak: token keamanan API tidak valid.' };
+  }
+  return { ok: true };
+}
+
+function assertWaRole_(payload, requireSuperAdmin) {
+  var role = String((payload && payload.actorRole) || '').trim().toLowerCase();
+  if (requireSuperAdmin) {
+    if (role && role !== 'super_admin') {
+      return { ok: false, error: 'Akses ditolak: fitur koneksi & pengaturan perangkat WhatsApp khusus Super Admin.' };
+    }
+    return { ok: true };
+  }
+  if (role && role !== 'super_admin' && role !== 'admin' && role !== 'admin_muslimah') {
+    return { ok: false, error: 'Akses ditolak: fitur WhatsApp khusus Super Admin dan Admin.' };
+  }
+  return { ok: true };
+}
+
+function wapisenderApiRequest_(method, path, bodyObj, overrideCreds, queryObj) {
   var creds = overrideCreds || {};
   var rawBase = String(creds.wapisenderBaseUrl || getProp_('WAPISENDER_BASE_URL', 'https://wapisender.id/api')).trim().replace(/\/+$/, '');
   var apiKey = String(creds.wapisenderApiKey || getProp_('WAPISENDER_API_KEY', '')).trim();
   var deviceKey = String(creds.wapisenderDeviceKey || getProp_('WAPISENDER_DEVICE_KEY', '')).trim();
 
   if (!apiKey) {
-    return { ok: false, status: 0, error: 'WAPISENDER_API_KEY belum diisi di Pengaturan Super Admin.' };
+    return { ok: false, status: 0, error: 'WAPISENDER_API_KEY belum diisi di Pengaturan Super Admin (Script Properties).' };
   }
   if (!deviceKey) {
-    return { ok: false, status: 0, error: 'WAPISENDER_DEVICE_KEY belum diisi di Pengaturan Super Admin.' };
+    return { ok: false, status: 0, error: 'WAPISENDER_DEVICE_KEY belum diisi di Pengaturan Super Admin (Script Properties).' };
   }
 
-  // Normalisasi URL Wapisender resmi: https://wapisender.id/api/message/send
-  // Bersihkan akhiran lama /v5, /message/text, atau /message/send bila tersimpan di konfigurasi
   var cleanBase = rawBase
     .replace(/\/message\/(send|text)$/i, '')
     .replace(/\/v5$/i, '')
     .replace(/\/+$/, '');
   if (!cleanBase) cleanBase = 'https://wapisender.id/api';
   var cleanPath = path ? (path.charAt(0) === '/' ? path : '/' + path) : '';
+  var upperMethod = String(method || 'GET').toUpperCase();
   var url = cleanBase + cleanPath;
 
   var payload = bodyObj ? Object.assign({}, bodyObj) : {};
   payload.api_key = apiKey;
   payload.device_key = deviceKey;
 
+  if (upperMethod === 'GET') {
+    var qParams = Object.assign({ api_key: apiKey, device_key: deviceKey }, queryObj || {});
+    var qParts = [];
+    Object.keys(qParams).forEach(function(k) {
+      if (qParams[k] !== undefined && qParams[k] !== null && qParams[k] !== '') {
+        qParts.push(encodeURIComponent(k) + '=' + encodeURIComponent(String(qParams[k])));
+      }
+    });
+    if (qParts.length > 0) {
+      url += (url.indexOf('?') === -1 ? '?' : '&') + qParts.join('&');
+    }
+  }
+
   var maxAttempts = 2;
   for (var attempt = 1; attempt <= maxAttempts; attempt++) {
     var options = {
-      method: method.toLowerCase(),
+      method: upperMethod.toLowerCase(),
       headers: {
         Accept: 'application/json',
         'Content-Type': 'application/json',
@@ -3492,7 +3561,7 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds) {
       },
       muteHttpExceptions: true
     };
-    if (method.toUpperCase() !== 'GET') {
+    if (upperMethod !== 'GET') {
       options.payload = JSON.stringify(payload);
     }
 
@@ -3536,14 +3605,814 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds) {
 }
 
 function sendWapisenderMessage_(to, message, overrideCreds) {
-  var cleanTo = normalizeWhatsApp_(to);
-  if (!cleanTo) return { ok: false, error: 'Nomor WhatsApp tujuan kosong/tidak valid.' };
-  return wapisenderApiRequest_('POST', '/message/send', {
-    to: cleanTo,
+  var rawTarget = String(to || '').trim();
+  if (!rawTarget) return { ok: false, error: 'Tujuan WhatsApp kosong.' };
+  var isGroup = rawTarget.indexOf('@g.us') !== -1;
+  var body = isGroup
+    ? { group: rawTarget, message: message, is_priority: true, simulate_typing: false }
+    : { to: normalizeWhatsApp_(rawTarget), message: message, is_priority: true, simulate_typing: false };
+  if (!isGroup && !body.to) {
+    return { ok: false, error: 'Nomor WhatsApp tujuan kosong/tidak valid.' };
+  }
+  return wapisenderApiRequest_('POST', '/message/send', body, overrideCreds);
+}
+
+function waExtractObj_(raw) {
+  if (!raw || typeof raw !== 'object') return {};
+  if (raw.data && typeof raw.data === 'object' && !Array.isArray(raw.data)) {
+    if (raw.data.device && typeof raw.data.device === 'object') return raw.data.device;
+    if (raw.data.group && typeof raw.data.group === 'object') return raw.data.group;
+    if (raw.data.info && typeof raw.data.info === 'object') return raw.data.info;
+    if (raw.data.data && typeof raw.data.data === 'object' && !Array.isArray(raw.data.data)) return raw.data.data;
+    return raw.data;
+  }
+  if (raw.device && typeof raw.device === 'object') return raw.device;
+  if (raw.group && typeof raw.group === 'object') return raw.group;
+  if (raw.info && typeof raw.info === 'object') return raw.info;
+  return raw;
+}
+
+function waNormalizeParticipant_(p) {
+  if (!p) return null;
+  if (typeof p === 'string') {
+    var phStr = normalizeWhatsApp_(p.split('@')[0]);
+    if (!phStr) return null;
+    return {
+      jid: p.indexOf('@') !== -1 ? p : (phStr + '@s.whatsapp.net'),
+      phone: phStr,
+      displayName: '',
+      role: 'Anggota',
+      isAdmin: false,
+      isSuperAdmin: false
+    };
+  }
+  var rawJid = String(p.jid || p.JID || p.id || p.ID || p.PhoneNumber || p.phone || p.phone_number || p.LID || '').trim();
+  var phoneCandidate = String(p.phone || p.phone_number || p.PhoneNumber || rawJid.split('@')[0] || '').trim();
+  var phone = normalizeWhatsApp_(phoneCandidate.split(':')[0]);
+  var isSuper = Boolean(p.super_admin || p.IsSuperAdmin || p.is_super_admin || String(p.admin || p.role || '').toLowerCase() === 'superadmin');
+  var isAdm = isSuper || Boolean(p.admin || p.IsAdmin || p.is_admin || String(p.role || '').toLowerCase() === 'admin');
+  return {
+    jid: rawJid || (phone ? (phone + '@s.whatsapp.net') : ''),
+    phone: phone,
+    displayName: String(p.display_name || p.DisplayName || p.name || p.Name || p.pushName || p.push_name || '').trim(),
+    role: isSuper ? 'Pemilik / Super Admin' : (isAdm ? 'Admin' : 'Anggota'),
+    isAdmin: isAdm,
+    isSuperAdmin: isSuper
+  };
+}
+
+function waNormalizeGroup_(rawGroup) {
+  var g = waExtractObj_(rawGroup);
+  var jid = String(g.jid || g.JID || g.id || g.ID || g.group_jid || g.groupJid || '').trim();
+  if (!jid && rawGroup && typeof rawGroup === 'object') {
+    jid = String(rawGroup.jid || rawGroup.JID || rawGroup.id || '').trim();
+  }
+  var rawParticipants = Array.isArray(g.participants) ? g.participants
+    : (Array.isArray(g.Participants) ? g.Participants
+    : (Array.isArray(g.members) ? g.members : []));
+  var participants = [];
+  var seenPhones = {};
+  for (var i = 0; i < rawParticipants.length; i++) {
+    var np = waNormalizeParticipant_(rawParticipants[i]);
+    if (!np || (!np.phone && !np.jid)) continue;
+    var key = np.phone || np.jid;
+    if (seenPhones[key]) continue;
+    seenPhones[key] = true;
+    participants.push(np);
+  }
+  var pCount = Number(g.participant_count || g.participants_count || g.ParticipantCount || g.size || g.Size || participants.length || 0);
+  if (participants.length > pCount) pCount = participants.length;
+  return {
+    jid: jid,
+    name: String(g.name || g.Name || g.subject || g.Subject || jid || 'Grup WhatsApp').trim(),
+    topic: String(g.topic || g.Topic || g.description || g.Description || '').trim(),
+    ownerJid: String(g.owner_jid || g.OwnerJID || g.owner || g.Owner || '').trim(),
+    inviteLink: String(g.invite_link || g.InviteLink || g.invite_url || g.link || '').trim(),
+    participantCount: pCount,
+    participants: participants
+  };
+}
+
+function waGetGatewayMeta_() {
+  var props = PropertiesService.getScriptProperties();
+  var apiKey = props.getProperty('WAPISENDER_API_KEY') || '';
+  var deviceKey = props.getProperty('WAPISENDER_DEVICE_KEY') || '';
+  var baseUrl = props.getProperty('WAPISENDER_BASE_URL') || 'https://wapisender.id/api';
+  return {
+    baseUrl: baseUrl,
+    apiKeyConfigured: Boolean(apiKey),
+    apiKeyMasked: maskSecret_(apiKey),
+    deviceKeyConfigured: Boolean(deviceKey),
+    deviceKeyMasked: maskSecret_(deviceKey)
+  };
+}
+
+function waGetStatus_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  var meta = waGetGatewayMeta_();
+  if (!meta.apiKeyConfigured || !meta.deviceKeyConfigured) {
+    return {
+      ok: true,
+      connected: false,
+      status: 'unconfigured',
+      message: 'API Key atau Device Key Wapisender belum diatur di Pengaturan Super Admin.',
+      gatewayMeta: meta,
+      timestamp: nowWita_()
+    };
+  }
+
+  var attempts = [
+    { method: 'GET', path: '/device/status' },
+    { method: 'GET', path: '/devices/status' },
+    { method: 'GET', path: '/device/info' },
+    { method: 'POST', path: '/device/status' }
+  ];
+  var lastErr = '';
+  for (var i = 0; i < attempts.length; i++) {
+    var res = wapisenderApiRequest_(attempts[i].method, attempts[i].path, attempts[i].method === 'POST' ? {} : null);
+    if (res.ok) {
+      var obj = waExtractObj_(res.data);
+      var rawState = String(obj.status || obj.connection_status || obj.state || obj.device_status || (res.data && res.data.status) || '').toLowerCase();
+      var isConn = Boolean(
+        obj.connected === true ||
+        obj.is_connected === true ||
+        obj.online === true ||
+        rawState === 'connected' ||
+        rawState === 'online' ||
+        rawState === 'ready' ||
+        rawState === 'authenticated' ||
+        rawState === 'open'
+      );
+      var qrRaw = String(obj.qr || obj.qr_code || obj.qrcode || obj.qr_image || '').trim();
+      var pairRaw = String(obj.pairing_code || obj.code || obj.passkey || '').trim();
+      return {
+        ok: true,
+        connected: isConn,
+        status: isConn ? 'connected' : (rawState || 'disconnected'),
+        phone: normalizeWhatsApp_(String(obj.phone || obj.number || obj.phone_number || obj.jid || '').split('@')[0].split(':')[0]),
+        pushName: String(obj.name || obj.push_name || obj.pushName || obj.device_name || obj.label || '').trim(),
+        platform: String(obj.platform || obj.os || '').trim(),
+        battery: obj.battery !== undefined ? Number(obj.battery) : null,
+        qrCode: qrRaw,
+        pairingCode: pairRaw,
+        message: isConn ? 'Perangkat WhatsApp terhubung dan siap digunakan.' : ('Status perangkat: ' + (rawState || 'Terputus')),
+        gatewayMeta: meta,
+        timestamp: nowWita_()
+      };
+    }
+    lastErr = res.error || 'Gagal cek status perangkat.';
+    if (res.status === 401 || res.status === 403) break;
+  }
+  return {
+    ok: false,
+    connected: false,
+    status: 'error',
+    error: lastErr || 'Gagal memeriksa status Wapisender.',
+    gatewayMeta: meta,
+    timestamp: nowWita_()
+  };
+}
+
+function waGetQr_(payload) {
+  var guard = assertWaRole_(payload, true);
+  if (!guard.ok) return guard;
+  var meta = waGetGatewayMeta_();
+  var attempts = [
+    { method: 'GET', path: '/device/qr' },
+    { method: 'POST', path: '/device/qr' },
+    { method: 'POST', path: '/device/connect' },
+    { method: 'GET', path: '/device/connect' },
+    { method: 'GET', path: '/devices/qr' }
+  ];
+  var lastErr = '';
+  for (var i = 0; i < attempts.length; i++) {
+    var res = wapisenderApiRequest_(attempts[i].method, attempts[i].path, attempts[i].method === 'POST' ? { method: 'qr' } : null);
+    if (res.ok) {
+      var obj = waExtractObj_(res.data);
+      var rawState = String(obj.status || obj.connection_status || obj.state || '').toLowerCase();
+      var isConn = Boolean(obj.connected === true || obj.is_connected === true || rawState === 'connected' || rawState === 'online');
+      var qrVal = String(
+        obj.qr_image || obj.qr_base64 || obj.qr || obj.qr_code || obj.qrcode ||
+        (res.data && (res.data.qr || res.data.qr_code || res.data.qr_image)) || ''
+      ).trim();
+      var isDataImg = qrVal.indexOf('data:image/') === 0 || /^https?:\/\//i.test(qrVal);
+      if (isConn || qrVal) {
+        return {
+          ok: true,
+          connected: isConn,
+          status: isConn ? 'connected' : (rawState || 'need_scan'),
+          qrImage: isDataImg ? qrVal : '',
+          qrString: isDataImg ? '' : qrVal,
+          message: isConn ? 'WhatsApp sudah terhubung.' : 'Scan QR Code melalui WhatsApp -> Perangkat Tertaut.',
+          gatewayMeta: meta,
+          timestamp: nowWita_()
+        };
+      }
+    } else {
+      lastErr = res.error || '';
+      if (res.status === 401 || res.status === 403) break;
+    }
+  }
+  return {
+    ok: false,
+    error: lastErr || 'QR Code belum tersedia dari Wapisender. Pastikan Device Key aktif atau cek panel wapisender.id.',
+    gatewayMeta: meta,
+    timestamp: nowWita_()
+  };
+}
+
+function waRequestPairingCode_(payload) {
+  var guard = assertWaRole_(payload, true);
+  if (!guard.ok) return guard;
+  var phone = normalizeWhatsApp_(payload && payload.phone);
+  if (!phone || phone.length < 10) {
+    return { ok: false, error: 'Masukkan nomor WhatsApp perangkat yang valid (contoh: 6281234567890).' };
+  }
+  var attempts = [
+    { method: 'POST', path: '/device/pairing-code', body: { phone: phone, number: phone } },
+    { method: 'POST', path: '/device/pair', body: { phone: phone, number: phone } },
+    { method: 'POST', path: '/device/connect', body: { phone: phone, number: phone, method: 'pairing_code', use_pairing_code: true } }
+  ];
+  var lastErr = '';
+  for (var i = 0; i < attempts.length; i++) {
+    var res = wapisenderApiRequest_(attempts[i].method, attempts[i].path, attempts[i].body);
+    if (res.ok) {
+      var obj = waExtractObj_(res.data);
+      var code = String(
+        obj.pairing_code || obj.pairingCode || obj.passkey || obj.code ||
+        (res.data && (res.data.pairing_code || res.data.code)) || ''
+      ).trim();
+      if (code) {
+        return {
+          ok: true,
+          phone: phone,
+          pairingCode: code,
+          message: 'Kode Pairing / Passkey berhasil dibuat. Masukkan di WhatsApp -> Perangkat Tertaut -> Tautkan dengan Nomor Telepon.',
+          timestamp: nowWita_()
+        };
+      }
+    } else {
+      lastErr = res.error || '';
+      if (res.status === 401 || res.status === 403) break;
+    }
+  }
+  return {
+    ok: false,
+    error: lastErr || 'Gagal meminta kode Pairing / Passkey dari Wapisender. Coba metode Scan QR atau pastikan nomor benar.',
+    timestamp: nowWita_()
+  };
+}
+
+function waDeviceAction_(payload) {
+  var guard = assertWaRole_(payload, true);
+  if (!guard.ok) return guard;
+  var cmd = String((payload && payload.command) || '').trim().toLowerCase();
+  var paths = [];
+  if (cmd === 'logout' || cmd === 'disconnect') {
+    paths = ['/device/logout', '/device/disconnect', '/devices/logout'];
+  } else {
+    paths = ['/device/reconnect', '/device/restart', '/device/connect'];
+  }
+  var lastErr = '';
+  for (var i = 0; i < paths.length; i++) {
+    var res = wapisenderApiRequest_('POST', paths[i], {});
+    if (res.ok) {
+      logActivity_({
+        actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
+        actorName: String((payload && payload.actorName) || 'Super Admin'),
+        actorRole: 'super_admin',
+        module: 'WhatsApp Gateway',
+        action: 'EDIT',
+        targetId: cmd.toUpperCase(),
+        summary: 'Aksi perangkat Wapisender: ' + cmd,
+        status: 'BERHASIL'
+      });
+      return {
+        ok: true,
+        command: cmd,
+        message: cmd === 'logout' || cmd === 'disconnect' ? 'Perangkat WhatsApp berhasil diputuskan.' : 'Permintaan sambung ulang perangkat berhasil dikirim.',
+        timestamp: nowWita_()
+      };
+    }
+    lastErr = res.error || '';
+    if (res.status === 401 || res.status === 403) break;
+  }
+  return { ok: false, error: lastErr || ('Gagal menjalankan aksi perangkat: ' + cmd), timestamp: nowWita_() };
+}
+
+function waSendMessage_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  var rawTarget = String((payload && (payload.group || payload.to)) || '').trim();
+  var message = String((payload && payload.message) || '').trim();
+  if (!rawTarget) return { ok: false, error: 'Nomor WhatsApp atau ID Grup tujuan wajib diisi.' };
+  if (!message) return { ok: false, error: 'Isi pesan WhatsApp tidak boleh kosong.' };
+
+  var isGroup = rawTarget.indexOf('@g.us') !== -1;
+  var body = {
     message: message,
-    is_priority: true,
-    simulate_typing: false
-  }, overrideCreds);
+    is_priority: payload.isPriority !== false,
+    simulate_typing: Boolean(payload.simulateTyping)
+  };
+  if (isGroup) {
+    body.group = rawTarget;
+  } else {
+    var cleanTo = normalizeWhatsApp_(rawTarget);
+    if (!cleanTo || cleanTo.length < 10) {
+      return { ok: false, error: 'Format nomor WhatsApp tidak valid: ' + rawTarget };
+    }
+    body.to = cleanTo;
+  }
+
+  var res = wapisenderApiRequest_('POST', '/message/send', body);
+  if (!res.ok && res.status !== 429 && (body.simulate_typing || body.is_priority)) {
+    // Fallback payload minimal agar pesan tetap terkirim
+    var minimal = isGroup ? { group: rawTarget, message: message } : { to: body.to, message: message };
+    res = wapisenderApiRequest_('POST', '/message/send', minimal);
+  }
+  if (res.ok) {
+    return {
+      ok: true,
+      target: isGroup ? rawTarget : body.to,
+      isGroup: isGroup,
+      messageId: String((res.data && (res.data.message_id || (res.data.data && res.data.data.message_id))) || ''),
+      timestamp: nowWita_()
+    };
+  }
+  return { ok: false, target: rawTarget, error: res.error || 'Gagal mengirim pesan WhatsApp.', timestamp: nowWita_() };
+}
+
+function waListGroups_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  var attempts = [
+    { method: 'GET', path: '/groups' },
+    { method: 'GET', path: '/group/list' },
+    { method: 'POST', path: '/groups/list' }
+  ];
+  var lastErr = '';
+  for (var i = 0; i < attempts.length; i++) {
+    var res = wapisenderApiRequest_(attempts[i].method, attempts[i].path, attempts[i].method === 'POST' ? {} : null);
+    if (res.ok) {
+      var raw = res.data;
+      var arr = [];
+      if (Array.isArray(raw)) arr = raw;
+      else if (raw && Array.isArray(raw.groups)) arr = raw.groups;
+      else if (raw && Array.isArray(raw.data)) arr = raw.data;
+      else if (raw && raw.data && Array.isArray(raw.data.groups)) arr = raw.data.groups;
+      else if (raw && raw.data && Array.isArray(raw.data.data)) arr = raw.data.data;
+
+      var groups = [];
+      var seen = {};
+      for (var k = 0; k < arr.length; k++) {
+        var ng = waNormalizeGroup_(arr[k]);
+        if (!ng.jid || seen[ng.jid]) continue;
+        seen[ng.jid] = true;
+        groups.push(ng);
+      }
+      groups.sort(function(a, b) {
+        return a.name.toLowerCase().localeCompare(b.name.toLowerCase());
+      });
+      return { ok: true, groups: groups, count: groups.length, timestamp: nowWita_() };
+    }
+    lastErr = res.error || '';
+    if (res.status === 401 || res.status === 403) break;
+  }
+  return { ok: false, groups: [], error: lastErr || 'Gagal mengambil daftar grup WhatsApp dari Wapisender.', timestamp: nowWita_() };
+}
+
+function waGetGroupDetail_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  var rawJid = String((payload && (payload.groupJid || payload.jid)) || '').trim();
+  if (!rawJid || rawJid.indexOf('@g.us') === -1) {
+    return { ok: false, error: 'Group JID tidak valid (harus berakhiran @g.us).' };
+  }
+  // PENTING: kirim {groupJid} secara MENTAH terlebih dahulu (jangan encode %40 kecuali fallback)
+  var attempts = [
+    { method: 'GET', path: '/groups/' + rawJid },
+    { method: 'GET', path: '/groups/' + encodeURIComponent(rawJid) },
+    { method: 'POST', path: '/groups/info', body: { group: rawJid, group_jid: rawJid, jid: rawJid } }
+  ];
+  var lastErr = '';
+  for (var i = 0; i < attempts.length; i++) {
+    var res = wapisenderApiRequest_(attempts[i].method, attempts[i].path, attempts[i].body || null);
+    if (res.ok) {
+      var group = waNormalizeGroup_(res.data);
+      if (!group.jid) group.jid = rawJid;
+      return { ok: true, group: group, timestamp: nowWita_() };
+    }
+    lastErr = res.error || '';
+    if (res.status === 401 || res.status === 403) break;
+  }
+  return { ok: false, error: lastErr || ('Gagal memuat detail grup ' + rawJid), timestamp: nowWita_() };
+}
+
+function waGetGroupInviteLink_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  var rawJid = String((payload && (payload.groupJid || payload.jid)) || '').trim();
+  if (!rawJid || rawJid.indexOf('@g.us') === -1) {
+    return { ok: false, error: 'Group JID tidak valid (harus berakhiran @g.us).' };
+  }
+  var attempts = [
+    { method: 'GET', path: '/groups/' + rawJid + '/invite-link' },
+    { method: 'GET', path: '/groups/' + encodeURIComponent(rawJid) + '/invite-link' },
+    { method: 'POST', path: '/groups/invite-link', body: { group: rawJid, group_jid: rawJid } }
+  ];
+  var lastErr = '';
+  for (var i = 0; i < attempts.length; i++) {
+    var res = wapisenderApiRequest_(attempts[i].method, attempts[i].path, attempts[i].body || null);
+    if (res.ok) {
+      var obj = waExtractObj_(res.data);
+      var link = String(
+        obj.invite_link || obj.inviteLink || obj.link || obj.url ||
+        (res.data && (res.data.invite_link || res.data.link)) || ''
+      ).trim();
+      var code = String(obj.invite_code || obj.code || '').trim();
+      if (!link && code) link = 'https://chat.whatsapp.com/' + code;
+      if (link) {
+        return { ok: true, inviteLink: link, groupJid: rawJid, timestamp: nowWita_() };
+      }
+    } else {
+      lastErr = res.error || '';
+      if (res.status === 401 || res.status === 403) break;
+    }
+  }
+  return { ok: false, error: lastErr || 'Gagal mengambil link undangan grup.', timestamp: nowWita_() };
+}
+
+function waCreateGroup_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  var name = String((payload && (payload.name || payload.subject)) || '').trim();
+  if (!name) return { ok: false, error: 'Nama grup wajib diisi.' };
+  var rawList = Array.isArray(payload && payload.participants) ? payload.participants : [];
+  var participants = [];
+  var seen = {};
+  for (var i = 0; i < rawList.length; i++) {
+    var p = normalizeWhatsApp_(rawList[i]);
+    if (p && p.length >= 10 && !seen[p]) {
+      seen[p] = true;
+      participants.push(p);
+    }
+  }
+  if (participants.length === 0) {
+    return { ok: false, error: 'Minimal 1 peserta awal diperlukan untuk membuat grup WhatsApp.' };
+  }
+  var body = {
+    name: name,
+    subject: name,
+    description: String((payload && (payload.description || payload.topic)) || '').trim(),
+    participants: participants
+  };
+  var res = wapisenderApiRequest_('POST', '/groups/create', body);
+  if (!res.ok) {
+    return { ok: false, error: res.error || 'Gagal membuat grup WhatsApp baru.', timestamp: nowWita_() };
+  }
+  var group = waNormalizeGroup_(res.data);
+  if (!group.name) group.name = name;
+  if (group.jid && !group.inviteLink) {
+    var inv = waGetGroupInviteLink_({ groupJid: group.jid, actorRole: payload.actorRole });
+    if (inv.ok && inv.inviteLink) group.inviteLink = inv.inviteLink;
+  }
+  logActivity_({
+    actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
+    actorName: String((payload && payload.actorName) || 'Admin'),
+    actorRole: String((payload && payload.actorRole) || 'super_admin'),
+    module: 'WhatsApp Grup',
+    action: 'TAMBAH',
+    targetId: group.jid || name,
+    summary: 'Membuat grup WhatsApp baru "' + name + '" (' + participants.length + ' peserta awal)',
+    status: 'BERHASIL'
+  });
+  return { ok: true, group: group, timestamp: nowWita_() };
+}
+
+function waGroupParticipantsAction_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  var rawJid = String((payload && (payload.groupJid || payload.jid)) || '').trim();
+  var actionType = String((payload && payload.participantAction) || 'add').trim().toLowerCase();
+  if (!rawJid || rawJid.indexOf('@g.us') === -1) {
+    return { ok: false, error: 'Group JID tidak valid (harus berakhiran @g.us).' };
+  }
+  if (['add', 'remove', 'promote', 'demote'].indexOf(actionType) === -1) {
+    return { ok: false, error: 'Aksi peserta tidak dikenal: ' + actionType };
+  }
+  var rawList = Array.isArray(payload && payload.participants) ? payload.participants : [];
+  var participants = [];
+  var seen = {};
+  for (var i = 0; i < rawList.length; i++) {
+    var p = normalizeWhatsApp_(rawList[i]);
+    if (p && p.length >= 10 && !seen[p]) {
+      seen[p] = true;
+      participants.push(p);
+    }
+  }
+  if (participants.length === 0) {
+    return { ok: false, error: 'Daftar nomor peserta kosong atau tidak valid.' };
+  }
+
+  var attempts = [
+    { method: 'POST', path: '/groups/' + rawJid + '/participants', body: { action: actionType, participants: participants } },
+    { method: 'POST', path: '/groups/' + encodeURIComponent(rawJid) + '/participants', body: { action: actionType, participants: participants } },
+    { method: 'POST', path: '/groups/participants/' + actionType, body: { group: rawJid, group_jid: rawJid, participants: participants } }
+  ];
+  var lastErr = '';
+  for (var a = 0; a < attempts.length; a++) {
+    var res = wapisenderApiRequest_(attempts[a].method, attempts[a].path, attempts[a].body);
+    if (res.ok) {
+      var resultsMap = {};
+      var obj = waExtractObj_(res.data);
+      var rawResList = Array.isArray(obj.results) ? obj.results
+        : (Array.isArray(obj.participants) ? obj.participants
+        : (Array.isArray(res.data && res.data.results) ? res.data.results : []));
+      if (rawResList.length > 0) {
+        rawResList.forEach(function(item) {
+          var ph = normalizeWhatsApp_(String(item.phone || item.jid || item.JID || '').split('@')[0]);
+          if (!ph) return;
+          var stCode = Number(item.status || item.error || item.code || 200);
+          var okItem = item.ok === true || item.success === true || stCode === 200 || stCode === 0;
+          resultsMap[ph] = {
+            ok: okItem,
+            statusCode: stCode,
+            message: String(item.message || item.reason || (okItem ? 'Berhasil' : 'Privasi/Gagal'))
+          };
+        });
+      } else {
+        participants.forEach(function(ph) {
+          resultsMap[ph] = { ok: true, statusCode: 200, message: 'Berhasil' };
+        });
+      }
+      return {
+        ok: true,
+        action: actionType,
+        groupJid: rawJid,
+        participants: participants,
+        results: resultsMap,
+        raw: res.data,
+        timestamp: nowWita_()
+      };
+    }
+    lastErr = res.error || '';
+    if (res.status === 401 || res.status === 403) break;
+  }
+  return {
+    ok: false,
+    action: actionType,
+    groupJid: rawJid,
+    error: lastErr || ('Gagal menjalankan aksi ' + actionType + ' peserta grup.'),
+    timestamp: nowWita_()
+  };
+}
+
+/* ============================================================================
+   ATURAN AUDIT GRUP WA & ORANG KHUSUS (SHEET 19_WA_Grup_Aturan)
+   ============================================================================ */
+
+function getWaAuditConfig_() {
+  var ss = getSpreadsheet_();
+  var sheet = ensureSheetWithHeaders_(ss, 'WAGrupAturan', SAPADAI_SHEETS.WAGrupAturan);
+  var rows = readSheetObjects_('WAGrupAturan');
+  var groupRules = [];
+  var specialContacts = [];
+
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var id = cleanSheetText_(r.id);
+    var tipe = String(r.tipe || '').trim().toUpperCase();
+    if (!id) continue;
+    var cfg = {};
+    try { cfg = r.configJson ? JSON.parse(String(r.configJson)) : {}; } catch (e) { cfg = {}; }
+    if (tipe === 'GROUP_RULE') {
+      groupRules.push({
+        id: id,
+        groupJid: cleanSheetText_(r.groupJid),
+        groupName: String(r.nama || '').trim(),
+        kategori: String(r.kategori || 'Umum').trim(),
+        statuses: Array.isArray(cfg.statuses) ? cfg.statuses : ['Aktif'],
+        gender: String(cfg.gender || 'ALL'),
+        kelompokIds: Array.isArray(cfg.kelompokIds) ? cfg.kelompokIds : [],
+        extraUserIds: Array.isArray(cfg.extraUserIds) ? cfg.extraUserIds : [],
+        excludedUserIds: Array.isArray(cfg.excludedUserIds) ? cfg.excludedUserIds : [],
+        specialContactIds: Array.isArray(cfg.specialContactIds) ? cfg.specialContactIds : [],
+        catatan: String(r.catatan || '').trim(),
+        updatedAt: String(r.updatedAt || '').trim(),
+        updatedBy: String(r.updatedBy || '').trim()
+      });
+    } else if (tipe === 'SPECIAL_CONTACT') {
+      specialContacts.push({
+        id: id,
+        nama: String(r.nama || '').trim(),
+        wa: normalizeWhatsApp_(cleanSheetText_(r.wa)),
+        jabatan: String(r.kategori || '').trim(),
+        catatan: String(r.catatan || '').trim(),
+        updatedAt: String(r.updatedAt || '').trim(),
+        updatedBy: String(r.updatedBy || '').trim()
+      });
+    }
+  }
+  return {
+    ok: true,
+    groupRules: groupRules,
+    specialContacts: specialContacts,
+    timestamp: nowWita_()
+  };
+}
+
+function saveWaGroupRule_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var rule = (payload && payload.rule) || payload || {};
+    var groupJid = String(rule.groupJid || '').trim();
+    var groupName = String(rule.groupName || '').trim();
+    if (!groupJid || groupJid.indexOf('@g.us') === -1) {
+      return { ok: false, error: 'Group JID (@g.us) wajib dipilih/diisi.' };
+    }
+    if (!groupName) groupName = groupJid;
+
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'WAGrupAturan', SAPADAI_SHEETS.WAGrupAturan);
+    var hm = getHeaderMap_(sheet);
+    var targetId = cleanSheetText_(rule.id) || ('WGR-' + Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMddHHmmss') + '-' + Math.floor(Math.random() * 900 + 100));
+    var existingIdx = -1;
+    var lastRow = sheet.getLastRow();
+    if (lastRow >= 2) {
+      var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
+      var jidCol = hm.map['groupJid'] !== undefined ? hm.map['groupJid'] : 2;
+      var tipeCol = hm.map['tipe'] !== undefined ? hm.map['tipe'] : 1;
+      var vals = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getDisplayValues();
+      for (var i = 0; i < vals.length; i++) {
+        var rId = cleanSheetText_(vals[i][idCol]);
+        var rTipe = String(vals[i][tipeCol] || '').trim().toUpperCase();
+        var rJid = cleanSheetText_(vals[i][jidCol]);
+        if (rId === targetId || (rTipe === 'GROUP_RULE' && rJid === groupJid)) {
+          existingIdx = i + 2;
+          targetId = rId || targetId;
+          break;
+        }
+      }
+    }
+
+    var cfgObj = {
+      statuses: Array.isArray(rule.statuses) ? rule.statuses : ['Aktif'],
+      gender: String(rule.gender || 'ALL'),
+      kelompokIds: Array.isArray(rule.kelompokIds) ? rule.kelompokIds : [],
+      extraUserIds: Array.isArray(rule.extraUserIds) ? rule.extraUserIds : [],
+      excludedUserIds: Array.isArray(rule.excludedUserIds) ? rule.excludedUserIds : [],
+      specialContactIds: Array.isArray(rule.specialContactIds) ? rule.specialContactIds : []
+    };
+    var tsNow = nowWita_();
+    var actorName = String((payload && payload.actorName) || 'Admin');
+
+    writeRowByHeaderMap_(sheet, hm, existingIdx, {
+      id: "'" + targetId,
+      tipe: 'GROUP_RULE',
+      groupJid: "'" + groupJid,
+      nama: groupName,
+      wa: '',
+      kategori: String(rule.kategori || 'Umum').trim(),
+      configJson: "'" + JSON.stringify(cfgObj),
+      catatan: String(rule.catatan || '').trim(),
+      updatedAt: tsNow,
+      updatedBy: actorName
+    });
+
+    var fresh = getWaAuditConfig_();
+    return {
+      ok: true,
+      id: targetId,
+      groupRules: fresh.groupRules,
+      specialContacts: fresh.specialContacts,
+      timestamp: tsNow
+    };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan aturan grup WA: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteWaGroupRule_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var targetId = cleanSheetText_(payload && payload.id);
+    if (!targetId) return { ok: false, error: 'ID aturan grup wajib diisi.' };
+    var ss = getSpreadsheet_();
+    var sheet = resolveSheet_(ss, 'WAGrupAturan');
+    if (sheet && sheet.getLastRow() >= 2) {
+      var hm = getHeaderMap_(sheet);
+      var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
+      var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
+      for (var i = vals.length - 1; i >= 0; i--) {
+        if (cleanSheetText_(vals[i][idCol]) === targetId) {
+          sheet.deleteRow(i + 2);
+        }
+      }
+    }
+    var fresh = getWaAuditConfig_();
+    return { ok: true, groupRules: fresh.groupRules, specialContacts: fresh.specialContacts, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menghapus aturan grup WA: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveWaSpecialContact_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var c = (payload && payload.contact) || payload || {};
+    var nama = String(c.nama || '').trim();
+    var wa = normalizeWhatsApp_(c.wa || '');
+    if (!nama) return { ok: false, error: 'Nama orang khusus wajib diisi.' };
+    if (!wa || wa.length < 10) return { ok: false, error: 'Nomor WhatsApp orang khusus tidak valid.' };
+
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'WAGrupAturan', SAPADAI_SHEETS.WAGrupAturan);
+    var hm = getHeaderMap_(sheet);
+    var targetId = cleanSheetText_(c.id) || ('WSC-' + Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMddHHmmss') + '-' + Math.floor(Math.random() * 900 + 100));
+    var existingIdx = -1;
+    var lastRow = sheet.getLastRow();
+    if (lastRow >= 2) {
+      var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
+      var vals = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getDisplayValues();
+      for (var i = 0; i < vals.length; i++) {
+        if (cleanSheetText_(vals[i][idCol]) === targetId) {
+          existingIdx = i + 2;
+          break;
+        }
+      }
+    }
+
+    var tsNow = nowWita_();
+    var actorName = String((payload && payload.actorName) || 'Admin');
+    writeRowByHeaderMap_(sheet, hm, existingIdx, {
+      id: "'" + targetId,
+      tipe: 'SPECIAL_CONTACT',
+      groupJid: '',
+      nama: nama,
+      wa: asSheetTextPhone_(wa),
+      kategori: String(c.jabatan || 'Pengurus / Khusus').trim(),
+      configJson: "'{}",
+      catatan: String(c.catatan || '').trim(),
+      updatedAt: tsNow,
+      updatedBy: actorName
+    });
+
+    var fresh = getWaAuditConfig_();
+    return {
+      ok: true,
+      id: targetId,
+      groupRules: fresh.groupRules,
+      specialContacts: fresh.specialContacts,
+      timestamp: tsNow
+    };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan kontak khusus WA: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteWaSpecialContact_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var targetId = cleanSheetText_(payload && payload.id);
+    if (!targetId) return { ok: false, error: 'ID kontak khusus wajib diisi.' };
+    var ss = getSpreadsheet_();
+    var sheet = resolveSheet_(ss, 'WAGrupAturan');
+    if (sheet && sheet.getLastRow() >= 2) {
+      var hm = getHeaderMap_(sheet);
+      var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
+      var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
+      for (var i = vals.length - 1; i >= 0; i--) {
+        if (cleanSheetText_(vals[i][idCol]) === targetId) {
+          sheet.deleteRow(i + 2);
+        }
+      }
+    }
+    var fresh = getWaAuditConfig_();
+    return { ok: true, groupRules: fresh.groupRules, specialContacts: fresh.specialContacts, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menghapus kontak khusus WA: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /* ============================================================================
@@ -3554,8 +4423,8 @@ function sendSapadaiEmail_(toEmail, subject, plainText, htmlBody, aliasOverride,
   if (!toEmail || String(toEmail).indexOf('@') === -1) {
     return { ok: false, error: 'Alamat email penerima tidak valid.' };
   }
-  var alias = String(aliasOverride || getProp_('EMAIL_SENDER_ALIAS', 'lajnahdai.dpp@gmail.com')).trim();
-  var senderName = String(senderNameOverride || getProp_('EMAIL_SENDER_NAME', 'SAPADAI — Lajnah Dai Utusan DPP Wahdah Islamiyah')).trim();
+  var alias = String(aliasOverride || getProp_('EMAIL_SENDER_ALIAS', '')).trim();
+  var senderName = String(senderNameOverride || getProp_('EMAIL_SENDER_NAME', 'SAPADAI — Sistem Administrasi Dai Utusan')).trim();
   var html = htmlBody || String(plainText || '').replace(/\n/g, '<br>');
 
   var options = {
@@ -4767,7 +5636,7 @@ function getKinerjaInitData_() {
   var amanahList = [];
   var config = {
     nama_tombol_sukses: 'Konfirmasi ke Lajnah Dai',
-    link_tombol_sukses: 'https://wa.me/6281243086241',
+    link_tombol_sukses: getProp_('ADMIN_CS_WA_LINK', ''),
     pesan_tombol_lajnah: "Assalamu'alaikum warahmatullahi wabarakatuh.\n\nSaya *{nama}* ({id}), penempatan *{penempatan}*, mengonfirmasi telah mengirimkan Laporan Kinerja bulan *{bulan}* melalui portal SAPADAI.\n\nJazakumullahu khairan katsiran.",
     durasi_redirect: 0,
     nama_tombol_pimpinan: 'Konfirmasi ke Pimpinan',
@@ -7498,6 +8367,43 @@ function doPost(e) {
   }
   if (action === 'saveDriveFolders') {
     return jsonOut_(saveDriveFoldersConfig_(body.payload || {}));
+  }
+
+  // WhatsApp Gateway Wapisender & Manajemen Grup + Audit Keanggotaan (Sheet 19_WA_Grup_Aturan)
+  if (
+    action === 'waGetStatus' ||
+    action === 'waGetQr' ||
+    action === 'waRequestPairingCode' ||
+    action === 'waDeviceAction' ||
+    action === 'waSendMessage' ||
+    action === 'waListGroups' ||
+    action === 'waGetGroupDetail' ||
+    action === 'waGetGroupInviteLink' ||
+    action === 'waCreateGroup' ||
+    action === 'waGroupParticipantsAction' ||
+    action === 'getWaAuditConfig' ||
+    action === 'saveWaGroupRule' ||
+    action === 'deleteWaGroupRule' ||
+    action === 'saveWaSpecialContact' ||
+    action === 'deleteWaSpecialContact'
+  ) {
+    var tokCheck = verifyOptionalApiToken_(body);
+    if (!tokCheck.ok) return jsonOut_(tokCheck);
+    if (action === 'waGetStatus') return jsonOut_(waGetStatus_(body.payload || {}));
+    if (action === 'waGetQr') return jsonOut_(waGetQr_(body.payload || {}));
+    if (action === 'waRequestPairingCode') return jsonOut_(waRequestPairingCode_(body.payload || {}));
+    if (action === 'waDeviceAction') return jsonOut_(waDeviceAction_(body.payload || {}));
+    if (action === 'waSendMessage') return jsonOut_(waSendMessage_(body.payload || {}));
+    if (action === 'waListGroups') return jsonOut_(waListGroups_(body.payload || {}));
+    if (action === 'waGetGroupDetail') return jsonOut_(waGetGroupDetail_(body.payload || {}));
+    if (action === 'waGetGroupInviteLink') return jsonOut_(waGetGroupInviteLink_(body.payload || {}));
+    if (action === 'waCreateGroup') return jsonOut_(waCreateGroup_(body.payload || {}));
+    if (action === 'waGroupParticipantsAction') return jsonOut_(waGroupParticipantsAction_(body.payload || {}));
+    if (action === 'getWaAuditConfig') return jsonOut_(getWaAuditConfig_());
+    if (action === 'saveWaGroupRule') return jsonOut_(saveWaGroupRule_(body.payload || {}));
+    if (action === 'deleteWaGroupRule') return jsonOut_(deleteWaGroupRule_(body.payload || {}));
+    if (action === 'saveWaSpecialContact') return jsonOut_(saveWaSpecialContact_(body.payload || {}));
+    if (action === 'deleteWaSpecialContact') return jsonOut_(deleteWaSpecialContact_(body.payload || {}));
   }
 
   return jsonOut_({ ok: false, error: 'Action POST tidak dikenal: ' + action });

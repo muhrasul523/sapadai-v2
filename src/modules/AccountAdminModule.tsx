@@ -399,18 +399,18 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   const handleDownloadTemplate = () => {
     const sample = [
       {
-        'ID Dai': 'SDI140420260101',
-        Nama: 'A. HASBAR LUKMAN',
-        'WA Saat Ini': '6285299722274',
-        Email: 'contoh@gmail.com',
-        Password: 'sapadai2026',
+        'ID Dai': 'SDI000000000001',
+        Nama: 'CONTOH DAI',
+        'WA Saat Ini': '6281200000001',
+        Email: 'contoh.dai@domain.org',
+        Password: 'ganti_sandi_anda',
       },
       {
-        'ID Dai': 'SDA140420260102',
+        'ID Dai': 'SDA000000000002',
         Nama: 'CONTOH DAIYAH',
-        'WA Saat Ini': '6281234567890',
-        Email: 'daiyah@gmail.com',
-        Password: '000000',
+        'WA Saat Ini': '6281200000002',
+        Email: 'contoh.daiyah@domain.org',
+        Password: 'ganti_sandi_anda',
       },
     ];
     const ws = XLSX.utils.json_to_sheet(sample);

@@ -144,6 +144,7 @@ export type MenuKey =
   | 'riwayat_aktivitas'
   | 'manajemen_admin'
   | 'manajemen_role_sk'
+  | 'whatsapp_hub'
   // Super Admin Exclusive Control Center Modules (legacy bot keys kept for future re-enablement)
   | 'grup_wa'
   | 'cek_nomor'
@@ -1080,6 +1081,126 @@ export interface SuperAdminSuiteState {
   groups: WaGroupInfo[];
   groupHistory: GroupCreationHistoryItem[];
   notificationLogs?: NotificationLogEntry[];
+}
+
+/* ============================================================================
+   WHATSAPP HUB (WAPISENDER LIVE GATEWAY, BROADCAST & AUDIT GRUP)
+   ============================================================================ */
+
+export interface WaGatewayMeta {
+  baseUrl: string;
+  apiKeyConfigured: boolean;
+  apiKeyMasked: string;
+  deviceKeyConfigured: boolean;
+  deviceKeyMasked: string;
+}
+
+export interface WaDeviceStatusResponse {
+  ok: boolean;
+  connected: boolean;
+  status: string;
+  phone?: string;
+  pushName?: string;
+  platform?: string;
+  battery?: number | null;
+  qrCode?: string;
+  pairingCode?: string;
+  message?: string;
+  error?: string;
+  gatewayMeta?: WaGatewayMeta;
+  timestamp?: string;
+}
+
+export interface WaQrResponse {
+  ok: boolean;
+  connected?: boolean;
+  status?: string;
+  qrImage?: string;
+  qrString?: string;
+  message?: string;
+  error?: string;
+  gatewayMeta?: WaGatewayMeta;
+  timestamp?: string;
+}
+
+export interface WaPairingCodeResponse {
+  ok: boolean;
+  phone?: string;
+  pairingCode?: string;
+  message?: string;
+  error?: string;
+  timestamp?: string;
+}
+
+export interface WaLiveGroupParticipant {
+  jid: string;
+  phone: string; // normalized 628...
+  displayName: string;
+  role: 'Pemilik / Super Admin' | 'Admin' | 'Anggota';
+  isAdmin: boolean;
+  isSuperAdmin: boolean;
+}
+
+export interface WaLiveGroupItem {
+  jid: string; // raw 120363...@g.us
+  name: string;
+  topic: string;
+  ownerJid: string;
+  inviteLink: string;
+  participantCount: number;
+  participants: WaLiveGroupParticipant[];
+}
+
+export interface WaParticipantActionResult {
+  ok: boolean;
+  statusCode?: number;
+  message?: string;
+}
+
+export interface WaGroupAuditRule {
+  id: string;
+  groupJid: string;
+  groupName: string;
+  kategori: string;
+  statuses: string[]; // e.g. ['Aktif'], ['Aktif', 'Cuti'], ['Tidak Aktif']
+  gender: 'ALL' | 'L' | 'P';
+  kelompokIds: string[]; // empty = semua kelompok sesuai status/gender; filled = khusus kelompok terpilih
+  extraUserIds: string[]; // Dai/Daiyah tambahan manual yang wajib ikut
+  excludedUserIds: string[]; // Dai/Daiyah dikecualikan manual
+  specialContactIds: string[]; // Orang Khusus (Non-Dai) yang wajib ikut
+  catatan?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface WaSpecialContact {
+  id: string;
+  nama: string;
+  wa: string; // normalized 628...
+  jabatan: string;
+  catatan?: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface WaAuditConfigResponse {
+  ok: boolean;
+  groupRules: WaGroupAuditRule[];
+  specialContacts: WaSpecialContact[];
+  error?: string;
+  timestamp?: string;
+}
+
+export interface WaBroadcastHistoryItem {
+  id: string;
+  timestamp: string;
+  mode: 'single' | 'broadcast';
+  targetSummary: string;
+  messagePreview: string;
+  total: number;
+  sent: number;
+  failed: number;
+  status: 'Selesai' | 'Dihentikan' | 'Berjalan';
 }
 
 // Modular Form Schema definitions so individual fields can be appended easily

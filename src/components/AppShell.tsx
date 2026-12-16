@@ -166,6 +166,12 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
+    key: 'whatsapp_hub',
+    label: 'WhatsApp',
+    icon: MessageCircle,
+    roles: ['super_admin', 'admin', 'admin_muslimah'],
+  },
+  {
     key: 'bobot_kinerja',
     label: 'Bobot & Level Kinerja',
     icon: SlidersHorizontal,

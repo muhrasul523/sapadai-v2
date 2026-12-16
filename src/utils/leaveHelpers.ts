@@ -18,9 +18,8 @@ export const DEFAULT_LEAVE_TYPES: string[] = [
   'Izin keperluan keluarga',
 ];
 
-export const PERIZINAN_DRIVE_FOLDER_ID = '10rQzRXG7d0-F6BUs24OkcX22BYTTVhsN';
-export const PERIZINAN_DRIVE_FOLDER_URL =
-  'https://drive.google.com/drive/folders/10rQzRXG7d0-F6BUs24OkcX22BYTTVhsN?usp=drive_link';
+export const PERIZINAN_DRIVE_FOLDER_ID = '';
+export const PERIZINAN_DRIVE_FOLDER_URL = '';
 
 export interface SemesterInfo {
   key: string; // e.g., '2026-S1' (Sep 2026 - Feb 2027) or '2026-S2' (Mar 2027 - Agu 2027)

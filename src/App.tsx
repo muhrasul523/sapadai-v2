@@ -32,6 +32,7 @@ import { KinerjaReportModule } from './modules/KinerjaReportModule';
 import { SdmModule } from './modules/SdmModule';
 import { TanggunganKafalahModule } from './modules/TanggunganKafalahModule';
 import { TrenKinerjaModule } from './modules/TrenKinerjaModule';
+import { WhatsAppHubModule } from './modules/WhatsAppHubModule';
 import {
   apiService,
   filterRecordsByRole,
@@ -47,6 +48,7 @@ import {
 import { sendDualNotification } from './services/notificationService';
 import { superAdminService } from './services/superAdminService';
 import type {
+  ActiveGroupJobBanner,
   AdminAccount,
   AppBrandingSettings,
   AuthRole,
@@ -97,7 +99,7 @@ const FALLBACK_LIVE_SESSION_USER: UserAccount = {
   roles: [...SUPER_ADMIN_ALL_ROLES],
   gender: 'L',
   whatsapp: '',
-  email: 'lajnahdai.dpp@gmail.com',
+  email: '',
   statusKeaktifan: 'Aktif',
   akunTerverifikasi: true,
   passwordUpdatedAt: new Date().toISOString().slice(0, 10),
@@ -181,6 +183,7 @@ export default function App() {
   const [suite, setSuite] = useState<SuperAdminSuiteState>(() =>
     superAdminService.loadSuite()
   );
+  const [activeGroupJob, setActiveGroupJob] = useState<ActiveGroupJobBanner | null>(null);
 
   const [session, setSession] = useState<SavedSession>(() => {
     try {
@@ -1535,6 +1538,19 @@ export default function App() {
             onToast={showToast}
           />
         ) : null;
+      case 'whatsapp_hub':
+        return session.role === 'super_admin' ||
+          session.role === 'admin' ||
+          session.role === 'admin_muslimah' ? (
+          <WhatsAppHubModule
+            role={session.role}
+            currentUser={currentUser}
+            users={scopedUsers}
+            kelompokList={kelompokList}
+            onActiveJobChange={setActiveGroupJob}
+            onToast={showToast}
+          />
+        ) : null;
       case 'konfigurasi_gas':
         return session.role === 'super_admin' ? (
           <BackendConfigModule
@@ -1649,7 +1665,7 @@ export default function App() {
                 onSwitchOwnRole={handleSwitchOwnRole}
                 onOpenRoleSwitcher={() => setLoginModalOpen(true)}
                 onLogoutToPublic={() => handleSelectSession('public')}
-                activeGroupJob={null}
+                activeGroupJob={activeGroupJob}
                 theme={theme}
                 paletteId={paletteId}
                 isUserOverride={isUserOverride}

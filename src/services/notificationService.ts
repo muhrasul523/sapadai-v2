@@ -7,8 +7,8 @@ import { normalizeWhatsApp } from '../utils/formatters';
 import { apiService } from './apiService';
 import { getNowWitaString } from './superAdminService';
 
-export const DEFAULT_EMAIL_ALIAS = 'lajnahdai.dpp@gmail.com';
-export const DEFAULT_SENDER_NAME = 'SAPADAI — Lajnah Dai Utusan DPP Wahdah Islamiyah';
+export const DEFAULT_EMAIL_ALIAS = '';
+export const DEFAULT_SENDER_NAME = 'SAPADAI — Sistem Administrasi Dai Utusan';
 export const PASSWORD_TOKEN_TTL_MS = 5 * 60 * 1000; // 5 menit (300 detik)
 
 export interface RequestOtpResult {
@@ -42,7 +42,7 @@ export interface SendNotificationResult {
 
 /**
  * Mengirimkan token keamanan 6 digit yang berlaku 5 menit (300 detik)
- * secara bersamaan ke WhatsApp (Wapisender) DAN Email (alias lajnahdai.dpp@gmail.com).
+ * secara bersamaan ke WhatsApp (Wapisender) DAN Email (alias dari Pengaturan Server).
  */
 export async function requestPasswordOtpToken(
   user: Pick<UserAccount, 'id' | 'namaLengkap' | 'whatsapp' | 'email'>,
@@ -112,9 +112,6 @@ export async function requestPasswordOtpToken(
           emailAlias: senderAlias,
           senderName,
           ttlMinutes,
-          wapisenderBaseUrl: gateway?.wapisenderBaseUrl?.trim() || undefined,
-          wapisenderApiKey: gateway?.wapisenderApiKey?.trim() || undefined,
-          wapisenderDeviceKey: gateway?.wapisenderDeviceKey?.trim() || undefined,
         },
       }),
     });
@@ -310,9 +307,6 @@ export async function sendDualNotification(params: {
           emailAlias: senderAlias,
           senderName,
           channelMode,
-          wapisenderBaseUrl: params.gateway?.wapisenderBaseUrl?.trim() || undefined,
-          wapisenderApiKey: params.gateway?.wapisenderApiKey?.trim() || undefined,
-          wapisenderDeviceKey: params.gateway?.wapisenderDeviceKey?.trim() || undefined,
         },
       }),
     });

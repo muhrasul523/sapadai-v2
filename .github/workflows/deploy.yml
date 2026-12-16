@@ -30,14 +30,17 @@ jobs:
         run: npm install --legacy-peer-deps
 
       - name: Build Vite frontend
+        env:
+          VITE_GAS_ENDPOINT_URL: ${{ secrets.VITE_GAS_ENDPOINT_URL }}
         run: npm run build
 
-      - name: Pastikan CNAME & .nojekyll & 404.html ada di dist
+      - name: Pastikan CNAME & .nojekyll & 404.html ada di dist dan bersihkan aset privat
         run: |
           if [ ! -f dist/index.html ]; then
             echo "ERROR: dist/index.html tidak ditemukan!"
             exit 1
           fi
+          rm -rf dist/assets/aistudio
           if [ ! -f dist/CNAME ]; then
             echo "sapadai.duwd.web.id" > dist/CNAME
           fi

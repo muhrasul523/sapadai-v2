@@ -116,7 +116,7 @@ function moveArrayItem<T>(list: T[], fromIndex: number, direction: -1 | 1): T[] 
 function defaultConfigFrom(src?: Partial<KinerjaConfig> | null): KinerjaConfig {
   return {
     nama_tombol_sukses: src?.nama_tombol_sukses || 'Konfirmasi ke Lajnah Dai',
-    link_tombol_sukses: src?.link_tombol_sukses || 'https://wa.me/6281243086241',
+    link_tombol_sukses: src?.link_tombol_sukses || '',
     pesan_tombol_lajnah: src?.pesan_tombol_lajnah || DEFAULT_LAJNAH_WA_TEMPLATE,
     durasi_redirect: Number(src?.durasi_redirect || 0),
     nama_tombol_pimpinan: src?.nama_tombol_pimpinan || 'Konfirmasi ke Pimpinan',
@@ -1833,7 +1833,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                         setEditConfig((prev) => ({ ...prev, link_tombol_sukses: e.target.value }))
                       }
                       className="input-field text-xs"
-                      placeholder="https://wa.me/6281243086241"
+                      placeholder="https://wa.me/62812xxxxxxxx"
                     />
                   </div>
                   <div>

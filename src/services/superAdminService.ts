@@ -420,32 +420,45 @@ export async function validatePhoneBatch(
   return out;
 }
 
+function sanitizeSuiteForStorage(suite: SuperAdminSuiteState): SuperAdminSuiteState {
+  return {
+    ...suite,
+    gateway: {
+      ...suite.gateway,
+      wapisenderApiKey: '',
+      webhookSecret: '',
+    },
+  };
+}
+
 export const superAdminService = {
   loadSuite(): SuperAdminSuiteState {
     try {
       const raw = localStorage.getItem(SUITE_STORAGE_KEY);
       if (!raw) {
-        const init = cloneSuite();
+        const init = sanitizeSuiteForStorage(cloneSuite());
         localStorage.setItem(SUITE_STORAGE_KEY, JSON.stringify(init));
         return init;
       }
-      return { ...cloneSuite(), ...JSON.parse(raw) };
+      const merged = { ...cloneSuite(), ...JSON.parse(raw) } as SuperAdminSuiteState;
+      return sanitizeSuiteForStorage(merged);
     } catch {
-      return cloneSuite();
+      return sanitizeSuiteForStorage(cloneSuite());
     }
   },
 
   saveSuite(next: SuperAdminSuiteState): SuperAdminSuiteState {
+    const safe = sanitizeSuiteForStorage(next);
     try {
-      localStorage.setItem(SUITE_STORAGE_KEY, JSON.stringify(next));
+      localStorage.setItem(SUITE_STORAGE_KEY, JSON.stringify(safe));
     } catch {
       // ignore
     }
-    return next;
+    return safe;
   },
 
   resetSuite(): SuperAdminSuiteState {
-    const fresh = cloneSuite();
+    const fresh = sanitizeSuiteForStorage(cloneSuite());
     this.saveSuite(fresh);
     ANSWER_CACHE.clear();
     return fresh;

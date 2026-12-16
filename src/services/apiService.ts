@@ -40,7 +40,16 @@ import type {
   UserAccount,
   UserRole,
   VerifikatorAssignment,
+  WaAuditConfigResponse,
+  WaDeviceStatusResponse,
+  WaGatewayMeta,
   WaGatewaySettings,
+  WaGroupAuditRule,
+  WaLiveGroupItem,
+  WaPairingCodeResponse,
+  WaParticipantActionResult,
+  WaQrResponse,
+  WaSpecialContact,
 } from '../types/sapadai';
 import { normalizeWhatsApp } from '../utils/formatters';
 import {
@@ -65,8 +74,8 @@ export const DEFAULT_DRIVE_FOLDERS: DriveFolderEntry[] = [
   {
     key: 'draf',
     label: 'Draf (Semua File Asli)',
-    folderId: '1Bdte_WQ0J8b1Apm67gAB3COaxgE17CSc',
-    folderUrl: 'https://drive.google.com/drive/folders/1Bdte_WQ0J8b1Apm67gAB3COaxgE17CSc?usp=drive_link',
+    folderId: '',
+    folderUrl: '',
     role: 'draf',
     namingFormat: 'YYYYMMDD_HHmmss_<ID_DAI>_<nama_file_asli>',
     description: 'Menyimpan seluruh file asli (ukuran & resolusi penuh tanpa kompresi) dari setiap unggahan di aplikasi.',
@@ -76,8 +85,8 @@ export const DEFAULT_DRIVE_FOLDERS: DriveFolderEntry[] = [
   {
     key: 'ktp_wajah',
     label: 'Foto KTP dan Wajah',
-    folderId: '19N_E9c50XxvwDqnAGXZ8l2-69pKaeu2x',
-    folderUrl: 'https://drive.google.com/drive/folders/19N_E9c50XxvwDqnAGXZ8l2-69pKaeu2x?usp=drive_link',
+    folderId: '',
+    folderUrl: '',
     role: 'formatted',
     namingFormat: 'KTP / PASFOTO - <ID_DAI> - <NAMA_DAI>.<ext>',
     description: 'Salinan foto KTP dan Pas Foto Wajah Dai/Daiyah dengan nama file terformat rapi.',
@@ -87,8 +96,8 @@ export const DEFAULT_DRIVE_FOLDERS: DriveFolderEntry[] = [
   {
     key: 'persetujuan_pimpinan',
     label: 'Foto Screenshot Laporan (Persetujuan Pimpinan)',
-    folderId: '1ocg5Wg2vlQ_p0C5hVw3eBh6zJTkkf3AJ',
-    folderUrl: 'https://drive.google.com/drive/folders/1ocg5Wg2vlQ_p0C5hVw3eBh6zJTkkf3AJ?usp=drive_link',
+    folderId: '',
+    folderUrl: '',
     role: 'formatted',
     namingFormat: 'PERSETUJUAN - <BULAN> - <ID_DAI> - <NAMA_DAI> - <NO>.<ext>',
     description: 'Salinan screenshot persetujuan pimpinan pada Laporan Kinerja dengan nama file terformat rapi.',
@@ -98,11 +107,22 @@ export const DEFAULT_DRIVE_FOLDERS: DriveFolderEntry[] = [
   {
     key: 'perizinan_pimpinan',
     label: 'Bukti Persetujuan Perizinan & Cuti',
-    folderId: '10rQzRXG7d0-F6BUs24OkcX22BYTTVhsN',
-    folderUrl: 'https://drive.google.com/drive/folders/10rQzRXG7d0-F6BUs24OkcX22BYTTVhsN?usp=drive_link',
+    folderId: '',
+    folderUrl: '',
     role: 'formatted',
     namingFormat: 'IZIN - <TANGGAL> - <ID_DAI> - <NAMA_DAI> - <NO>.<ext>',
     description: 'Bukti persetujuan pimpinan untuk pengajuan Perizinan & Cuti Dai/Daiyah (maksimal 2 foto).',
+    isSystem: true,
+    active: true,
+  },
+  {
+    key: 'dokumen_resmi',
+    label: 'Dokumen & Panduan Resmi (PDF/JPG/PNG)',
+    folderId: '',
+    folderUrl: '',
+    role: 'formatted',
+    namingFormat: 'DOKUMEN - <KATEGORI> - <JUDUL>.<ext>',
+    description: 'Menyimpan berkas PDF, JPG, atau PNG yang diunggah melalui menu Dokumen.',
     isSystem: true,
     active: true,
   },
@@ -169,12 +189,10 @@ const DATA_STORAGE_KEY = 'sapadai_data_v1';
 const DATA_SOURCE_KEY = 'sapadai_data_source_v1';
 const CONFIG_STORAGE_KEY = 'sapadai_backend_config_v1';
 
-export const DEFAULT_GAS_ENDPOINT_URL =
-  import.meta.env.VITE_GAS_ENDPOINT_URL ||
-  'https://script.google.com/macros/s/AKfycbw6NpiLmPCSBwo7XBOtMrOArRlvGjQSh_Ecd2syjxrJFlKAOGKdyCyBxGCb2cE-56M7PA/exec';
+// Disuntikkan hanya saat build dari GitHub Secrets / .env.local — tidak pernah hardcoded di repositori
+export const DEFAULT_GAS_ENDPOINT_URL = (import.meta.env.VITE_GAS_ENDPOINT_URL || '').trim();
 
-const LEGACY_BROKEN_GAS_URL =
-  'https://script.google.com/macros/s/AKfycbw6NpiLmPCSBwo7XB0tMrOArrRlvGjQsh_Ecd2syjxrJF1kAOGkdyCyBxGCb2cE-56M7PA/exec';
+let memoryApiToken = '';
 
 let memorySnapshot: SapadaiStateSnapshot | null = null;
 
@@ -305,35 +323,42 @@ export const apiService = {
   getConfig(): BackendConfig {
     try {
       const raw = localStorage.getItem(CONFIG_STORAGE_KEY);
-      if (!raw) return { ...DEFAULT_CONFIG };
+      if (!raw) return { ...DEFAULT_CONFIG, apiToken: memoryApiToken };
       const parsed = JSON.parse(raw) as Partial<BackendConfig>;
       const rawUrl = String(parsed.gasEndpointUrl || '').trim();
-      const resolvedUrl =
-        !rawUrl || rawUrl === LEGACY_BROKEN_GAS_URL
-          ? DEFAULT_GAS_ENDPOINT_URL
-          : rawUrl;
+      const resolvedUrl = rawUrl || DEFAULT_GAS_ENDPOINT_URL;
       return {
         ...DEFAULT_CONFIG,
         ...parsed,
         gasEndpointUrl: resolvedUrl,
+        apiToken: memoryApiToken,
         mode: 'gas',
       };
     } catch {
-      return { ...DEFAULT_CONFIG };
+      return { ...DEFAULT_CONFIG, apiToken: memoryApiToken };
     }
   },
 
   saveConfig(next: Partial<BackendConfig>): BackendConfig {
     const prev = this.getConfig();
+    if (next.apiToken !== undefined) {
+      memoryApiToken = String(next.apiToken || '').trim();
+    }
     const merged: BackendConfig = {
       ...prev,
       ...next,
       gasEndpointUrl:
         String(next.gasEndpointUrl ?? prev.gasEndpointUrl ?? '').trim() || DEFAULT_GAS_ENDPOINT_URL,
+      apiToken: memoryApiToken,
       mode: 'gas',
     };
     try {
-      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(merged));
+      // Jangan pernah menyimpan apiToken ke localStorage — simpan hanya di memori sesi
+      const safeToStore: BackendConfig = {
+        ...merged,
+        apiToken: '',
+      };
+      localStorage.setItem(CONFIG_STORAGE_KEY, JSON.stringify(safeToStore));
       if (localStorage.getItem(DATA_SOURCE_KEY) !== 'gas') {
         const emptyLive = createEmptyLiveSnapshot();
         localStorage.setItem(DATA_STORAGE_KEY, JSON.stringify(emptyLive));
@@ -2087,11 +2112,8 @@ export const apiService = {
       waLama,
       waBaru,
       ttlMinutes,
-      emailAlias: params.gateway?.emailSenderAlias || 'lajnahdai.dpp@gmail.com',
-      senderName: params.gateway?.emailSenderName || 'Lajnah Dai DPP WI',
-      wapisenderBaseUrl: params.gateway?.wapisenderBaseUrl || undefined,
-      wapisenderApiKey: params.gateway?.wapisenderApiKey || undefined,
-      wapisenderDeviceKey: params.gateway?.wapisenderDeviceKey || undefined,
+      emailAlias: params.gateway?.emailSenderAlias || '',
+      senderName: params.gateway?.emailSenderName || 'SAPADAI',
     });
     if (res.ok && res.data) {
       return {
@@ -2161,11 +2183,8 @@ export const apiService = {
       waBaru,
       token: params.token.trim(),
       sandiBaru,
-      emailAlias: params.gateway?.emailSenderAlias || 'lajnahdai.dpp@gmail.com',
-      senderName: params.gateway?.emailSenderName || 'Lajnah Dai DPP WI',
-      wapisenderBaseUrl: params.gateway?.wapisenderBaseUrl || undefined,
-      wapisenderApiKey: params.gateway?.wapisenderApiKey || undefined,
-      wapisenderDeviceKey: params.gateway?.wapisenderDeviceKey || undefined,
+      emailAlias: params.gateway?.emailSenderAlias || '',
+      senderName: params.gateway?.emailSenderName || 'SAPADAI',
     });
     if (res.ok) {
       const snap = this.loadLocalSnapshot();
@@ -2243,11 +2262,8 @@ export const apiService = {
     const res = await this.postToGasIfEnabled('accountRequestOtpPassword', {
       wa,
       ttlMinutes,
-      emailAlias: params.gateway?.emailSenderAlias || 'lajnahdai.dpp@gmail.com',
-      senderName: params.gateway?.emailSenderName || 'Lajnah Dai DPP WI',
-      wapisenderBaseUrl: params.gateway?.wapisenderBaseUrl || undefined,
-      wapisenderApiKey: params.gateway?.wapisenderApiKey || undefined,
-      wapisenderDeviceKey: params.gateway?.wapisenderDeviceKey || undefined,
+      emailAlias: params.gateway?.emailSenderAlias || '',
+      senderName: params.gateway?.emailSenderName || 'SAPADAI',
     });
     if (res.ok && res.data) {
       return {
@@ -2310,11 +2326,8 @@ export const apiService = {
     }
     const res = await this.postToGasIfEnabled('accountSendInfo', {
       wa,
-      emailAlias: params.gateway?.emailSenderAlias || 'lajnahdai.dpp@gmail.com',
-      senderName: params.gateway?.emailSenderName || 'Lajnah Dai DPP WI',
-      wapisenderBaseUrl: params.gateway?.wapisenderBaseUrl || undefined,
-      wapisenderApiKey: params.gateway?.wapisenderApiKey || undefined,
-      wapisenderDeviceKey: params.gateway?.wapisenderDeviceKey || undefined,
+      emailAlias: params.gateway?.emailSenderAlias || '',
+      senderName: params.gateway?.emailSenderName || 'SAPADAI',
     });
     if (res.ok && res.data) {
       return {
@@ -2774,7 +2787,7 @@ export const apiService = {
             amanah: Array.isArray(json.amanah) ? json.amanah : [],
             config: json.config || {
               nama_tombol_sukses: 'Konfirmasi ke Lajnah Dai',
-              link_tombol_sukses: 'https://wa.me/6281243086241',
+              link_tombol_sukses: '',
               durasi_redirect: 0,
               rutinAktif: true,
               rutinTanggalMulai: 1,
@@ -2904,7 +2917,7 @@ export const apiService = {
         amanah: Array.isArray(res.data.amanah) ? (res.data.amanah as string[]) : [],
         config: (res.data.config as KinerjaConfig) || {
           nama_tombol_sukses: 'Konfirmasi ke Lajnah Dai',
-          link_tombol_sukses: 'https://wa.me/6281243086241',
+          link_tombol_sukses: '',
           durasi_redirect: 0,
           rutinAktif: true,
           rutinTanggalMulai: 1,
@@ -3618,6 +3631,458 @@ export const apiService = {
       ok: false,
       items: localList,
       error: res.error || 'Gagal menghapus Kelompok Dai di server.',
+    };
+  },
+
+  /* ==========================================================================
+     WHATSAPP HUB (WAPISENDER LIVE PROXY & AUDIT GRUP 19_WA_Grup_Aturan)
+     ========================================================================== */
+
+  async waGetStatus(actor?: {
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<WaDeviceStatusResponse> {
+    const res = await this.postToGasIfEnabled('waGetStatus', {
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.data) {
+      return {
+        ok: Boolean(res.data.ok),
+        connected: Boolean(res.data.connected),
+        status: String(res.data.status || (res.data.connected ? 'connected' : 'disconnected')),
+        phone: String(res.data.phone || ''),
+        pushName: String(res.data.pushName || ''),
+        platform: String(res.data.platform || ''),
+        battery: res.data.battery !== undefined && res.data.battery !== null ? Number(res.data.battery) : null,
+        qrCode: String(res.data.qrCode || ''),
+        pairingCode: String(res.data.pairingCode || ''),
+        message: String(res.data.message || ''),
+        error: res.data.error ? String(res.data.error) : res.error,
+        gatewayMeta: res.data.gatewayMeta as WaGatewayMeta | undefined,
+        timestamp: String(res.data.timestamp || ''),
+      };
+    }
+    return {
+      ok: false,
+      connected: false,
+      status: 'error',
+      error: res.error || 'Gagal terhubung ke server untuk memeriksa status WhatsApp.',
+    };
+  },
+
+  async waGetQr(actor?: {
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<WaQrResponse> {
+    const res = await this.postToGasIfEnabled('waGetQr', {
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.data) {
+      return {
+        ok: Boolean(res.data.ok),
+        connected: Boolean(res.data.connected),
+        status: String(res.data.status || ''),
+        qrImage: String(res.data.qrImage || ''),
+        qrString: String(res.data.qrString || ''),
+        message: String(res.data.message || ''),
+        error: res.data.error ? String(res.data.error) : res.error,
+        gatewayMeta: res.data.gatewayMeta as WaGatewayMeta | undefined,
+        timestamp: String(res.data.timestamp || ''),
+      };
+    }
+    return { ok: false, error: res.error || 'Gagal mengambil QR Code dari Wapisender.' };
+  },
+
+  async waRequestPairingCode(
+    phone: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<WaPairingCodeResponse> {
+    const res = await this.postToGasIfEnabled('waRequestPairingCode', {
+      phone: normalizeWhatsApp(phone),
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.data) {
+      return {
+        ok: Boolean(res.data.ok),
+        phone: String(res.data.phone || normalizeWhatsApp(phone)),
+        pairingCode: String(res.data.pairingCode || ''),
+        message: String(res.data.message || ''),
+        error: res.data.error ? String(res.data.error) : res.error,
+        timestamp: String(res.data.timestamp || ''),
+      };
+    }
+    return { ok: false, error: res.error || 'Gagal meminta kode Pairing / Passkey.' };
+  },
+
+  async waDeviceAction(
+    command: 'reconnect' | 'logout',
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; message?: string; error?: string }> {
+    const res = await this.postToGasIfEnabled('waDeviceAction', {
+      command,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.data) {
+      return {
+        ok: Boolean(res.data.ok),
+        message: String(res.data.message || ''),
+        error: res.data.error ? String(res.data.error) : res.error,
+      };
+    }
+    return { ok: false, error: res.error || `Gagal menjalankan perintah ${command}.` };
+  },
+
+  async waSendMessage(params: {
+    to?: string;
+    group?: string;
+    message: string;
+    simulateTyping?: boolean;
+    isPriority?: boolean;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; target?: string; messageId?: string; error?: string }> {
+    const res = await this.postToGasIfEnabled('waSendMessage', {
+      to: params.to ? normalizeWhatsApp(params.to) : '',
+      group: params.group || '',
+      message: params.message,
+      simulateTyping: Boolean(params.simulateTyping),
+      isPriority: params.isPriority !== false,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.data) {
+      return {
+        ok: Boolean(res.data.ok),
+        target: String(res.data.target || params.group || params.to || ''),
+        messageId: String(res.data.messageId || ''),
+        error: res.data.error ? String(res.data.error) : res.error,
+      };
+    }
+    return { ok: false, error: res.error || 'Gagal mengirim pesan WhatsApp.' };
+  },
+
+  async waListGroups(actor?: {
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; groups: WaLiveGroupItem[]; error?: string }> {
+    const res = await this.postToGasIfEnabled('waListGroups', {
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && Array.isArray(res.data.groups)) {
+      return { ok: true, groups: res.data.groups as WaLiveGroupItem[] };
+    }
+    return {
+      ok: false,
+      groups: [],
+      error: String((res.data && res.data.error) || res.error || 'Gagal memuat daftar grup WhatsApp.'),
+    };
+  },
+
+  async waGetGroupDetail(
+    groupJid: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; group?: WaLiveGroupItem; error?: string }> {
+    const res = await this.postToGasIfEnabled('waGetGroupDetail', {
+      groupJid: groupJid.trim(),
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && res.data.group) {
+      return { ok: true, group: res.data.group as WaLiveGroupItem };
+    }
+    return {
+      ok: false,
+      error: String((res.data && res.data.error) || res.error || 'Gagal memuat detail peserta grup.'),
+    };
+  },
+
+  async waGetGroupInviteLink(
+    groupJid: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; inviteLink?: string; error?: string }> {
+    const res = await this.postToGasIfEnabled('waGetGroupInviteLink', {
+      groupJid: groupJid.trim(),
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && res.data.inviteLink) {
+      return { ok: true, inviteLink: String(res.data.inviteLink) };
+    }
+    return {
+      ok: false,
+      error: String((res.data && res.data.error) || res.error || 'Gagal mengambil link undangan grup.'),
+    };
+  },
+
+  async waCreateGroup(params: {
+    name: string;
+    description?: string;
+    participants: string[];
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; group?: WaLiveGroupItem; error?: string }> {
+    const res = await this.postToGasIfEnabled('waCreateGroup', {
+      name: params.name.trim(),
+      description: (params.description || '').trim(),
+      participants: params.participants.map((p) => normalizeWhatsApp(p)).filter(Boolean),
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && res.data.group) {
+      return { ok: true, group: res.data.group as WaLiveGroupItem };
+    }
+    return {
+      ok: false,
+      error: String((res.data && res.data.error) || res.error || 'Gagal membuat grup WhatsApp baru.'),
+    };
+  },
+
+  async waGroupParticipantsAction(params: {
+    groupJid: string;
+    participantAction: 'add' | 'remove' | 'promote' | 'demote';
+    participants: string[];
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{
+    ok: boolean;
+    results?: Record<string, WaParticipantActionResult>;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('waGroupParticipantsAction', {
+      groupJid: params.groupJid.trim(),
+      participantAction: params.participantAction,
+      participants: params.participants.map((p) => normalizeWhatsApp(p)).filter(Boolean),
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        results: (res.data.results || {}) as Record<string, WaParticipantActionResult>,
+      };
+    }
+    return {
+      ok: false,
+      error: String((res.data && res.data.error) || res.error || 'Gagal memproses peserta grup.'),
+    };
+  },
+
+  getCachedWaAuditConfig(): { groupRules: WaGroupAuditRule[]; specialContacts: WaSpecialContact[] } {
+    try {
+      const raw = localStorage.getItem('sapadai_wa_audit_config_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        return {
+          groupRules: Array.isArray(parsed.groupRules) ? (parsed.groupRules as WaGroupAuditRule[]) : [],
+          specialContacts: Array.isArray(parsed.specialContacts)
+            ? (parsed.specialContacts as WaSpecialContact[])
+            : [],
+        };
+      }
+    } catch {
+      // ignore
+    }
+    return { groupRules: [], specialContacts: [] };
+  },
+
+  async getWaAuditConfig(actor?: {
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<WaAuditConfigResponse> {
+    const cached = this.getCachedWaAuditConfig();
+    const res = await this.postToGasIfEnabled('getWaAuditConfig', {
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const groupRules = Array.isArray(res.data.groupRules)
+        ? (res.data.groupRules as WaGroupAuditRule[])
+        : [];
+      const specialContacts = Array.isArray(res.data.specialContacts)
+        ? (res.data.specialContacts as WaSpecialContact[])
+        : [];
+      try {
+        localStorage.setItem(
+          'sapadai_wa_audit_config_v1',
+          JSON.stringify({ groupRules, specialContacts })
+        );
+      } catch {
+        // ignore
+      }
+      return { ok: true, groupRules, specialContacts, timestamp: String(res.data.timestamp || '') };
+    }
+    return {
+      ok: false,
+      groupRules: cached.groupRules,
+      specialContacts: cached.specialContacts,
+      error: res.error,
+    };
+  },
+
+  async saveWaGroupRule(
+    rule: Omit<WaGroupAuditRule, 'id'> & { id?: string },
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<WaAuditConfigResponse> {
+    const res = await this.postToGasIfEnabled('saveWaGroupRule', {
+      rule,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const groupRules = Array.isArray(res.data.groupRules)
+        ? (res.data.groupRules as WaGroupAuditRule[])
+        : [];
+      const specialContacts = Array.isArray(res.data.specialContacts)
+        ? (res.data.specialContacts as WaSpecialContact[])
+        : [];
+      try {
+        localStorage.setItem(
+          'sapadai_wa_audit_config_v1',
+          JSON.stringify({ groupRules, specialContacts })
+        );
+      } catch {
+        // ignore
+      }
+      return { ok: true, groupRules, specialContacts };
+    }
+    const cached = this.getCachedWaAuditConfig();
+    return {
+      ok: false,
+      groupRules: cached.groupRules,
+      specialContacts: cached.specialContacts,
+      error: String((res.data && res.data.error) || res.error || 'Gagal menyimpan aturan grup WA.'),
+    };
+  },
+
+  async deleteWaGroupRule(
+    id: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<WaAuditConfigResponse> {
+    const res = await this.postToGasIfEnabled('deleteWaGroupRule', {
+      id,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const groupRules = Array.isArray(res.data.groupRules)
+        ? (res.data.groupRules as WaGroupAuditRule[])
+        : [];
+      const specialContacts = Array.isArray(res.data.specialContacts)
+        ? (res.data.specialContacts as WaSpecialContact[])
+        : [];
+      try {
+        localStorage.setItem(
+          'sapadai_wa_audit_config_v1',
+          JSON.stringify({ groupRules, specialContacts })
+        );
+      } catch {
+        // ignore
+      }
+      return { ok: true, groupRules, specialContacts };
+    }
+    const cached = this.getCachedWaAuditConfig();
+    return {
+      ok: false,
+      groupRules: cached.groupRules,
+      specialContacts: cached.specialContacts,
+      error: String((res.data && res.data.error) || res.error || 'Gagal menghapus aturan grup WA.'),
+    };
+  },
+
+  async saveWaSpecialContact(
+    contact: Omit<WaSpecialContact, 'id'> & { id?: string },
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<WaAuditConfigResponse> {
+    const res = await this.postToGasIfEnabled('saveWaSpecialContact', {
+      contact: { ...contact, wa: normalizeWhatsApp(contact.wa) },
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const groupRules = Array.isArray(res.data.groupRules)
+        ? (res.data.groupRules as WaGroupAuditRule[])
+        : [];
+      const specialContacts = Array.isArray(res.data.specialContacts)
+        ? (res.data.specialContacts as WaSpecialContact[])
+        : [];
+      try {
+        localStorage.setItem(
+          'sapadai_wa_audit_config_v1',
+          JSON.stringify({ groupRules, specialContacts })
+        );
+      } catch {
+        // ignore
+      }
+      return { ok: true, groupRules, specialContacts };
+    }
+    const cached = this.getCachedWaAuditConfig();
+    return {
+      ok: false,
+      groupRules: cached.groupRules,
+      specialContacts: cached.specialContacts,
+      error: String((res.data && res.data.error) || res.error || 'Gagal menyimpan kontak khusus WA.'),
+    };
+  },
+
+  async deleteWaSpecialContact(
+    id: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<WaAuditConfigResponse> {
+    const res = await this.postToGasIfEnabled('deleteWaSpecialContact', {
+      id,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const groupRules = Array.isArray(res.data.groupRules)
+        ? (res.data.groupRules as WaGroupAuditRule[])
+        : [];
+      const specialContacts = Array.isArray(res.data.specialContacts)
+        ? (res.data.specialContacts as WaSpecialContact[])
+        : [];
+      try {
+        localStorage.setItem(
+          'sapadai_wa_audit_config_v1',
+          JSON.stringify({ groupRules, specialContacts })
+        );
+      } catch {
+        // ignore
+      }
+      return { ok: true, groupRules, specialContacts };
+    }
+    const cached = this.getCachedWaAuditConfig();
+    return {
+      ok: false,
+      groupRules: cached.groupRules,
+      specialContacts: cached.specialContacts,
+      error: String((res.data && res.data.error) || res.error || 'Gagal menghapus kontak khusus WA.'),
     };
   },
 };

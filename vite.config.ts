@@ -157,6 +157,10 @@ export default defineConfig(() => {
           }
           const distDir = path.resolve(import.meta.dirname, 'dist');
           if (fs.existsSync(distDir)) {
+            const privateAssetsDir = path.resolve(distDir, 'assets', 'aistudio');
+            if (fs.existsSync(privateAssetsDir)) {
+              fs.rmSync(privateAssetsDir, {recursive: true, force: true});
+            }
             const payload = {
               buildId: APP_BUILD_ID,
               builtAt: new Date().toISOString(),

@@ -860,7 +860,8 @@ export function buildLajnahConfirmUrl(
   if (configured && configured !== '#') {
     // Jika admin mengisi nomor WA langsung (mis. 0812... / 62812...)
     if (/^[+\d\s-]+$/.test(configured)) {
-      const cleanWa = normalizeWhatsApp(configured) || '6281243086241';
+      const cleanWa = normalizeWhatsApp(configured);
+      if (!cleanWa) return '';
       return `https://wa.me/${cleanWa}?text=${encodeURIComponent(text)}`;
     }
     // Jika tautan WhatsApp (wa.me atau api.whatsapp.com) belum punya parameter text=
@@ -874,7 +875,7 @@ export function buildLajnahConfirmUrl(
     return configured;
   }
 
-  return `https://wa.me/6281243086241?text=${encodeURIComponent(text)}`;
+  return '';
 }
 
 export function exportKinerjaToCsv(records: KinerjaReportRecord[], filename: string): void {

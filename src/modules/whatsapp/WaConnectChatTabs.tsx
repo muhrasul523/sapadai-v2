@@ -1,0 +1,1766 @@
+import React, { useEffect, useMemo, useState } from 'react';
+import QRCode from 'qrcode';
+import {
+  Check,
+  CheckCircle2,
+  Copy,
+  KeyRound,
+  Loader2,
+  LogOut,
+  MessageSquare,
+  Pause,
+  Play,
+  QrCode,
+  RefreshCw,
+  Send,
+  Settings2,
+  ShieldAlert,
+  Smartphone,
+  Square,
+  Users,
+  Wifi,
+  WifiOff,
+} from 'lucide-react';
+import { AppModal } from '../../components/AppModal';
+import { apiService } from '../../services/apiService';
+import type {
+  AuthRole,
+  KelompokDai,
+  UserAccount,
+  WaBroadcastHistoryItem,
+  WaDeviceStatusResponse,
+  WaGroupAuditRule,
+  WaLiveGroupItem,
+  WaSpecialContact,
+} from '../../types/sapadai';
+import { formatNumberId, normalizeWhatsApp } from '../../utils/formatters';
+import { getCanonicalDaiName } from '../../utils/kinerjaHelpers';
+import {
+  buildUserKelompokNamesMap,
+  computeGroupAudit,
+  interpolateWaTemplate,
+} from './waAuditHelpers';
+
+export interface BroadcastRecipientItem {
+  key: string;
+  nama: string;
+  wa: string;
+  id: string;
+  kind: 'dai' | 'special';
+  provinsi: string;
+  kabupaten: string;
+  unit: string;
+  kelompok: string;
+  status: string;
+}
+
+export interface BroadcastJobState {
+  running: boolean;
+  paused: boolean;
+  total: number;
+  processed: number;
+  sent: number;
+  failed: number;
+  currentName: string;
+  statusText: string;
+  logs: { time: string; target: string; ok: boolean; note: string }[];
+}
+
+interface WaConnectTabProps {
+  role: AuthRole;
+  actor: { actorId: string; actorName: string; actorRole: string };
+  deviceStatus: WaDeviceStatusResponse | null;
+  checkingStatus: boolean;
+  onRefreshStatus: () => Promise<void>;
+  onToast: (msg: string) => void;
+}
+
+export const WaConnectTab: React.FC<WaConnectTabProps> = ({
+  role,
+  actor,
+  deviceStatus,
+  checkingStatus,
+  onRefreshStatus,
+  onToast,
+}) => {
+  const isSuperAdmin = role === 'super_admin';
+  const [qrLoading, setQrLoading] = useState(false);
+  const [qrImageUrl, setQrImageUrl] = useState('');
+  const [qrMessage, setQrMessage] = useState('');
+  const [autoPoll, setAutoPoll] = useState(false);
+
+  const [pairingPhone, setPairingPhone] = useState('');
+  const [pairingLoading, setPairingLoading] = useState(false);
+  const [pairingCode, setPairingCode] = useState('');
+  const [pairingNote, setPairingNote] = useState('');
+  const [copiedCode, setCopiedCode] = useState(false);
+
+  const [deviceActionBusy, setDeviceActionBusy] = useState<'reconnect' | 'logout' | null>(null);
+  const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
+
+  // Safe Wapisender Credential Modal (writes to GAS Script Properties, never stored in browser)
+  const [credModalOpen, setCredModalOpen] = useState(false);
+  const [credBaseUrl, setCredBaseUrl] = useState('https://wapisender.id/api');
+  const [credDeviceKey, setCredDeviceKey] = useState('');
+  const [credApiKey, setCredApiKey] = useState('');
+  const [savingCred, setSavingCred] = useState(false);
+
+  const connected = Boolean(deviceStatus?.connected);
+  const meta = deviceStatus?.gatewayMeta;
+
+  useEffect(() => {
+    if (meta?.baseUrl) setCredBaseUrl(meta.baseUrl);
+  }, [meta?.baseUrl]);
+
+  // Auto-poll status every 6 seconds while QR/Passkey is active and not yet connected
+  useEffect(() => {
+    if (!autoPoll || connected) return;
+    const timer = window.setInterval(() => {
+      void onRefreshStatus();
+    }, 6000);
+    return () => window.clearInterval(timer);
+  }, [autoPoll, connected, onRefreshStatus]);
+
+  useEffect(() => {
+    if (connected && autoPoll) {
+      setAutoPoll(false);
+      setQrImageUrl('');
+      setPairingCode('');
+    }
+  }, [connected, autoPoll]);
+
+  const handleLoadQr = async () => {
+    setQrLoading(true);
+    setQrMessage('');
+    try {
+      const res = await apiService.waGetQr(actor);
+      if (res.ok) {
+        if (res.connected) {
+          setQrImageUrl('');
+          setQrMessage('Perangkat WhatsApp sudah terhubung.');
+          await onRefreshStatus();
+          return;
+        }
+        if (res.qrImage) {
+          setQrImageUrl(res.qrImage);
+          setQrMessage(res.message || 'Scan QR Code melalui WhatsApp -> Perangkat Tertaut.');
+          setAutoPoll(true);
+        } else if (res.qrString) {
+          // Render locally on canvas/dataURL — NEVER send QR string to external web services
+          const dataUrl = await QRCode.toDataURL(res.qrString, {
+            width: 260,
+            margin: 2,
+            color: { dark: '#0f172a', light: '#ffffff' },
+          });
+          setQrImageUrl(dataUrl);
+          setQrMessage(res.message || 'Scan QR Code melalui WhatsApp -> Perangkat Tertaut.');
+          setAutoPoll(true);
+        } else {
+          setQrMessage('QR Code kosong. Coba klik segarkan kembali.');
+        }
+      } else {
+        setQrMessage(res.error || 'Gagal memuat QR Code dari Wapisender.');
+        onToast(res.error || 'Gagal memuat QR Code.');
+      }
+    } finally {
+      setQrLoading(false);
+    }
+  };
+
+  const handleRequestPairing = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanPhone = normalizeWhatsApp(pairingPhone);
+    if (!cleanPhone || cleanPhone.length < 10) {
+      onToast('Masukkan nomor WhatsApp perangkat yang valid (contoh: 62812...).');
+      return;
+    }
+    setPairingLoading(true);
+    setPairingNote('');
+    setPairingCode('');
+    try {
+      const res = await apiService.waRequestPairingCode(cleanPhone, actor);
+      if (res.ok && res.pairingCode) {
+        setPairingCode(res.pairingCode);
+        setPairingNote(
+          res.message ||
+            'Buka WhatsApp di HP -> Perangkat Tertaut -> Tautkan Perangkat -> Tautkan dengan Nomor Telepon, lalu masukkan kode di atas.'
+        );
+        setAutoPoll(true);
+        onToast('Kode Passkey / Pairing berhasil dibuat.');
+      } else {
+        setPairingNote(res.error || 'Gagal meminta kode Passkey / Pairing.');
+        onToast(res.error || 'Gagal membuat kode Passkey.');
+      }
+    } finally {
+      setPairingLoading(false);
+    }
+  };
+
+  const handleDeviceAction = async (cmd: 'reconnect' | 'logout') => {
+    setDeviceActionBusy(cmd);
+    try {
+      const res = await apiService.waDeviceAction(cmd, actor);
+      if (res.ok) {
+        onToast(res.message || 'Perintah perangkat berhasil dikirim.');
+        setConfirmLogoutOpen(false);
+        setQrImageUrl('');
+        setPairingCode('');
+        await onRefreshStatus();
+      } else {
+        onToast(res.error || 'Gagal menjalankan perintah perangkat.');
+      }
+    } finally {
+      setDeviceActionBusy(null);
+    }
+  };
+
+  const handleSaveWapisenderCreds = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!credBaseUrl.trim()) {
+      onToast('Base URL Wapisender wajib diisi.');
+      return;
+    }
+    setSavingCred(true);
+    try {
+      const res = await apiService.saveGatewayConfigToGas({
+        wapisenderBaseUrl: credBaseUrl.trim(),
+        wapisenderDeviceKey: credDeviceKey.trim() || undefined,
+        wapisenderApiKey: credApiKey.trim() || undefined,
+      });
+      if (res.ok) {
+        // Immediately wipe secret from memory/state
+        setCredApiKey('');
+        setCredDeviceKey('');
+        setCredModalOpen(false);
+        onToast('Kredensial Wapisender berhasil disimpan aman di Script Properties server.');
+        await onRefreshStatus();
+      } else {
+        onToast(res.message || 'Gagal menyimpan kredensial Wapisender ke server.');
+      }
+    } finally {
+      setSavingCred(false);
+    }
+  };
+
+  const handleCopyCode = () => {
+    if (!pairingCode) return;
+    navigator.clipboard.writeText(pairingCode).catch(() => {});
+    setCopiedCode(true);
+    onToast('Kode Passkey berhasil disalin.');
+    setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Status Banner */}
+      <div className="surface-card p-4">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start gap-3 min-w-0">
+            <div
+              className="h-11 w-11 rounded-xl flex items-center justify-center shrink-0"
+              style={{
+                backgroundColor: connected
+                  ? 'rgba(16, 185, 129, 0.14)'
+                  : 'rgba(244, 63, 94, 0.12)',
+                color: connected ? '#059669' : '#e11d48',
+              }}
+            >
+              {connected ? <Wifi className="h-5 w-5" /> : <WifiOff className="h-5 w-5" />}
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3
+                  className="text-sm sm:text-base font-bold"
+                  style={{ color: 'var(--text-primary)' }}
+                >
+                  {connected
+                    ? 'Perangkat WhatsApp Terhubung'
+                    : deviceStatus?.status === 'unconfigured'
+                      ? 'Gateway Wapisender Belum Dikonfigurasi'
+                      : 'Perangkat WhatsApp Belum Terhubung'}
+                </h3>
+                <span
+                  className="text-[11px] font-semibold px-2 py-0.5 rounded-md"
+                  style={{
+                    backgroundColor: connected
+                      ? 'rgba(16, 185, 129, 0.14)'
+                      : 'rgba(245, 158, 11, 0.14)',
+                    color: connected ? '#047857' : '#b45309',
+                  }}
+                >
+                  {deviceStatus?.status ? deviceStatus.status.toUpperCase() : 'MENGECEK'}
+                </span>
+              </div>
+              <p className="text-xs mt-0.5 break-words" style={{ color: 'var(--text-muted)' }}>
+                {deviceStatus?.message ||
+                  deviceStatus?.error ||
+                  'Terhubung langsung melalui proxy server-side aman (API Key tidak pernah terekspos ke browser).'}
+              </p>
+              <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs tabular-nums">
+                {deviceStatus?.phone && (
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    Nomor: <strong style={{ color: 'var(--text-primary)' }}>{deviceStatus.phone}</strong>
+                  </span>
+                )}
+                {deviceStatus?.pushName && (
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    Nama Akun: <strong style={{ color: 'var(--text-primary)' }}>{deviceStatus.pushName}</strong>
+                  </span>
+                )}
+                {deviceStatus?.platform && (
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    Platform: <strong>{deviceStatus.platform}</strong>
+                  </span>
+                )}
+                {meta && (
+                  <>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      API Key: <strong>{meta.apiKeyConfigured ? meta.apiKeyMasked : 'Belum diisi'}</strong>
+                    </span>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      Device Key: <strong>{meta.deviceKeyConfigured ? meta.deviceKeyMasked : 'Belum diisi'}</strong>
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => void onRefreshStatus()}
+              disabled={checkingStatus}
+              className="btn-secondary px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${checkingStatus ? 'animate-spin' : ''}`} />
+              Cek Status
+            </button>
+            {isSuperAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setCredModalOpen(true)}
+                  className="btn-secondary px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  <Settings2 className="h-3.5 w-3.5" />
+                  Kredensial Wapisender
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void handleDeviceAction('reconnect')}
+                  disabled={deviceActionBusy !== null}
+                  className="btn-secondary px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+                >
+                  {deviceActionBusy === 'reconnect' ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <RefreshCw className="h-3.5 w-3.5" />
+                  )}
+                  Sambung Ulang
+                </button>
+                {connected && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmLogoutOpen(true)}
+                    disabled={deviceActionBusy !== null}
+                    className="px-3 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-1.5 bg-rose-600 text-white hover:bg-rose-700 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="h-3.5 w-3.5" />
+                    Putuskan WA
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {!isSuperAdmin && (
+        <div
+          className="surface-card p-3.5 flex items-center gap-2.5 text-xs"
+          style={{ color: 'var(--text-secondary)' }}
+        >
+          <ShieldAlert className="h-4 w-4 shrink-0 text-amber-500" />
+          <span>
+            Scan QR, Passkey/Pairing, dan pengaturan kredensial Wapisender dikelola khusus oleh Super Admin. Anda tetap dapat menggunakan tab Chat, Broadcast, Manajemen Grup, dan Audit Grup.
+          </span>
+        </div>
+      )}
+
+      {/* Dual Connection Cards: Scan QR + Passkey/Pairing Code */}
+      {isSuperAdmin && (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* Card 1: Scan QR Code */}
+          <div className="surface-card p-4 flex flex-col justify-between gap-3">
+            <div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <QrCode className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                  <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                    Hubungkan dengan Scan QR
+                  </h4>
+                </div>
+                {autoPoll && !connected && (
+                  <span className="text-[11px] font-medium text-emerald-600 inline-flex items-center gap-1">
+                    <Loader2 className="h-3 w-3 animate-spin" /> Memantau koneksi...
+                  </span>
+                )}
+              </div>
+              <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                Buka WhatsApp di HP → menu titik tiga / Pengaturan → <strong>Perangkat Tertaut</strong> → <strong>Tautkan Perangkat</strong> lalu arahkan kamera ke QR di bawah.
+              </p>
+            </div>
+
+            <div
+              className="rounded-xl border border-dashed p-4 flex flex-col items-center justify-center min-h-[240px]"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+            >
+              {connected ? (
+                <div className="text-center space-y-1.5">
+                  <CheckCircle2 className="h-10 w-10 text-emerald-500 mx-auto" />
+                  <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                    WhatsApp Aktif & Siap Dipakai
+                  </p>
+                  <p className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    {deviceStatus?.phone || 'Perangkat terhubung'}
+                  </p>
+                </div>
+              ) : qrImageUrl ? (
+                <div className="text-center space-y-2">
+                  <div className="bg-white p-2.5 rounded-xl inline-block shadow-sm">
+                    <img
+                      src={qrImageUrl}
+                      alt="QR Code WhatsApp Wapisender"
+                      className="w-52 h-52 object-contain"
+                    />
+                  </div>
+                  {qrMessage && (
+                    <p className="text-[11px] max-w-xs mx-auto" style={{ color: 'var(--text-muted)' }}>
+                      {qrMessage}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <div className="text-center space-y-2">
+                  <QrCode className="h-10 w-10 mx-auto opacity-35" style={{ color: 'var(--text-muted)' }} />
+                  <p className="text-xs max-w-xs" style={{ color: 'var(--text-muted)' }}>
+                    {qrMessage || 'Klik tombol di bawah untuk mengambil QR Code terbaru dari Wapisender.'}
+                  </p>
+                </div>
+              )}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                QR dirender lokal di perangkat Anda (aman dari pihak ketiga).
+              </span>
+              <button
+                type="button"
+                onClick={() => void handleLoadQr()}
+                disabled={qrLoading || connected}
+                className="btn-primary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                {qrLoading ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <QrCode className="h-3.5 w-3.5" />
+                )}
+                {qrImageUrl ? 'Segarkan QR' : 'Tampilkan QR Code'}
+              </button>
+            </div>
+          </div>
+
+          {/* Card 2: Passkey / Pairing Code */}
+          <div className="surface-card p-4 flex flex-col justify-between gap-3">
+            <div>
+              <div className="flex items-center gap-2">
+                <KeyRound className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Hubungkan dengan Passkey / Pairing Code
+                </h4>
+              </div>
+              <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
+                Cocok jika menautkan dari HP yang sama atau kamera bermasalah. Masukkan nomor WA perangkat lalu minta kode 8 karakter.
+              </p>
+            </div>
+
+            <form onSubmit={handleRequestPairing} className="space-y-3">
+              <div>
+                <label
+                  className="block text-xs font-semibold mb-1"
+                  style={{ color: 'var(--text-secondary)' }}
+                >
+                  Nomor WhatsApp Perangkat (format 628... atau 08...)
+                </label>
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <Smartphone
+                      className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2"
+                      style={{ color: 'var(--text-muted)' }}
+                    />
+                    <input
+                      type="text"
+                      value={pairingPhone}
+                      onChange={(e) => setPairingPhone(e.target.value)}
+                      placeholder="Contoh: 6281234567890"
+                      disabled={connected || pairingLoading}
+                      className="input-field pl-9 w-full text-sm tabular-nums"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    disabled={connected || pairingLoading}
+                    className="btn-primary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    {pairingLoading ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <KeyRound className="h-3.5 w-3.5" />
+                    )}
+                    Minta Passkey
+                  </button>
+                </div>
+              </div>
+
+              <div
+                className="rounded-xl border p-4 text-center min-h-[144px] flex flex-col items-center justify-center gap-2"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+              >
+                {pairingCode ? (
+                  <>
+                    <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                      Kode Passkey / Pairing
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <code
+                        className="text-2xl sm:text-3xl font-extrabold tracking-[0.22em] px-4 py-1.5 rounded-lg border tabular-nums"
+                        style={{
+                          color: 'var(--accent-primary)',
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-card)',
+                        }}
+                      >
+                        {pairingCode}
+                      </code>
+                      <button
+                        type="button"
+                        onClick={handleCopyCode}
+                        className="btn-secondary p-2.5"
+                        title="Salin kode"
+                      >
+                        {copiedCode ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+                      </button>
+                    </div>
+                    <p className="text-[11px] max-w-sm" style={{ color: 'var(--text-muted)' }}>
+                      {pairingNote}
+                    </p>
+                  </>
+                ) : (
+                  <p className="text-xs max-w-sm" style={{ color: 'var(--text-muted)' }}>
+                    {pairingNote ||
+                      'Kode 8 karakter akan tampil di sini. Di WhatsApp HP pilih: Perangkat Tertaut → Tautkan Perangkat → Tautkan dengan Nomor Telepon.'}
+                  </p>
+                )}
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Confirm Logout Modal */}
+      <AppModal
+        open={confirmLogoutOpen}
+        onClose={() => setConfirmLogoutOpen(false)}
+        title="Putuskan Koneksi Perangkat WhatsApp?"
+        subtitle="Sesi WhatsApp pada Wapisender akan dihentikan hingga Anda menautkan ulang."
+        maxWidthClass="max-w-md"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setConfirmLogoutOpen(false)}
+              className="btn-secondary px-3.5 py-2 text-xs font-semibold"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleDeviceAction('logout')}
+              disabled={deviceActionBusy === 'logout'}
+              className="px-4 py-2 rounded-xl text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              {deviceActionBusy === 'logout' && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Ya, Putuskan
+            </button>
+          </>
+        }
+      >
+        <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          Setelah diputuskan, fitur broadcast, pengiriman pesan, dan manajemen grup baru bisa dipakai kembali setelah Scan QR atau Passkey ulang.
+        </p>
+      </AppModal>
+
+      {/* Safe Wapisender Credentials Modal */}
+      <AppModal
+        open={credModalOpen}
+        onClose={() => {
+          setCredApiKey('');
+          setCredDeviceKey('');
+          setCredModalOpen(false);
+        }}
+        title="Pengaturan Kredensial Wapisender (Server-Side)"
+        subtitle="Disimpan langsung ke Script Properties Google Apps Script — tidak pernah disimpan di browser atau GitHub."
+        maxWidthClass="max-w-lg"
+        onSubmit={handleSaveWapisenderCreds}
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => {
+                setCredApiKey('');
+                setCredDeviceKey('');
+                setCredModalOpen(false);
+              }}
+              className="btn-secondary px-3.5 py-2 text-xs font-semibold"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={savingCred}
+              className="btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              {savingCred && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+              Simpan ke Server
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <div>
+            <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+              Wapisender Base URL
+            </label>
+            <input
+              type="url"
+              value={credBaseUrl}
+              onChange={(e) => setCredBaseUrl(e.target.value)}
+              placeholder="https://wapisender.id/api"
+              required
+              className="input-field w-full text-sm"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+              Device Key Wapisender {meta?.deviceKeyConfigured ? `(Saat ini: ${meta.deviceKeyMasked})` : ''}
+            </label>
+            <input
+              type="text"
+              value={credDeviceKey}
+              onChange={(e) => setCredDeviceKey(e.target.value)}
+              placeholder="Kosongkan jika tidak ingin mengubah Device Key"
+              className="input-field w-full text-sm font-mono"
+            />
+          </div>
+          <div>
+            <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+              API Key Wapisender {meta?.apiKeyConfigured ? `(Saat ini: ${meta.apiKeyMasked})` : ''}
+            </label>
+            <input
+              type="password"
+              value={credApiKey}
+              onChange={(e) => setCredApiKey(e.target.value)}
+              placeholder="Kosongkan jika tidak ingin mengubah API Key"
+              autoComplete="new-password"
+              className="input-field w-full text-sm font-mono"
+            />
+          </div>
+          <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            Nilai rahasia hanya dikirim melalui HTTPS ke Google Apps Script Anda dan langsung dibersihkan dari memori browser setelah tersimpan.
+          </p>
+        </div>
+      </AppModal>
+    </div>
+  );
+};
+
+/* ============================================================================
+   TAB 2: CHAT LANGSUNG & BROADCAST MASSAL ANTI-BAN
+   ============================================================================ */
+
+interface WaChatBroadcastTabProps {
+  actor: { actorId: string; actorName: string; actorRole: string };
+  users: UserAccount[];
+  kelompokList: KelompokDai[];
+  groups: WaLiveGroupItem[];
+  groupDetailsMap: Record<string, WaLiveGroupItem>;
+  auditRules: WaGroupAuditRule[];
+  specialContacts: WaSpecialContact[];
+  broadcastJob: BroadcastJobState;
+  broadcastHistory: WaBroadcastHistoryItem[];
+  onStartBroadcast: (params: {
+    recipients: BroadcastRecipientItem[];
+    messageTemplate: string;
+    batchSize: number;
+    minDelaySec: number;
+    maxDelaySec: number;
+    batchPauseSec: number;
+    simulateTyping: boolean;
+    targetSummary: string;
+    linkGrup?: string;
+    namaGrup?: string;
+  }) => void;
+  onTogglePauseBroadcast: () => void;
+  onStopBroadcast: () => void;
+  onAppendSingleHistory: (item: WaBroadcastHistoryItem) => void;
+  onToast: (msg: string) => void;
+}
+
+const QUICK_VARS = [
+  '{nama}',
+  '{id_dai}',
+  '{provinsi}',
+  '{unit}',
+  '{kelompok}',
+  '{status}',
+  '{link_grup}',
+];
+
+export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
+  actor,
+  users,
+  kelompokList,
+  groups,
+  groupDetailsMap,
+  auditRules,
+  specialContacts,
+  broadcastJob,
+  broadcastHistory,
+  onStartBroadcast,
+  onTogglePauseBroadcast,
+  onStopBroadcast,
+  onAppendSingleHistory,
+  onToast,
+}) => {
+  const [subMode, setSubMode] = useState<'single' | 'broadcast'>('single');
+
+  // --- SINGLE CHAT STATE ---
+  const [singleTargetType, setSingleTargetType] = useState<'dai' | 'special' | 'group' | 'manual'>('dai');
+  const [singleSearch, setSingleSearch] = useState('');
+  const [selectedSingleTarget, setSelectedSingleTarget] = useState('');
+  const [manualPhone, setManualPhone] = useState('');
+  const [singleMessage, setSingleMessage] = useState('');
+  const [singleSimulateTyping, setSingleSimulateTyping] = useState(true);
+  const [sendingSingle, setSendingSingle] = useState(false);
+
+  // --- BROADCAST FILTER STATE ---
+  const [bcStatuses, setBcStatuses] = useState<string[]>(['Aktif']);
+  const [bcGender, setBcGender] = useState<'ALL' | 'L' | 'P'>('ALL');
+  const [bcKelompokIds, setBcKelompokIds] = useState<string[]>([]);
+  const [bcProvinsi, setBcProvinsi] = useState('ALL');
+  const [bcIncludeSpecial, setBcIncludeSpecial] = useState(false);
+  const [bcMissingRuleId, setBcMissingRuleId] = useState('');
+  const [bcSearch, setBcSearch] = useState('');
+  const [bcExcludedKeys, setBcExcludedKeys] = useState<Set<string>>(new Set());
+
+  const [bcMessage, setBcMessage] = useState(
+    'Assalamualaikum warahmatullahi wabarakatuh Ustadz/Ustadzah {nama},\n\n'
+  );
+  const [bcBatchSize, setBcBatchSize] = useState(8);
+  const [bcMinDelay, setBcMinDelay] = useState(4);
+  const [bcMaxDelay, setBcMaxDelay] = useState(9);
+  const [bcBatchPause, setBcBatchPause] = useState(25);
+  const [bcSimulateTyping, setBcSimulateTyping] = useState(true);
+
+  const userKelompokMap = useMemo(() => buildUserKelompokNamesMap(kelompokList), [kelompokList]);
+
+  const provinsiOptions = useMemo(() => {
+    const set = new Set<string>();
+    users.forEach((u) => {
+      if (u.provinsiPenempatan) set.add(u.provinsiPenempatan);
+    });
+    return Array.from(set).sort((a, b) => a.localeCompare(b));
+  }, [users]);
+
+  const singleOptions = useMemo(() => {
+    const q = singleSearch.trim().toLowerCase();
+    if (singleTargetType === 'dai') {
+      return users
+        .filter((u) => normalizeWhatsApp(u.whatsapp).length >= 10)
+        .map((u) => ({
+          value: u.id,
+          label: `${getCanonicalDaiName(u)} · ${u.id}`,
+          sub: `${normalizeWhatsApp(u.whatsapp)} · ${u.provinsiPenempatan || '-'}`,
+          wa: normalizeWhatsApp(u.whatsapp),
+          user: u,
+        }))
+        .filter(
+          (item) =>
+            !q ||
+            item.label.toLowerCase().includes(q) ||
+            item.sub.toLowerCase().includes(q)
+        )
+        .slice(0, 60);
+    }
+    if (singleTargetType === 'special') {
+      return specialContacts
+        .filter((s) => normalizeWhatsApp(s.wa).length >= 10)
+        .map((s) => ({
+          value: s.id,
+          label: `${s.nama} (${s.jabatan || 'Orang Khusus'})`,
+          sub: normalizeWhatsApp(s.wa),
+          wa: normalizeWhatsApp(s.wa),
+          special: s,
+        }))
+        .filter(
+          (item) =>
+            !q ||
+            item.label.toLowerCase().includes(q) ||
+            item.sub.toLowerCase().includes(q)
+        );
+    }
+    if (singleTargetType === 'group') {
+      return groups
+        .map((g) => ({
+          value: g.jid,
+          label: g.name,
+          sub: `${g.jid} · ${g.participantCount} peserta`,
+          wa: g.jid,
+          group: g,
+        }))
+        .filter(
+          (item) =>
+            !q ||
+            item.label.toLowerCase().includes(q) ||
+            item.sub.toLowerCase().includes(q)
+        );
+    }
+    return [];
+  }, [singleTargetType, singleSearch, users, specialContacts, groups]);
+
+  const matchedBroadcastRecipients = useMemo<BroadcastRecipientItem[]>(() => {
+    const list: BroadcastRecipientItem[] = [];
+    const seenPhones = new Set<string>();
+
+    // Mode khusus: Hanya yang BELUM bergabung pada grup terpantau tertentu
+    if (bcMissingRuleId) {
+      const rule = auditRules.find((r) => r.id === bcMissingRuleId);
+      if (rule) {
+        const live = groupDetailsMap[rule.groupJid] || groups.find((g) => g.jid === rule.groupJid);
+        const audit = computeGroupAudit(rule, live, users, kelompokList, specialContacts);
+        for (const m of audit.missingTargets) {
+          if (!m.hasValidWa || seenPhones.has(m.wa)) continue;
+          seenPhones.add(m.wa);
+          const u = m.kind === 'dai' ? users.find((x) => x.id === m.id) : undefined;
+          list.push({
+            key: m.key,
+            nama: m.nama,
+            wa: m.wa,
+            id: m.id,
+            kind: m.kind,
+            provinsi: u?.provinsiPenempatan || '',
+            kabupaten: u?.kabupatenPenempatan || '',
+            unit: u?.unitPenempatan || '',
+            kelompok: m.kelompokNames.join(', '),
+            status: m.statusKeaktifan || m.jabatan || 'Khusus',
+          });
+        }
+        return list;
+      }
+    }
+
+    const statusSet = new Set(bcStatuses.map((s) => s.toLowerCase()));
+    const klpMemberSet = new Set<string>();
+    if (bcKelompokIds.length > 0) {
+      for (const k of kelompokList) {
+        if (bcKelompokIds.includes(k.id)) {
+          (k.memberIds || []).forEach((id) => klpMemberSet.add(String(id).toUpperCase()));
+        }
+      }
+    }
+
+    for (const u of users) {
+      const wa = normalizeWhatsApp(u.whatsapp);
+      if (!wa || wa.length < 10 || seenPhones.has(wa)) continue;
+      const st = String(u.statusKeaktifan || 'Aktif').toLowerCase();
+      const stOk =
+        statusSet.size === 0 ||
+        statusSet.has(st) ||
+        (statusSet.has('tidak aktif') && st === 'nonaktif');
+      if (!stOk) continue;
+      if (bcGender !== 'ALL' && u.gender !== bcGender) continue;
+      if (bcProvinsi !== 'ALL' && u.provinsiPenempatan !== bcProvinsi) continue;
+      if (bcKelompokIds.length > 0 && !klpMemberSet.has(u.id.toUpperCase())) continue;
+
+      seenPhones.add(wa);
+      list.push({
+        key: `DAI:${u.id}`,
+        nama: getCanonicalDaiName(u),
+        wa,
+        id: u.id,
+        kind: 'dai',
+        provinsi: u.provinsiPenempatan || '',
+        kabupaten: u.kabupatenPenempatan || '',
+        unit: u.unitPenempatan || '',
+        kelompok: (userKelompokMap.get(u.id.toUpperCase()) || []).join(', '),
+        status: u.statusKeaktifan || 'Aktif',
+      });
+    }
+
+    if (bcIncludeSpecial) {
+      for (const s of specialContacts) {
+        const wa = normalizeWhatsApp(s.wa);
+        if (!wa || wa.length < 10 || seenPhones.has(wa)) continue;
+        seenPhones.add(wa);
+        list.push({
+          key: `SPC:${s.id}`,
+          nama: s.nama,
+          wa,
+          id: s.id,
+          kind: 'special',
+          provinsi: '',
+          kabupaten: '',
+          unit: s.jabatan || 'Orang Khusus',
+          kelompok: s.jabatan || 'Orang Khusus',
+          status: 'Orang Khusus',
+        });
+      }
+    }
+
+    return list;
+  }, [
+    bcMissingRuleId,
+    auditRules,
+    groupDetailsMap,
+    groups,
+    users,
+    kelompokList,
+    specialContacts,
+    bcStatuses,
+    bcGender,
+    bcProvinsi,
+    bcKelompokIds,
+    bcIncludeSpecial,
+    userKelompokMap,
+  ]);
+
+  const activeBroadcastRecipients = useMemo(
+    () => matchedBroadcastRecipients.filter((r) => !bcExcludedKeys.has(r.key)),
+    [matchedBroadcastRecipients, bcExcludedKeys]
+  );
+
+  const visibleRecipientsPreview = useMemo(() => {
+    const q = bcSearch.trim().toLowerCase();
+    if (!q) return matchedBroadcastRecipients;
+    return matchedBroadcastRecipients.filter(
+      (r) =>
+        r.nama.toLowerCase().includes(q) ||
+        r.wa.includes(q) ||
+        r.id.toLowerCase().includes(q) ||
+        r.kelompok.toLowerCase().includes(q)
+    );
+  }, [matchedBroadcastRecipients, bcSearch]);
+
+  const handleSendSingle = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!singleMessage.trim()) {
+      onToast('Isi pesan WhatsApp tidak boleh kosong.');
+      return;
+    }
+    let to = '';
+    let group = '';
+    let targetLabel = '';
+    let finalMsg = singleMessage.trim();
+
+    if (singleTargetType === 'manual') {
+      const cleaned = manualPhone.trim();
+      if (cleaned.includes('@g.us')) {
+        group = cleaned;
+        targetLabel = cleaned;
+      } else {
+        to = normalizeWhatsApp(cleaned);
+        if (!to || to.length < 10) {
+          onToast('Nomor WA tujuan tidak valid.');
+          return;
+        }
+        targetLabel = to;
+      }
+    } else if (singleTargetType === 'group') {
+      if (!selectedSingleTarget) {
+        onToast('Pilih grup tujuan terlebih dahulu.');
+        return;
+      }
+      group = selectedSingleTarget;
+      const g = groups.find((x) => x.jid === selectedSingleTarget);
+      targetLabel = g ? g.name : selectedSingleTarget;
+      finalMsg = interpolateWaTemplate(finalMsg, {
+        nama: targetLabel,
+        namaGrup: targetLabel,
+        linkGrup: g?.inviteLink || '',
+      });
+    } else if (singleTargetType === 'dai') {
+      const u = users.find((x) => x.id === selectedSingleTarget);
+      if (!u) {
+        onToast('Pilih Dai/Daiyah tujuan terlebih dahulu.');
+        return;
+      }
+      to = normalizeWhatsApp(u.whatsapp);
+      targetLabel = `${getCanonicalDaiName(u)} (${to})`;
+      finalMsg = interpolateWaTemplate(finalMsg, {
+        nama: getCanonicalDaiName(u),
+        id: u.id,
+        provinsi: u.provinsiPenempatan,
+        kabupaten: u.kabupatenPenempatan,
+        unit: u.unitPenempatan,
+        kelompok: (userKelompokMap.get(u.id.toUpperCase()) || []).join(', '),
+        status: u.statusKeaktifan,
+      });
+    } else if (singleTargetType === 'special') {
+      const s = specialContacts.find((x) => x.id === selectedSingleTarget);
+      if (!s) {
+        onToast('Pilih Orang Khusus tujuan terlebih dahulu.');
+        return;
+      }
+      to = normalizeWhatsApp(s.wa);
+      targetLabel = `${s.nama} (${to})`;
+      finalMsg = interpolateWaTemplate(finalMsg, {
+        nama: s.nama,
+        unit: s.jabatan,
+        kelompok: s.jabatan,
+        status: 'Orang Khusus',
+      });
+    }
+
+    setSendingSingle(true);
+    try {
+      const res = await apiService.waSendMessage({
+        to: to || undefined,
+        group: group || undefined,
+        message: finalMsg,
+        simulateTyping: singleSimulateTyping,
+        isPriority: true,
+        ...actor,
+      });
+      if (res.ok) {
+        onToast(`Pesan berhasil dikirim ke ${targetLabel}.`);
+        onAppendSingleHistory({
+          id: `MSG-${Date.now().toString(36).toUpperCase()}`,
+          timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          mode: 'single',
+          targetSummary: targetLabel,
+          messagePreview: finalMsg.slice(0, 90),
+          total: 1,
+          sent: 1,
+          failed: 0,
+          status: 'Selesai',
+        });
+        setSingleMessage('');
+      } else {
+        onToast(res.error || 'Gagal mengirim pesan WhatsApp.');
+      }
+    } finally {
+      setSendingSingle(false);
+    }
+  };
+
+  const handleLaunchBroadcast = () => {
+    if (broadcastJob.running) {
+      onToast('Broadcast masih berjalan. Hentikan atau tunggu selesai terlebih dahulu.');
+      return;
+    }
+    if (activeBroadcastRecipients.length === 0) {
+      onToast('Tidak ada penerima terpilih untuk broadcast.');
+      return;
+    }
+    if (!bcMessage.trim()) {
+      onToast('Template pesan broadcast tidak boleh kosong.');
+      return;
+    }
+    const missingRule = bcMissingRuleId
+      ? auditRules.find((r) => r.id === bcMissingRuleId)
+      : undefined;
+    const missingLive = missingRule
+      ? groupDetailsMap[missingRule.groupJid] || groups.find((g) => g.jid === missingRule.groupJid)
+      : undefined;
+
+    onStartBroadcast({
+      recipients: activeBroadcastRecipients,
+      messageTemplate: bcMessage,
+      batchSize: Math.max(1, Math.min(30, bcBatchSize)),
+      minDelaySec: Math.max(2, bcMinDelay),
+      maxDelaySec: Math.max(bcMinDelay, bcMaxDelay),
+      batchPauseSec: Math.max(5, bcBatchPause),
+      simulateTyping: bcSimulateTyping,
+      targetSummary: missingRule
+        ? `Belum Gabung: ${missingRule.groupName} (${activeBroadcastRecipients.length} orang)`
+        : `Broadcast Terfilter (${activeBroadcastRecipients.length} penerima)`,
+      linkGrup: missingLive?.inviteLink || '',
+      namaGrup: missingRule?.groupName || '',
+    });
+  };
+
+  const toggleStatusChip = (st: string) => {
+    setBcStatuses((prev) =>
+      prev.includes(st) ? prev.filter((x) => x !== st) : [...prev, st]
+    );
+  };
+
+  const toggleKelompokChip = (id: string) => {
+    setBcKelompokIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Sub-mode switch */}
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div
+          className="inline-flex rounded-xl p-1 border"
+          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+        >
+          <button
+            type="button"
+            onClick={() => setSubMode('single')}
+            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5"
+            style={{
+              backgroundColor: subMode === 'single' ? 'var(--accent-primary)' : 'transparent',
+              color: subMode === 'single' ? '#ffffff' : 'var(--text-secondary)',
+            }}
+          >
+            <MessageSquare className="h-3.5 w-3.5" />
+            Chat Langsung
+          </button>
+          <button
+            type="button"
+            onClick={() => setSubMode('broadcast')}
+            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5"
+            style={{
+              backgroundColor: subMode === 'broadcast' ? 'var(--accent-primary)' : 'transparent',
+              color: subMode === 'broadcast' ? '#ffffff' : 'var(--text-secondary)',
+            }}
+          >
+            <Users className="h-3.5 w-3.5" />
+            Broadcast Massal (Anti-Ban)
+          </button>
+        </div>
+        {broadcastJob.running && (
+          <span className="text-xs font-semibold text-amber-600 inline-flex items-center gap-1.5 tabular-nums">
+            <Loader2 className="h-3.5 w-3.5 animate-spin" />
+            Broadcast berjalan: {broadcastJob.processed}/{broadcastJob.total}
+          </span>
+        )}
+      </div>
+
+      {/* Live Broadcast Progress Banner (visible in both sub-modes if active) */}
+      {(broadcastJob.running || broadcastJob.processed > 0) && (
+        <div className="surface-card p-4 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                Progres Pengiriman Broadcast
+              </p>
+              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                {broadcastJob.statusText}
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold tabular-nums text-emerald-600">
+                Terkirim: {broadcastJob.sent}
+              </span>
+              <span className="text-xs font-bold tabular-nums text-rose-600">
+                Gagal: {broadcastJob.failed}
+              </span>
+              {broadcastJob.running && (
+                <>
+                  <button
+                    type="button"
+                    onClick={onTogglePauseBroadcast}
+                    className="btn-secondary px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1"
+                  >
+                    {broadcastJob.paused ? (
+                      <>
+                        <Play className="h-3.5 w-3.5" /> Lanjut
+                      </>
+                    ) : (
+                      <>
+                        <Pause className="h-3.5 w-3.5" /> Jeda
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onStopBroadcast}
+                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Square className="h-3 w-3" /> Stop
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+          <div
+            className="h-2 rounded-full overflow-hidden"
+            style={{ backgroundColor: 'var(--bg-subtle)' }}
+          >
+            <div
+              className="h-full transition-all duration-300"
+              style={{
+                width: `${broadcastJob.total > 0 ? Math.round((broadcastJob.processed / broadcastJob.total) * 100) : 0}%`,
+                backgroundColor: 'var(--accent-primary)',
+              }}
+            />
+          </div>
+          {broadcastJob.logs.length > 0 && (
+            <div
+              className="max-h-28 overflow-y-auto rounded-lg p-2 space-y-1 text-[11px] font-mono"
+              style={{ backgroundColor: 'var(--bg-subtle)' }}
+            >
+              {broadcastJob.logs.slice(0, 12).map((l, idx) => (
+                <div key={idx} className="flex items-center justify-between gap-2">
+                  <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
+                    [{l.time}] {l.target}
+                  </span>
+                  <span className={l.ok ? 'text-emerald-600 shrink-0' : 'text-rose-600 shrink-0'}>
+                    {l.note}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {subMode === 'single' ? (
+        <form onSubmit={handleSendSingle} className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          <div className="lg:col-span-5 surface-card p-4 space-y-3">
+            <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+              1. Pilih Tujuan Pesan
+            </h4>
+            <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-2 gap-1.5">
+              {(
+                [
+                  { id: 'dai', label: 'Dai / Daiyah' },
+                  { id: 'special', label: 'Orang Khusus' },
+                  { id: 'group', label: 'Grup WA' },
+                  { id: 'manual', label: 'Nomor / JID Manual' },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => {
+                    setSingleTargetType(t.id);
+                    setSelectedSingleTarget('');
+                    setSingleSearch('');
+                  }}
+                  className="px-2.5 py-2 rounded-lg text-xs font-semibold border transition-colors cursor-pointer"
+                  style={{
+                    borderColor:
+                      singleTargetType === t.id ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                    backgroundColor:
+                      singleTargetType === t.id ? 'var(--accent-soft)' : 'transparent',
+                    color:
+                      singleTargetType === t.id
+                        ? 'var(--accent-primary)'
+                        : 'var(--text-secondary)',
+                  }}
+                >
+                  {t.label}
+                </button>
+              ))}
+            </div>
+
+            {singleTargetType === 'manual' ? (
+              <div>
+                <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Nomor WhatsApp (628...) atau Group JID (@g.us)
+                </label>
+                <input
+                  type="text"
+                  value={manualPhone}
+                  onChange={(e) => setManualPhone(e.target.value)}
+                  placeholder="6281234567890 atau 120363...@g.us"
+                  className="input-field w-full text-sm font-mono"
+                />
+              </div>
+            ) : (
+              <div className="space-y-2">
+                <input
+                  type="text"
+                  value={singleSearch}
+                  onChange={(e) => setSingleSearch(e.target.value)}
+                  placeholder={
+                    singleTargetType === 'group'
+                      ? 'Cari nama grup atau JID...'
+                      : 'Ketik nama, ID, atau nomor WA...'
+                  }
+                  className="input-field w-full text-xs"
+                />
+                <div
+                  className="max-h-60 overflow-y-auto rounded-xl border divide-y"
+                  style={{ borderColor: 'var(--border-subtle)' }}
+                >
+                  {singleOptions.length === 0 ? (
+                    <p className="p-4 text-xs text-center" style={{ color: 'var(--text-muted)' }}>
+                      {singleTargetType === 'group'
+                        ? 'Belum ada daftar grup. Klik segarkan di tab Daftar Grup terlebih dahulu.'
+                        : 'Tidak ada kontak yang cocok.'}
+                    </p>
+                  ) : (
+                    singleOptions.map((opt) => {
+                      const active = selectedSingleTarget === opt.value;
+                      return (
+                        <button
+                          key={opt.value}
+                          type="button"
+                          onClick={() => setSelectedSingleTarget(opt.value)}
+                          className="w-full text-left px-3 py-2 text-xs transition-colors cursor-pointer flex items-center justify-between gap-2"
+                          style={{
+                            backgroundColor: active ? 'var(--accent-soft)' : 'transparent',
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <p
+                              className="font-semibold truncate"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {opt.label}
+                            </p>
+                            <p
+                              className="text-[11px] truncate tabular-nums"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {opt.sub}
+                            </p>
+                          </div>
+                          {active && <Check className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />}
+                        </button>
+                      );
+                    })
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+
+          <div className="lg:col-span-7 surface-card p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                  2. Tulis Pesan WhatsApp
+                </h4>
+                <div className="flex flex-wrap gap-1">
+                  {QUICK_VARS.slice(0, 5).map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => setSingleMessage((prev) => `${prev}${v}`)}
+                      className="px-2 py-0.5 rounded-md text-[11px] font-mono border hover:opacity-80 cursor-pointer"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              <textarea
+                rows={8}
+                value={singleMessage}
+                onChange={(e) => setSingleMessage(e.target.value)}
+                placeholder="Tulis pesan di sini... Variabel seperti {nama}, {provinsi}, {kelompok} otomatis terisi saat dikirim ke Dai/Daiyah."
+                className="input-field w-full text-sm resize-y"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+              <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                <input
+                  type="checkbox"
+                  checked={singleSimulateTyping}
+                  onChange={(e) => setSingleSimulateTyping(e.target.checked)}
+                />
+                Simulasi mengetik (natural)
+              </label>
+              <button
+                type="submit"
+                disabled={sendingSingle}
+                className="btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                {sendingSingle ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <Send className="h-3.5 w-3.5" />
+                )}
+                Kirim Pesan
+              </button>
+            </div>
+          </div>
+        </form>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+          {/* Left: Audience Filter & Preview */}
+          <div className="lg:col-span-6 surface-card p-4 space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                1. Filter Target Broadcast
+              </h4>
+              <span
+                className="text-xs font-bold tabular-nums px-2 py-0.5 rounded-md"
+                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+              >
+                {formatNumberId(activeBroadcastRecipients.length)} penerima
+              </span>
+            </div>
+
+            {/* Mode khusus: Belum gabung grup terpantau */}
+            <div>
+              <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                Mode Cepat — Target Belum Gabung Grup Terpantau (Opsional)
+              </label>
+              <select
+                value={bcMissingRuleId}
+                onChange={(e) => {
+                  setBcMissingRuleId(e.target.value);
+                  setBcExcludedKeys(new Set());
+                }}
+                className="input-field w-full text-xs"
+              >
+                <option value="">-- Gunakan Filter SDM Normal (Status / Kelompok / Wilayah) --</option>
+                {auditRules.map((r) => (
+                  <option key={r.id} value={r.id}>
+                    Belum Gabung di: {r.groupName}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {!bcMissingRuleId && (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Status Keaktifan Dai
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {['Aktif', 'Cuti', 'Tidak Aktif', 'Mutasi'].map((st) => {
+                        const on = bcStatuses.includes(st);
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() => toggleStatusChip(st)}
+                            className="px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer"
+                            style={{
+                              borderColor: on ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                              backgroundColor: on ? 'var(--accent-soft)' : 'transparent',
+                              color: on ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                            }}
+                          >
+                            {st}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Kategori & Provinsi
+                    </label>
+                    <div className="flex gap-1.5">
+                      <select
+                        value={bcGender}
+                        onChange={(e) => setBcGender(e.target.value as 'ALL' | 'L' | 'P')}
+                        className="input-field text-xs flex-1"
+                      >
+                        <option value="ALL">Dai & Daiyah</option>
+                        <option value="L">Khusus Dai</option>
+                        <option value="P">Khusus Daiyah</option>
+                      </select>
+                      <select
+                        value={bcProvinsi}
+                        onChange={(e) => setBcProvinsi(e.target.value)}
+                        className="input-field text-xs flex-1"
+                      >
+                        <option value="ALL">Semua Provinsi</option>
+                        {provinsiOptions.map((p) => (
+                          <option key={p} value={p}>
+                            {p}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+                </div>
+
+                {kelompokList.length > 0 && (
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Kelompok Dai / PJ Dai (kosong = semua kelompok)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                      {kelompokList.map((k) => {
+                        const on = bcKelompokIds.includes(k.id);
+                        return (
+                          <button
+                            key={k.id}
+                            type="button"
+                            onClick={() => toggleKelompokChip(k.id)}
+                            className="px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer"
+                            style={{
+                              borderColor: on ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                              backgroundColor: on ? 'var(--accent-soft)' : 'transparent',
+                              color: on ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                            }}
+                          >
+                            {k.namaKelompok} ({k.memberIds.length})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={bcIncludeSpecial}
+                    onChange={(e) => setBcIncludeSpecial(e.target.checked)}
+                  />
+                  Sertakan daftar Orang Khusus / Non-Dai ({specialContacts.length} kontak)
+                </label>
+              </div>
+            )}
+
+            {/* Preview & individual toggle */}
+            <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={bcSearch}
+                  onChange={(e) => setBcSearch(e.target.value)}
+                  placeholder="Cari penerima dalam hasil filter..."
+                  className="input-field flex-1 text-xs"
+                />
+                {bcExcludedKeys.size > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setBcExcludedKeys(new Set())}
+                    className="btn-secondary px-2.5 py-1.5 text-[11px] font-semibold"
+                  >
+                    Centang Semua
+                  </button>
+                )}
+              </div>
+              <div
+                className="max-h-48 overflow-y-auto rounded-xl border divide-y"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                {visibleRecipientsPreview.length === 0 ? (
+                  <p className="p-4 text-xs text-center" style={{ color: 'var(--text-muted)' }}>
+                    Tidak ada penerima dengan nomor WA valid sesuai filter.
+                  </p>
+                ) : (
+                  visibleRecipientsPreview.slice(0, 120).map((r) => {
+                    const checked = !bcExcludedKeys.has(r.key);
+                    return (
+                      <label
+                        key={r.key}
+                        className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs cursor-pointer hover:bg-black/[0.02]"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => {
+                              setBcExcludedKeys((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(r.key)) next.delete(r.key);
+                                else next.add(r.key);
+                                return next;
+                              });
+                            }}
+                          />
+                          <div className="min-w-0">
+                            <p className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                              {r.nama}
+                            </p>
+                            <p className="text-[11px] truncate tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                              {r.wa} · {r.status} {r.kelompok ? `· ${r.kelompok}` : ''}
+                            </p>
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Right: Message & Anti-Ban Batch Controls */}
+          <div className="lg:col-span-6 surface-card p-4 flex flex-col justify-between gap-3">
+            <div className="space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                  2. Pesan & Pengaturan Anti-Ban
+                </h4>
+                <div className="flex flex-wrap gap-1">
+                  {QUICK_VARS.map((v) => (
+                    <button
+                      key={v}
+                      type="button"
+                      onClick={() => setBcMessage((prev) => `${prev}${v}`)}
+                      className="px-1.5 py-0.5 rounded text-[11px] font-mono border cursor-pointer"
+                      style={{
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-secondary)',
+                      }}
+                    >
+                      {v}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <textarea
+                rows={6}
+                value={bcMessage}
+                onChange={(e) => setBcMessage(e.target.value)}
+                placeholder="Gunakan variabel {nama}, {provinsi}, {kelompok}, {link_grup} agar pesan personal dan aman dari spam."
+                className="input-field w-full text-sm resize-y"
+              />
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Pesan / Batch
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={30}
+                    value={bcBatchSize}
+                    onChange={(e) => setBcBatchSize(Number(e.target.value) || 5)}
+                    className="input-field w-full text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Jeda Min (dtk)
+                  </label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={60}
+                    value={bcMinDelay}
+                    onChange={(e) => setBcMinDelay(Number(e.target.value) || 4)}
+                    className="input-field w-full text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Jeda Max (dtk)
+                  </label>
+                  <input
+                    type="number"
+                    min={2}
+                    max={120}
+                    value={bcMaxDelay}
+                    onChange={(e) => setBcMaxDelay(Number(e.target.value) || 9)}
+                    className="input-field w-full text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Istirahat Batch (dtk)
+                  </label>
+                  <input
+                    type="number"
+                    min={5}
+                    max={300}
+                    value={bcBatchPause}
+                    onChange={(e) => setBcBatchPause(Number(e.target.value) || 25)}
+                    className="input-field w-full text-xs tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                <input
+                  type="checkbox"
+                  checked={bcSimulateTyping}
+                  onChange={(e) => setBcSimulateTyping(e.target.checked)}
+                />
+                Aktifkan simulasi mengetik sebelum pesan terkirim
+              </label>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+              <span className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                Estimasi: ~{Math.ceil((activeBroadcastRecipients.length * ((bcMinDelay + bcMaxDelay) / 2)) / 60)} menit
+              </span>
+              <button
+                type="button"
+                onClick={handleLaunchBroadcast}
+                disabled={broadcastJob.running || activeBroadcastRecipients.length === 0}
+                className="btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+              >
+                <Send className="h-3.5 w-3.5" />
+                Mulai Broadcast ({formatNumberId(activeBroadcastRecipients.length)})
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Recent Send & Broadcast History */}
+      {broadcastHistory.length > 0 && (
+        <div className="surface-card p-4 space-y-2">
+          <h4 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+            Riwayat Pengiriman Sesi Ini
+          </h4>
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b text-left" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
+                  <th className="py-1.5 pr-3">Waktu</th>
+                  <th className="py-1.5 pr-3">Target</th>
+                  <th className="py-1.5 pr-3">Ringkasan Pesan</th>
+                  <th className="py-1.5 pr-3 text-right">Hasil</th>
+                  <th className="py-1.5 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                {broadcastHistory.slice(0, 15).map((h) => (
+                  <tr key={h.id}>
+                    <td className="py-1.5 pr-3 tabular-nums whitespace-nowrap" style={{ color: 'var(--text-muted)' }}>
+                      {h.timestamp}
+                    </td>
+                    <td className="py-1.5 pr-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      {h.targetSummary}
+                    </td>
+                    <td className="py-1.5 pr-3 max-w-xs truncate" style={{ color: 'var(--text-secondary)' }}>
+                      {h.messagePreview}
+                    </td>
+                    <td className="py-1.5 pr-3 text-right tabular-nums whitespace-nowrap">
+                      <span className="text-emerald-600 font-semibold">{h.sent}</span>
+                      {h.failed > 0 && <span className="text-rose-600 ml-1">/ {h.failed} gagal</span>}
+                    </td>
+                    <td className="py-1.5 text-right font-semibold whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                      {h.status}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+};

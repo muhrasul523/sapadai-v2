@@ -260,7 +260,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   // WA / Email Real Test
   const [showApiKey, setShowApiKey] = useState(false);
   const [testingChannel, setTestingChannel] = useState<'wa' | 'email' | 'both' | null>(null);
-  const [testEmailTarget, setTestEmailTarget] = useState('lajnahdai.dpp@gmail.com');
+  const [testEmailTarget, setTestEmailTarget] = useState('');
   const [testWaTarget, setTestWaTarget] = useState('');
   const [notifTestResult, setNotifTestResult] = useState<SendNotificationResult | null>(null);
 
@@ -397,43 +397,44 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     e.preventDefault();
     setNotifSaveState('saving');
     try {
-      const masked = gateway.wapisenderApiKey?.trim()
-        ? `${gateway.wapisenderApiKey.trim().slice(0, 6)}••••${gateway.wapisenderApiKey.trim().slice(-4)}`
+      const rawApiKey = (gateway.wapisenderApiKey || '').trim();
+      const masked = rawApiKey
+        ? `${rawApiKey.slice(0, 4)}••••${rawApiKey.slice(-4)}`
         : gateway.wapisenderApiKeyMasked || 'Belum diatur';
 
-      const nextGateway: WaGatewaySettings = {
+      const safeGatewayForClient: WaGatewaySettings = {
         ...gateway,
         wapisenderBaseUrl: (gateway.wapisenderBaseUrl || 'https://wapisender.id/api').trim(),
-        wapisenderApiKey: (gateway.wapisenderApiKey || '').trim(),
+        // Jangan pernah simpan API Key asli di state/localStorage browser
+        wapisenderApiKey: '',
         wapisenderApiKeyMasked: masked,
         wapisenderDeviceKey: (gateway.wapisenderDeviceKey || '').trim(),
         emailSenderAlias: (gateway.emailSenderAlias || DEFAULT_EMAIL_ALIAS).trim(),
         emailSenderName: (gateway.emailSenderName || DEFAULT_SENDER_NAME).trim(),
       };
-      setGateway(nextGateway);
-
-      onUpdateSuite((prev) => ({
-        ...prev,
-        gateway: { ...prev.gateway, ...nextGateway },
-      }));
 
       // Simpan langsung ke Script Properties Code.gs jika URL GAS sudah dikonfigurasi
       const activeCfg = apiService.getConfig();
       if (activeCfg.gasEndpointUrl) {
         const pushRes = await apiService.saveGatewayConfigToGas({
-          wapisenderBaseUrl: nextGateway.wapisenderBaseUrl,
-          wapisenderApiKey: nextGateway.wapisenderApiKey,
-          wapisenderDeviceKey: nextGateway.wapisenderDeviceKey,
-          emailSenderAlias: nextGateway.emailSenderAlias,
-          emailSenderName: nextGateway.emailSenderName,
+          wapisenderBaseUrl: safeGatewayForClient.wapisenderBaseUrl,
+          wapisenderApiKey: rawApiKey || undefined,
+          wapisenderDeviceKey: safeGatewayForClient.wapisenderDeviceKey,
+          emailSenderAlias: safeGatewayForClient.emailSenderAlias,
+          emailSenderName: safeGatewayForClient.emailSenderName,
         });
         if (!pushRes.ok) {
           setNotifSaveState('idle');
           onToast(`Gagal sinkronisasi ke Script Properties GAS: ${pushRes.message}`);
           return;
         }
+        setGateway(safeGatewayForClient);
+        onUpdateSuite((prev) => ({
+          ...prev,
+          gateway: { ...prev.gateway, ...safeGatewayForClient },
+        }));
         flashSaved(setNotifSaveState);
-        onToast('Pengaturan Wapisender & Email resmi tersimpan di server Code.gs.');
+        onToast('Pengaturan Wapisender & Email resmi tersimpan aman di Script Properties server Code.gs.');
       } else {
         setNotifSaveState('idle');
         onToast('Isi URL Web App GAS di tab Backend & Data Live untuk menyimpan ke server.');
@@ -2089,7 +2090,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                     style={inputStyle}
                   />
                   <p className="mt-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    Endpoint ini langsung terhubung untuk semua browser dan perangkat tanpa perlu input token atau ID folder terpisah.
+                    Demi keamanan, URL Web App GAS tidak pernah ditulis permanen di kode GitHub. Simpan URL produksi pada <strong>GitHub Repository Secrets</strong> (<span className="font-mono-code">VITE_GAS_ENDPOINT_URL</span>) atau isi manual di perangkat ini untuk pengujian.
                   </p>
                 </div>
               </div>
@@ -2304,7 +2305,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                       type="email"
                       value={gateway.emailSenderAlias}
                       onChange={(e) => setGateway((g) => ({ ...g, emailSenderAlias: e.target.value }))}
-                      placeholder="lajnahdai.dpp@gmail.com"
+                      placeholder="admin@domain-lembaga.org"
                       className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
                       style={inputStyle}
                     />

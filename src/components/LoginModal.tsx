@@ -98,7 +98,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       roles: [...SUPER_ADMIN_ALL_ROLES],
       gender: 'L',
       whatsapp: '',
-      email: 'lajnahdai.dpp@gmail.com',
+      email: '',
       statusKeaktifan: 'Aktif',
       akunTerverifikasi: true,
       passwordUpdatedAt: new Date().toISOString().slice(0, 10),
