@@ -2803,6 +2803,7 @@ export const apiService = {
               insidentilTutup: '',
               insidentilUserIds: [],
               jadwal: [],
+              min_uraian_chars: 50,
             },
             serverTimeWita: json.serverTimeWita || new Date().toISOString(),
           };
@@ -2933,6 +2934,7 @@ export const apiService = {
           insidentilTutup: '',
           insidentilUserIds: [],
           jadwal: [],
+          min_uraian_chars: 50,
         },
         serverTimeWita: String(res.data.serverTimeWita || new Date().toISOString()),
       };

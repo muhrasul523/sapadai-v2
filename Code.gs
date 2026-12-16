@@ -166,7 +166,10 @@ var SAPADAI_SHEETS = {
     'silaturahmi_eksternal_jml', 'silaturahmi_eksternal_rincian',
     'kegiatan_lainnya', 'marhalah', 'nama_murabbi', 'wa_murabbi',
     'ketidakhadiran_tarbiyah', 'nama_pimpinan', 'jabatan_pimpinan',
-    'wa_pimpinan', 'c1_rincian', 'c2_rincian'
+    'wa_pimpinan', 'c1_rincian', 'c2_rincian',
+    'evaluasi_pribadi',
+    'tantangan_kategori', 'tantangan_judul', 'tantangan_uraian',
+    'kisah_kategori', 'kisah_judul', 'kisah_uraian'
   ],
   Riwayat_Laporan: [
     'timestamp', 'kode_laporan', 'id_laporan', 'bulan_laporan', 'id_pengguna', 'nama_dai', 'amanah',
@@ -182,7 +185,10 @@ var SAPADAI_SHEETS = {
     'silaturahmi_eksternal_jml', 'silaturahmi_eksternal_rincian',
     'kegiatan_lainnya', 'marhalah', 'nama_murabbi', 'wa_murabbi',
     'ketidakhadiran_tarbiyah', 'nama_pimpinan', 'jabatan_pimpinan',
-    'wa_pimpinan', 'c1_rincian', 'c2_rincian'
+    'wa_pimpinan', 'c1_rincian', 'c2_rincian',
+    'evaluasi_pribadi',
+    'tantangan_kategori', 'tantangan_judul', 'tantangan_uraian',
+    'kisah_kategori', 'kisah_judul', 'kisah_uraian'
   ],
   Riwayat_Verifikasi: [
     'timestamp', 'id_verifikator', 'nama_verifikator', 'bulan_laporan',
@@ -6685,7 +6691,28 @@ function getKinerjaInitData_() {
     insidentilUserIds: [],
     akses_1: '',
     akses_2: '',
-    jadwal: []
+    jadwal: [],
+    kategori_tantangan: [
+      'Medan & Akses Wilayah',
+      'Sarana & Fasilitas Dakwah',
+      'Kultur & Pemahaman Masyarakat',
+      'Pembinaan & SDM Lokal',
+      'Ekonomi & Kesejahteraan',
+      'Koordinasi Lembaga & Tokoh',
+      'Kesehatan & Keluarga',
+      'Lainnya'
+    ],
+    kategori_kisah: [
+      'Hidayah & Mualaf',
+      'Semangat Belajar Al-Qur\'an',
+      'Perubahan Masyarakat & Pemuda',
+      'Keteladanan & Pengorbanan',
+      'Kepedulian Sosial & Umat',
+      'Keajaiban Rezeki & Pertolongan Allah',
+      'Sinergi Tokoh & Pemerintah',
+      'Lainnya'
+    ],
+    min_uraian_chars: 50
   };
 
   var serverTimeIsoWita = Utilities.formatDate(new Date(), 'Asia/Makassar', "yyyy-MM-dd'T'HH:mm:ss'+08:00'");
@@ -6818,6 +6845,37 @@ function getKinerjaInitData_() {
             .filter(Boolean);
         }
       }
+      }
+    }
+
+    // 4. Baca Pengaturan Kategori Tantangan, Kategori Kisah & Batas Karakter Uraian dari Sheet 17_Pengaturan_Sistem
+    var sheetKisahJson = readSettingJsonFromSheet_('KINERJA_KISAH_CONFIG', settingsSheetMap);
+    var kisahObj = sheetKisahJson && typeof sheetKisahJson === 'object' ? sheetKisahJson : null;
+    if (!kisahObj) {
+      var rawKisahProp = props.getProperty('KINERJA_KISAH_CONFIG_JSON');
+      if (rawKisahProp) {
+        try {
+          var parsedK = JSON.parse(rawKisahProp);
+          if (parsedK && typeof parsedK === 'object') kisahObj = parsedK;
+        } catch (eK) {}
+      }
+    }
+    if (kisahObj) {
+      if (Array.isArray(kisahObj.kategori_tantangan) && kisahObj.kategori_tantangan.length > 0) {
+        config.kategori_tantangan = kisahObj.kategori_tantangan
+          .map(function(s) { return String(s || '').trim(); })
+          .filter(Boolean);
+      }
+      if (Array.isArray(kisahObj.kategori_kisah) && kisahObj.kategori_kisah.length > 0) {
+        config.kategori_kisah = kisahObj.kategori_kisah
+          .map(function(s) { return String(s || '').trim(); })
+          .filter(Boolean);
+      }
+      if (kisahObj.min_uraian_chars !== undefined && kisahObj.min_uraian_chars !== null && kisahObj.min_uraian_chars !== '') {
+        var parsedMin = parseInt(kisahObj.min_uraian_chars, 10);
+        if (!isNaN(parsedMin) && parsedMin >= 0) {
+          config.min_uraian_chars = parsedMin;
+        }
       }
     }
   } catch (err) {
@@ -7120,7 +7178,14 @@ function saveKinerjaLaporan_(payload) {
       jabatan_pimpinan: String(payload.jabatan_pimpinan || ''),
       wa_pimpinan: asSheetTextPhone_(payload.wa_pimpinan || ''),
       c1_rincian: String(payload.c1_rincian || '-'),
-      c2_rincian: String(payload.c2_rincian || '-')
+      c2_rincian: String(payload.c2_rincian || '-'),
+      evaluasi_pribadi: String(payload.evaluasi_pribadi || '').trim(),
+      tantangan_kategori: String(payload.tantangan_kategori || '').trim(),
+      tantangan_judul: String(payload.tantangan_judul || '').trim(),
+      tantangan_uraian: String(payload.tantangan_uraian || '').trim(),
+      kisah_kategori: String(payload.kisah_kategori || '').trim(),
+      kisah_judul: String(payload.kisah_judul || '').trim(),
+      kisah_uraian: String(payload.kisah_uraian || '').trim()
     };
 
     // 1. Selalu catat ke Riwayat_Laporan (append-only)
@@ -7335,6 +7400,36 @@ function saveKinerjaConfig_(payload) {
         diperbarui_pada: nowSa,
         diperbarui_oleh: actorSa
       });
+
+      if (
+        Array.isArray(payload.config.kategori_tantangan) ||
+        Array.isArray(payload.config.kategori_kisah) ||
+        payload.config.min_uraian_chars !== undefined
+      ) {
+        var cleanTantangan = Array.isArray(cfg.kategori_tantangan)
+          ? cfg.kategori_tantangan.map(function(x) { return String(x || '').trim(); }).filter(Boolean)
+          : [];
+        var cleanKisah = Array.isArray(cfg.kategori_kisah)
+          ? cfg.kategori_kisah.map(function(x) { return String(x || '').trim(); }).filter(Boolean)
+          : [];
+        var minCharsNum = parseInt(cfg.min_uraian_chars, 10);
+        if (isNaN(minCharsNum) || minCharsNum < 0) minCharsNum = 50;
+        var kisahPayloadObj = {
+          kategori_tantangan: cleanTantangan,
+          kategori_kisah: cleanKisah,
+          min_uraian_chars: minCharsNum
+        };
+        try { props.setProperty('KINERJA_KISAH_CONFIG_JSON', JSON.stringify(kisahPayloadObj)); } catch (eK1) {}
+        sheetEntries.push({
+          kode: 'KINERJA_KISAH_CONFIG',
+          menu: 'Kisah / Cerita & Laporan Kinerja',
+          nama_pengaturan: 'Kategori Tantangan Dakwah, Kategori Kisah Inspiratif & Minimal Karakter Uraian',
+          ringkasan_nilai: cleanTantangan.length + ' kat. tantangan | ' + cleanKisah.length + ' kat. kisah | Min. ' + minCharsNum + ' karakter',
+          nilai_json: JSON.stringify(kisahPayloadObj),
+          diperbarui_pada: nowSa,
+          diperbarui_oleh: actorSa
+        });
+      }
     }
 
     if (sheetEntries.length > 0) {

@@ -732,6 +732,13 @@ export function buildPimpinanWaMessage(
     | 'ketidakhadiran_tarbiyah'
     | 'nama_pimpinan'
     | 'jabatan_pimpinan'
+    | 'evaluasi_pribadi'
+    | 'tantangan_kategori'
+    | 'tantangan_judul'
+    | 'tantangan_uraian'
+    | 'kisah_kategori'
+    | 'kisah_judul'
+    | 'kisah_uraian'
   >,
   penempatan: string,
   persetujuanUrls?: string,
@@ -794,6 +801,33 @@ export function buildPimpinanWaMessage(
     `• Marhalah: ${data.marhalah || '-'}`,
     `• Murabbi: ${data.nama_murabbi || '-'}${data.wa_murabbi ? ` (${data.wa_murabbi})` : ''}`,
   ];
+
+  const evalTxt = String(data.evaluasi_pribadi || '').trim();
+  const tantKat = String(data.tantangan_kategori || '').trim();
+  const tantJud = String(data.tantangan_judul || '').trim();
+  const tantUr = String(data.tantangan_uraian || '').trim();
+  const kisKat = String(data.kisah_kategori || '').trim();
+  const kisJud = String(data.kisah_judul || '').trim();
+  const kisUr = String(data.kisah_uraian || '').trim();
+
+  if (evalTxt || tantJud || tantUr || kisJud || kisUr) {
+    lines.push('', '*G. EVALUASI, TANTANGAN & KISAH INSPIRATIF*');
+    if (evalTxt) {
+      lines.push(`• Evaluasi & Perbaikan Pribadi:\n  ${evalTxt}`);
+    }
+    if (tantKat || tantJud || tantUr) {
+      lines.push(
+        `• Tantangan Dakwah${tantKat ? ` [${tantKat}]` : ''}${tantJud ? `: *${tantJud}*` : ''}`
+      );
+      if (tantUr) lines.push(`  ${tantUr}`);
+    }
+    if (kisKat || kisJud || kisUr) {
+      lines.push(
+        `• Cerita Unik / Kisah Inspiratif${kisKat ? ` [${kisKat}]` : ''}${kisJud ? `: *${kisJud}*` : ''}`
+      );
+      if (kisUr) lines.push(`  ${kisUr}`);
+    }
+  }
 
   const urls = splitPhotoUrls(persetujuanUrls);
   if (urls.length > 0) {
@@ -927,6 +961,13 @@ export function exportKinerjaToCsv(records: KinerjaReportRecord[], filename: str
     'nama_pimpinan',
     'jabatan_pimpinan',
     'wa_pimpinan',
+    'evaluasi_pribadi',
+    'tantangan_kategori',
+    'tantangan_judul',
+    'tantangan_uraian',
+    'kisah_kategori',
+    'kisah_judul',
+    'kisah_uraian',
     'upload_persetujuan',
   ];
 
@@ -952,6 +993,128 @@ export function exportKinerjaToCsv(records: KinerjaReportRecord[], filename: str
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+}
+
+/* ============================================================================
+   EVALUASI PRIBADI, TANTANGAN DAKWAH & KISAH INSPIRATIF (HELPERS & TITLE CASE)
+   ============================================================================ */
+
+export const DEFAULT_TANTANGAN_CATEGORIES: string[] = [
+  'Medan & Akses Wilayah',
+  'Sarana & Fasilitas Dakwah',
+  'Kultur & Pemahaman Masyarakat',
+  'Pembinaan & SDM Lokal',
+  'Ekonomi & Kesejahteraan',
+  'Koordinasi Lembaga & Tokoh',
+  'Kesehatan & Keluarga',
+  'Lainnya',
+];
+
+export const DEFAULT_KISAH_CATEGORIES: string[] = [
+  'Hidayah & Mualaf',
+  "Semangat Belajar Al-Qur'an",
+  'Perubahan Masyarakat & Pemuda',
+  'Keteladanan & Pengorbanan',
+  'Kepedulian Sosial & Umat',
+  'Keajaiban Rezeki & Pertolongan Allah',
+  'Sinergi Tokoh & Pemerintah',
+  'Lainnya',
+];
+
+export const DEFAULT_MIN_URAIAN_CHARS = 50;
+
+export function getEffectiveKisahSettings(config?: Partial<KinerjaConfig> | null): {
+  kategoriTantangan: string[];
+  kategoriKisah: string[];
+  minUraianChars: number;
+} {
+  const katT =
+    Array.isArray(config?.kategori_tantangan) && config.kategori_tantangan.length > 0
+      ? config.kategori_tantangan.map((s) => String(s || '').trim()).filter(Boolean)
+      : [...DEFAULT_TANTANGAN_CATEGORIES];
+  const katK =
+    Array.isArray(config?.kategori_kisah) && config.kategori_kisah.length > 0
+      ? config.kategori_kisah.map((s) => String(s || '').trim()).filter(Boolean)
+      : [...DEFAULT_KISAH_CATEGORIES];
+  const rawMin = config?.min_uraian_chars;
+  const parsedMin =
+    rawMin !== undefined && rawMin !== null && String(rawMin).trim() !== ''
+      ? parseInt(String(rawMin), 10)
+      : DEFAULT_MIN_URAIAN_CHARS;
+  const minUraianChars =
+    Number.isFinite(parsedMin) && parsedMin >= 0 ? parsedMin : DEFAULT_MIN_URAIAN_CHARS;
+
+  return {
+    kategoriTantangan: katT,
+    kategoriKisah: katK,
+    minUraianChars,
+  };
+}
+
+/**
+ * Mengubah setiap huruf pertama awal kata menjadi kapital (Title Case).
+ * Menjaga huruf kapital di dalam kata (mis. STIBA, TPQ, Al-Qur'an).
+ */
+export function toTitleCasePreservingInnerCaps(text: string): string {
+  return String(text || '').replace(/(^|[\s(\["'“‘/-])([a-z\u00e0-\u00ff])/g, (_m, sep: string, ch: string) => {
+    return `${sep}${ch.toUpperCase()}`;
+  });
+}
+
+/**
+ * Auto-capitalize huruf pertama setiap awal kata saat mengetik / menempel (paste),
+ * NAMUN tetap menghormati editan manual pengguna (mis. saat user sengaja mengecilkan
+ * huruf kata sambung seperti "di", "ke", "yang", atau menulis singkatan manual).
+ */
+export function applyEditableTitleCase(prevValue: string, nextValue: string): string {
+  const prev = String(prevValue || '');
+  const next = String(nextValue || '');
+  if (!next) return '';
+  // Jika pengguna menghapus teks (backspace / delete), jangan mengubah kapitalisasi
+  if (next.length < prev.length) return next;
+
+  // Temukan posisi awal & akhir bagian yang baru dimasukkan
+  let start = 0;
+  const minLen = Math.min(prev.length, next.length);
+  while (start < minLen && prev[start] === next[start]) {
+    start++;
+  }
+  let endPrev = prev.length;
+  let endNext = next.length;
+  while (endPrev > start && endNext > start && prev[endPrev - 1] === next[endNext - 1]) {
+    endPrev--;
+    endNext--;
+  }
+
+  const inserted = next.slice(start, endNext);
+  const replaced = prev.slice(start, endPrev);
+
+  // Jika pengguna mengganti huruf yang sama persis hanya beda kapital/kecil (manual edit), hormati!
+  if (replaced && inserted && replaced.toLowerCase() === inserted.toLowerCase()) {
+    return next;
+  }
+
+  // Jika mengetik 1 karakter di awal teks atau setelah spasi/tanda buka, kapitalkan huruf pertama itu
+  if (inserted.length === 1) {
+    const charBefore = start > 0 ? next[start - 1] : '';
+    const isWordStart = start === 0 || /[\s(\["'“‘/-]/.test(charBefore);
+    if (isWordStart && /[a-z\u00e0-\u00ff]/.test(inserted)) {
+      return next.slice(0, start) + inserted.toUpperCase() + next.slice(endNext);
+    }
+    return next;
+  }
+
+  // Jika menempel (paste) teks multi-karakter, rapikan huruf awal tiap kata menjadi kapital
+  if (inserted.length > 1) {
+    const charBefore = start > 0 ? next[start - 1] : '';
+    const prefixForRegex = start === 0 || /[\s(\["'“‘/-]/.test(charBefore) ? '' : 'x';
+    const transformed = prefixForRegex
+      ? toTitleCasePreservingInnerCaps(prefixForRegex + inserted).slice(1)
+      : toTitleCasePreservingInnerCaps(inserted);
+    return next.slice(0, start) + transformed + next.slice(endNext);
+  }
+
+  return next;
 }
 
 /* ============================================================================

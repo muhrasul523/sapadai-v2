@@ -3,6 +3,7 @@ import {
   ArrowDown,
   ArrowUp,
   BarChart3,
+  BookOpen,
   Calendar,
   CalendarClock,
   Check,
@@ -13,6 +14,7 @@ import {
   History,
   KeyRound,
   MessageCircle,
+  Pencil,
   Plus,
   RefreshCw,
   Save,
@@ -27,6 +29,7 @@ import {
   UserCheck,
   UserCog,
   Users,
+  X,
 } from 'lucide-react';
 import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
 import { apiService } from '../services/apiService';
@@ -47,9 +50,11 @@ import {
   buildPimpinanWaMessage,
   buildPimpinanWaUrl,
   DEFAULT_LAJNAH_WA_TEMPLATE,
+  DEFAULT_MIN_URAIAN_CHARS,
   formatIndoDateTimeShort,
   formatPenempatanLabel,
   getCanonicalDaiName,
+  getEffectiveKisahSettings,
   isActiveDaiStatus,
   parseIndoTimestampMs,
   resolveDaiMonthVerificationStatus,
@@ -114,6 +119,7 @@ function moveArrayItem<T>(list: T[], fromIndex: number, direction: -1 | 1): T[] 
 }
 
 function defaultConfigFrom(src?: Partial<KinerjaConfig> | null): KinerjaConfig {
+  const kisahSettings = getEffectiveKisahSettings(src);
   return {
     nama_tombol_sukses: src?.nama_tombol_sukses || 'Konfirmasi ke Lajnah Dai',
     link_tombol_sukses: src?.link_tombol_sukses || '',
@@ -138,6 +144,9 @@ function defaultConfigFrom(src?: Partial<KinerjaConfig> | null): KinerjaConfig {
     akses_1: src?.akses_1 || '',
     akses_2: src?.akses_2 || '',
     jadwal: Array.isArray(src?.jadwal) ? src.jadwal : [],
+    kategori_tantangan: kisahSettings.kategoriTantangan,
+    kategori_kisah: kisahSettings.kategoriKisah,
+    min_uraian_chars: kisahSettings.minUraianChars,
   };
 }
 
@@ -196,6 +205,13 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
     defaultConfigFrom(externalInitData?.config)
   );
   const [savingConfig, setSavingConfig] = useState<boolean>(false);
+  const [newTantanganCat, setNewTantanganCat] = useState<string>('');
+  const [newKisahCat, setNewKisahCat] = useState<string>('');
+  const [editingCat, setEditingCat] = useState<{
+    group: 'tantangan' | 'kisah';
+    index: number;
+    value: string;
+  } | null>(null);
 
   // Incidental User Picker Filter
   const [pickerSearch, setPickerSearch] = useState<string>('');
@@ -1158,6 +1174,13 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                     ketidakhadiran_tarbiyah: String(rec.ketidakhadiran_tarbiyah || '0'),
                     nama_pimpinan: rec.nama_pimpinan,
                     jabatan_pimpinan: rec.jabatan_pimpinan,
+                    evaluasi_pribadi: rec.evaluasi_pribadi,
+                    tantangan_kategori: rec.tantangan_kategori,
+                    tantangan_judul: rec.tantangan_judul,
+                    tantangan_uraian: rec.tantangan_uraian,
+                    kisah_kategori: rec.kisah_kategori,
+                    kisah_judul: rec.kisah_judul,
+                    kisah_uraian: rec.kisah_uraian,
                   },
                   penempatan,
                   rec.upload_persetujuan,
@@ -1275,6 +1298,105 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                         </div>
                       </div>
                     </div>
+
+                    {(rec.evaluasi_pribadi?.trim() ||
+                      rec.tantangan_judul?.trim() ||
+                      rec.tantangan_uraian?.trim() ||
+                      rec.kisah_judul?.trim() ||
+                      rec.kisah_uraian?.trim()) && (
+                      <div
+                        className="rounded-xl border p-3 sm:p-3.5 space-y-2.5 text-xs"
+                        style={{
+                          backgroundColor: 'var(--bg-surface-muted)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        {rec.evaluasi_pribadi?.trim() && (
+                          <div>
+                            <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                              Evaluasi &amp; Perbaikan Pribadi
+                            </div>
+                            <p className="mt-1 whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--text-primary)' }}>
+                              {rec.evaluasi_pribadi.trim()}
+                            </p>
+                          </div>
+                        )}
+                        {(rec.tantangan_judul?.trim() || rec.tantangan_uraian?.trim() || rec.tantangan_kategori?.trim()) && (
+                          <div
+                            className={rec.evaluasi_pribadi?.trim() ? 'pt-2 border-t' : ''}
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-400">
+                                Tantangan Dakwah
+                              </span>
+                              {rec.tantangan_kategori?.trim() && (
+                                <span
+                                  className="text-[10px] font-semibold px-2 py-0.5 rounded-md border"
+                                  style={{
+                                    backgroundColor: 'var(--bg-surface)',
+                                    borderColor: 'var(--border-subtle)',
+                                    color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {rec.tantangan_kategori.trim()}
+                                </span>
+                              )}
+                            </div>
+                            {rec.tantangan_judul?.trim() && (
+                              <div className="font-bold mt-1" style={{ color: 'var(--text-primary)' }}>
+                                {rec.tantangan_judul.trim()}
+                              </div>
+                            )}
+                            {rec.tantangan_uraian?.trim() && (
+                              <p className="mt-0.5 whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                                {rec.tantangan_uraian.trim()}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                        {(rec.kisah_judul?.trim() || rec.kisah_uraian?.trim() || rec.kisah_kategori?.trim()) && (
+                          <div
+                            className={
+                              rec.evaluasi_pribadi?.trim() ||
+                              rec.tantangan_judul?.trim() ||
+                              rec.tantangan_uraian?.trim()
+                                ? 'pt-2 border-t'
+                                : ''
+                            }
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span className="text-[10px] font-bold uppercase tracking-wider text-emerald-700 dark:text-emerald-400">
+                                Cerita Unik / Kisah Inspiratif
+                              </span>
+                              {rec.kisah_kategori?.trim() && (
+                                <span
+                                  className="text-[10px] font-semibold px-2 py-0.5 rounded-md border"
+                                  style={{
+                                    backgroundColor: 'var(--bg-surface)',
+                                    borderColor: 'var(--border-subtle)',
+                                    color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {rec.kisah_kategori.trim()}
+                                </span>
+                              )}
+                            </div>
+                            {rec.kisah_judul?.trim() && (
+                              <div className="font-bold mt-1" style={{ color: 'var(--text-primary)' }}>
+                                {rec.kisah_judul.trim()}
+                              </div>
+                            )}
+                            {rec.kisah_uraian?.trim() && (
+                              <p className="mt-0.5 whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                                {rec.kisah_uraian.trim()}
+                              </p>
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     <div className="flex flex-wrap items-center gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
                       <a
@@ -1923,6 +2045,285 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                     />
                   </div>
                 </div>
+              </div>
+            </div>
+
+            {/* 7. Kategori Tantangan Dakwah, Kisah Inspiratif & Minimal Karakter Uraian */}
+            <div
+              className="p-4 sm:p-5 rounded-xl border space-y-4"
+              style={{
+                backgroundColor: 'var(--bg-surface-muted)',
+                borderColor: 'var(--border-subtle)',
+              }}
+            >
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <BookOpen className="w-4 h-4" style={{ color: 'var(--accent-primary)' }} />
+                  <h3 className="text-xs font-bold uppercase tracking-wider" style={{ color: 'var(--accent-primary)' }}>
+                    7. Kategori Tantangan Dakwah, Kisah Inspiratif &amp; Batas Karakter Uraian
+                  </h3>
+                </div>
+                <div className="flex items-center gap-2">
+                  <label
+                    htmlFor="min-uraian-chars-input"
+                    className="text-xs font-semibold whitespace-nowrap"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    Minimal Karakter Uraian:
+                  </label>
+                  <input
+                    id="min-uraian-chars-input"
+                    type="number"
+                    min={0}
+                    max={2000}
+                    value={editConfig.min_uraian_chars ?? DEFAULT_MIN_URAIAN_CHARS}
+                    onChange={(e) => {
+                      const val = Math.max(0, Math.min(2000, Math.floor(Number(e.target.value) || 0)));
+                      setEditConfig((prev) => ({ ...prev, min_uraian_chars: val }));
+                    }}
+                    className="input-field w-24 text-xs text-center font-bold tabular-nums"
+                  />
+                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    karakter (default 50)
+                  </span>
+                </div>
+              </div>
+
+              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Atur daftar kategori pilihan untuk <strong>Tantangan Dakwah</strong> dan{' '}
+                <strong>Cerita Unik / Kisah Inspiratif</strong> serta batas minimal panjang karakter teks uraian &amp; evaluasi pribadi. Klik <strong>Simpan Pengaturan</strong> di atas untuk menerapkan.
+              </p>
+
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                {(
+                  [
+                    {
+                      group: 'tantangan' as const,
+                      title: 'Daftar Kategori Tantangan Dakwah',
+                      items: editConfig.kategori_tantangan || [],
+                      draft: newTantanganCat,
+                      setDraft: setNewTantanganCat,
+                      placeholder: 'Tambah kategori tantangan baru...',
+                      fieldKey: 'kategori_tantangan' as const,
+                    },
+                    {
+                      group: 'kisah' as const,
+                      title: 'Daftar Kategori Cerita Unik / Kisah Inspiratif',
+                      items: editConfig.kategori_kisah || [],
+                      draft: newKisahCat,
+                      setDraft: setNewKisahCat,
+                      placeholder: 'Tambah kategori kisah baru...',
+                      fieldKey: 'kategori_kisah' as const,
+                    },
+                  ] as const
+                ).map((cfg) => (
+                  <div
+                    key={cfg.group}
+                    className="p-3.5 rounded-xl border space-y-3"
+                    style={{
+                      backgroundColor: 'var(--bg-surface)',
+                      borderColor: 'var(--border-subtle)',
+                    }}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                        {cfg.title}
+                      </span>
+                      <span className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        {cfg.items.length} kategori
+                      </span>
+                    </div>
+
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        value={cfg.draft}
+                        onChange={(e) => cfg.setDraft(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter') {
+                            e.preventDefault();
+                            const clean = cfg.draft.trim();
+                            if (!clean) return;
+                            if (cfg.items.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+                              onToast(`Kategori "${clean}" sudah ada.`);
+                              return;
+                            }
+                            setEditConfig((prev) => ({
+                              ...prev,
+                              [cfg.fieldKey]: [...(prev[cfg.fieldKey] || []), clean],
+                            }));
+                            cfg.setDraft('');
+                          }
+                        }}
+                        placeholder={cfg.placeholder}
+                        className="input-field text-xs flex-1"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const clean = cfg.draft.trim();
+                          if (!clean) return;
+                          if (cfg.items.some((x) => x.toLowerCase() === clean.toLowerCase())) {
+                            onToast(`Kategori "${clean}" sudah ada.`);
+                            return;
+                          }
+                          setEditConfig((prev) => ({
+                            ...prev,
+                            [cfg.fieldKey]: [...(prev[cfg.fieldKey] || []), clean],
+                          }));
+                          cfg.setDraft('');
+                        }}
+                        className="btn-primary text-xs px-3 py-2 inline-flex items-center gap-1 shrink-0"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Tambah
+                      </button>
+                    </div>
+
+                    <div className="space-y-1.5 max-h-60 overflow-y-auto pr-1">
+                      {cfg.items.length === 0 ? (
+                        <div className="text-xs py-4 text-center" style={{ color: 'var(--text-muted)' }}>
+                          Belum ada kategori.
+                        </div>
+                      ) : (
+                        cfg.items.map((cat, idx) => {
+                          const isEditingThis =
+                            editingCat?.group === cfg.group && editingCat.index === idx;
+                          return (
+                            <div
+                              key={`${cfg.group}-${idx}-${cat}`}
+                              className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-xs"
+                              style={{
+                                backgroundColor: 'var(--bg-surface-muted)',
+                                borderColor: 'var(--border-subtle)',
+                              }}
+                            >
+                              {isEditingThis ? (
+                                <div className="flex items-center gap-1.5 flex-1">
+                                  <input
+                                    type="text"
+                                    value={editingCat.value}
+                                    onChange={(e) =>
+                                      setEditingCat({ ...editingCat, value: e.target.value })
+                                    }
+                                    onKeyDown={(e) => {
+                                      if (e.key === 'Enter') {
+                                        e.preventDefault();
+                                        const clean = editingCat.value.trim();
+                                        if (!clean) return;
+                                        setEditConfig((prev) => {
+                                          const arr = [...(prev[cfg.fieldKey] || [])];
+                                          arr[idx] = clean;
+                                          return { ...prev, [cfg.fieldKey]: arr };
+                                        });
+                                        setEditingCat(null);
+                                      } else if (e.key === 'Escape') {
+                                        setEditingCat(null);
+                                      }
+                                    }}
+                                    className="input-field text-xs py-1 flex-1"
+                                    autoFocus
+                                  />
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      const clean = editingCat.value.trim();
+                                      if (!clean) return;
+                                      setEditConfig((prev) => {
+                                        const arr = [...(prev[cfg.fieldKey] || [])];
+                                        arr[idx] = clean;
+                                        return { ...prev, [cfg.fieldKey]: arr };
+                                      });
+                                      setEditingCat(null);
+                                    }}
+                                    className="p-1.5 rounded-md text-emerald-600 hover:bg-emerald-500/10 cursor-pointer"
+                                    title="Simpan nama kategori"
+                                  >
+                                    <Check className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setEditingCat(null)}
+                                    className="p-1.5 rounded-md hover:bg-black/5 cursor-pointer"
+                                    style={{ color: 'var(--text-muted)' }}
+                                    title="Batal"
+                                  >
+                                    <X className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              ) : (
+                                <>
+                                  <span className="truncate font-medium" style={{ color: 'var(--text-primary)' }}>
+                                    <span className="tabular-nums mr-1.5" style={{ color: 'var(--text-muted)' }}>
+                                      {idx + 1}.
+                                    </span>
+                                    {cat}
+                                  </span>
+                                  <div className="flex items-center gap-0.5 shrink-0">
+                                    <button
+                                      type="button"
+                                      disabled={idx === 0}
+                                      onClick={() =>
+                                        setEditConfig((prev) => ({
+                                          ...prev,
+                                          [cfg.fieldKey]: moveArrayItem(prev[cfg.fieldKey] || [], idx, -1),
+                                        }))
+                                      }
+                                      className="p-1 rounded hover:bg-black/5 disabled:opacity-30 cursor-pointer"
+                                      title="Naikkan urutan"
+                                    >
+                                      <ArrowUp className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      disabled={idx === cfg.items.length - 1}
+                                      onClick={() =>
+                                        setEditConfig((prev) => ({
+                                          ...prev,
+                                          [cfg.fieldKey]: moveArrayItem(prev[cfg.fieldKey] || [], idx, 1),
+                                        }))
+                                      }
+                                      className="p-1 rounded hover:bg-black/5 disabled:opacity-30 cursor-pointer"
+                                      title="Turunkan urutan"
+                                    >
+                                      <ArrowDown className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditingCat({ group: cfg.group, index: idx, value: cat })
+                                      }
+                                      className="p-1 rounded hover:bg-black/5 cursor-pointer"
+                                      style={{ color: 'var(--text-secondary)' }}
+                                      title="Ubah nama kategori"
+                                    >
+                                      <Pencil className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        setEditConfig((prev) => ({
+                                          ...prev,
+                                          [cfg.fieldKey]: (prev[cfg.fieldKey] || []).filter(
+                                            (_, i) => i !== idx
+                                          ),
+                                        }))
+                                      }
+                                      className="p-1 rounded text-rose-600 hover:bg-rose-500/10 cursor-pointer"
+                                      title="Hapus kategori"
+                                    >
+                                      <Trash2 className="w-3.5 h-3.5" />
+                                    </button>
+                                  </div>
+                                </>
+                              )}
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           </div>

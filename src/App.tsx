@@ -29,6 +29,7 @@ import { PlacementModule } from './modules/PlacementModule';
 import { ProfileModule } from './modules/ProfileModule';
 import { RekeningBerkahModule } from './modules/RekeningBerkahModule';
 import { KinerjaReportModule } from './modules/KinerjaReportModule';
+import { KisahCeritaModule } from './modules/KisahCeritaModule';
 import { SdmModule } from './modules/SdmModule';
 import { TanggunganKafalahModule } from './modules/TanggunganKafalahModule';
 import { TrenKinerjaModule } from './modules/TrenKinerjaModule';
@@ -1202,6 +1203,30 @@ export default function App() {
             onReportsUpdated={setKinerjaReports}
             externalVerifikasiList={kinerjaVerifikasi}
             onVerifikasiUpdated={setKinerjaVerifikasi}
+            onToast={showToast}
+          />
+        ) : null;
+      case 'kisah_cerita':
+        return session.role === 'super_admin' ||
+          session.role === 'admin' ||
+          session.role === 'admin_muslimah' ? (
+          <KisahCeritaModule
+            role={session.role}
+            currentUser={currentUser}
+            scopedUsers={scopedUsers}
+            reports={effectiveKinerjaReports}
+            kinerjaInit={kinerjaInit}
+            onInitDataUpdated={setKinerjaInit}
+            isLoading={isDataLoading}
+            onRefresh={async () => {
+              const [initRes, repRes] = await Promise.all([
+                apiService.getKinerjaInit(),
+                apiService.listKinerjaReports(),
+              ]);
+              if (initRes.ok && initRes.data) setKinerjaInit(initRes.data);
+              if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
+              showToast('Data Kisah & Cerita Dakwah berhasil diperbarui.');
+            }}
             onToast={showToast}
           />
         ) : null;

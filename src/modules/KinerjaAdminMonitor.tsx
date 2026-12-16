@@ -1,5 +1,6 @@
 import React, { useMemo, useState } from 'react';
 import {
+  BookOpen,
   Building2,
   Calendar,
   CheckCircle2,
@@ -149,6 +150,10 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
         String(r.amanah || '').toLowerCase().includes(q) ||
         String(r.bulan_laporan || '').toLowerCase().includes(q) ||
         String(r.nama_pimpinan || '').toLowerCase().includes(q) ||
+        String(r.tantangan_kategori || '').toLowerCase().includes(q) ||
+        String(r.tantangan_judul || '').toLowerCase().includes(q) ||
+        String(r.kisah_kategori || '').toLowerCase().includes(q) ||
+        String(r.kisah_judul || '').toLowerCase().includes(q) ||
         penempatan.includes(q)
       );
     });
@@ -412,6 +417,13 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
         ketidakhadiran_tarbiyah: String(rec.ketidakhadiran_tarbiyah || '0'),
         nama_pimpinan: rec.nama_pimpinan,
         jabatan_pimpinan: rec.jabatan_pimpinan,
+        evaluasi_pribadi: rec.evaluasi_pribadi,
+        tantangan_kategori: rec.tantangan_kategori,
+        tantangan_judul: rec.tantangan_judul,
+        tantangan_uraian: rec.tantangan_uraian,
+        kisah_kategori: rec.kisah_kategori,
+        kisah_judul: rec.kisah_judul,
+        kisah_uraian: rec.kisah_uraian,
       },
       penempatan,
       rec.upload_persetujuan
@@ -1703,6 +1715,72 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
                           <div className="text-[11px] font-mono mt-0.5" style={{ color: 'var(--accent-primary)' }}>
                             {activeRecord.wa_pimpinan || '-'}
                           </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* G. Evaluasi Pribadi, Tantangan Dakwah & Kisah Inspiratif */}
+                    <div className="surface-card p-4 space-y-3 text-xs">
+                      <div className="flex items-center gap-2 font-bold text-sm">
+                        <BookOpen className="w-4 h-4" style={{ color: 'var(--accent-primary)' }} />
+                        <span>G. Evaluasi Pribadi, Tantangan Dakwah &amp; Kisah Inspiratif</span>
+                      </div>
+                      <div className="p-3 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
+                        <div className="font-bold mb-1">Hal yang Perlu Dievaluasi &amp; Diperbaiki Secara Pribadi:</div>
+                        <p className="whitespace-pre-wrap leading-relaxed" style={{ color: activeRecord.evaluasi_pribadi?.trim() ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                          {activeRecord.evaluasi_pribadi?.trim() || 'Belum diisi.'}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="p-3 rounded-xl border space-y-1.5" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="font-bold text-amber-700 dark:text-amber-400">Tantangan Dakwah</span>
+                            {activeRecord.tantangan_kategori?.trim() && (
+                              <span
+                                className="text-[10px] font-semibold px-2 py-0.5 rounded-md border"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface)',
+                                  borderColor: 'var(--border-subtle)',
+                                  color: 'var(--text-secondary)',
+                                }}
+                              >
+                                {activeRecord.tantangan_kategori.trim()}
+                              </span>
+                            )}
+                          </div>
+                          {activeRecord.tantangan_judul?.trim() && (
+                            <div className="font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
+                              {activeRecord.tantangan_judul.trim()}
+                            </div>
+                          )}
+                          <p className="whitespace-pre-wrap leading-relaxed" style={{ color: activeRecord.tantangan_uraian?.trim() ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
+                            {activeRecord.tantangan_uraian?.trim() || 'Belum diisi.'}
+                          </p>
+                        </div>
+                        <div className="p-3 rounded-xl border space-y-1.5" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <span className="font-bold text-emerald-700 dark:text-emerald-400">Cerita Unik / Kisah Inspiratif</span>
+                            {activeRecord.kisah_kategori?.trim() && (
+                              <span
+                                className="text-[10px] font-semibold px-2 py-0.5 rounded-md border"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface)',
+                                  borderColor: 'var(--border-subtle)',
+                                  color: 'var(--text-secondary)',
+                                }}
+                              >
+                                {activeRecord.kisah_kategori.trim()}
+                              </span>
+                            )}
+                          </div>
+                          {activeRecord.kisah_judul?.trim() && (
+                            <div className="font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
+                              {activeRecord.kisah_judul.trim()}
+                            </div>
+                          )}
+                          <p className="whitespace-pre-wrap leading-relaxed" style={{ color: activeRecord.kisah_uraian?.trim() ? 'var(--text-secondary)' : 'var(--text-muted)' }}>
+                            {activeRecord.kisah_uraian?.trim() || 'Belum diisi.'}
+                          </p>
                         </div>
                       </div>
                     </div>

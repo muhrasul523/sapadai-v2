@@ -131,6 +131,7 @@ export type MenuKey =
   | 'profil'
   | 'laporan'
   | 'verifikasi_laporan'
+  | 'kisah_cerita'
   | 'tren_kinerja'
   | 'bobot_kinerja'
   | 'status_laporan'
@@ -434,6 +435,10 @@ export interface KinerjaConfig {
   akses_1?: string;
   akses_2?: string;
   jadwal: KinerjaScheduleSlot[];
+  /** Pengaturan Kategori Tantangan Dakwah, Kisah Inspiratif & Minimal Karakter Uraian (Super Admin) */
+  kategori_tantangan?: string[];
+  kategori_kisah?: string[];
+  min_uraian_chars?: number;
 }
 
 export interface KinerjaInitData {
@@ -494,6 +499,13 @@ export interface KinerjaReportRecord {
   wa_pimpinan: string;
   c1_rincian: string;
   c2_rincian: string;
+  evaluasi_pribadi?: string;
+  tantangan_kategori?: string;
+  tantangan_judul?: string;
+  tantangan_uraian?: string;
+  kisah_kategori?: string;
+  kisah_judul?: string;
+  kisah_uraian?: string;
   gender?: GenderCode;
 }
 
@@ -545,6 +557,13 @@ export interface KinerjaSavePayload {
   nama_pimpinan: string;
   jabatan_pimpinan: string;
   wa_pimpinan: string;
+  evaluasi_pribadi?: string;
+  tantangan_kategori?: string;
+  tantangan_judul?: string;
+  tantangan_uraian?: string;
+  kisah_kategori?: string;
+  kisah_judul?: string;
+  kisah_uraian?: string;
 }
 
 export type KinerjaVerifikasiStatus =

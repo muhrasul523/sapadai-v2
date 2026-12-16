@@ -4,6 +4,7 @@ import {
   ArrowLeft,
   ArrowRight,
   BadgeCheck,
+  BookOpen,
   Building2,
   Calendar,
   Camera,
@@ -22,6 +23,7 @@ import {
   Plus,
   RefreshCw,
   Send,
+  Sparkles,
   Star,
   Trash2,
   Users,
@@ -38,6 +40,7 @@ import type {
   UserAccount,
 } from '../types/sapadai';
 import {
+  applyEditableTitleCase,
   buildHalaqahQuranRincian,
   buildHalaqahTarbiyahRincian,
   buildLajnahConfirmUrl,
@@ -49,6 +52,7 @@ import {
   formatIndoDateTimeShort,
   formatPenempatanLabel,
   getCanonicalDaiName,
+  getEffectiveKisahSettings,
   isValidName,
   isValidWA,
   normalizeKinerjaWaInput,
@@ -62,6 +66,7 @@ import {
   resolveDaiMonthVerificationStatus,
   splitPhotoUrls,
   toDriveImagePreviewUrl,
+  toTitleCasePreservingInnerCaps,
   type HalaqahQuranRow,
   type HalaqahTarbiyahRow,
   type KaryaRowItem,
@@ -246,6 +251,36 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
   const [kegiatanLainnya, setKegiatanLainnya] = useState('');
   const [ketidakhadiranTarbiyah, setKetidakhadiranTarbiyah] = useState('');
 
+  // Evaluasi Pribadi, Tantangan Dakwah & Cerita Unik / Kisah Inspiratif
+  const [evaluasiPribadi, setEvaluasiPribadi] = useState('');
+  const [tantanganKategori, setTantanganKategori] = useState('');
+  const [tantanganJudul, setTantanganJudul] = useState('');
+  const [tantanganUraian, setTantanganUraian] = useState('');
+  const [kisahKategori, setKisahKategori] = useState('');
+  const [kisahJudul, setKisahJudul] = useState('');
+  const [kisahUraian, setKisahUraian] = useState('');
+
+  const kisahSettings = useMemo(
+    () => getEffectiveKisahSettings(initData?.config),
+    [initData?.config]
+  );
+
+  const tantanganCategoryOptions = useMemo(() => {
+    const base = kisahSettings.kategoriTantangan;
+    if (tantanganKategori && !base.includes(tantanganKategori)) {
+      return [...base, tantanganKategori];
+    }
+    return base;
+  }, [kisahSettings.kategoriTantangan, tantanganKategori]);
+
+  const kisahCategoryOptions = useMemo(() => {
+    const base = kisahSettings.kategoriKisah;
+    if (kisahKategori && !base.includes(kisahKategori)) {
+      return [...base, kisahKategori];
+    }
+    return base;
+  }, [kisahSettings.kategoriKisah, kisahKategori]);
+
   // Submitted success summary
   const [lastSubmittedPayload, setLastSubmittedPayload] = useState<KinerjaSavePayload | null>(null);
   const [lastSubmittedUrls, setLastSubmittedUrls] = useState('');
@@ -423,6 +458,13 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     setSilaEksternal([]);
     setKegiatanLainnya('');
     setKetidakhadiranTarbiyah('');
+    setEvaluasiPribadi('');
+    setTantanganKategori('');
+    setTantanganJudul('');
+    setTantanganUraian('');
+    setKisahKategori('');
+    setKisahJudul('');
+    setKisahUraian('');
     setSubmitErrorMsg(null);
     setFieldErrors({});
     setErrorOrder([]);
@@ -485,6 +527,13 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
         setTaklimTablig(String(hist.taklim_tablig ?? ''));
         setKegiatanLainnya(String(hist.kegiatan_lainnya ?? ''));
         setKetidakhadiranTarbiyah(String(hist.ketidakhadiran_tarbiyah ?? ''));
+        setEvaluasiPribadi(String(hist.evaluasi_pribadi ?? ''));
+        setTantanganKategori(String(hist.tantangan_kategori ?? ''));
+        setTantanganJudul(String(hist.tantangan_judul ?? ''));
+        setTantanganUraian(String(hist.tantangan_uraian ?? ''));
+        setKisahKategori(String(hist.kisah_kategori ?? ''));
+        setKisahJudul(String(hist.kisah_judul ?? ''));
+        setKisahUraian(String(hist.kisah_uraian ?? ''));
 
         setHalaqahTarbiyah(
           parseHalaqahTarbiyahRincian(
@@ -871,6 +920,78 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
       );
     }
 
+    // 9. Evaluasi Pribadi, Tantangan Dakwah & Cerita Unik / Kisah Inspiratif
+    const minChars = kisahSettings.minUraianChars;
+    const cleanEval = evaluasiPribadi.trim();
+    if (!cleanEval || (minChars > 0 && cleanEval.length < minChars)) {
+      addErr(
+        'evaluasi_pribadi',
+        'Evaluasi & Perbaikan Pribadi',
+        cleanEval
+          ? `Uraian evaluasi pribadi masih kurang dari ${minChars} karakter (saat ini ${cleanEval.length} karakter).`
+          : 'Hal yang perlu dievaluasi dan diperbaiki secara pribadi belum diisi.',
+        `Tuliskan refleksi evaluasi pribadi dalam bentuk paragraf minimal ${minChars > 0 ? minChars : 1} karakter.`
+      );
+    }
+
+    if (!tantanganKategori.trim()) {
+      addErr(
+        'tantangan_kategori',
+        'Tantangan Dakwah',
+        'Kategori Tantangan Dakwah belum dipilih.',
+        'Pilih salah satu kategori tantangan dakwah yang paling sesuai dari daftar.'
+      );
+    }
+    const cleanTantJudul = tantanganJudul.trim();
+    if (cleanTantJudul.length < 3) {
+      addErr(
+        'tantangan_judul',
+        'Tantangan Dakwah',
+        'Judul Tantangan Dakwah belum diisi dengan lengkap.',
+        'Tuliskan judul singkat dan jelas untuk tantangan dakwah yang dihadapi.'
+      );
+    }
+    const cleanTantUraian = tantanganUraian.trim();
+    if (!cleanTantUraian || (minChars > 0 && cleanTantUraian.length < minChars)) {
+      addErr(
+        'tantangan_uraian',
+        'Tantangan Dakwah',
+        cleanTantUraian
+          ? `Uraian tantangan dakwah kurang dari ${minChars} karakter (saat ini ${cleanTantUraian.length} karakter).`
+          : 'Uraian Tantangan Dakwah belum diisi.',
+        `Ceritakan uraian tantangan dakwah dalam bentuk paragraf minimal ${minChars > 0 ? minChars : 1} karakter.`
+      );
+    }
+
+    if (!kisahKategori.trim()) {
+      addErr(
+        'kisah_kategori',
+        'Cerita Unik / Kisah Inspiratif',
+        'Kategori Cerita Unik atau Kisah Inspiratif belum dipilih.',
+        'Pilih kategori cerita atau kisah inspiratif yang paling sesuai dari daftar.'
+      );
+    }
+    const cleanKisahJudul = kisahJudul.trim();
+    if (cleanKisahJudul.length < 3) {
+      addErr(
+        'kisah_judul',
+        'Cerita Unik / Kisah Inspiratif',
+        'Judul Cerita Unik atau Kisah Inspiratif belum diisi dengan lengkap.',
+        'Tuliskan judul menarik dan jelas untuk cerita unik atau kisah inspiratif Anda.'
+      );
+    }
+    const cleanKisahUraian = kisahUraian.trim();
+    if (!cleanKisahUraian || (minChars > 0 && cleanKisahUraian.length < minChars)) {
+      addErr(
+        'kisah_uraian',
+        'Cerita Unik / Kisah Inspiratif',
+        cleanKisahUraian
+          ? `Uraian kisah inspiratif kurang dari ${minChars} karakter (saat ini ${cleanKisahUraian.length} karakter).`
+          : 'Uraian Cerita Unik atau Kisah Inspiratif belum diisi.',
+        `Tuliskan uraian cerita unik atau kisah inspiratif dalam bentuk paragraf minimal ${minChars > 0 ? minChars : 1} karakter.`
+      );
+    }
+
     if (errors.length > 0) {
       return { errors };
     }
@@ -930,6 +1051,14 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
       nama_pimpinan: namaPimpinanVal,
       jabatan_pimpinan: jabatanPimpinanVal,
       wa_pimpinan: waPimpinanVal,
+
+      evaluasi_pribadi: cleanEval,
+      tantangan_kategori: tantanganKategori.trim(),
+      tantangan_judul: cleanTantJudul,
+      tantangan_uraian: cleanTantUraian,
+      kisah_kategori: kisahKategori.trim(),
+      kisah_judul: cleanKisahJudul,
+      kisah_uraian: cleanKisahUraian,
     };
 
     return { payload, errors: [] };
@@ -2869,6 +2998,272 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                   </div>
                 </div>
               </div>
+            </div>
+          </div>
+        </section>
+
+        {/* 09. EVALUASI PRIBADI, TANTANGAN DAKWAH & CERITA UNIK / KISAH INSPIRATIF */}
+        <section className="surface-card p-5 sm:p-6 space-y-5">
+          <SectionHeading
+            stepNo="09"
+            icon={<BookOpen className="h-4 w-4" />}
+            title="Evaluasi Pribadi, Tantangan Dakwah & Kisah Inspiratif"
+            subtitle={`Tuliskan refleksi perbaikan pribadi, tantangan lapangan, serta cerita unik/kisah inspiratif bulan ini.${
+              kisahSettings.minUraianChars > 0
+                ? ` Minimal ${kisahSettings.minUraianChars} karakter untuk setiap uraian paragraf.`
+                : ''
+            }`}
+          />
+
+          {/* 9A. Hal yang Perlu Dievaluasi dan Diperbaiki secara Pribadi */}
+          <div
+            data-field-id="evaluasi_pribadi"
+            className="rounded-xl border p-4 space-y-2.5"
+            style={{
+              borderColor: fieldErrors.evaluasi_pribadi ? '#ef4444' : 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-muted)',
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="text-xs sm:text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                A. Hal yang Perlu Dievaluasi dan Diperbaiki secara Pribadi <span className="text-red-500">*</span>
+              </label>
+              <span
+                className={`text-[11px] font-bold tabular-nums ${
+                  kisahSettings.minUraianChars > 0 &&
+                  evaluasiPribadi.trim().length < kisahSettings.minUraianChars
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-emerald-600 dark:text-emerald-400'
+                }`}
+              >
+                {evaluasiPribadi.trim().length}
+                {kisahSettings.minUraianChars > 0 ? ` / ${kisahSettings.minUraianChars} karakter` : ' karakter'}
+              </span>
+            </div>
+            <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+              Catatan refleksi khusus untuk evaluasi internal &amp; verifikasi (tidak ditampilkan di katalog menu Kisah/Cerita).
+            </p>
+            <textarea
+              rows={4}
+              value={evaluasiPribadi}
+              onChange={(e) => {
+                setEvaluasiPribadi(e.target.value);
+                clearFieldError('evaluasi_pribadi');
+              }}
+              placeholder="Tuliskan hal-hal yang perlu dievaluasi dan rencana perbaikan pribadi Anda untuk bulan berikutnya dalam bentuk paragraf..."
+              className={`input-field w-full px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed${invalidClass('evaluasi_pribadi')}`}
+            />
+            <FieldErrorInline err={fieldErrors.evaluasi_pribadi} />
+          </div>
+
+          {/* 9B. Tantangan Dakwah */}
+          <div
+            className="rounded-xl border p-4 space-y-3.5"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-muted)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div>
+                <h4 className="text-xs sm:text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                  B. Tantangan Dakwah <span className="text-red-500">*</span>
+                </h4>
+                <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                  Pilih kategori, tulis judul (huruf pertama tiap kata otomatis kapital, tetap bisa diedit), dan jelaskan uraiannya.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+              <div className="md:col-span-5" data-field-id="tantangan_kategori">
+                <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                  Pilih Kategori Tantangan <span className="text-red-500">*</span>
+                </label>
+                <select
+                  value={tantanganKategori}
+                  onChange={(e) => {
+                    setTantanganKategori(e.target.value);
+                    clearFieldError('tantangan_kategori');
+                  }}
+                  className={`input-field w-full px-3.5 py-2.5 text-xs sm:text-sm${invalidClass('tantangan_kategori')}`}
+                >
+                  <option value="">-- Pilih Kategori Tantangan Dakwah --</option>
+                  {tantanganCategoryOptions.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+                <FieldErrorInline err={fieldErrors.tantangan_kategori} />
+              </div>
+
+              <div className="md:col-span-7" data-field-id="tantangan_judul">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                    Judul Tantangan Dakwah <span className="text-red-500">*</span>
+                  </label>
+                  {tantanganJudul.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setTantanganJudul((prev) => toTitleCasePreservingInnerCaps(prev))}
+                      className="text-[11px] font-semibold hover:underline cursor-pointer"
+                      style={{ color: 'var(--accent-primary)' }}
+                    >
+                      Rapikan Kapital
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={tantanganJudul}
+                  onChange={(e) => {
+                    const nextVal = applyEditableTitleCase(tantanganJudul, e.target.value);
+                    setTantanganJudul(nextVal);
+                    clearFieldError('tantangan_judul');
+                  }}
+                  placeholder="Contoh: Akses Jalan Menuju Lokasi Halaqah Saat Musim Hujan"
+                  className={`input-field w-full px-3.5 py-2.5 text-xs sm:text-sm${invalidClass('tantangan_judul')}`}
+                />
+                <FieldErrorInline err={fieldErrors.tantangan_judul} />
+              </div>
+            </div>
+
+            <div data-field-id="tantangan_uraian">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Uraian Tantangan Dakwah <span className="text-red-500">*</span>
+                </label>
+                <span
+                  className={`text-[11px] font-bold tabular-nums ${
+                    kisahSettings.minUraianChars > 0 &&
+                    tantanganUraian.trim().length < kisahSettings.minUraianChars
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {tantanganUraian.trim().length}
+                  {kisahSettings.minUraianChars > 0 ? ` / ${kisahSettings.minUraianChars} karakter` : ' karakter'}
+                </span>
+              </div>
+              <textarea
+                rows={4}
+                value={tantanganUraian}
+                onChange={(e) => {
+                  setTantanganUraian(e.target.value);
+                  clearFieldError('tantangan_uraian');
+                }}
+                placeholder="Uraikan secara runtut tantangan dakwah yang dihadapi di lapangan beserta upaya yang telah dilakukan..."
+                className={`input-field w-full px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed${invalidClass('tantangan_uraian')}`}
+              />
+              <FieldErrorInline err={fieldErrors.tantangan_uraian} />
+            </div>
+          </div>
+
+          {/* 9C. Cerita Unik atau Kisah Inspiratif */}
+          <div
+            className="rounded-xl border p-4 space-y-3.5"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-muted)',
+            }}
+          >
+            <div className="flex items-center justify-between gap-2 pb-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+              <div className="flex items-start gap-2">
+                <Sparkles className="h-4 w-4 mt-0.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                <div>
+                  <h4 className="text-xs sm:text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                    C. Cerita Unik atau Kisah Inspiratif <span className="text-red-500">*</span>
+                  </h4>
+                  <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                    Bagikan pengalaman berkesan, perubahan positif masyarakat, atau kisah hidayah di lokasi tugas.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+              <div className="md:col-span-5" data-field-id="kisah_kategori">
+                <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                  Pilih Kategori Kisah <span className="text-red-500">*</span>
+                </label>
+                <select
+                  value={kisahKategori}
+                  onChange={(e) => {
+                    setKisahKategori(e.target.value);
+                    clearFieldError('kisah_kategori');
+                  }}
+                  className={`input-field w-full px-3.5 py-2.5 text-xs sm:text-sm${invalidClass('kisah_kategori')}`}
+                >
+                  <option value="">-- Pilih Kategori Cerita / Kisah --</option>
+                  {kisahCategoryOptions.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+                <FieldErrorInline err={fieldErrors.kisah_kategori} />
+              </div>
+
+              <div className="md:col-span-7" data-field-id="kisah_judul">
+                <div className="flex items-center justify-between gap-2 mb-1.5">
+                  <label className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                    Judul Cerita / Kisah Inspiratif <span className="text-red-500">*</span>
+                  </label>
+                  {kisahJudul.trim().length > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setKisahJudul((prev) => toTitleCasePreservingInnerCaps(prev))}
+                      className="text-[11px] font-semibold hover:underline cursor-pointer"
+                      style={{ color: 'var(--accent-primary)' }}
+                    >
+                      Rapikan Kapital
+                    </button>
+                  )}
+                </div>
+                <input
+                  type="text"
+                  value={kisahJudul}
+                  onChange={(e) => {
+                    const nextVal = applyEditableTitleCase(kisahJudul, e.target.value);
+                    setKisahJudul(nextVal);
+                    clearFieldError('kisah_judul');
+                  }}
+                  placeholder="Contoh: Semangat Nenek 70 Tahun Belajar Membaca Al-Qur'an Setiap Subuh"
+                  className={`input-field w-full px-3.5 py-2.5 text-xs sm:text-sm${invalidClass('kisah_judul')}`}
+                />
+                <FieldErrorInline err={fieldErrors.kisah_judul} />
+              </div>
+            </div>
+
+            <div data-field-id="kisah_uraian">
+              <div className="flex flex-wrap items-center justify-between gap-2 mb-1.5">
+                <label className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Uraian Cerita / Kisah Inspiratif <span className="text-red-500">*</span>
+                </label>
+                <span
+                  className={`text-[11px] font-bold tabular-nums ${
+                    kisahSettings.minUraianChars > 0 &&
+                    kisahUraian.trim().length < kisahSettings.minUraianChars
+                      ? 'text-amber-600 dark:text-amber-400'
+                      : 'text-emerald-600 dark:text-emerald-400'
+                  }`}
+                >
+                  {kisahUraian.trim().length}
+                  {kisahSettings.minUraianChars > 0 ? ` / ${kisahSettings.minUraianChars} karakter` : ' karakter'}
+                </span>
+              </div>
+              <textarea
+                rows={4}
+                value={kisahUraian}
+                onChange={(e) => {
+                  setKisahUraian(e.target.value);
+                  clearFieldError('kisah_uraian');
+                }}
+                placeholder="Ceritakan kisah inspiratif atau momen unik dakwah Anda secara utuh dalam bentuk paragraf..."
+                className={`input-field w-full px-3.5 py-2.5 text-xs sm:text-sm leading-relaxed${invalidClass('kisah_uraian')}`}
+              />
+              <FieldErrorInline err={fieldErrors.kisah_uraian} />
             </div>
           </div>
         </section>

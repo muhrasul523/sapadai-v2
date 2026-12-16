@@ -4,6 +4,7 @@ import { SMOOTH_EASE } from './SmoothTransition';
 import {
   ArrowLeft,
   ArrowLeftRight,
+  BookOpenText,
   CalendarClock,
   ChevronDown,
   ChevronLeft,
@@ -136,6 +137,12 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     roles: ['super_admin', 'admin', 'admin_muslimah'],
   },
   {
+    key: 'kisah_cerita',
+    label: 'Kisah & Cerita',
+    icon: BookOpenText,
+    roles: ['super_admin', 'admin', 'admin_muslimah'],
+  },
+  {
     key: 'tren_kinerja',
     label: 'Tren & Nilai Kinerja',
     icon: TrendingUp,
@@ -248,6 +255,7 @@ const KELOMPOK_FILTER_MENUS: Set<MenuKey> = new Set<MenuKey>([
   'laporan',
   'status_laporan',
   'verifikasi_laporan',
+  'kisah_cerita',
   'tren_kinerja',
   'tanggungan_kafalah',
   'kinerja_kafalah',

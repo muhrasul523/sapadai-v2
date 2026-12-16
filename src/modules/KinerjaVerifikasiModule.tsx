@@ -1489,6 +1489,98 @@ const VerifikasiDetailPanel: React.FC<VerifikasiDetailPanelProps> = ({
                   </div>
                 </section>
               </div>
+
+              {/* 10. EVALUASI PRIBADI, TANTANGAN DAKWAH & KISAH INSPIRATIF */}
+              <section
+                className="rounded-xl border p-3.5 space-y-3"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+              >
+                <div className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wide" style={{ color: 'var(--accent-primary)' }}>
+                  <Sparkles className="h-4 w-4" />
+                  10. Evaluasi Pribadi, Tantangan &amp; Kisah Inspiratif
+                </div>
+
+                {/* Evaluasi & Perbaikan Pribadi */}
+                <div
+                  className="rounded-lg p-3 space-y-1 text-xs"
+                  style={{ backgroundColor: 'var(--bg-surface-muted)' }}
+                >
+                  <div className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                    Hal yang Perlu Dievaluasi &amp; Diperbaiki secara Pribadi
+                  </div>
+                  <p className="leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--text-secondary)' }}>
+                    {report.evaluasi_pribadi && report.evaluasi_pribadi.trim()
+                      ? report.evaluasi_pribadi
+                      : 'Belum diisi pada laporan ini.'}
+                  </p>
+                </div>
+
+                {/* Tantangan Dakwah */}
+                <div
+                  className="rounded-lg p-3 space-y-1.5 text-xs"
+                  style={{ backgroundColor: 'var(--bg-surface-muted)' }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                      Tantangan Dakwah
+                    </span>
+                    {report.tantangan_kategori && (
+                      <span
+                        className="text-[10px] font-bold px-2 py-0.5 rounded-md"
+                        style={{
+                          backgroundColor: 'rgba(217,119,6,0.14)',
+                          color: '#b45309',
+                        }}
+                      >
+                        {report.tantangan_kategori}
+                      </span>
+                    )}
+                  </div>
+                  {report.tantangan_judul && (
+                    <div className="font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
+                      {report.tantangan_judul}
+                    </div>
+                  )}
+                  <p className="leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--text-secondary)' }}>
+                    {report.tantangan_uraian && report.tantangan_uraian.trim()
+                      ? report.tantangan_uraian
+                      : 'Belum diisi pada laporan ini.'}
+                  </p>
+                </div>
+
+                {/* Cerita Unik / Kisah Inspiratif */}
+                <div
+                  className="rounded-lg p-3 space-y-1.5 text-xs"
+                  style={{ backgroundColor: 'var(--bg-surface-muted)' }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-1.5">
+                    <span className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                      Cerita Unik / Kisah Inspiratif
+                    </span>
+                    {report.kisah_kategori && (
+                      <span
+                        className="text-[10px] font-bold px-2 py-0.5 rounded-md"
+                        style={{
+                          backgroundColor: 'var(--accent-soft)',
+                          color: 'var(--accent-primary)',
+                        }}
+                      >
+                        {report.kisah_kategori}
+                      </span>
+                    )}
+                  </div>
+                  {report.kisah_judul && (
+                    <div className="font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
+                      {report.kisah_judul}
+                    </div>
+                  )}
+                  <p className="leading-relaxed whitespace-pre-wrap" style={{ color: 'var(--text-secondary)' }}>
+                    {report.kisah_uraian && report.kisah_uraian.trim()
+                      ? report.kisah_uraian
+                      : 'Belum diisi pada laporan ini.'}
+                  </p>
+                </div>
+              </section>
             </div>
 
             {/* RIGHT: HD SCREENSHOT VIEWER + VERIFICATION DECISION PANEL */}
