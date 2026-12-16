@@ -3570,18 +3570,27 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds, queryObj) {
     var headers = res.getHeaders() || {};
     var contentType = String(headers['Content-Type'] || headers['content-type'] || '').toLowerCase();
 
-    // Jika endpoint langsung mengembalikan gambar biner (mis. PNG/SVG QR Code)
-    if (code >= 200 && code < 300 && contentType.indexOf('json') === -1) {
+    // Jika endpoint langsung mengembalikan gambar biner (mis. PNG/JPEG/WebP/SVG QR Code)
+    if (code >= 200 && code < 300 && contentType.indexOf('json') === -1 && contentType.indexOf('text/html') === -1) {
       var rawBytes = res.getBlob().getBytes();
       var magicMime = waDetectImageMimeFromBytes_(rawBytes);
-      if (contentType.indexOf('image/') === 0 || magicMime) {
-        var mimeClean = magicMime || contentType.split(';')[0].trim() || 'image/png';
+      if (magicMime && rawBytes && rawBytes.length > 300) {
         var b64Img = Utilities.base64Encode(rawBytes);
         return {
           ok: true,
           status: code,
-          data: { qr_image: 'data:' + mimeClean + ';base64,' + b64Img }
+          data: { qr_image: 'data:' + magicMime + ';base64,' + b64Img }
         };
+      }
+      if (contentType.indexOf('image/svg') === 0) {
+        var svgDirect = String(res.getContentText() || '').trim();
+        if (waIsLikelyQrSvg_(svgDirect)) {
+          return {
+            ok: true,
+            status: code,
+            data: { qr_image: 'data:image/svg+xml;base64,' + Utilities.base64Encode(Utilities.newBlob(svgDirect, 'image/svg+xml').getBytes()) }
+          };
+        }
       }
     }
 
@@ -3590,6 +3599,14 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds, queryObj) {
     try { parsed = JSON.parse(text); } catch (e) {}
 
     if (code >= 200 && code < 300) {
+      // Tolak halaman HTML (mis. redirect Laravel ke login/dashboard) agar tidak disalahartikan sebagai respons API / ikon SVG
+      if (!parsed && (contentType.indexOf('text/html') !== -1 || /<!DOCTYPE\s+html|<html[\s>]/i.test(text))) {
+        return {
+          ok: false,
+          status: code,
+          error: 'Endpoint mengembalikan halaman HTML (bukan respons JSON/QR API).'
+        };
+      }
       if (parsed && (
         parsed.status === false ||
         parsed.status === 'error' ||
@@ -3767,6 +3784,25 @@ function waDetectImageMimeFromBytes_(bytes) {
   return '';
 }
 
+function waIsLikelyQrSvg_(svgText) {
+  var s = String(svgText || '').trim();
+  if (!s || /<!DOCTYPE\s+html|<html[\s>]/i.test(s)) return false;
+  var m = s.match(/<svg[\s\S]*?<\/svg>/i);
+  if (!m || !m[0]) return false;
+  var svg = m[0];
+  // Ikon UI seperti panah '<' sangat pendek (~150-300 char) dan hanya punya 1 path pendek.
+  // SVG QR Code asli selalu memiliki puluhan rect/use atau path panjang (> 350 char).
+  if (svg.length < 500) return false;
+  var shapeMatches = svg.match(/<(rect|use|polygon|circle)\b/gi) || [];
+  if (shapeMatches.length >= 15) return true;
+  var pathMatches = svg.match(/\bd\s*=\s*["']([^"']+)["']/gi) || [];
+  var totalPathLen = 0;
+  for (var i = 0; i < pathMatches.length; i++) {
+    totalPathLen += pathMatches[i].length;
+  }
+  return totalPathLen >= 350;
+}
+
 function waFetchRemoteQrAsDataUrl_(imgUrl, apiKey) {
   var baseUrl = getProp_('WAPISENDER_BASE_URL', 'https://wapisender.id/api').toLowerCase();
   var targetLower = String(imgUrl || '').toLowerCase();
@@ -3794,20 +3830,26 @@ function waFetchRemoteQrAsDataUrl_(imgUrl, apiKey) {
       if (code >= 200 && code < 300) {
         var h = fetchRes.getHeaders() || {};
         var ct = String(h['Content-Type'] || h['content-type'] || '').toLowerCase();
+        // Jangan pernah mengambil ikon SVG dari halaman web HTML (mis. redirect login/dashboard)
+        if (ct.indexOf('text/html') !== -1) continue;
         var bytes = fetchRes.getBlob().getBytes();
         var magicMime = waDetectImageMimeFromBytes_(bytes);
-        if (ct.indexOf('image/') === 0 || magicMime) {
-          var mime = magicMime || ct.split(';')[0].trim() || 'image/png';
-          if (bytes && bytes.length > 64) {
-            return 'data:' + mime + ';base64,' + Utilities.base64Encode(bytes);
-          }
+        if (magicMime && bytes && bytes.length > 300) {
+          return 'data:' + magicMime + ';base64,' + Utilities.base64Encode(bytes);
         }
         var bodyTxt = String(fetchRes.getContentText() || '').trim();
-        var svgMatch = bodyTxt.match(/<svg[\s\S]*?<\/svg>/i);
-        if (svgMatch && svgMatch[0]) {
-          return 'data:image/svg+xml;base64,' + Utilities.base64Encode(svgMatch[0]);
+        if (/<!DOCTYPE\s+html|<html[\s>]/i.test(bodyTxt)) continue;
+        if (waIsLikelyQrSvg_(bodyTxt)) {
+          var svgMatch = bodyTxt.match(/<svg[\s\S]*?<\/svg>/i);
+          if (svgMatch && svgMatch[0]) {
+            var svgClean = svgMatch[0];
+            if (!/xmlns\s*=\s*["']http:\/\/www\.w3\.org\/2000\/svg["']/i.test(svgClean)) {
+              svgClean = svgClean.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+            }
+            return 'data:image/svg+xml;base64,' + Utilities.base64Encode(Utilities.newBlob(svgClean, 'image/svg+xml').getBytes());
+          }
         }
-        var dataImgMatch = bodyTxt.match(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+/);
+        var dataImgMatch = bodyTxt.match(/data:image\/(?:png|jpeg|jpg|webp|gif);base64,[A-Za-z0-9+/=\s]{200,}/i);
         if (dataImgMatch && dataImgMatch[0]) {
           return dataImgMatch[0].replace(/\s+/g, '');
         }
@@ -3892,6 +3934,7 @@ function waExtractQrFields_(raw) {
   });
 
   function waSanitizeSvgToDataUri_(svgRaw) {
+    if (!waIsLikelyQrSvg_(svgRaw)) return '';
     var m = String(svgRaw || '').match(/<svg[\s\S]*?<\/svg>/i);
     if (!m || !m[0]) return '';
     var svg = m[0];
@@ -4276,6 +4319,27 @@ function waSummarizeQrAttempt_(label, res) {
   return label + ' (' + String(res.error || ('HTTP ' + res.status)).slice(0, 90) + ')';
 }
 
+function waExtractQrExpirySec_(obj, raw) {
+  var src = [obj, raw];
+  for (var i = 0; i < src.length; i++) {
+    var o = src[i];
+    if (!o || typeof o !== 'object') continue;
+    var sec = Number(o.expires_in || o.expiresIn || o.timeout || o.ttl || o.qr_timeout || 0);
+    if (isFinite(sec) && sec >= 15 && sec <= 180) return Math.round(sec);
+    var expAt = o.expired_at || o.expires_at || o.expiresAt || o.qr_expired_at;
+    if (expAt) {
+      var expMs = typeof expAt === 'number'
+        ? (expAt < 1e12 ? expAt * 1000 : expAt)
+        : Date.parse(String(expAt));
+      if (isFinite(expMs)) {
+        var diff = Math.round((expMs - Date.now()) / 1000);
+        if (diff >= 15 && diff <= 180) return diff;
+      }
+    }
+  }
+  return 45;
+}
+
 function waGetQr_(payload) {
   var guard = assertWaRole_(payload);
   if (!guard.ok) return guard;
@@ -4302,9 +4366,10 @@ function waGetQr_(payload) {
           status: isConn ? 'connected' : (rawState || 'need_scan'),
           qrImage: extracted.qrImage,
           qrString: extracted.qrString,
+          expiresInSec: isConn ? 0 : waExtractQrExpirySec_(obj, res.data),
           message: isConn
             ? 'Perangkat WhatsApp sudah terhubung.'
-            : 'Scan QR Code melalui WhatsApp -> Perangkat Tertaut -> Tautkan Perangkat.',
+            : 'Arahkan kamera WhatsApp HP ke QR Code di bawah sebelum masa berlaku habis.',
           gatewayMeta: meta,
           timestamp: nowWita_()
         };
@@ -4320,6 +4385,7 @@ function waGetQr_(payload) {
         status: 'connected',
         qrImage: '',
         qrString: '',
+        expiresInSec: 0,
         message: 'Perangkat WhatsApp sudah terhubung dan aktif di Wapisender.',
         gatewayMeta: meta,
         timestamp: nowWita_()
@@ -4329,20 +4395,22 @@ function waGetQr_(payload) {
     return null;
   }
 
-  // Langkah 1: Coba langsung ambil QR yang sudah aktif (GET /device/qr lalu POST /device/qr)
-  var r1 = wapisenderApiRequest_('GET', '/device/qr', null);
-  var hit1 = inspectResponse('GET /device/qr', r1);
-  if (hit1) return hit1;
-  if (r1.status === 401 || r1.status === 403) {
-    return { ok: false, error: r1.error || 'API Key Wapisender tidak valid.', gatewayMeta: meta, timestamp: nowWita_() };
+  // Langkah 1: Prioritaskan POST /device/qr dan POST /device/connect (metode resmi Wapisender API)
+  var rPostQr = wapisenderApiRequest_('POST', '/device/qr', {});
+  var hitPostQr = inspectResponse('POST /device/qr', rPostQr);
+  if (hitPostQr) return hitPostQr;
+  if (rPostQr.status === 401 || rPostQr.status === 403) {
+    return { ok: false, error: rPostQr.error || 'API Key Wapisender tidak valid.', gatewayMeta: meta, timestamp: nowWita_() };
   }
 
-  var r2 = wapisenderApiRequest_('POST', '/device/qr', {});
-  var hit2 = inspectResponse('POST /device/qr', r2);
-  if (hit2) return hit2;
+  var rGetQr = wapisenderApiRequest_('GET', '/device/qr', null);
+  var hitGetQr = inspectResponse('GET /device/qr', rGetQr);
+  if (hitGetQr) return hitGetQr;
+  if (rGetQr.status === 401 || rGetQr.status === 403) {
+    return { ok: false, error: rGetQr.error || 'API Key Wapisender tidak valid.', gatewayMeta: meta, timestamp: nowWita_() };
+  }
 
-  // Langkah 2: Jalankan POST /device/connect untuk memulai sesi WhatsApp & membangkitkan QR
-  // (Catatan: GET /device/connect TIDAK didukung oleh Wapisender — hanya POST!)
+  // Langkah 2: Aktifkan sesi WhatsApp lewat POST /device/connect untuk membangkitkan QR baru
   var connectInitiated = false;
   var connectPayloads = [{}, { method: 'qr' }];
   for (var cp = 0; cp < connectPayloads.length; cp++) {
@@ -4358,28 +4426,32 @@ function waGetQr_(payload) {
     }
   }
 
-  // Langkah 3: Jika sesi baru dihidupkan lewat POST /device/connect, tunggu sebentar lalu ambil QR dari /device/qr & /device/info
+  // Langkah 3: Jika sesi baru dihidupkan lewat POST /device/connect, tunggu sebentar lalu ambil QR
   if (connectInitiated) {
     for (var retry = 0; retry < 2; retry++) {
-      Utilities.sleep(retry === 0 ? 2500 : 2000);
-      var rAfterQr = wapisenderApiRequest_('GET', '/device/qr', null);
-      var hitAfterQr = inspectResponse('GET /device/qr#' + (retry + 2), rAfterQr);
-      if (hitAfterQr) return hitAfterQr;
-
+      Utilities.sleep(retry === 0 ? 2500 : 2200);
       var rAfterPostQr = wapisenderApiRequest_('POST', '/device/qr', {});
       var hitAfterPostQr = inspectResponse('POST /device/qr#' + (retry + 2), rAfterPostQr);
       if (hitAfterPostQr) return hitAfterPostQr;
+
+      var rAfterGetQr = wapisenderApiRequest_('GET', '/device/qr', null);
+      var hitAfterGetQr = inspectResponse('GET /device/qr#' + (retry + 2), rAfterGetQr);
+      if (hitAfterGetQr) return hitAfterGetQr;
+
+      var rAfterInfo = wapisenderApiRequest_('POST', '/device/info', {});
+      var hitAfterInfo = inspectResponse('POST /device/info#' + (retry + 2), rAfterInfo);
+      if (hitAfterInfo) return hitAfterInfo;
     }
   }
 
-  // Langkah 4: Cek juga /device/info barangkali QR disematkan di object info perangkat
+  // Langkah 4: Cek /device/info terakhir bila belum dicek
   var rInfo = wapisenderApiRequest_('POST', '/device/info', {});
   var hitInfo = inspectResponse('POST /device/info', rInfo);
   if (hitInfo) return hitInfo;
 
   return {
     ok: false,
-    error: 'QR Code belum tersedia dari Wapisender. Detail respons: ' + diag.slice(0, 4).join(' | '),
+    error: 'QR Code belum tersedia dari Wapisender. Detail: ' + diag.slice(0, 4).join(' | '),
     gatewayMeta: meta,
     timestamp: nowWita_()
   };

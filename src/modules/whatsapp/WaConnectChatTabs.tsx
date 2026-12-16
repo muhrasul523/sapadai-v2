@@ -100,7 +100,22 @@ function extractQrPayloadFromUrl(rawUrl: string): string {
   return '';
 }
 
+function isLikelyQrSvg(rawSvg: string): boolean {
+  const s = String(rawSvg || '').trim();
+  if (!s || /<!DOCTYPE\s+html|<html[\s>]/i.test(s)) return false;
+  const m = s.match(/<svg[\s\S]*?<\/svg>/i);
+  if (!m || !m[0]) return false;
+  const svg = m[0];
+  if (svg.length < 500) return false;
+  const shapes = svg.match(/<(rect|use|polygon|circle)\b/gi) || [];
+  if (shapes.length >= 15) return true;
+  const paths = svg.match(/\bd\s*=\s*["']([^"']+)["']/gi) || [];
+  const totalPathLen = paths.reduce((sum, p) => sum + p.length, 0);
+  return totalPathLen >= 350;
+}
+
 function sanitizeSvgToDataUri(rawSvg: string): string {
+  if (!isLikelyQrSvg(rawSvg)) return '';
   const m = String(rawSvg || '').match(/<svg[\s\S]*?<\/svg>/i);
   if (!m || !m[0]) return '';
   let svg = m[0];
@@ -333,11 +348,13 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
   onToast,
 }) => {
   const isSuperAdmin = role === 'super_admin';
+  const [connectMode, setConnectMode] = useState<'qr' | 'pairing'>('qr');
   const [qrLoading, setQrLoading] = useState(false);
   const [qrImageUrl, setQrImageUrl] = useState('');
   const [qrFallbackString, setQrFallbackString] = useState('');
   const [qrRenderSource, setQrRenderSource] = useState<'local-canvas' | 'server-image' | 'none'>('none');
   const [qrMessage, setQrMessage] = useState('');
+  const [qrTotalSec, setQrTotalSec] = useState(45);
   const [qrCountdownSec, setQrCountdownSec] = useState(0);
   const [autoPoll, setAutoPoll] = useState(false);
 
@@ -448,13 +465,18 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         }
         const resolved = await resolveRenderableQr(res.qrString, res.qrImage);
         if (resolved.dataUrl) {
+          const validSec =
+            res.expiresInSec && res.expiresInSec >= 15 && res.expiresInSec <= 180
+              ? Math.round(res.expiresInSec)
+              : 45;
           setQrImageUrl(resolved.dataUrl);
           setQrFallbackString(resolved.rawQrString);
           setQrRenderSource(resolved.source);
           setQrMessage(
-            res.message || 'Scan QR Code melalui WhatsApp → Perangkat Tertaut → Tautkan Perangkat.'
+            res.message || 'Arahkan kamera WhatsApp HP ke QR Code di samping sebelum masa berlaku habis.'
           );
-          setQrCountdownSec(45);
+          setQrTotalSec(validSec);
+          setQrCountdownSec(validSec);
           setAutoPoll(true);
         } else {
           setQrImageUrl('');
@@ -914,171 +936,182 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         </div>
       )}
 
-      {/* Dual Connection Cards: Scan QR + Passkey/Pairing Code */}
+      {/* Unified Connection Card (Scan QR Code / Pairing Code) */}
       {isSuperAdmin && (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-          {/* Card 1: Scan QR Code */}
-          <div className="surface-card p-4 flex flex-col justify-between gap-3">
-            <div>
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <QrCode className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                  <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Hubungkan dengan Scan QR
-                  </h4>
-                </div>
-                {autoPoll && !connected && (
-                  <span className="text-[11px] font-medium text-emerald-600 inline-flex items-center gap-1 tabular-nums">
-                    <Loader2 className="h-3 w-3 animate-spin" />
-                    {qrCountdownSec > 0
-                      ? `Memantau koneksi · segarkan ${qrCountdownSec}d`
-                      : 'Memantau koneksi...'}
-                  </span>
-                )}
+        <div className="surface-card p-5 space-y-5">
+          {/* Card Header + Mode Switcher */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <QrCode className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                <h4 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Tautkan Perangkat WhatsApp
+                </h4>
               </div>
               <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-                Buka WhatsApp di HP → menu titik tiga / Pengaturan → <strong>Perangkat Tertaut</strong> → <strong>Tautkan Perangkat</strong> lalu arahkan kamera ke QR di bawah.
+                Gunakan kamera WhatsApp untuk memindai QR Code, atau gunakan 8 digit Pairing Code jika kamera sedang tidak tersedia.
               </p>
             </div>
 
             <div
-              className="rounded-xl border border-dashed p-4 flex flex-col items-center justify-center min-h-[260px]"
-              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+              className="inline-flex items-center p-1 rounded-xl border self-start sm:self-auto shrink-0"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-subtle)',
+              }}
             >
-              {connected ? (
-                <div className="text-center space-y-1.5">
-                  <CheckCircle2 className="h-10 w-10 text-emerald-500 mx-auto" />
-                  <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                    WhatsApp Aktif & Siap Dipakai
-                  </p>
-                  <p className="text-xs tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                    {deviceStatus?.phone || 'Perangkat terhubung'}
-                  </p>
-                </div>
-              ) : qrLoading && !qrImageUrl ? (
-                <div className="text-center space-y-2">
-                  <Loader2
-                    className="h-9 w-9 mx-auto animate-spin"
-                    style={{ color: 'var(--accent-primary)' }}
-                  />
-                  <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                    Mengambil QR Code terbaru dari Wapisender...
-                  </p>
-                </div>
-              ) : qrImageUrl ? (
-                <div className="text-center space-y-2.5">
-                  <div className="bg-white p-3 rounded-xl inline-block shadow-sm border border-slate-200/80">
-                    <img
-                      src={qrImageUrl}
-                      alt="QR Code WhatsApp Wapisender"
-                      className="w-56 h-56 object-contain block"
-                      onError={() => void handleQrImageError()}
-                    />
-                  </div>
-                  {qrMessage && (
-                    <p className="text-[11px] max-w-xs mx-auto" style={{ color: 'var(--text-muted)' }}>
-                      {qrMessage}
-                    </p>
-                  )}
-                </div>
-              ) : (
-                <div className="text-center space-y-2">
-                  <QrCode className="h-10 w-10 mx-auto opacity-35" style={{ color: 'var(--text-muted)' }} />
-                  <p className="text-xs max-w-xs" style={{ color: 'var(--text-muted)' }}>
-                    {qrMessage || 'Klik tombol di bawah untuk mengambil QR Code terbaru dari Wapisender.'}
-                  </p>
-                </div>
-              )}
-            </div>
-
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {qrRenderSource === 'local-canvas'
-                  ? 'QR dirender lokal di perangkat Anda (tajam & aman).'
-                  : qrRenderSource === 'server-image'
-                    ? 'QR diproses aman melalui server GAS.'
-                    : 'QR dirender lokal di perangkat Anda (aman dari pihak ketiga).'}
-              </span>
               <button
                 type="button"
-                onClick={() => void handleLoadQr(false)}
-                disabled={qrLoading || connected}
-                className="btn-primary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+                onClick={() => setConnectMode('qr')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                  connectMode === 'qr' ? 'btn-primary shadow-sm' : ''
+                }`}
+                style={connectMode === 'qr' ? undefined : { color: 'var(--text-secondary)' }}
               >
-                {qrLoading ? (
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                ) : (
-                  <QrCode className="h-3.5 w-3.5" />
-                )}
-                {qrImageUrl ? 'Segarkan QR' : 'Tampilkan QR Code'}
+                <QrCode className="h-3.5 w-3.5" />
+                Scan QR Code
+              </button>
+              <button
+                type="button"
+                onClick={() => setConnectMode('pairing')}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                  connectMode === 'pairing' ? 'btn-primary shadow-sm' : ''
+                }`}
+                style={connectMode === 'pairing' ? undefined : { color: 'var(--text-secondary)' }}
+              >
+                <KeyRound className="h-3.5 w-3.5" />
+                Pairing Code
               </button>
             </div>
           </div>
 
-          {/* Card 2: Passkey / Pairing Code */}
-          <div className="surface-card p-4 flex flex-col justify-between gap-3">
-            <div>
-              <div className="flex items-center gap-2">
-                <KeyRound className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-                <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                  Hubungkan dengan Passkey / Pairing Code
-                </h4>
-              </div>
-              <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-                Cocok jika menautkan dari HP yang sama atau kamera bermasalah. Masukkan nomor WA perangkat lalu minta kode 8 karakter.
-              </p>
-            </div>
-
-            <form onSubmit={handleRequestPairing} className="space-y-3">
-              <div>
-                <label
-                  className="block text-xs font-semibold mb-1"
-                  style={{ color: 'var(--text-secondary)' }}
-                >
-                  Nomor WhatsApp Perangkat (format 628... atau 08...)
-                </label>
-                <div className="flex gap-2">
-                  <div className="relative flex-1">
-                    <Smartphone
-                      className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2"
-                      style={{ color: 'var(--text-muted)' }}
-                    />
-                    <input
-                      type="text"
-                      value={pairingPhone}
-                      onChange={(e) => setPairingPhone(e.target.value)}
-                      placeholder="Contoh: 6281234567890"
-                      disabled={connected || pairingLoading}
-                      className="input-field pl-9 w-full text-sm tabular-nums"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={connected || pairingLoading}
-                    className="btn-primary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
-                  >
-                    {pairingLoading ? (
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    ) : (
-                      <KeyRound className="h-3.5 w-3.5" />
-                    )}
-                    Minta Passkey
-                  </button>
-                </div>
-              </div>
-
+          {/* Card Body: 2-Column Split */}
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+            {/* Left Preview Box (Connected / QR / Pairing Code) */}
+            <div className="lg:col-span-5">
               <div
-                className="rounded-xl border p-4 text-center min-h-[144px] flex flex-col items-center justify-center gap-2"
-                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+                className="rounded-2xl border border-dashed p-5 flex flex-col items-center justify-center min-h-[296px] relative overflow-hidden"
+                style={{
+                  borderColor: connected ? 'rgba(16, 185, 129, 0.45)' : 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-subtle)',
+                }}
               >
-                {pairingCode ? (
-                  <>
-                    <span className="text-[11px] font-semibold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-                      Kode Passkey / Pairing
+                {connected ? (
+                  <div className="text-center space-y-2">
+                    <div
+                      className="h-14 w-14 rounded-2xl mx-auto flex items-center justify-center"
+                      style={{ backgroundColor: 'rgba(16, 185, 129, 0.14)' }}
+                    >
+                      <CheckCircle2 className="h-7 w-7 text-emerald-500" />
+                    </div>
+                    <p className="text-sm font-bold text-emerald-600">
+                      WhatsApp Sudah Terhubung
+                    </p>
+                    <p className="text-xs font-medium tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                      {deviceStatus?.phone
+                        ? `+${deviceStatus.phone.replace(/^\+/, '')}`
+                        : deviceStatus?.pushName || 'Perangkat aktif & siap dipakai'}
+                    </p>
+                    {deviceStatus?.phone && deviceStatus?.pushName && (
+                      <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {deviceStatus.pushName}
+                      </p>
+                    )}
+                  </div>
+                ) : connectMode === 'qr' ? (
+                  qrLoading && !qrImageUrl ? (
+                    <div className="text-center space-y-2.5">
+                      <Loader2
+                        className="h-10 w-10 mx-auto animate-spin"
+                        style={{ color: 'var(--accent-primary)' }}
+                      />
+                      <p className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
+                        Menyiapkan QR Code dari Wapisender...
+                      </p>
+                      <p className="text-[11px] max-w-xs" style={{ color: 'var(--text-muted)' }}>
+                        Server sedang mengaktifkan sesi perangkat dan mengambil QR terbaru (3–5 detik).
+                      </p>
+                    </div>
+                  ) : qrImageUrl ? (
+                    <div className="w-full flex flex-col items-center space-y-3">
+                      <div className="relative bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200/80">
+                        <img
+                          src={qrImageUrl}
+                          alt="QR Code WhatsApp Wapisender"
+                          className={`w-52 h-52 object-contain block transition-opacity ${
+                            qrLoading ? 'opacity-40' : 'opacity-100'
+                          }`}
+                          onError={() => void handleQrImageError()}
+                        />
+                        {qrLoading && (
+                          <div className="absolute inset-0 flex flex-col items-center justify-center bg-white/75 rounded-2xl gap-1.5">
+                            <Loader2 className="h-6 w-6 animate-spin text-slate-700" />
+                            <span className="text-[11px] font-semibold text-slate-700">
+                              Memperbarui QR...
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Real-time QR Validity Countdown & Progress Bar */}
+                      <div className="w-full max-w-[240px] space-y-1.5">
+                        <div className="flex items-center justify-between text-[11px] font-semibold tabular-nums">
+                          <span style={{ color: 'var(--text-secondary)' }}>Masa berlaku QR</span>
+                          <span
+                            className={
+                              qrCountdownSec <= 12 ? 'text-amber-600' : 'text-emerald-600'
+                            }
+                          >
+                            {qrLoading ? 'Menyegarkan...' : `${qrCountdownSec} detik`}
+                          </span>
+                        </div>
+                        <div
+                          className="h-1.5 w-full rounded-full overflow-hidden"
+                          style={{ backgroundColor: 'var(--border-subtle)' }}
+                        >
+                          <div
+                            className="h-full rounded-full transition-all duration-1000 ease-linear"
+                            style={{
+                              width: `${Math.max(
+                                4,
+                                Math.min(100, Math.round((qrCountdownSec / Math.max(1, qrTotalSec)) * 100))
+                              )}%`,
+                              backgroundColor: qrCountdownSec <= 12 ? '#f59e0b' : '#10b981',
+                            }}
+                          />
+                        </div>
+                        <p className="text-[10px] text-center" style={{ color: 'var(--text-muted)' }}>
+                          {qrRenderSource === 'local-canvas'
+                            ? 'QR dirender lokal & otomatis diperbarui sebelum kedaluwarsa.'
+                            : 'QR otomatis diperbarui sebelum masa berlaku habis.'}
+                        </p>
+                      </div>
+                    </div>
+                  ) : (
+                    <div className="text-center space-y-2.5 max-w-xs">
+                      <div
+                        className="h-12 w-12 rounded-2xl mx-auto flex items-center justify-center"
+                        style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}
+                      >
+                        <QrCode className="h-6 w-6 opacity-60" style={{ color: 'var(--text-muted)' }} />
+                      </div>
+                      <p className="text-xs font-medium leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                        {qrMessage ||
+                          'Klik tombol "Tampilkan QR Code" di samping untuk memuat QR terbaru dari Wapisender.'}
+                      </p>
+                    </div>
+                  )
+                ) : pairingCode ? (
+                  <div className="text-center space-y-3">
+                    <span
+                      className="text-[11px] font-semibold uppercase tracking-wider"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Kode Pairing 8 Karakter
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-center justify-center gap-2">
                       <code
-                        className="text-2xl sm:text-3xl font-extrabold tracking-[0.22em] px-4 py-1.5 rounded-lg border tabular-nums"
+                        className="text-2xl sm:text-3xl font-extrabold tracking-[0.22em] px-4 py-2 rounded-xl border tabular-nums"
                         style={{
                           color: 'var(--accent-primary)',
                           borderColor: 'var(--border-subtle)',
@@ -1093,21 +1126,182 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
                         className="btn-secondary p-2.5"
                         title="Salin kode"
                       >
-                        {copiedCode ? <Check className="h-4 w-4 text-emerald-600" /> : <Copy className="h-4 w-4" />}
+                        {copiedCode ? (
+                          <Check className="h-4 w-4 text-emerald-600" />
+                        ) : (
+                          <Copy className="h-4 w-4" />
+                        )}
                       </button>
                     </div>
-                    <p className="text-[11px] max-w-sm" style={{ color: 'var(--text-muted)' }}>
-                      {pairingNote}
+                    <p className="text-[11px] max-w-xs mx-auto" style={{ color: 'var(--text-muted)' }}>
+                      {pairingNote ||
+                        'Segera masukkan kode di WhatsApp HP Anda (berlaku ±2 menit).'}
                     </p>
-                  </>
+                  </div>
                 ) : (
-                  <p className="text-xs max-w-sm" style={{ color: 'var(--text-muted)' }}>
-                    {pairingNote ||
-                      'Kode 8 karakter akan tampil di sini. Di WhatsApp HP pilih: Perangkat Tertaut → Tautkan Perangkat → Tautkan dengan Nomor Telepon.'}
-                  </p>
+                  <div className="text-center space-y-2.5 max-w-xs">
+                    <div
+                      className="h-12 w-12 rounded-2xl mx-auto flex items-center justify-center"
+                      style={{ backgroundColor: 'var(--bg-card)', border: '1px solid var(--border-subtle)' }}
+                    >
+                      <KeyRound className="h-6 w-6 opacity-60" style={{ color: 'var(--text-muted)' }} />
+                    </div>
+                    <p className="text-xs leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                      {pairingNote ||
+                        'Masukkan nomor WhatsApp perangkat di samping lalu klik "Minta Pairing Code" untuk mendapatkan kode 8 karakter.'}
+                    </p>
+                  </div>
                 )}
               </div>
-            </form>
+            </div>
+
+            {/* Right Column: Action Controls + Numbered 3-Step Guide */}
+            <div className="lg:col-span-7 space-y-4">
+              {connectMode === 'qr' ? (
+                <>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadQr(false)}
+                      disabled={qrLoading || connected}
+                      className="btn-primary px-4 py-2.5 text-xs sm:text-sm font-semibold inline-flex items-center gap-2"
+                    >
+                      {qrLoading ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <QrCode className="h-4 w-4" />
+                      )}
+                      {qrImageUrl ? 'Segarkan QR Baru' : 'Tampilkan QR Code'}
+                    </button>
+
+                    {autoPoll && !connected && (
+                      <span className="text-xs font-medium text-emerald-600 inline-flex items-center gap-1.5">
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        Memantau koneksi otomatis...
+                      </span>
+                    )}
+                  </div>
+
+                  <ol className="space-y-2.5 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
+                    <li className="flex items-start gap-2.5">
+                      <span
+                        className="h-5 w-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums"
+                        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent-primary)' }}
+                      >
+                        1
+                      </span>
+                      <span>
+                        Buka aplikasi <strong style={{ color: 'var(--text-primary)' }}>WhatsApp</strong> di HP Admin.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <span
+                        className="h-5 w-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums"
+                        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent-primary)' }}
+                      >
+                        2
+                      </span>
+                      <span>
+                        Ketuk menu <strong style={{ color: 'var(--text-primary)' }}>Perangkat Tertaut → Tautkan Perangkat</strong>.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <span
+                        className="h-5 w-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums"
+                        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent-primary)' }}
+                      >
+                        3
+                      </span>
+                      <span>
+                        Arahkan kamera ke QR Code di samping sebelum masa berlaku habis. Status akan otomatis berubah menjadi{' '}
+                        <strong className="text-emerald-600">Terhubung / Online</strong> beberapa detik setelah berhasil dipindai.
+                      </span>
+                    </li>
+                  </ol>
+                </>
+              ) : (
+                <>
+                  <form onSubmit={handleRequestPairing} className="space-y-2.5">
+                    <label
+                      className="block text-xs font-semibold"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      Nomor WhatsApp Perangkat (format 628... atau 08...)
+                    </label>
+                    <div className="flex flex-col sm:flex-row gap-2">
+                      <div className="relative flex-1">
+                        <Smartphone
+                          className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2"
+                          style={{ color: 'var(--text-muted)' }}
+                        />
+                        <input
+                          type="text"
+                          value={pairingPhone}
+                          onChange={(e) => setPairingPhone(e.target.value)}
+                          placeholder="Contoh: 081234567890 atau 62812..."
+                          disabled={connected || pairingLoading}
+                          className="input-field pl-9 w-full text-sm tabular-nums"
+                        />
+                      </div>
+                      <button
+                        type="submit"
+                        disabled={connected || pairingLoading}
+                        className="btn-primary px-4 py-2.5 text-xs sm:text-sm font-semibold inline-flex items-center justify-center gap-2 shrink-0"
+                      >
+                        {pairingLoading ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <KeyRound className="h-4 w-4" />
+                        )}
+                        Minta Pairing Code
+                      </button>
+                    </div>
+                  </form>
+
+                  <ol className="space-y-2.5 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
+                    <li className="flex items-start gap-2.5">
+                      <span
+                        className="h-5 w-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums"
+                        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent-primary)' }}
+                      >
+                        1
+                      </span>
+                      <span>
+                        Masukkan nomor WhatsApp yang akan ditautkan lalu klik{' '}
+                        <strong style={{ color: 'var(--text-primary)' }}>Minta Pairing Code</strong>.
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <span
+                        className="h-5 w-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums"
+                        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent-primary)' }}
+                      >
+                        2
+                      </span>
+                      <span>
+                        Di WhatsApp HP ketuk{' '}
+                        <strong style={{ color: 'var(--text-primary)' }}>
+                          Perangkat Tertaut → Tautkan Perangkat → Tautkan dengan Nomor Telepon
+                        </strong>
+                        .
+                      </span>
+                    </li>
+                    <li className="flex items-start gap-2.5">
+                      <span
+                        className="h-5 w-5 rounded-full text-[11px] font-bold flex items-center justify-center shrink-0 mt-0.5 tabular-nums"
+                        style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--accent-primary)' }}
+                      >
+                        3
+                      </span>
+                      <span>
+                        Ketik kode 8 karakter yang tampil di kotak sebelah kiri. Status akan otomatis berubah menjadi{' '}
+                        <strong className="text-emerald-600">Terhubung / Online</strong> setelah terverifikasi.
+                      </span>
+                    </li>
+                  </ol>
+                </>
+              )}
+            </div>
           </div>
         </div>
       )}

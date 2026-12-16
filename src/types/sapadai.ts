@@ -1171,6 +1171,7 @@ export interface WaQrResponse {
   status?: string;
   qrImage?: string;
   qrString?: string;
+  expiresInSec?: number;
   message?: string;
   error?: string;
   gatewayMeta?: WaGatewayMeta;

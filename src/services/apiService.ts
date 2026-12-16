@@ -3697,6 +3697,10 @@ export const apiService = {
         status: String(res.data.status || ''),
         qrImage: String(res.data.qrImage || ''),
         qrString: String(res.data.qrString || ''),
+        expiresInSec:
+          res.data.expiresInSec !== undefined && res.data.expiresInSec !== null
+            ? Number(res.data.expiresInSec)
+            : undefined,
         message: String(res.data.message || ''),
         error: res.data.error ? String(res.data.error) : res.error,
         gatewayMeta: res.data.gatewayMeta as WaGatewayMeta | undefined,
