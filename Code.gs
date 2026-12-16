@@ -54,7 +54,8 @@ var SAPADAI_SHEET_ORDER = [
   'TanggunganKafalah',
   'PengaturanSistem',
   'KelompokDai',
-  'WAGrupAturan'
+  'WAGrupAturan',
+  'WAChatLog'
 ];
 
 var SAPADAI_SHEET_CONFIG = {
@@ -76,7 +77,8 @@ var SAPADAI_SHEET_CONFIG = {
   TanggunganKafalah:  { name: '16_Tanggungan_Kafalah',  aliases: ['TanggunganKafalah', 'Tanggungan_Kafalah'] },
   PengaturanSistem:   { name: '17_Pengaturan_Sistem',   aliases: ['PengaturanSistem', 'Pengaturan_Sistem'] },
   KelompokDai:        { name: '18_Kelompok_Dai',        aliases: ['KelompokDai', 'Kelompok_Dai'] },
-  WAGrupAturan:       { name: '19_WA_Grup_Aturan',      aliases: ['WAGrupAturan', 'WA_Grup_Aturan'] }
+  WAGrupAturan:       { name: '19_WA_Grup_Aturan',      aliases: ['WAGrupAturan', 'WA_Grup_Aturan'] },
+  WAChatLog:          { name: '20_WA_Chat_Log',         aliases: ['WAChatLog', 'WA_Chat_Log'] }
 };
 
 var SAPADAI_SHEETS = {
@@ -206,6 +208,10 @@ var SAPADAI_SHEETS = {
   ],
   WAGrupAturan: [
     'id', 'tipe', 'groupJid', 'nama', 'wa', 'kategori', 'configJson', 'catatan', 'updatedAt', 'updatedBy'
+  ],
+  WAChatLog: [
+    'id', 'timestamp', 'timestampMs', 'direction', 'chatType', 'chatJid', 'chatName',
+    'senderPhone', 'senderName', 'messageType', 'messageText', 'charCount', 'messageId', 'deviceKey', 'status'
   ]
 };
 
@@ -3497,16 +3503,10 @@ function verifyOptionalApiToken_(body) {
   return { ok: true };
 }
 
-function assertWaRole_(payload, requireSuperAdmin) {
+function assertWaRole_(payload) {
   var role = String((payload && payload.actorRole) || '').trim().toLowerCase();
-  if (requireSuperAdmin) {
-    if (role && role !== 'super_admin') {
-      return { ok: false, error: 'Akses ditolak: fitur koneksi & pengaturan perangkat WhatsApp khusus Super Admin.' };
-    }
-    return { ok: true };
-  }
-  if (role && role !== 'super_admin' && role !== 'admin' && role !== 'admin_muslimah') {
-    return { ok: false, error: 'Akses ditolak: fitur WhatsApp khusus Super Admin dan Admin.' };
+  if (role && role !== 'super_admin') {
+    return { ok: false, error: 'Akses ditolak: menu WhatsApp & Wapisender khusus Super Admin.' };
   }
   return { ok: true };
 }
@@ -3698,17 +3698,35 @@ function waGetGatewayMeta_() {
   var apiKey = props.getProperty('WAPISENDER_API_KEY') || '';
   var deviceKey = props.getProperty('WAPISENDER_DEVICE_KEY') || '';
   var baseUrl = props.getProperty('WAPISENDER_BASE_URL') || 'https://wapisender.id/api';
+  var webhookSecret = props.getProperty('WAPISENDER_WEBHOOK_SECRET') || '';
   return {
     baseUrl: baseUrl,
     apiKeyConfigured: Boolean(apiKey),
     apiKeyMasked: maskSecret_(apiKey),
     deviceKeyConfigured: Boolean(deviceKey),
-    deviceKeyMasked: maskSecret_(deviceKey)
+    deviceKeyMasked: maskSecret_(deviceKey),
+    webhookSecretConfigured: Boolean(webhookSecret),
+    webhookSecretMasked: maskSecret_(webhookSecret),
+    lastWebhookAt: props.getProperty('LAST_WA_WEBHOOK_AT') || '',
+    lastWebhookEvent: props.getProperty('LAST_WA_WEBHOOK_EVENT') || '',
+    lastWebhookDevice: props.getProperty('LAST_WA_WEBHOOK_DEVICE') || '',
+    lastDevicePhone: props.getProperty('LAST_WA_DEVICE_PHONE') || '',
+    lastDeviceName: props.getProperty('LAST_WA_DEVICE_NAME') || ''
   };
 }
 
+function waExtractDevicesList_(raw) {
+  if (!raw) return [];
+  if (Array.isArray(raw)) return raw;
+  if (Array.isArray(raw.devices)) return raw.devices;
+  if (Array.isArray(raw.data)) return raw.data;
+  if (raw.data && Array.isArray(raw.data.devices)) return raw.data.devices;
+  if (raw.data && Array.isArray(raw.data.data)) return raw.data.data;
+  return [];
+}
+
 function waGetStatus_(payload) {
-  var guard = assertWaRole_(payload, false);
+  var guard = assertWaRole_(payload);
   if (!guard.ok) return guard;
   var meta = waGetGatewayMeta_();
   if (!meta.apiKeyConfigured || !meta.deviceKeyConfigured) {
@@ -3722,15 +3740,88 @@ function waGetStatus_(payload) {
     };
   }
 
-  var attempts = [
-    { method: 'GET', path: '/device/status' },
-    { method: 'GET', path: '/devices/status' },
-    { method: 'GET', path: '/device/info' },
-    { method: 'POST', path: '/device/status' }
-  ];
+  var activeDeviceKey = getProp_('WAPISENDER_DEVICE_KEY', '').trim();
+  var availableDevices = [];
   var lastErr = '';
+
+  // 1) Coba ambil daftar device (/devices) agar langsung tahu status & bisa switch multi-device
+  var devListPaths = ['/devices', '/device/list'];
+  for (var d = 0; d < devListPaths.length; d++) {
+    var listRes = wapisenderApiRequest_('GET', devListPaths[d], null);
+    if (listRes.ok) {
+      var listArr = waExtractDevicesList_(listRes.data);
+      if (listArr.length > 0) {
+        var matched = null;
+        for (var j = 0; j < listArr.length; j++) {
+          var item = listArr[j] || {};
+          var dk = String(item.device_key || item.key || item.device_id || item.id || '').trim();
+          var st = String(item.status || item.connection_status || item.state || '').toLowerCase();
+          var itemConn = Boolean(
+            item.connected === true ||
+            item.is_connected === true ||
+            item.online === true ||
+            st === 'connected' ||
+            st === 'online' ||
+            st === 'ready' ||
+            st === 'authenticated' ||
+            st === 'open'
+          );
+          var ph = normalizeWhatsApp_(String(item.phone || item.number || item.phone_number || item.jid || '').split('@')[0].split(':')[0]);
+          var nm = String(item.name || item.label || item.push_name || item.device_name || dk || '').trim();
+          if (dk) {
+            availableDevices.push({
+              deviceKey: dk,
+              deviceKeyMasked: maskSecret_(dk),
+              name: nm,
+              phone: ph,
+              status: itemConn ? 'connected' : (st || 'disconnected'),
+              connected: itemConn
+            });
+          }
+          if (dk && activeDeviceKey && dk.toUpperCase() === activeDeviceKey.toUpperCase()) {
+            matched = { connected: itemConn, status: st, phone: ph, name: nm, platform: String(item.platform || item.os || '').trim() };
+          }
+        }
+        if (matched) {
+          return {
+            ok: true,
+            connected: matched.connected,
+            status: matched.connected ? 'connected' : (matched.status || 'disconnected'),
+            phone: matched.phone || meta.lastDevicePhone,
+            pushName: matched.name || meta.lastDeviceName,
+            platform: matched.platform,
+            availableDevices: availableDevices,
+            message: matched.connected
+              ? 'Perangkat WhatsApp terhubung dan siap digunakan.'
+              : ('Status perangkat: ' + (matched.status || 'Terputus')),
+            gatewayMeta: meta,
+            timestamp: nowWita_()
+          };
+        }
+      }
+      break;
+    }
+    if (listRes.status === 401 || listRes.status === 403) {
+      return {
+        ok: false,
+        connected: false,
+        status: 'error',
+        error: listRes.error || 'API Key Wapisender tidak valid (401/403).',
+        gatewayMeta: meta,
+        timestamp: nowWita_()
+      };
+    }
+  }
+
+  // 2) Coba endpoint status/info standar Wapisender
+  var attempts = [
+    { method: 'GET', path: '/device/info' },
+    { method: 'GET', path: '/device' },
+    { method: 'GET', path: '/device/status' },
+    { method: 'GET', path: '/devices/' + encodeURIComponent(activeDeviceKey) }
+  ];
   for (var i = 0; i < attempts.length; i++) {
-    var res = wapisenderApiRequest_(attempts[i].method, attempts[i].path, attempts[i].method === 'POST' ? {} : null);
+    var res = wapisenderApiRequest_(attempts[i].method, attempts[i].path, null);
     if (res.ok) {
       var obj = waExtractObj_(res.data);
       var rawState = String(obj.status || obj.connection_status || obj.state || obj.device_status || (res.data && res.data.status) || '').toLowerCase();
@@ -3744,46 +3835,122 @@ function waGetStatus_(payload) {
         rawState === 'authenticated' ||
         rawState === 'open'
       );
-      var qrRaw = String(obj.qr || obj.qr_code || obj.qrcode || obj.qr_image || '').trim();
-      var pairRaw = String(obj.pairing_code || obj.code || obj.passkey || '').trim();
       return {
         ok: true,
         connected: isConn,
         status: isConn ? 'connected' : (rawState || 'disconnected'),
-        phone: normalizeWhatsApp_(String(obj.phone || obj.number || obj.phone_number || obj.jid || '').split('@')[0].split(':')[0]),
-        pushName: String(obj.name || obj.push_name || obj.pushName || obj.device_name || obj.label || '').trim(),
+        phone: normalizeWhatsApp_(String(obj.phone || obj.number || obj.phone_number || obj.jid || '').split('@')[0].split(':')[0]) || meta.lastDevicePhone,
+        pushName: String(obj.name || obj.push_name || obj.pushName || obj.device_name || obj.label || '').trim() || meta.lastDeviceName,
         platform: String(obj.platform || obj.os || '').trim(),
-        battery: obj.battery !== undefined ? Number(obj.battery) : null,
-        qrCode: qrRaw,
-        pairingCode: pairRaw,
+        availableDevices: availableDevices,
         message: isConn ? 'Perangkat WhatsApp terhubung dan siap digunakan.' : ('Status perangkat: ' + (rawState || 'Terputus')),
         gatewayMeta: meta,
         timestamp: nowWita_()
       };
     }
-    lastErr = res.error || 'Gagal cek status perangkat.';
+    lastErr = res.error || '';
     if (res.status === 401 || res.status === 403) break;
   }
+
+  // 3) Probe definitif Wapisender: GET /groups (endpoint yang pasti tersedia)
+  var grpProbe = wapisenderApiRequest_('GET', '/groups', null);
+  if (grpProbe.ok) {
+    var grpArr = Array.isArray(grpProbe.data)
+      ? grpProbe.data
+      : (grpProbe.data && Array.isArray(grpProbe.data.groups) ? grpProbe.data.groups
+      : (grpProbe.data && Array.isArray(grpProbe.data.data) ? grpProbe.data.data : []));
+    return {
+      ok: true,
+      connected: true,
+      status: 'connected',
+      phone: meta.lastDevicePhone,
+      pushName: meta.lastDeviceName,
+      groupCount: grpArr.length,
+      availableDevices: availableDevices,
+      message: 'Perangkat WhatsApp terhubung & aktif di Wapisender (' + grpArr.length + ' grup terdeteksi).',
+      gatewayMeta: meta,
+      timestamp: nowWita_()
+    };
+  }
+  var grpErr = String(grpProbe.error || '');
+  if (/already\s+connected/i.test(grpErr)) {
+    return {
+      ok: true,
+      connected: true,
+      status: 'connected',
+      phone: meta.lastDevicePhone,
+      pushName: meta.lastDeviceName,
+      availableDevices: availableDevices,
+      message: 'Perangkat WhatsApp terhubung dan aktif.',
+      gatewayMeta: meta,
+      timestamp: nowWita_()
+    };
+  }
+
+  // 4) Probe tambahan: GET /device/qr (mengembalikan "Device already connected" jika sudah konek!)
+  var qrProbe = wapisenderApiRequest_('GET', '/device/qr', null);
+  if (qrProbe.ok) {
+    var qObj = waExtractObj_(qrProbe.data);
+    var qState = String(qObj.status || qObj.state || '').toLowerCase();
+    var qConn = Boolean(qObj.connected === true || qState === 'connected' || qState === 'online');
+    return {
+      ok: true,
+      connected: qConn,
+      status: qConn ? 'connected' : 'need_scan',
+      phone: meta.lastDevicePhone,
+      pushName: meta.lastDeviceName,
+      availableDevices: availableDevices,
+      message: qConn ? 'Perangkat WhatsApp terhubung dan aktif.' : 'Perangkat belum terhubung. Silakan Scan QR atau minta Passkey.',
+      gatewayMeta: meta,
+      timestamp: nowWita_()
+    };
+  }
+  if (/already\s+connected/i.test(String(qrProbe.error || ''))) {
+    return {
+      ok: true,
+      connected: true,
+      status: 'connected',
+      phone: meta.lastDevicePhone,
+      pushName: meta.lastDeviceName,
+      availableDevices: availableDevices,
+      message: 'Perangkat WhatsApp sudah terhubung di Wapisender.',
+      gatewayMeta: meta,
+      timestamp: nowWita_()
+    };
+  }
+
+  if (/must\s+be\s+connected|not\s+connected|disconnected/i.test(grpErr)) {
+    return {
+      ok: true,
+      connected: false,
+      status: 'disconnected',
+      availableDevices: availableDevices,
+      message: 'Perangkat belum terhubung di Wapisender. Silakan Scan QR atau gunakan Passkey.',
+      gatewayMeta: meta,
+      timestamp: nowWita_()
+    };
+  }
+
   return {
     ok: false,
     connected: false,
     status: 'error',
-    error: lastErr || 'Gagal memeriksa status Wapisender.',
+    availableDevices: availableDevices,
+    error: grpErr || lastErr || 'Gagal memeriksa status Wapisender.',
     gatewayMeta: meta,
     timestamp: nowWita_()
   };
 }
 
 function waGetQr_(payload) {
-  var guard = assertWaRole_(payload, true);
+  var guard = assertWaRole_(payload);
   if (!guard.ok) return guard;
   var meta = waGetGatewayMeta_();
   var attempts = [
     { method: 'GET', path: '/device/qr' },
     { method: 'POST', path: '/device/qr' },
     { method: 'POST', path: '/device/connect' },
-    { method: 'GET', path: '/device/connect' },
-    { method: 'GET', path: '/devices/qr' }
+    { method: 'GET', path: '/device/connect' }
   ];
   var lastErr = '';
   for (var i = 0; i < attempts.length; i++) {
@@ -3804,13 +3971,25 @@ function waGetQr_(payload) {
           status: isConn ? 'connected' : (rawState || 'need_scan'),
           qrImage: isDataImg ? qrVal : '',
           qrString: isDataImg ? '' : qrVal,
-          message: isConn ? 'WhatsApp sudah terhubung.' : 'Scan QR Code melalui WhatsApp -> Perangkat Tertaut.',
+          message: isConn ? 'Perangkat WhatsApp sudah terhubung.' : 'Scan QR Code melalui WhatsApp -> Perangkat Tertaut.',
           gatewayMeta: meta,
           timestamp: nowWita_()
         };
       }
     } else {
-      lastErr = res.error || '';
+      lastErr = String(res.error || '');
+      if (/already\s+connected/i.test(lastErr)) {
+        return {
+          ok: true,
+          connected: true,
+          status: 'connected',
+          qrImage: '',
+          qrString: '',
+          message: 'Perangkat WhatsApp sudah terhubung dan aktif di Wapisender.',
+          gatewayMeta: meta,
+          timestamp: nowWita_()
+        };
+      }
       if (res.status === 401 || res.status === 403) break;
     }
   }
@@ -3932,11 +4111,27 @@ function waSendMessage_(payload) {
     res = wapisenderApiRequest_('POST', '/message/send', minimal);
   }
   if (res.ok) {
+    var sentMsgId = String((res.data && (res.data.message_id || (res.data.data && res.data.data.message_id))) || '');
+    try {
+      appendWaChatLogEntry_({
+        direction: 'OUT',
+        chatType: isGroup ? 'group' : 'private',
+        chatJid: isGroup ? rawTarget : (body.to + '@s.whatsapp.net'),
+        chatName: String((payload && payload.targetName) || (isGroup ? rawTarget : body.to)),
+        senderPhone: getProp_('LAST_WA_DEVICE_PHONE', '') || 'ME',
+        senderName: String((payload && payload.actorName) || 'Super Admin'),
+        messageType: 'text',
+        messageText: message,
+        messageId: sentMsgId,
+        deviceKey: getProp_('WAPISENDER_DEVICE_KEY', ''),
+        status: 'SENT'
+      });
+    } catch (eLog) {}
     return {
       ok: true,
       target: isGroup ? rawTarget : body.to,
       isGroup: isGroup,
-      messageId: String((res.data && (res.data.message_id || (res.data.data && res.data.data.message_id))) || ''),
+      messageId: sentMsgId,
       timestamp: nowWita_()
     };
   }
@@ -4413,6 +4608,334 @@ function deleteWaSpecialContact_(payload) {
   } finally {
     lock.releaseLock();
   }
+}
+
+/* ============================================================================
+   WEBHOOK WAPISENDER, LIVE CHAT LOG & ANALITIK KEAKTIFAN GRUP (20_WA_Chat_Log)
+   ============================================================================ */
+
+function appendWaChatLogEntry_(entry) {
+  var lock = LockService.getScriptLock();
+  var gotLock = lock.tryLock(15000);
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'WAChatLog', SAPADAI_SHEETS.WAChatLog);
+    var hm = getHeaderMap_(sheet);
+    var msgId = String(entry.messageId || '').trim();
+
+    // Cegah duplikasi messageId dari webhook + outgoing send
+    if (msgId && sheet.getLastRow() >= 2) {
+      var checkRows = Math.min(80, sheet.getLastRow() - 1);
+      var startRow = Math.max(2, sheet.getLastRow() - checkRows + 1);
+      var msgIdCol = hm.map['messageId'] !== undefined ? hm.map['messageId'] + 1 : 13;
+      var recentIds = sheet.getRange(startRow, msgIdCol, checkRows, 1).getDisplayValues();
+      for (var i = 0; i < recentIds.length; i++) {
+        if (cleanSheetText_(recentIds[i][0]) === msgId) return { ok: true, duplicate: true };
+      }
+    }
+
+    var nowMs = entry.timestampMs ? Number(entry.timestampMs) : Date.now();
+    var tsLabel = entry.timestamp || nowWita_();
+    var textVal = String(entry.messageText || '');
+    var charCount = textVal.length;
+    var rowId = 'WCL-' + nowMs.toString(36).toUpperCase() + '-' + Math.floor(Math.random() * 900 + 100);
+
+    writeRowByHeaderMap_(sheet, hm, -1, {
+      id: "'" + rowId,
+      timestamp: tsLabel,
+      timestampMs: nowMs,
+      direction: String(entry.direction || 'IN').toUpperCase(),
+      chatType: String(entry.chatType || 'private').toLowerCase(),
+      chatJid: "'" + String(entry.chatJid || '').trim(),
+      chatName: String(entry.chatName || '').trim(),
+      senderPhone: asSheetTextPhone_(entry.senderPhone || ''),
+      senderName: String(entry.senderName || '').trim(),
+      messageType: String(entry.messageType || 'text').trim(),
+      messageText: textVal.slice(0, 4000),
+      charCount: charCount,
+      messageId: msgId ? ("'" + msgId) : '',
+      deviceKey: String(entry.deviceKey || '').trim(),
+      status: String(entry.status || 'RECEIVED').trim()
+    });
+
+    // Jaga agar Sheet tetap ringan (maksimal 5000 pesan terbaru)
+    var maxRows = 5000;
+    if (sheet.getLastRow() > maxRows + 120) {
+      sheet.deleteRows(2, sheet.getLastRow() - maxRows);
+    }
+    return { ok: true, id: rowId };
+  } finally {
+    if (gotLock) lock.releaseLock();
+  }
+}
+
+function handleWapisenderWebhook_(e, body) {
+  var props = PropertiesService.getScriptProperties();
+  var expectedSecret = String(props.getProperty('WAPISENDER_WEBHOOK_SECRET') || '').trim();
+  if (expectedSecret) {
+    var provided = String(
+      (e && e.parameter && (e.parameter.secret || e.parameter.webhook_secret || e.parameter.token)) ||
+      body.webhook_secret ||
+      body.secret ||
+      ''
+    ).trim();
+    if (!provided || !constantTimeEqual_(provided, expectedSecret)) {
+      return { ok: false, error: 'Unauthorized webhook secret.' };
+    }
+  }
+
+  var eventName = String(body.event || body.type || 'message').trim();
+  var eventLower = eventName.toLowerCase();
+  var deviceKey = String(body.device_key || body.deviceKey || (body.data && body.data.device_key) || '').trim();
+  var nowTs = nowWita_();
+
+  var propUpdates = {
+    LAST_WA_WEBHOOK_AT: nowTs,
+    LAST_WA_WEBHOOK_EVENT: eventName
+  };
+  if (deviceKey) propUpdates.LAST_WA_WEBHOOK_DEVICE = deviceKey;
+
+  var data = (body.data && typeof body.data === 'object') ? body.data : body;
+
+  // Catat info status perangkat bila event koneksi masuk
+  if (
+    eventLower.indexOf('device') !== -1 ||
+    eventLower.indexOf('connection') !== -1 ||
+    eventLower.indexOf('session') !== -1
+  ) {
+    var dPhone = normalizeWhatsApp_(String(data.phone || data.number || data.phone_number || data.jid || '').split('@')[0].split(':')[0]);
+    var dName = String(data.name || data.push_name || data.pushName || data.device_name || '').trim();
+    if (dPhone) propUpdates.LAST_WA_DEVICE_PHONE = dPhone;
+    if (dName) propUpdates.LAST_WA_DEVICE_NAME = dName;
+    props.setProperties(propUpdates);
+    return { ok: true, handled: 'device_event', event: eventName, timestamp: nowTs };
+  }
+
+  props.setProperties(propUpdates);
+
+  // Abaikan event non-pesan (typing, presence, receipt, reaction, ack)
+  var ignoredEvents = ['ack', 'receipt', 'presence', 'typing', 'messages.status', 'message.ack', 'reaction', 'group_participant_join', 'group_participant_leave'];
+  for (var ig = 0; ig < ignoredEvents.length; ig++) {
+    if (eventLower === ignoredEvents[ig]) {
+      return { ok: true, ignored: true, event: eventName };
+    }
+  }
+
+  var rawChatJid = String(
+    data.chat_jid || data.chatJid || data.group_jid || data.groupJid || data.remote_jid || data.remoteJid || data.from || data.to || ''
+  ).trim();
+  var rawSenderJid = String(
+    data.sender_jid || data.senderJid || data.participant || data.author || data.from || ''
+  ).trim();
+
+  var isGroup = Boolean(
+    data.is_group === true ||
+    data.isGroup === true ||
+    rawChatJid.indexOf('@g.us') !== -1
+  );
+  var isFromMe = Boolean(
+    data.is_from_me === true ||
+    data.isFromMe === true ||
+    data.fromMe === true ||
+    data.from_me === true ||
+    eventLower === 'message.sent'
+  );
+
+  var senderPhone = normalizeWhatsApp_(
+    String(data.sender_phone || data.phone || rawSenderJid.split('@')[0] || rawChatJid.split('@')[0] || '').split(':')[0]
+  );
+  var senderName = String(
+    data.sender_name || data.senderName || data.push_name || data.pushName || data.notify_name || senderPhone || ''
+  ).trim();
+
+  var chatJid = rawChatJid;
+  if (!chatJid && senderPhone) {
+    chatJid = senderPhone + '@s.whatsapp.net';
+  } else if (chatJid && chatJid.indexOf('@') === -1) {
+    var normChat = normalizeWhatsApp_(chatJid);
+    if (normChat) chatJid = normChat + '@s.whatsapp.net';
+  }
+
+  var chatName = String(
+    data.group_name || data.groupName || data.chat_name || data.chatName || (isGroup ? chatJid : senderName) || chatJid
+  ).trim();
+
+  var msgText = String(
+    data.message || data.text || data.body || data.caption || data.content ||
+    (data.extendedTextMessage && data.extendedTextMessage.text) || ''
+  ).trim();
+  var msgType = String(data.message_type || data.messageType || data.type || (msgText ? 'text' : 'media')).trim();
+  if (!msgText && msgType && msgType !== 'text') {
+    msgText = '[' + msgType.toUpperCase() + ']';
+  }
+  if (!chatJid || !msgText) {
+    return { ok: true, ignored: true, reason: 'no_chat_or_message', event: eventName };
+  }
+
+  var msgId = String(data.message_id || data.messageId || data.id || '').trim();
+  var rawTs = Number(data.timestamp || data.messageTimestamp || 0);
+  var tsMs = rawTs > 0 ? (rawTs < 10000000000 ? rawTs * 1000 : rawTs) : Date.now();
+
+  appendWaChatLogEntry_({
+    timestamp: Utilities.formatDate(new Date(tsMs), 'Asia/Makassar', 'yyyy-MM-dd HH:mm:ss'),
+    timestampMs: tsMs,
+    direction: isFromMe ? 'OUT' : 'IN',
+    chatType: isGroup ? 'group' : 'private',
+    chatJid: chatJid,
+    chatName: chatName,
+    senderPhone: senderPhone,
+    senderName: senderName,
+    messageType: msgType,
+    messageText: msgText,
+    messageId: msgId,
+    deviceKey: deviceKey || getProp_('WAPISENDER_DEVICE_KEY', ''),
+    status: isFromMe ? 'SENT' : 'RECEIVED'
+  });
+
+  return { ok: true, logged: true, event: eventName, chatJid: chatJid, timestamp: nowTs };
+}
+
+function waSaveWebhookSecret_(payload) {
+  var guard = assertWaRole_(payload);
+  if (!guard.ok) return guard;
+  var props = PropertiesService.getScriptProperties();
+  var secret = String((payload && payload.webhookSecret) || '').trim();
+  if (secret) {
+    props.setProperty('WAPISENDER_WEBHOOK_SECRET', secret);
+  } else if (payload && payload.clearSecret === true) {
+    props.deleteProperty('WAPISENDER_WEBHOOK_SECRET');
+  }
+  return { ok: true, gatewayMeta: waGetGatewayMeta_(), timestamp: nowWita_() };
+}
+
+function waGetLiveChats_(payload) {
+  var guard = assertWaRole_(payload);
+  if (!guard.ok) return guard;
+  var limit = Math.min(1200, Math.max(50, Number((payload && payload.limit) || 600)));
+  var filterJid = String((payload && payload.chatJid) || '').trim();
+  var rows = readSheetObjects_('WAChatLog');
+  var messages = [];
+
+  for (var i = Math.max(0, rows.length - limit); i < rows.length; i++) {
+    var r = rows[i];
+    var cj = cleanSheetText_(r.chatJid);
+    if (!cj) continue;
+    if (filterJid && cj !== filterJid) continue;
+    var msgText = String(r.messageText || '');
+    messages.push({
+      id: cleanSheetText_(r.id),
+      timestamp: String(r.timestamp || '').trim(),
+      timestampMs: Number(r.timestampMs || 0),
+      direction: String(r.direction || 'IN').toUpperCase() === 'OUT' ? 'OUT' : 'IN',
+      chatType: String(r.chatType || (cj.indexOf('@g.us') !== -1 ? 'group' : 'private')).toLowerCase(),
+      chatJid: cj,
+      chatName: String(r.chatName || cj).trim(),
+      senderPhone: normalizeWhatsApp_(cleanSheetText_(r.senderPhone)),
+      senderName: String(r.senderName || '').trim(),
+      messageType: String(r.messageType || 'text').trim(),
+      messageText: msgText,
+      charCount: Number(r.charCount || msgText.length || 0),
+      messageId: cleanSheetText_(r.messageId),
+      deviceKey: String(r.deviceKey || '').trim(),
+      status: String(r.status || '').trim()
+    });
+  }
+
+  return {
+    ok: true,
+    messages: messages,
+    totalLogged: rows.length,
+    gatewayMeta: waGetGatewayMeta_(),
+    timestamp: nowWita_()
+  };
+}
+
+function waGetGroupActivityStats_(payload) {
+  var guard = assertWaRole_(payload);
+  if (!guard.ok) return guard;
+  var targetJid = String((payload && payload.groupJid) || '').trim();
+  var startMs = Number((payload && payload.startMs) || 0);
+  var endMs = Number((payload && payload.endMs) || 0);
+
+  var rows = readSheetObjects_('WAChatLog');
+  var groupMap = {};
+
+  for (var i = 0; i < rows.length; i++) {
+    var r = rows[i];
+    var cj = cleanSheetText_(r.chatJid);
+    var cType = String(r.chatType || '').toLowerCase();
+    if (!cj || (cType !== 'group' && cj.indexOf('@g.us') === -1)) continue;
+    if (targetJid && cj !== targetJid) continue;
+
+    var tsMs = Number(r.timestampMs || 0);
+    if (startMs > 0 && tsMs > 0 && tsMs < startMs) continue;
+    if (endMs > 0 && tsMs > 0 && tsMs > endMs) continue;
+
+    if (!groupMap[cj]) {
+      groupMap[cj] = {
+        groupJid: cj,
+        groupName: String(r.chatName || cj).trim(),
+        totalMessages: 0,
+        totalChars: 0,
+        senders: {}
+      };
+    }
+    var g = groupMap[cj];
+    var nameCandidate = String(r.chatName || '').trim();
+    if (nameCandidate && nameCandidate !== cj) g.groupName = nameCandidate;
+
+    var phone = normalizeWhatsApp_(cleanSheetText_(r.senderPhone)) || 'UNKNOWN';
+    var senderName = String(r.senderName || '').trim();
+    var msgText = String(r.messageText || '');
+    var chars = Number(r.charCount || msgText.length || 0);
+
+    g.totalMessages++;
+    g.totalChars += chars;
+
+    if (!g.senders[phone]) {
+      g.senders[phone] = {
+        phone: phone,
+        senderName: senderName || phone,
+        messageCount: 0,
+        charCount: 0,
+        firstMessageMs: tsMs,
+        lastMessageMs: tsMs,
+        lastMessageAt: String(r.timestamp || '').trim()
+      };
+    }
+    var s = g.senders[phone];
+    if (senderName && (!s.senderName || s.senderName === phone)) s.senderName = senderName;
+    s.messageCount++;
+    s.charCount += chars;
+    if (tsMs > 0 && (s.firstMessageMs === 0 || tsMs < s.firstMessageMs)) s.firstMessageMs = tsMs;
+    if (tsMs >= s.lastMessageMs) {
+      s.lastMessageMs = tsMs;
+      s.lastMessageAt = String(r.timestamp || '').trim();
+    }
+  }
+
+  var groupsOut = Object.keys(groupMap).map(function(jid) {
+    var g = groupMap[jid];
+    var senderArr = Object.keys(g.senders).map(function(ph) {
+      var item = g.senders[ph];
+      item.avgChars = item.messageCount > 0 ? Math.round(item.charCount / item.messageCount) : 0;
+      return item;
+    });
+    return {
+      groupJid: g.groupJid,
+      groupName: g.groupName,
+      totalMessages: g.totalMessages,
+      totalChars: g.totalChars,
+      senders: senderArr
+    };
+  });
+
+  return {
+    ok: true,
+    groups: groupsOut,
+    gatewayMeta: waGetGatewayMeta_(),
+    timestamp: nowWita_()
+  };
 }
 
 /* ============================================================================
@@ -8213,6 +8736,14 @@ function doPost(e) {
     return jsonOut_({ ok: false, error: 'JSON payload tidak valid' });
   }
 
+  // Deteksi otomatis Webhook masuk dari Wapisender (tidak memiliki field internal `action`)
+  if (
+    !body.action &&
+    (body.event || body.device_key || (body.data && (body.data.chat_jid || body.data.message_id || body.data.from)))
+  ) {
+    return jsonOut_(handleWapisenderWebhook_(e, body));
+  }
+
   var action = String(body.action || '');
 
   if (action === 'setupSheets') return jsonOut_(setupSheets());
@@ -8369,7 +8900,7 @@ function doPost(e) {
     return jsonOut_(saveDriveFoldersConfig_(body.payload || {}));
   }
 
-  // WhatsApp Gateway Wapisender & Manajemen Grup + Audit Keanggotaan (Sheet 19_WA_Grup_Aturan)
+  // WhatsApp Gateway Wapisender & Manajemen Grup + Audit + Live Chat + Keaktifan Grup
   if (
     action === 'waGetStatus' ||
     action === 'waGetQr' ||
@@ -8385,7 +8916,10 @@ function doPost(e) {
     action === 'saveWaGroupRule' ||
     action === 'deleteWaGroupRule' ||
     action === 'saveWaSpecialContact' ||
-    action === 'deleteWaSpecialContact'
+    action === 'deleteWaSpecialContact' ||
+    action === 'waSaveWebhookSecret' ||
+    action === 'waGetLiveChats' ||
+    action === 'waGetGroupActivityStats'
   ) {
     var tokCheck = verifyOptionalApiToken_(body);
     if (!tokCheck.ok) return jsonOut_(tokCheck);
@@ -8404,6 +8938,9 @@ function doPost(e) {
     if (action === 'deleteWaGroupRule') return jsonOut_(deleteWaGroupRule_(body.payload || {}));
     if (action === 'saveWaSpecialContact') return jsonOut_(saveWaSpecialContact_(body.payload || {}));
     if (action === 'deleteWaSpecialContact') return jsonOut_(deleteWaSpecialContact_(body.payload || {}));
+    if (action === 'waSaveWebhookSecret') return jsonOut_(waSaveWebhookSecret_(body.payload || {}));
+    if (action === 'waGetLiveChats') return jsonOut_(waGetLiveChats_(body.payload || {}));
+    if (action === 'waGetGroupActivityStats') return jsonOut_(waGetGroupActivityStats_(body.payload || {}));
   }
 
   return jsonOut_({ ok: false, error: 'Action POST tidak dikenal: ' + action });

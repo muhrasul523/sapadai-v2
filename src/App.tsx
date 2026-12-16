@@ -1539,9 +1539,7 @@ export default function App() {
           />
         ) : null;
       case 'whatsapp_hub':
-        return session.role === 'super_admin' ||
-          session.role === 'admin' ||
-          session.role === 'admin_muslimah' ? (
+        return session.role === 'super_admin' ? (
           <WhatsAppHubModule
             role={session.role}
             currentUser={currentUser}

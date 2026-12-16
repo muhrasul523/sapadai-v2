@@ -41,9 +41,12 @@ import type {
   UserRole,
   VerifikatorAssignment,
   WaAuditConfigResponse,
+  WaChatLogMessage,
+  WaDeviceListItem,
   WaDeviceStatusResponse,
   WaGatewayMeta,
   WaGatewaySettings,
+  WaGroupActivityGroupStat,
   WaGroupAuditRule,
   WaLiveGroupItem,
   WaPairingCodeResponse,
@@ -3657,6 +3660,10 @@ export const apiService = {
         pushName: String(res.data.pushName || ''),
         platform: String(res.data.platform || ''),
         battery: res.data.battery !== undefined && res.data.battery !== null ? Number(res.data.battery) : null,
+        groupCount: res.data.groupCount !== undefined && res.data.groupCount !== null ? Number(res.data.groupCount) : undefined,
+        availableDevices: Array.isArray(res.data.availableDevices)
+          ? (res.data.availableDevices as WaDeviceListItem[])
+          : undefined,
         qrCode: String(res.data.qrCode || ''),
         pairingCode: String(res.data.pairingCode || ''),
         message: String(res.data.message || ''),
@@ -3745,6 +3752,7 @@ export const apiService = {
   async waSendMessage(params: {
     to?: string;
     group?: string;
+    targetName?: string;
     message: string;
     simulateTyping?: boolean;
     isPriority?: boolean;
@@ -3755,11 +3763,12 @@ export const apiService = {
     const res = await this.postToGasIfEnabled('waSendMessage', {
       to: params.to ? normalizeWhatsApp(params.to) : '',
       group: params.group || '',
+      targetName: params.targetName || '',
       message: params.message,
       simulateTyping: Boolean(params.simulateTyping),
       isPriority: params.isPriority !== false,
       actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: params.actorName || 'Admin',
+      actorName: params.actorName || 'Super Admin',
       actorRole: params.actorRole || 'super_admin',
     });
     if (res.data) {
@@ -3771,6 +3780,107 @@ export const apiService = {
       };
     }
     return { ok: false, error: res.error || 'Gagal mengirim pesan WhatsApp.' };
+  },
+
+  async waSaveWebhookSecret(params: {
+    webhookSecret?: string;
+    clearSecret?: boolean;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; gatewayMeta?: WaGatewayMeta; error?: string }> {
+    const res = await this.postToGasIfEnabled('waSaveWebhookSecret', {
+      webhookSecret: params.webhookSecret || '',
+      clearSecret: Boolean(params.clearSecret),
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Super Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        gatewayMeta: res.data.gatewayMeta as WaGatewayMeta | undefined,
+      };
+    }
+    return {
+      ok: false,
+      error: String((res.data && res.data.error) || res.error || 'Gagal menyimpan Webhook Secret.'),
+    };
+  },
+
+  async waGetLiveChats(params?: {
+    limit?: number;
+    chatJid?: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{
+    ok: boolean;
+    messages: WaChatLogMessage[];
+    totalLogged: number;
+    gatewayMeta?: WaGatewayMeta;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('waGetLiveChats', {
+      limit: params?.limit || 800,
+      chatJid: params?.chatJid || '',
+      actorId: params?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params?.actorName || 'Super Admin',
+      actorRole: params?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        messages: Array.isArray(res.data.messages)
+          ? (res.data.messages as WaChatLogMessage[])
+          : [],
+        totalLogged: Number(res.data.totalLogged || 0),
+        gatewayMeta: res.data.gatewayMeta as WaGatewayMeta | undefined,
+      };
+    }
+    return {
+      ok: false,
+      messages: [],
+      totalLogged: 0,
+      error: String((res.data && res.data.error) || res.error || 'Gagal memuat riwayat Live Chat WA.'),
+    };
+  },
+
+  async waGetGroupActivityStats(params?: {
+    groupJid?: string;
+    startMs?: number;
+    endMs?: number;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{
+    ok: boolean;
+    groups: WaGroupActivityGroupStat[];
+    gatewayMeta?: WaGatewayMeta;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('waGetGroupActivityStats', {
+      groupJid: params?.groupJid || '',
+      startMs: params?.startMs || 0,
+      endMs: params?.endMs || 0,
+      actorId: params?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params?.actorName || 'Super Admin',
+      actorRole: params?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        groups: Array.isArray(res.data.groups)
+          ? (res.data.groups as WaGroupActivityGroupStat[])
+          : [],
+        gatewayMeta: res.data.gatewayMeta as WaGatewayMeta | undefined,
+      };
+    }
+    return {
+      ok: false,
+      groups: [],
+      error: String((res.data && res.data.error) || res.error || 'Gagal memuat analitik keaktifan grup WA.'),
+    };
   },
 
   async waListGroups(actor?: {

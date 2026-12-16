@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BarChart3,
   MessageCircle,
+  MessageSquareText,
   PlusCircle,
   QrCode,
   Send,
@@ -35,9 +37,18 @@ import {
   type GroupBatchJobState,
 } from './whatsapp/WaGroupsTab';
 import { WaAuditMatrixTab } from './whatsapp/WaAuditMatrixTab';
-import { interpolateWaTemplate, randomDelayMs, sleepMs } from './whatsapp/waAuditHelpers';
+import {
+  WaGroupActivityTab,
+  WaLiveChatTab,
+} from './whatsapp/WaLiveChatAndActivityTabs';
+import {
+  buildTemplateVarsFromUser,
+  interpolateWaTemplate,
+  randomDelayMs,
+  sleepMs,
+} from './whatsapp/waAuditHelpers';
 
-type WaTabKey = 'connect' | 'chat' | 'groups' | 'create_group' | 'audit';
+type WaTabKey = 'connect' | 'live_chat' | 'chat' | 'groups' | 'create_group' | 'audit' | 'activity';
 
 interface WhatsAppHubModuleProps {
   role: AuthRole;
@@ -257,20 +268,28 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
           statusText: `Mengirim ke ${r.nama} (${i + 1}/${total})...`,
         }));
 
-        const text = interpolateWaTemplate(params.messageTemplate, {
-          nama: r.nama,
-          id: r.id,
-          provinsi: r.provinsi,
-          kabupaten: r.kabupaten,
-          unit: r.unit,
-          kelompok: r.kelompok,
-          status: r.status,
-          linkGrup: params.linkGrup || '',
-          namaGrup: params.namaGrup || '',
-        });
+        const templateVars = r.user
+          ? buildTemplateVarsFromUser(r.user, r.kelompok, {
+              linkGrup: params.linkGrup || '',
+              namaGrup: params.namaGrup || '',
+            })
+          : {
+              nama: r.nama,
+              id: r.id,
+              wa: r.wa,
+              provinsi: r.provinsi,
+              kabupaten: r.kabupaten,
+              unit: r.unit,
+              kelompok: r.kelompok,
+              status: r.status,
+              linkGrup: params.linkGrup || '',
+              namaGrup: params.namaGrup || '',
+            };
+        const text = interpolateWaTemplate(params.messageTemplate, templateVars);
 
         const res = await apiService.waSendMessage({
           to: r.wa,
+          targetName: r.nama,
           message: text,
           simulateTyping: params.simulateTyping,
           isPriority: false,
@@ -463,6 +482,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
               });
               const sendRes = await apiService.waSendMessage({
                 to: fc.phone,
+                targetName: fc.name,
                 message: msg,
                 simulateTyping: true,
                 isPriority: false,
@@ -681,9 +701,14 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
   const tabs: { key: WaTabKey; label: string; icon: React.FC<{ className?: string }>; badge?: string }[] = [
     {
       key: 'connect',
-      label: 'Koneksi & Status',
+      label: 'Koneksi & Webhook',
       icon: QrCode,
       badge: deviceStatus?.connected ? 'Aktif' : undefined,
+    },
+    {
+      key: 'live_chat',
+      label: 'Live Chat',
+      icon: MessageSquareText,
     },
     {
       key: 'chat',
@@ -708,6 +733,11 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
       icon: ShieldCheck,
       badge: auditRules.length > 0 ? String(auditRules.length) : undefined,
     },
+    {
+      key: 'activity',
+      label: 'Keaktifan Grup',
+      icon: BarChart3,
+    },
   ];
 
   return (
@@ -722,7 +752,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
             </h2>
           </div>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            Koneksi QR/Passkey, chat & broadcast anti-ban, manajemen grup live, dan audit keanggotaan Dai/Daiyah & Orang Khusus.
+            Koneksi QR/Passkey, Webhook, Live Chat masuk/keluar, broadcast personal, manajemen grup, audit keanggotaan, dan analitik keaktifan grup.
           </p>
         </div>
 
@@ -795,6 +825,19 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
           deviceStatus={deviceStatus}
           checkingStatus={checkingStatus}
           onRefreshStatus={refreshStatus}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'live_chat' && (
+        <WaLiveChatTab
+          actor={actor}
+          deviceStatus={deviceStatus}
+          users={users}
+          kelompokList={kelompokList}
+          groups={groups}
+          specialContacts={specialContacts}
+          onGoToWebhookSetup={() => setActiveTab('connect')}
           onToast={onToast}
         />
       )}
@@ -886,6 +929,21 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
             setActiveTab('chat');
             void handleStartBroadcast(p);
           }}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'activity' && (
+        <WaGroupActivityTab
+          actor={actor}
+          deviceStatus={deviceStatus}
+          users={users}
+          kelompokList={kelompokList}
+          groups={groups}
+          groupDetailsMap={groupDetailsMap}
+          specialContacts={specialContacts}
+          onLoadGroupDetail={loadGroupDetail}
+          onGoToWebhookSetup={() => setActiveTab('connect')}
           onToast={onToast}
         />
       )}

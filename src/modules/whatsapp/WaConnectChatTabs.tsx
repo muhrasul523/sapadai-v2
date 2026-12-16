@@ -3,8 +3,12 @@ import QRCode from 'qrcode';
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   Copy,
+  Eye,
   KeyRound,
+  Link2,
   Loader2,
   LogOut,
   MessageSquare,
@@ -16,8 +20,11 @@ import {
   Settings2,
   ShieldAlert,
   Smartphone,
+  Sparkles,
   Square,
+  Trash2,
   Users,
+  Webhook,
   Wifi,
   WifiOff,
 } from 'lucide-react';
@@ -36,6 +43,8 @@ import type {
 import { formatNumberId, normalizeWhatsApp } from '../../utils/formatters';
 import { getCanonicalDaiName } from '../../utils/kinerjaHelpers';
 import {
+  WA_TEMPLATE_PLACEHOLDERS,
+  buildTemplateVarsFromUser,
   buildUserKelompokNamesMap,
   computeGroupAudit,
   interpolateWaTemplate,
@@ -52,6 +61,7 @@ export interface BroadcastRecipientItem {
   unit: string;
   kelompok: string;
   status: string;
+  user?: UserAccount;
 }
 
 export interface BroadcastJobState {
@@ -104,9 +114,29 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
   const [credDeviceKey, setCredDeviceKey] = useState('');
   const [credApiKey, setCredApiKey] = useState('');
   const [savingCred, setSavingCred] = useState(false);
+  const [switchingDeviceKey, setSwitchingDeviceKey] = useState('');
+
+  // Webhook configuration state
+  const [webhookSecretInput, setWebhookSecretInput] = useState('');
+  const [savingWebhookSecret, setSavingWebhookSecret] = useState(false);
+  const [copiedWebhookUrl, setCopiedWebhookUrl] = useState(false);
 
   const connected = Boolean(deviceStatus?.connected);
   const meta = deviceStatus?.gatewayMeta;
+  const availableDevices = deviceStatus?.availableDevices || [];
+
+  const runtimeGasUrl = useMemo(() => {
+    const raw = apiService.getConfig().gasEndpointUrl || '';
+    return raw.trim();
+  }, []);
+
+  const computedWebhookUrl = useMemo(() => {
+    if (!runtimeGasUrl) return '';
+    const secretVal = webhookSecretInput.trim();
+    if (!secretVal) return runtimeGasUrl;
+    const sep = runtimeGasUrl.includes('?') ? '&' : '?';
+    return `${runtimeGasUrl}${sep}secret=${encodeURIComponent(secretVal)}`;
+  }, [runtimeGasUrl, webhookSecretInput]);
 
   useEffect(() => {
     if (meta?.baseUrl) setCredBaseUrl(meta.baseUrl);
@@ -250,6 +280,64 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
     setTimeout(() => setCopiedCode(false), 1800);
   };
 
+  const handleQuickSwitchDevice = async (nextDeviceKey: string) => {
+    if (!nextDeviceKey.trim()) return;
+    setSwitchingDeviceKey(nextDeviceKey);
+    try {
+      const res = await apiService.saveGatewayConfigToGas({
+        wapisenderBaseUrl: meta?.baseUrl || 'https://wapisender.id/api',
+        wapisenderDeviceKey: nextDeviceKey.trim(),
+      });
+      if (res.ok) {
+        onToast(`Perangkat aktif berhasil dialihkan ke ${nextDeviceKey}. Memeriksa status...`);
+        await onRefreshStatus();
+      } else {
+        onToast(res.message || 'Gagal mengganti Device Key di server.');
+      }
+    } finally {
+      setSwitchingDeviceKey('');
+    }
+  };
+
+  const handleCopyWebhookUrl = () => {
+    if (!computedWebhookUrl) {
+      onToast('Endpoint server GAS belum dikonfigurasi di menu Pengaturan.');
+      return;
+    }
+    navigator.clipboard.writeText(computedWebhookUrl).catch(() => {});
+    setCopiedWebhookUrl(true);
+    onToast('Webhook URL berhasil disalin. Tempel di dashboard Wapisender -> Device -> Webhook.');
+    setTimeout(() => setCopiedWebhookUrl(false), 2000);
+  };
+
+  const handleSaveWebhookSecret = async (clear = false) => {
+    if (!clear && !webhookSecretInput.trim()) {
+      onToast('Masukkan Webhook Secret terlebih dahulu atau klik Hapus Secret.');
+      return;
+    }
+    setSavingWebhookSecret(true);
+    try {
+      const res = await apiService.waSaveWebhookSecret({
+        webhookSecret: clear ? '' : webhookSecretInput.trim(),
+        clearSecret: clear,
+        ...actor,
+      });
+      if (res.ok) {
+        onToast(
+          clear
+            ? 'Webhook Secret dihapus. Endpoint menerima webhook tanpa parameter ?secret.'
+            : 'Webhook Secret tersimpan aman di Script Properties. Salin ulang Webhook URL lalu tempel di Wapisender.'
+        );
+        if (clear) setWebhookSecretInput('');
+        await onRefreshStatus();
+      } else {
+        onToast(res.error || 'Gagal menyimpan Webhook Secret.');
+      }
+    } finally {
+      setSavingWebhookSecret(false);
+    }
+  };
+
   return (
     <div className="space-y-4">
       {/* Status Banner */}
@@ -310,6 +398,11 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
                 {deviceStatus?.platform && (
                   <span style={{ color: 'var(--text-secondary)' }}>
                     Platform: <strong>{deviceStatus.platform}</strong>
+                  </span>
+                )}
+                {typeof deviceStatus?.groupCount === 'number' && connected && (
+                  <span style={{ color: 'var(--text-secondary)' }}>
+                    Grup Terdeteksi: <strong style={{ color: 'var(--text-primary)' }}>{formatNumberId(deviceStatus.groupCount)}</strong>
                   </span>
                 )}
                 {meta && (
@@ -375,6 +468,58 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
           </div>
         </div>
       </div>
+
+      {/* Multi-Device Quick Switcher (shown if Wapisender returns devices list) */}
+      {isSuperAdmin && availableDevices.length > 0 && (
+        <div className="surface-card p-3.5 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+              Perangkat Terdeteksi pada Akun Wapisender ({availableDevices.length})
+            </span>
+            <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Klik perangkat untuk mengaktifkan Device Key pada server tanpa menyentuh kode.
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {availableDevices.map((dev) => {
+              const busy = switchingDeviceKey === dev.deviceKey;
+              return (
+                <button
+                  key={dev.deviceKey}
+                  type="button"
+                  disabled={Boolean(switchingDeviceKey)}
+                  onClick={() => void handleQuickSwitchDevice(dev.deviceKey)}
+                  className="px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-2 transition-colors cursor-pointer"
+                  style={{
+                    borderColor: dev.connected ? 'rgba(16,185,129,0.45)' : 'var(--border-subtle)',
+                    backgroundColor: dev.connected ? 'rgba(16,185,129,0.08)' : 'var(--bg-subtle)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  {busy ? (
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  ) : (
+                    <span
+                      className={`h-2 w-2 rounded-full ${dev.connected ? 'bg-emerald-500' : 'bg-amber-400'}`}
+                    />
+                  )}
+                  <span className="font-mono">{dev.deviceKey}</span>
+                  {dev.name && (
+                    <span className="text-[11px] font-normal" style={{ color: 'var(--text-muted)' }}>
+                      · {dev.name}
+                    </span>
+                  )}
+                  {dev.phone && (
+                    <span className="text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                      ({dev.phone})
+                    </span>
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {!isSuperAdmin && (
         <div
@@ -568,6 +713,145 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         </div>
       )}
 
+      {/* Webhook Wapisender Configuration Card (Required for Live Chat & Group Activity Analytics) */}
+      {isSuperAdmin && (
+        <div className="surface-card p-4 space-y-3">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <Webhook className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+              <div>
+                <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Pengaturan Webhook Wapisender (Untuk Live Chat & Analitik Keaktifan Grup)
+                </h4>
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Tempel URL Webhook di bawah ini pada pengaturan Device di dashboard <strong>app.wapisender.id</strong> agar seluruh pesan masuk/keluar tercatat otomatis di Sheet <code>20_WA_Chat_Log</code>.
+                </p>
+              </div>
+            </div>
+            <span
+              className="self-start sm:self-auto text-[11px] font-semibold px-2.5 py-1 rounded-lg whitespace-nowrap"
+              style={{
+                backgroundColor: meta?.lastWebhookAt
+                  ? 'rgba(16, 185, 129, 0.14)'
+                  : 'rgba(245, 158, 11, 0.14)',
+                color: meta?.lastWebhookAt ? '#047857' : '#b45309',
+              }}
+            >
+              {meta?.lastWebhookAt
+                ? `Webhook Aktif · Terakhir ${meta.lastWebhookAt}`
+                : 'Menunggu Event Webhook'}
+            </span>
+          </div>
+
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">
+            {/* Webhook URL & Optional Secret */}
+            <div className="lg:col-span-7 space-y-2.5">
+              <div>
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Webhook URL Siap Pakai (Salin ke Wapisender)
+                </label>
+                <div className="flex gap-2">
+                  <div className="relative flex-1 min-w-0">
+                    <Link2
+                      className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2"
+                      style={{ color: 'var(--text-muted)' }}
+                    />
+                    <input
+                      type="text"
+                      readOnly
+                      value={
+                        computedWebhookUrl ||
+                        'Belum ada endpoint server — atur di menu Pengaturan terlebih dahulu'
+                      }
+                      className="input-field pl-8 w-full text-xs font-mono"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleCopyWebhookUrl}
+                    disabled={!computedWebhookUrl}
+                    className="btn-primary px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    {copiedWebhookUrl ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                    Salin URL
+                  </button>
+                </div>
+                {meta?.webhookSecretConfigured && !webhookSecretInput && (
+                  <p className="text-[11px] mt-1 text-amber-600">
+                    Webhook Secret aktif di server ({meta.webhookSecretMasked}). Pastikan parameter <code>?secret=...</code> terpasang pada URL di dashboard Wapisender, atau hapus secret jika tidak dipakai.
+                  </p>
+                )}
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Webhook Secret Keamanan (Opsional — {meta?.webhookSecretConfigured ? `Terpasang: ${meta.webhookSecretMasked}` : 'Belum dipasang'})
+                </label>
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={webhookSecretInput}
+                    onChange={(e) => setWebhookSecretInput(e.target.value)}
+                    placeholder="Opsional: ketik kode rahasia webhook (mis. sapadai-wh-2026)"
+                    className="input-field flex-1 min-w-[200px] text-xs font-mono"
+                  />
+                  <button
+                    type="button"
+                    disabled={savingWebhookSecret || !webhookSecretInput.trim()}
+                    onClick={() => void handleSaveWebhookSecret(false)}
+                    className="btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    {savingWebhookSecret && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                    Simpan Secret
+                  </button>
+                  {meta?.webhookSecretConfigured && (
+                    <button
+                      type="button"
+                      disabled={savingWebhookSecret}
+                      onClick={() => void handleSaveWebhookSecret(true)}
+                      className="px-2.5 py-1.5 rounded-xl border text-xs font-semibold text-rose-600 hover:bg-rose-50 inline-flex items-center gap-1 cursor-pointer"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Hapus Secret
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {meta?.lastWebhookAt && (
+                <div
+                  className="rounded-xl px-3 py-2 text-[11px] flex flex-wrap gap-x-4 gap-y-1 border"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+                >
+                  <span>Event Terakhir: <strong>{meta.lastWebhookEvent || '-'}</strong></span>
+                  <span>Waktu: <strong className="tabular-nums">{meta.lastWebhookAt}</strong></span>
+                  {meta.lastWebhookDevice && (
+                    <span>Device: <strong className="font-mono">{meta.lastWebhookDevice}</strong></span>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* 4-Step Guide */}
+            <div
+              className="lg:col-span-5 rounded-xl border p-3 space-y-1.5 text-[11px]"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
+            >
+              <p className="font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
+                Langkah Pengaturan di Dashboard Wapisender:
+              </p>
+              <ol className="list-decimal list-inside space-y-1 leading-relaxed">
+                <li>Buka <strong>app.wapisender.id</strong> → menu <strong>Devices</strong> → pilih perangkat aktif Anda.</li>
+                <li>Buka tab/menu <strong>Webhook</strong> pada perangkat tersebut.</li>
+                <li>Tempel <strong>Webhook URL</strong> di sebelah kiri dan pilih metode <strong>POST (JSON)</strong>.</li>
+                <li>Aktifkan event <strong>Message Received / Incoming</strong>, <strong>Message Sent</strong>, dan <strong>Device Connection</strong>, lalu klik <strong>Save</strong>.</li>
+              </ol>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Confirm Logout Modal */}
       <AppModal
         open={confirmLogoutOpen}
@@ -717,15 +1001,104 @@ interface WaChatBroadcastTabProps {
   onToast: (msg: string) => void;
 }
 
-const QUICK_VARS = [
+const QUICK_PRIMARY_VARS = [
+  '{sk_penempatan}',
   '{nama}',
+  '{sapaan}',
   '{id_dai}',
-  '{provinsi}',
   '{unit}',
+  '{provinsi}',
+  '{kabupaten}',
   '{kelompok}',
   '{status}',
   '{link_grup}',
 ];
+
+const PLACEHOLDER_GROUP_LABELS: Record<string, string> = {
+  sk_penempatan: 'SK & Penempatan',
+  identitas: 'Identitas & Akun',
+  profil: 'Profil & Pembinaan',
+  grup_waktu: 'Grup & Waktu',
+};
+
+const WaPlaceholderTray: React.FC<{
+  onInsert: (token: string) => void;
+}> = ({ onInsert }) => {
+  const [expanded, setExpanded] = useState(false);
+  return (
+    <div className="space-y-1.5">
+      <div className="flex flex-wrap items-center gap-1">
+        {QUICK_PRIMARY_VARS.map((v) => {
+          const isSk = v === '{sk_penempatan}';
+          return (
+            <button
+              key={v}
+              type="button"
+              onClick={() => onInsert(v)}
+              className="px-2 py-0.5 rounded-md text-[11px] font-mono border hover:opacity-85 cursor-pointer transition-colors"
+              style={{
+                borderColor: isSk ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                backgroundColor: isSk ? 'var(--accent-soft)' : 'transparent',
+                color: isSk ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                fontWeight: isSk ? 700 : 500,
+              }}
+              title={isSk ? 'SK Penempatan Dai/Daiyah' : `Sisipkan ${v}`}
+            >
+              {v}
+            </button>
+          );
+        })}
+        <button
+          type="button"
+          onClick={() => setExpanded((p) => !p)}
+          className="px-2 py-0.5 rounded-md text-[11px] font-semibold border inline-flex items-center gap-1 cursor-pointer"
+          style={{
+            borderColor: 'var(--border-subtle)',
+            backgroundColor: 'var(--bg-subtle)',
+            color: 'var(--accent-primary)',
+          }}
+        >
+          <Sparkles className="h-3 w-3" />
+          {expanded ? 'Tutup Variabel' : `Semua (${WA_TEMPLATE_PLACEHOLDERS.length})`}
+          {expanded ? <ChevronUp className="h-3 w-3" /> : <ChevronDown className="h-3 w-3" />}
+        </button>
+      </div>
+
+      {expanded && (
+        <div
+          className="rounded-xl border p-2.5 space-y-2"
+          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+        >
+          {(['sk_penempatan', 'identitas', 'profil', 'grup_waktu'] as const).map((grp) => (
+            <div key={grp} className="space-y-1">
+              <p className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                {PLACEHOLDER_GROUP_LABELS[grp]}
+              </p>
+              <div className="flex flex-wrap gap-1">
+                {WA_TEMPLATE_PLACEHOLDERS.filter((p) => p.group === grp).map((p) => (
+                  <button
+                    key={p.token}
+                    type="button"
+                    onClick={() => onInsert(p.token)}
+                    className="px-2 py-0.5 rounded-md text-[11px] border hover:opacity-85 cursor-pointer inline-flex items-center gap-1"
+                    style={{
+                      borderColor: p.highlight ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                      backgroundColor: p.highlight ? 'var(--accent-soft)' : 'var(--bg-card)',
+                      color: p.highlight ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    <code className="font-mono font-semibold">{p.token}</code>
+                    <span className="text-[10px] opacity-75">{p.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+};
 
 export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
   actor,
@@ -864,6 +1237,7 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
             unit: u?.unitPenempatan || '',
             kelompok: m.kelompokNames.join(', '),
             status: m.statusKeaktifan || m.jabatan || 'Khusus',
+            user: u,
           });
         }
         return list;
@@ -905,6 +1279,7 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
         unit: u.unitPenempatan || '',
         kelompok: (userKelompokMap.get(u.id.toUpperCase()) || []).join(', '),
         status: u.statusKeaktifan || 'Aktif',
+        user: u,
       });
     }
 
@@ -962,6 +1337,72 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
     );
   }, [matchedBroadcastRecipients, bcSearch]);
 
+  const singlePreviewText = useMemo(() => {
+    if (!singleMessage.trim()) return '';
+    if (singleTargetType === 'dai' && selectedSingleTarget) {
+      const u = users.find((x) => x.id === selectedSingleTarget);
+      if (u) {
+        return interpolateWaTemplate(
+          singleMessage,
+          buildTemplateVarsFromUser(u, userKelompokMap.get(u.id.toUpperCase()) || [])
+        );
+      }
+    } else if (singleTargetType === 'special' && selectedSingleTarget) {
+      const s = specialContacts.find((x) => x.id === selectedSingleTarget);
+      if (s) {
+        return interpolateWaTemplate(singleMessage, {
+          nama: s.nama,
+          wa: normalizeWhatsApp(s.wa),
+          unit: s.jabatan,
+          kelompok: s.jabatan,
+          status: 'Orang Khusus',
+        });
+      }
+    } else if (singleTargetType === 'group' && selectedSingleTarget) {
+      const g = groups.find((x) => x.jid === selectedSingleTarget);
+      if (g) {
+        return interpolateWaTemplate(singleMessage, {
+          nama: g.name,
+          namaGrup: g.name,
+          linkGrup: g.inviteLink || '',
+        });
+      }
+    }
+    return '';
+  }, [singleMessage, singleTargetType, selectedSingleTarget, users, specialContacts, groups, userKelompokMap]);
+
+  const broadcastPreview = useMemo(() => {
+    if (!bcMessage.trim() || activeBroadcastRecipients.length === 0) return null;
+    const first = activeBroadcastRecipients[0];
+    const missingRule = bcMissingRuleId
+      ? auditRules.find((r) => r.id === bcMissingRuleId)
+      : undefined;
+    const missingLive = missingRule
+      ? groupDetailsMap[missingRule.groupJid] || groups.find((g) => g.jid === missingRule.groupJid)
+      : undefined;
+    const vars = first.user
+      ? buildTemplateVarsFromUser(first.user, first.kelompok, {
+          namaGrup: missingRule?.groupName || '',
+          linkGrup: missingLive?.inviteLink || '',
+        })
+      : {
+          nama: first.nama,
+          id: first.id,
+          wa: first.wa,
+          provinsi: first.provinsi,
+          kabupaten: first.kabupaten,
+          unit: first.unit,
+          kelompok: first.kelompok,
+          status: first.status,
+          namaGrup: missingRule?.groupName || '',
+          linkGrup: missingLive?.inviteLink || '',
+        };
+    return {
+      sampleName: first.nama,
+      rendered: interpolateWaTemplate(bcMessage, vars),
+    };
+  }, [bcMessage, activeBroadcastRecipients, bcMissingRuleId, auditRules, groupDetailsMap, groups]);
+
   const handleSendSingle = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!singleMessage.trim()) {
@@ -971,6 +1412,7 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
     let to = '';
     let group = '';
     let targetLabel = '';
+    let targetCleanName = '';
     let finalMsg = singleMessage.trim();
 
     if (singleTargetType === 'manual') {
@@ -978,6 +1420,7 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
       if (cleaned.includes('@g.us')) {
         group = cleaned;
         targetLabel = cleaned;
+        targetCleanName = cleaned;
       } else {
         to = normalizeWhatsApp(cleaned);
         if (!to || to.length < 10) {
@@ -985,6 +1428,7 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
           return;
         }
         targetLabel = to;
+        targetCleanName = to;
       }
     } else if (singleTargetType === 'group') {
       if (!selectedSingleTarget) {
@@ -994,6 +1438,7 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
       group = selectedSingleTarget;
       const g = groups.find((x) => x.jid === selectedSingleTarget);
       targetLabel = g ? g.name : selectedSingleTarget;
+      targetCleanName = targetLabel;
       finalMsg = interpolateWaTemplate(finalMsg, {
         nama: targetLabel,
         namaGrup: targetLabel,
@@ -1006,16 +1451,12 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
         return;
       }
       to = normalizeWhatsApp(u.whatsapp);
-      targetLabel = `${getCanonicalDaiName(u)} (${to})`;
-      finalMsg = interpolateWaTemplate(finalMsg, {
-        nama: getCanonicalDaiName(u),
-        id: u.id,
-        provinsi: u.provinsiPenempatan,
-        kabupaten: u.kabupatenPenempatan,
-        unit: u.unitPenempatan,
-        kelompok: (userKelompokMap.get(u.id.toUpperCase()) || []).join(', '),
-        status: u.statusKeaktifan,
-      });
+      targetCleanName = getCanonicalDaiName(u);
+      targetLabel = `${targetCleanName} (${to})`;
+      finalMsg = interpolateWaTemplate(
+        finalMsg,
+        buildTemplateVarsFromUser(u, userKelompokMap.get(u.id.toUpperCase()) || [])
+      );
     } else if (singleTargetType === 'special') {
       const s = specialContacts.find((x) => x.id === selectedSingleTarget);
       if (!s) {
@@ -1023,9 +1464,11 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
         return;
       }
       to = normalizeWhatsApp(s.wa);
+      targetCleanName = s.nama;
       targetLabel = `${s.nama} (${to})`;
       finalMsg = interpolateWaTemplate(finalMsg, {
         nama: s.nama,
+        wa: to,
         unit: s.jabatan,
         kelompok: s.jabatan,
         status: 'Orang Khusus',
@@ -1037,6 +1480,7 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
       const res = await apiService.waSendMessage({
         to: to || undefined,
         group: group || undefined,
+        targetName: targetCleanName,
         message: finalMsg,
         simulateTyping: singleSimulateTyping,
         isPriority: true,
@@ -1347,34 +1791,35 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
 
           <div className="lg:col-span-7 surface-card p-4 flex flex-col justify-between gap-3">
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-2">
                 <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
                   2. Tulis Pesan WhatsApp
                 </h4>
-                <div className="flex flex-wrap gap-1">
-                  {QUICK_VARS.slice(0, 5).map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      onClick={() => setSingleMessage((prev) => `${prev}${v}`)}
-                      className="px-2 py-0.5 rounded-md text-[11px] font-mono border hover:opacity-80 cursor-pointer"
-                      style={{
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      {v}
-                    </button>
-                  ))}
-                </div>
+                <WaPlaceholderTray
+                  onInsert={(token) => setSingleMessage((prev) => `${prev}${token}`)}
+                />
               </div>
               <textarea
-                rows={8}
+                rows={7}
                 value={singleMessage}
                 onChange={(e) => setSingleMessage(e.target.value)}
-                placeholder="Tulis pesan di sini... Variabel seperti {nama}, {provinsi}, {kelompok} otomatis terisi saat dikirim ke Dai/Daiyah."
+                placeholder="Tulis pesan di sini... Variabel seperti {sapaan}, {nama}, {sk_penempatan}, {unit}, {provinsi}, {kelompok} otomatis terisi saat dikirim."
                 className="input-field w-full text-sm resize-y"
               />
+              {singlePreviewText && singlePreviewText !== singleMessage && (
+                <div
+                  className="rounded-xl border p-2.5 text-xs space-y-1"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold" style={{ color: 'var(--accent-primary)' }}>
+                    <Eye className="h-3.5 w-3.5" />
+                    Pratinjau Pesan Terisi
+                  </div>
+                  <p className="whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--text-primary)' }}>
+                    {singlePreviewText}
+                  </p>
+                </div>
+              )}
             </div>
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -1605,35 +2050,37 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
           {/* Right: Message & Anti-Ban Batch Controls */}
           <div className="lg:col-span-6 surface-card p-4 flex flex-col justify-between gap-3">
             <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="space-y-2">
                 <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
                   2. Pesan & Pengaturan Anti-Ban
                 </h4>
-                <div className="flex flex-wrap gap-1">
-                  {QUICK_VARS.map((v) => (
-                    <button
-                      key={v}
-                      type="button"
-                      onClick={() => setBcMessage((prev) => `${prev}${v}`)}
-                      className="px-1.5 py-0.5 rounded text-[11px] font-mono border cursor-pointer"
-                      style={{
-                        borderColor: 'var(--border-subtle)',
-                        color: 'var(--text-secondary)',
-                      }}
-                    >
-                      {v}
-                    </button>
-                  ))}
-                </div>
+                <WaPlaceholderTray
+                  onInsert={(token) => setBcMessage((prev) => `${prev}${token}`)}
+                />
               </div>
 
               <textarea
                 rows={6}
                 value={bcMessage}
                 onChange={(e) => setBcMessage(e.target.value)}
-                placeholder="Gunakan variabel {nama}, {provinsi}, {kelompok}, {link_grup} agar pesan personal dan aman dari spam."
+                placeholder="Gunakan variabel {sapaan}, {nama}, {sk_penempatan}, {unit}, {provinsi}, {kelompok}, {link_grup} agar pesan personal dan aman dari spam."
                 className="input-field w-full text-sm resize-y"
               />
+
+              {broadcastPreview && (
+                <div
+                  className="rounded-xl border p-2.5 text-xs space-y-1"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold" style={{ color: 'var(--accent-primary)' }}>
+                    <Eye className="h-3.5 w-3.5" />
+                    Pratinjau Pesan (Contoh: {broadcastPreview.sampleName})
+                  </div>
+                  <p className="whitespace-pre-wrap leading-relaxed max-h-28 overflow-y-auto" style={{ color: 'var(--text-primary)' }}>
+                    {broadcastPreview.rendered}
+                  </p>
+                </div>
+              )}
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 <div>

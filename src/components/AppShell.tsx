@@ -92,6 +92,12 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
   },
   {
+    key: 'whatsapp_hub',
+    label: 'WhatsApp',
+    icon: MessageCircle,
+    roles: ['super_admin'],
+  },
+  {
     key: 'sdm',
     label: 'SDM',
     icon: Users,
@@ -164,12 +170,6 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     label: 'Dokumen',
     icon: FolderOpen,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
-  },
-  {
-    key: 'whatsapp_hub',
-    label: 'WhatsApp',
-    icon: MessageCircle,
-    roles: ['super_admin', 'admin', 'admin_muslimah'],
   },
   {
     key: 'bobot_kinerja',

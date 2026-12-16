@@ -236,30 +236,180 @@ export function computeGroupAudit(
   };
 }
 
+export interface WaTemplatePlaceholderDef {
+  token: string;
+  label: string;
+  group: 'sk_penempatan' | 'identitas' | 'profil' | 'grup_waktu';
+  highlight?: boolean;
+}
+
+export const WA_TEMPLATE_PLACEHOLDERS: WaTemplatePlaceholderDef[] = [
+  // SK & Penempatan (Utama)
+  { token: '{sk_penempatan}', label: 'SK Penempatan', group: 'sk_penempatan', highlight: true },
+  { token: '{nomor_sk}', label: 'Nomor SK', group: 'sk_penempatan' },
+  { token: '{tanggal_sk}', label: 'Tanggal SK', group: 'sk_penempatan' },
+  { token: '{tanggal_mutasi}', label: 'Tgl Mutasi', group: 'sk_penempatan' },
+  { token: '{unit}', label: 'Unit Penempatan', group: 'sk_penempatan' },
+  { token: '{pulau}', label: 'Pulau', group: 'sk_penempatan' },
+  { token: '{provinsi}', label: 'Provinsi', group: 'sk_penempatan' },
+  { token: '{kabupaten}', label: 'Kab/Kota', group: 'sk_penempatan' },
+  { token: '{kecamatan}', label: 'Kecamatan', group: 'sk_penempatan' },
+  { token: '{wilayah}', label: 'Wilayah Lengkap', group: 'sk_penempatan' },
+  { token: '{kategori_wilayah}', label: 'Kategori Wilayah', group: 'sk_penempatan' },
+  // Identitas & Akun
+  { token: '{nama}', label: 'Nama Lengkap', group: 'identitas' },
+  { token: '{nama_gelar}', label: 'Nama + Gelar', group: 'identitas' },
+  { token: '{sapaan}', label: 'Ustadz/Ustadzah', group: 'identitas' },
+  { token: '{id_dai}', label: 'ID Dai', group: 'identitas' },
+  { token: '{gender}', label: 'Dai/Daiyah', group: 'identitas' },
+  { token: '{wa}', label: 'Nomor WA', group: 'identitas' },
+  { token: '{email}', label: 'Email', group: 'identitas' },
+  { token: '{status}', label: 'Status Keaktifan', group: 'identitas' },
+  { token: '{kelompok}', label: 'Kelompok / PJ Dai', group: 'identitas' },
+  // Profil & Pembinaan
+  { token: '{alumni}', label: 'Asal Alumni', group: 'profil' },
+  { token: '{tahun_diutus}', label: 'Tahun Diutus', group: 'profil' },
+  { token: '{marhalah}', label: 'Marhalah', group: 'profil' },
+  { token: '{nama_pimpinan}', label: 'Nama Pimpinan', group: 'profil' },
+  // Grup & Waktu
+  { token: '{nama_grup}', label: 'Nama Grup WA', group: 'grup_waktu' },
+  { token: '{link_grup}', label: 'Link Grup WA', group: 'grup_waktu' },
+  { token: '{tanggal_hari_ini}', label: 'Tanggal Hari Ini', group: 'grup_waktu' },
+  { token: '{bulan_ini}', label: 'Bulan & Tahun Ini', group: 'grup_waktu' },
+];
+
+export interface WaTemplateVarData {
+  nama?: string;
+  namaGelar?: string;
+  sapaan?: string;
+  id?: string;
+  gender?: string;
+  wa?: string;
+  email?: string;
+  status?: string;
+  kelompok?: string;
+  skPenempatan?: string;
+  nomorSk?: string;
+  tanggalSk?: string;
+  tanggalMutasi?: string;
+  unit?: string;
+  pulau?: string;
+  provinsi?: string;
+  kabupaten?: string;
+  kecamatan?: string;
+  wilayah?: string;
+  kategoriWilayah?: string;
+  alumni?: string;
+  tahunDiutus?: string;
+  marhalah?: string;
+  namaPimpinan?: string;
+  linkGrup?: string;
+  namaGrup?: string;
+}
+
+export function buildTemplateVarsFromUser(
+  user?: UserAccount,
+  kelompokNames?: string[] | string,
+  extras?: Partial<WaTemplateVarData>
+): WaTemplateVarData {
+  const kelompokStr = Array.isArray(kelompokNames)
+    ? kelompokNames.filter(Boolean).join(', ')
+    : String(kelompokNames || '');
+  if (!user) {
+    return {
+      kelompok: kelompokStr || '-',
+      ...extras,
+    };
+  }
+  const canonicalNama = getCanonicalDaiName(user);
+  const namaGelar =
+    String(user.profil?.namaLengkapBesertaGelar || '').trim() ||
+    [user.gelarDepan, canonicalNama, user.gelarBelakang].filter(Boolean).join(' ') ||
+    canonicalNama;
+  const skVal = String(user.skPenempatan || user.nomorSK || '').trim();
+  const wilayahParts = [
+    user.kecamatanPenempatan,
+    user.kabupatenPenempatan,
+    user.provinsiPenempatan,
+  ].filter(Boolean);
+
+  return {
+    nama: canonicalNama,
+    namaGelar,
+    sapaan: user.gender === 'P' ? 'Ustadzah' : 'Ustadz',
+    id: user.id,
+    gender: user.gender === 'P' ? 'Daiyah' : 'Dai',
+    wa: normalizeWhatsApp(user.whatsapp),
+    email: user.email || '',
+    status: user.statusKeaktifan || 'Aktif',
+    kelompok: kelompokStr || '-',
+    skPenempatan: skVal || '-',
+    nomorSk: String(user.nomorSK || user.skPenempatan || '-').trim(),
+    tanggalSk: String(user.tanggalSK || '-').trim(),
+    tanggalMutasi: String(user.tanggalMutasi || user.tanggalSK || '-').trim(),
+    unit: String(user.unitPenempatan || '-').trim(),
+    pulau: String(user.pulauPenempatan || '-').trim(),
+    provinsi: String(user.provinsiPenempatan || '-').trim(),
+    kabupaten: String(user.kabupatenPenempatan || '-').trim(),
+    kecamatan: String(user.kecamatanPenempatan || '-').trim(),
+    wilayah: wilayahParts.length > 0 ? wilayahParts.join(', ') : '-',
+    kategoriWilayah: String(user.kategoriWilayah || '-').trim(),
+    alumni: String(user.asalAlumni || user.profil?.alumni || user.profil?.almamater || '-').trim(),
+    tahunDiutus: String(user.tahunAngkatan || user.profil?.tahunDiutus || user.profil?.tahunTugasMulai || '-').trim(),
+    marhalah: String(user.profil?.marhalah || '-').trim(),
+    namaPimpinan: String(user.profil?.namaPimpinan || '-').trim(),
+    ...extras,
+  };
+}
+
 export function interpolateWaTemplate(
   template: string,
-  data: {
-    nama?: string;
-    id?: string;
-    provinsi?: string;
-    kabupaten?: string;
-    unit?: string;
-    kelompok?: string;
-    status?: string;
-    linkGrup?: string;
-    namaGrup?: string;
-  }
+  data: WaTemplateVarData
 ): string {
+  const now = new Date();
+  const tanggalHariIni = now.toLocaleDateString('id-ID', {
+    day: 'numeric',
+    month: 'long',
+    year: 'numeric',
+  });
+  const bulanIni = now.toLocaleDateString('id-ID', {
+    month: 'long',
+    year: 'numeric',
+  });
+  const wilayahFallback =
+    data.wilayah ||
+    [data.kecamatan, data.kabupaten, data.provinsi].filter((x) => x && x !== '-').join(', ') ||
+    '-';
+
   return String(template || '')
+    .replace(/\{sk_penempatan\}/gi, data.skPenempatan || data.nomorSk || '-')
+    .replace(/\{nomor_sk\}/gi, data.nomorSk || data.skPenempatan || '-')
+    .replace(/\{tanggal_sk\}/gi, data.tanggalSk || '-')
+    .replace(/\{tanggal_mutasi\}/gi, data.tanggalMutasi || '-')
+    .replace(/\{nama_gelar\}/gi, data.namaGelar || data.nama || '')
+    .replace(/\{sapaan\}/gi, data.sapaan || 'Ustadz/Ustadzah')
     .replace(/\{nama\}/gi, data.nama || '')
     .replace(/\{id_dai\}/gi, data.id || '')
+    .replace(/\{gender\}/gi, data.gender || '')
+    .replace(/\{wa\}/gi, data.wa || '')
+    .replace(/\{email\}/gi, data.email || '')
+    .replace(/\{pulau\}/gi, data.pulau || '')
     .replace(/\{provinsi\}/gi, data.provinsi || '')
     .replace(/\{kabupaten\}/gi, data.kabupaten || '')
+    .replace(/\{kecamatan\}/gi, data.kecamatan || '')
+    .replace(/\{wilayah\}/gi, wilayahFallback)
+    .replace(/\{kategori_wilayah\}/gi, data.kategoriWilayah || '')
     .replace(/\{unit\}/gi, data.unit || '')
     .replace(/\{kelompok\}/gi, data.kelompok || '-')
     .replace(/\{status\}/gi, data.status || '')
+    .replace(/\{alumni\}/gi, data.alumni || '-')
+    .replace(/\{tahun_diutus\}/gi, data.tahunDiutus || '-')
+    .replace(/\{marhalah\}/gi, data.marhalah || '-')
+    .replace(/\{nama_pimpinan\}/gi, data.namaPimpinan || '-')
     .replace(/\{link_grup\}/gi, data.linkGrup || '')
-    .replace(/\{nama_grup\}/gi, data.namaGrup || '');
+    .replace(/\{nama_grup\}/gi, data.namaGrup || '')
+    .replace(/\{tanggal_hari_ini\}/gi, tanggalHariIni)
+    .replace(/\{bulan_ini\}/gi, bulanIni);
 }
 
 export function parsePhoneListText(raw: string): string[] {

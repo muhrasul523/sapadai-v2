@@ -1093,6 +1093,21 @@ export interface WaGatewayMeta {
   apiKeyMasked: string;
   deviceKeyConfigured: boolean;
   deviceKeyMasked: string;
+  webhookSecretConfigured?: boolean;
+  webhookSecretMasked?: string;
+  lastWebhookAt?: string;
+  lastWebhookEvent?: string;
+  lastWebhookDevice?: string;
+  lastDevicePhone?: string;
+  lastDeviceName?: string;
+}
+
+export interface WaDeviceListItem {
+  deviceKey: string;
+  name: string;
+  phone: string;
+  status: string;
+  connected: boolean;
 }
 
 export interface WaDeviceStatusResponse {
@@ -1103,12 +1118,51 @@ export interface WaDeviceStatusResponse {
   pushName?: string;
   platform?: string;
   battery?: number | null;
+  groupCount?: number;
+  availableDevices?: WaDeviceListItem[];
   qrCode?: string;
   pairingCode?: string;
   message?: string;
   error?: string;
   gatewayMeta?: WaGatewayMeta;
   timestamp?: string;
+}
+
+export interface WaChatLogMessage {
+  id: string;
+  timestamp: string;
+  timestampMs: number;
+  direction: 'IN' | 'OUT';
+  chatType: 'private' | 'group';
+  chatJid: string;
+  chatName: string;
+  senderPhone: string;
+  senderName: string;
+  messageType: string;
+  messageText: string;
+  charCount: number;
+  messageId: string;
+  deviceKey: string;
+  status: string;
+}
+
+export interface WaGroupActivitySenderStat {
+  phone: string;
+  senderName: string;
+  messageCount: number;
+  charCount: number;
+  avgChars: number;
+  firstMessageMs: number;
+  lastMessageMs: number;
+  lastMessageAt: string;
+}
+
+export interface WaGroupActivityGroupStat {
+  groupJid: string;
+  groupName: string;
+  totalMessages: number;
+  totalChars: number;
+  senders: WaGroupActivitySenderStat[];
 }
 
 export interface WaQrResponse {
