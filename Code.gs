@@ -3571,14 +3571,18 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds, queryObj) {
     var contentType = String(headers['Content-Type'] || headers['content-type'] || '').toLowerCase();
 
     // Jika endpoint langsung mengembalikan gambar biner (mis. PNG/SVG QR Code)
-    if (code >= 200 && code < 300 && contentType.indexOf('image/') === 0) {
-      var mimeClean = contentType.split(';')[0].trim() || 'image/png';
-      var b64Img = Utilities.base64Encode(res.getBlob().getBytes());
-      return {
-        ok: true,
-        status: code,
-        data: { qr_image: 'data:' + mimeClean + ';base64,' + b64Img }
-      };
+    if (code >= 200 && code < 300 && contentType.indexOf('json') === -1) {
+      var rawBytes = res.getBlob().getBytes();
+      var magicMime = waDetectImageMimeFromBytes_(rawBytes);
+      if (contentType.indexOf('image/') === 0 || magicMime) {
+        var mimeClean = magicMime || contentType.split(';')[0].trim() || 'image/png';
+        var b64Img = Utilities.base64Encode(rawBytes);
+        return {
+          ok: true,
+          status: code,
+          data: { qr_image: 'data:' + mimeClean + ';base64,' + b64Img }
+        };
+      }
     }
 
     var text = res.getContentText() || '';
@@ -3750,31 +3754,66 @@ function waDecodeQueryParam_(urlStr, paramName) {
   }
 }
 
+function waDetectImageMimeFromBytes_(bytes) {
+  if (!bytes || bytes.length < 12) return '';
+  var b0 = bytes[0] & 0xff;
+  var b1 = bytes[1] & 0xff;
+  var b2 = bytes[2] & 0xff;
+  var b3 = bytes[3] & 0xff;
+  if (b0 === 0x89 && b1 === 0x50 && b2 === 0x4e && b3 === 0x47) return 'image/png';
+  if (b0 === 0xff && b1 === 0xd8 && b2 === 0xff) return 'image/jpeg';
+  if (b0 === 0x47 && b1 === 0x49 && b2 === 0x46) return 'image/gif';
+  if (b0 === 0x52 && b1 === 0x49 && b2 === 0x46 && b3 === 0x46) return 'image/webp';
+  return '';
+}
+
 function waFetchRemoteQrAsDataUrl_(imgUrl, apiKey) {
+  var baseUrl = getProp_('WAPISENDER_BASE_URL', 'https://wapisender.id/api').toLowerCase();
+  var targetLower = String(imgUrl || '').toLowerCase();
+  var sameHost = false;
   try {
-    var fetchRes = UrlFetchApp.fetch(imgUrl, {
-      method: 'get',
-      headers: apiKey ? { Authorization: 'Bearer ' + apiKey } : {},
-      muteHttpExceptions: true,
-      followRedirects: true
-    });
-    var code = fetchRes.getResponseCode();
-    if (code >= 200 && code < 300) {
-      var h = fetchRes.getHeaders() || {};
-      var ct = String(h['Content-Type'] || h['content-type'] || '').toLowerCase();
-      if (ct.indexOf('image/') === 0) {
-        var mime = ct.split(';')[0].trim();
+    var mBase = baseUrl.match(/^https?:\/\/([^\/]+)/);
+    var mTarget = targetLower.match(/^https?:\/\/([^\/]+)/);
+    if (mBase && mTarget && mBase[1] === mTarget[1]) sameHost = true;
+  } catch (e) {}
+
+  var headerModes = sameHost && apiKey
+    ? [{ Authorization: 'Bearer ' + apiKey }, {}]
+    : [{}, apiKey ? { Authorization: 'Bearer ' + apiKey } : null];
+
+  for (var hIdx = 0; hIdx < headerModes.length; hIdx++) {
+    if (!headerModes[hIdx]) continue;
+    try {
+      var fetchRes = UrlFetchApp.fetch(imgUrl, {
+        method: 'get',
+        headers: headerModes[hIdx],
+        muteHttpExceptions: true,
+        followRedirects: true
+      });
+      var code = fetchRes.getResponseCode();
+      if (code >= 200 && code < 300) {
+        var h = fetchRes.getHeaders() || {};
+        var ct = String(h['Content-Type'] || h['content-type'] || '').toLowerCase();
         var bytes = fetchRes.getBlob().getBytes();
-        if (bytes && bytes.length > 64) {
-          return 'data:' + mime + ';base64,' + Utilities.base64Encode(bytes);
+        var magicMime = waDetectImageMimeFromBytes_(bytes);
+        if (ct.indexOf('image/') === 0 || magicMime) {
+          var mime = magicMime || ct.split(';')[0].trim() || 'image/png';
+          if (bytes && bytes.length > 64) {
+            return 'data:' + mime + ';base64,' + Utilities.base64Encode(bytes);
+          }
+        }
+        var bodyTxt = String(fetchRes.getContentText() || '').trim();
+        var svgMatch = bodyTxt.match(/<svg[\s\S]*?<\/svg>/i);
+        if (svgMatch && svgMatch[0]) {
+          return 'data:image/svg+xml;base64,' + Utilities.base64Encode(svgMatch[0]);
+        }
+        var dataImgMatch = bodyTxt.match(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+/);
+        if (dataImgMatch && dataImgMatch[0]) {
+          return dataImgMatch[0].replace(/\s+/g, '');
         }
       }
-      var bodyTxt = String(fetchRes.getContentText() || '').trim();
-      if (bodyTxt.indexOf('<svg') === 0) {
-        return 'data:image/svg+xml;base64,' + Utilities.base64Encode(bodyTxt);
-      }
-    }
-  } catch (e) {}
+    } catch (e) {}
+  }
   return '';
 }
 
@@ -3783,64 +3822,120 @@ function waExtractQrFields_(raw) {
   var qrImage = '';
   var apiKey = getProp_('WAPISENDER_API_KEY', '').trim();
 
+  var priorityKeys = [
+    'qr', 'qr_raw', 'qr_text', 'qr_string', 'qrString',
+    'qr_code', 'qrCode', 'qrcode', 'code',
+    'qr_image', 'qrImage', 'qr_base64', 'qrBase64',
+    'qr_url', 'qrUrl', 'qr_svg', 'qrSvg', 'qr_png', 'qrPng', 'qr_data', 'qrData',
+    'image', 'image_url', 'imageUrl', 'qrcode_url', 'base64', 'svg', 'src', 'url', 'link'
+  ];
+  var ignoredKeys = {
+    message: true, msg: true, status: true, error: true, err: true,
+    name: true, label: true, push_name: true, pushName: true, device_name: true,
+    device_key: true, deviceKey: true, api_key: true, apiKey: true, token: true,
+    phone: true, number: true, phone_number: true, jid: true, platform: true, os: true,
+    webhook: true, webhook_url: true, created_at: true, updated_at: true, id: true, device_id: true
+  };
+
   var candidates = [];
+  var seenVals = {};
+  function addCandidate(key, val, isPriority) {
+    var s = String(val || '').trim();
+    if (!s || seenVals[s]) return;
+    seenVals[s] = true;
+    candidates.push({ key: key, val: s, priority: isPriority });
+  }
+
   function collectFromObj(o, depth) {
-    if (!o || depth > 3) return;
+    if (!o || depth > 4) return;
     if (typeof o === 'string') {
-      candidates.push({ key: 'raw', val: o });
+      addCandidate('raw', o, true);
       return;
     }
-    if (typeof o !== 'object' || Array.isArray(o)) return;
-    var keys = ['qr', 'qr_raw', 'qr_text', 'qr_string', 'qrString', 'qr_code', 'qrcode', 'code', 'qr_image', 'qrImage', 'qr_base64', 'qrBase64', 'image', 'base64', 'url'];
-    for (var i = 0; i < keys.length; i++) {
-      var k = keys[i];
-      if (typeof o[k] === 'string' && o[k].trim()) {
-        candidates.push({ key: k, val: o[k].trim() });
+    if (typeof o !== 'object') return;
+    if (Array.isArray(o)) {
+      for (var a = 0; a < Math.min(o.length, 5); a++) collectFromObj(o[a], depth + 1);
+      return;
+    }
+
+    var visitedKey = {};
+    for (var i = 0; i < priorityKeys.length; i++) {
+      var pk = priorityKeys[i];
+      if (o[pk] === undefined || o[pk] === null) continue;
+      visitedKey[pk] = true;
+      if (typeof o[pk] === 'string' && o[pk].trim()) {
+        addCandidate(pk, o[pk], true);
+      } else if (typeof o[pk] === 'object') {
+        collectFromObj(o[pk], depth + 1);
       }
     }
-    if (o.data && typeof o.data === 'object') collectFromObj(o.data, depth + 1);
-    if (o.device && typeof o.device === 'object') collectFromObj(o.device, depth + 1);
-    if (o.result && typeof o.result === 'object') collectFromObj(o.result, depth + 1);
+
+    var allKeys = Object.keys(o);
+    for (var j = 0; j < allKeys.length; j++) {
+      var k = allKeys[j];
+      if (visitedKey[k] || ignoredKeys[k]) continue;
+      var v = o[k];
+      if (typeof v === 'string' && v.trim()) {
+        var kl = k.toLowerCase();
+        var looksQrKey = kl.indexOf('qr') !== -1 || kl.indexOf('img') !== -1 || kl.indexOf('image') !== -1 || kl.indexOf('svg') !== -1 || kl.indexOf('base64') !== -1;
+        addCandidate(k, v, looksQrKey);
+      } else if (v && typeof v === 'object') {
+        collectFromObj(v, depth + 1);
+      }
+    }
   }
   collectFromObj(raw, 0);
 
+  // Urutkan agar field prioritas QR diproses lebih dulu
+  candidates.sort(function(a, b) {
+    return (b.priority ? 1 : 0) - (a.priority ? 1 : 0);
+  });
+
   for (var c = 0; c < candidates.length; c++) {
-    var val = String(candidates[c].val || '').trim();
+    var cand = candidates[c];
+    var val = String(cand.val || '').trim().replace(/\\\//g, '/');
     if (!val) continue;
 
+    // 0) HTML/snippet yang mengandung <img src="data:image/..."> atau <svg>...</svg>
+    if (val.indexOf('<img') !== -1 || val.indexOf('<svg') !== -1) {
+      var imgTagMatch = val.match(/data:image\/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+/i);
+      if (imgTagMatch && imgTagMatch[0]) {
+        if (!qrImage) qrImage = imgTagMatch[0].replace(/\s+/g, '');
+        continue;
+      }
+      var svgTagMatch = val.match(/<svg[\s\S]*?<\/svg>/i);
+      if (svgTagMatch && svgTagMatch[0]) {
+        if (!qrImage) qrImage = 'data:image/svg+xml;base64,' + Utilities.base64Encode(svgTagMatch[0]);
+        continue;
+      }
+    }
+
     // 1) Data URI gambar (PNG/JPEG/SVG/WebP)
-    if (val.indexOf('data:image/') === 0) {
+    if (/^data:image\//i.test(val)) {
       var cleaned = val.replace(/\s+/g, '');
-      // Perbaiki double-prefix data:image/...;base64,data:image/...
-      var secondIdx = cleaned.indexOf('data:image/', 12);
+      var secondIdx = cleaned.toLowerCase().indexOf('data:image/', 12);
       if (secondIdx !== -1) cleaned = cleaned.slice(secondIdx);
       if (!qrImage) qrImage = cleaned;
       continue;
     }
 
-    // 2) Raw SVG markup
-    if (val.indexOf('<svg') === 0) {
-      if (!qrImage) qrImage = 'data:image/svg+xml;base64,' + Utilities.base64Encode(val);
-      continue;
-    }
-
-    // 3) URL gambar atau generator QR (mis. chart.googleapis.com / qrserver / wapisender URL)
+    // 2) URL gambar atau generator QR (mis. chart.googleapis.com / qrserver / wapisender URL)
     if (/^https?:\/\//i.test(val)) {
-      var embedded = waDecodeQueryParam_(val, 'chl') || waDecodeQueryParam_(val, 'data') || waDecodeQueryParam_(val, 'text');
+      var embedded = waDecodeQueryParam_(val, 'chl') || waDecodeQueryParam_(val, 'data') || waDecodeQueryParam_(val, 'text') || waDecodeQueryParam_(val, 'qr') || waDecodeQueryParam_(val, 'code');
       if (embedded && embedded.length >= 12) {
         if (!qrString) qrString = embedded;
         continue;
       }
-      if (!qrImage) {
+      if (!qrImage && cand.priority) {
         var proxied = waFetchRemoteQrAsDataUrl_(val, apiKey);
         if (proxied) qrImage = proxied;
       }
       continue;
     }
 
-    // 4) Raw Base64 PNG/JPEG/GIF/WebP/SVG tanpa prefix data:image/
-    var compact = val.replace(/\s+/g, '');
-    if (compact.length > 120 && /^[A-Za-z0-9+/=]+$/.test(compact)) {
+    // 3) Raw Base64 PNG/JPEG/GIF/WebP/SVG tanpa prefix data:image/
+    var compact = val.replace(/^base64,/i, '').replace(/\s+/g, '');
+    if (compact.length > 80 && /^[A-Za-z0-9+/=_-]+$/.test(compact)) {
       if (compact.indexOf('iVBORw0KGgo') === 0) {
         if (!qrImage) qrImage = 'data:image/png;base64,' + compact;
         continue;
@@ -3863,8 +3958,9 @@ function waExtractQrFields_(raw) {
       }
     }
 
-    // 5) Raw WhatsApp QR string (contoh: "2@xxxx,xxxx,xxxx,xxxx")
-    if (val.length >= 16 && val.indexOf('<!DOCTYPE') === -1 && val.indexOf('<html') === -1) {
+    // 4) Raw WhatsApp QR string (contoh: "2@xxxx,xxxx,xxxx,xxxx")
+    var looksWaQrPayload = /^[0-9]+@[^\s]{12,}/.test(val) || (cand.priority && val.length >= 18 && val.indexOf(' ') === -1 && val.indexOf('<!DOCTYPE') === -1 && val.indexOf('<html') === -1);
+    if (looksWaQrPayload) {
       if (!qrString) qrString = val;
     }
   }
@@ -3989,15 +4085,21 @@ function waGetStatus_(payload) {
         rawState === 'authenticated' ||
         rawState === 'open'
       );
+      var infoQr = isConn ? { qrString: '', qrImage: '' } : waExtractQrFields_(res.data);
       return {
         ok: true,
         connected: isConn,
-        status: isConn ? 'connected' : (rawState || 'disconnected'),
+        status: isConn ? 'connected' : ((infoQr.qrString || infoQr.qrImage) ? 'need_scan' : (rawState || 'disconnected')),
         phone: normalizeWhatsApp_(String(obj.phone || obj.number || obj.phone_number || obj.jid || '').split('@')[0].split(':')[0]) || meta.lastDevicePhone,
         pushName: String(obj.name || obj.push_name || obj.pushName || obj.device_name || obj.label || '').trim() || meta.lastDeviceName,
         platform: String(obj.platform || obj.os || '').trim(),
+        qrCode: infoQr.qrString || infoQr.qrImage || '',
         availableDevices: availableDevices,
-        message: isConn ? 'Perangkat WhatsApp terhubung dan siap digunakan.' : 'Perangkat belum terhubung. Silakan Scan QR atau gunakan Passkey.',
+        message: isConn
+          ? 'Perangkat WhatsApp terhubung dan siap digunakan.'
+          : ((infoQr.qrString || infoQr.qrImage)
+            ? 'Perangkat siap ditautkan. Silakan Scan QR Code di bawah menggunakan WhatsApp HP.'
+            : 'Perangkat belum terhubung. Silakan Scan QR atau gunakan Passkey.'),
         gatewayMeta: meta,
         timestamp: nowWita_()
       };
@@ -4007,8 +4109,6 @@ function waGetStatus_(payload) {
   }
 
   // 3) Probe definitif Wapisender: /device/qr (GET & POST)
-  //    - Jika sudah konek -> Wapisender mengembalikan "Device already connected" (atau connected: true)
-  //    - Jika belum konek -> Wapisender mengembalikan QR Code (200 OK) -> status 'need_scan' (BUKAN error!)
   var qrProbeAttempts = [
     { method: 'GET', path: '/device/qr' },
     { method: 'POST', path: '/device/qr' }
@@ -4026,7 +4126,7 @@ function waGetStatus_(payload) {
         status: qConn ? 'connected' : 'need_scan',
         phone: normalizeWhatsApp_(String(qObj.phone || qObj.number || '').split('@')[0].split(':')[0]) || meta.lastDevicePhone,
         pushName: String(qObj.name || qObj.push_name || '').trim() || meta.lastDeviceName,
-        qrCode: extracted.qrImage || extracted.qrString || '',
+        qrCode: extracted.qrString || extracted.qrImage || '',
         availableDevices: availableDevices,
         message: qConn
           ? 'Perangkat WhatsApp terhubung dan aktif di Wapisender.'
@@ -4075,23 +4175,35 @@ function waGetStatus_(payload) {
   };
 }
 
+function waSummarizeQrAttempt_(label, res) {
+  if (!res) return label + ': kosong';
+  if (res.ok) {
+    var obj = waExtractObj_(res.data);
+    var keys = (obj && typeof obj === 'object') ? Object.keys(obj).slice(0, 8).join(',') : typeof res.data;
+    var msg = (obj && (obj.message || obj.status)) ? String(obj.message || obj.status).slice(0, 70) : '';
+    return label + ' (200' + (msg ? ': ' + msg : '') + (keys ? ' [' + keys + ']' : '') + ')';
+  }
+  return label + ' (' + String(res.error || ('HTTP ' + res.status)).slice(0, 90) + ')';
+}
+
 function waGetQr_(payload) {
   var guard = assertWaRole_(payload);
   if (!guard.ok) return guard;
   var meta = waGetGatewayMeta_();
-  var attempts = [
-    { method: 'GET', path: '/device/qr' },
-    { method: 'POST', path: '/device/qr' },
-    { method: 'POST', path: '/device/connect' },
-    { method: 'GET', path: '/device/connect' }
-  ];
-  var lastErr = '';
-  for (var i = 0; i < attempts.length; i++) {
-    var res = wapisenderApiRequest_(attempts[i].method, attempts[i].path, attempts[i].method === 'POST' ? { method: 'qr' } : null);
+  var diag = [];
+
+  function inspectResponse(label, res) {
+    if (!res) return null;
     if (res.ok) {
       var obj = waExtractObj_(res.data);
       var rawState = String(obj.status || obj.connection_status || obj.state || '').toLowerCase();
-      var isConn = Boolean(obj.connected === true || obj.is_connected === true || rawState === 'connected' || rawState === 'online');
+      var isConn = Boolean(
+        obj.connected === true ||
+        obj.is_connected === true ||
+        rawState === 'connected' ||
+        rawState === 'online' ||
+        rawState === 'authenticated'
+      );
       var extracted = waExtractQrFields_(res.data);
       if (isConn || extracted.qrString || extracted.qrImage) {
         return {
@@ -4107,28 +4219,77 @@ function waGetQr_(payload) {
           timestamp: nowWita_()
         };
       }
-      var keysFound = (obj && typeof obj === 'object') ? Object.keys(obj).join(', ') : typeof res.data;
-      lastErr = 'Respons QR Wapisender belum memuat gambar/kode QR (field: ' + keysFound + '). Coba klik Segarkan QR beberapa detik lagi.';
-    } else {
-      lastErr = String(res.error || '');
-      if (/already\s+connected/i.test(lastErr)) {
-        return {
-          ok: true,
-          connected: true,
-          status: 'connected',
-          qrImage: '',
-          qrString: '',
-          message: 'Perangkat WhatsApp sudah terhubung dan aktif di Wapisender.',
-          gatewayMeta: meta,
-          timestamp: nowWita_()
-        };
-      }
-      if (res.status === 401 || res.status === 403) break;
+      diag.push(waSummarizeQrAttempt_(label, res));
+      return null;
+    }
+    var errText = String(res.error || '');
+    if (/already\s+connected/i.test(errText)) {
+      return {
+        ok: true,
+        connected: true,
+        status: 'connected',
+        qrImage: '',
+        qrString: '',
+        message: 'Perangkat WhatsApp sudah terhubung dan aktif di Wapisender.',
+        gatewayMeta: meta,
+        timestamp: nowWita_()
+      };
+    }
+    diag.push(waSummarizeQrAttempt_(label, res));
+    return null;
+  }
+
+  // Langkah 1: Coba langsung ambil QR yang sudah aktif (GET /device/qr lalu POST /device/qr)
+  var r1 = wapisenderApiRequest_('GET', '/device/qr', null);
+  var hit1 = inspectResponse('GET /device/qr', r1);
+  if (hit1) return hit1;
+  if (r1.status === 401 || r1.status === 403) {
+    return { ok: false, error: r1.error || 'API Key Wapisender tidak valid.', gatewayMeta: meta, timestamp: nowWita_() };
+  }
+
+  var r2 = wapisenderApiRequest_('POST', '/device/qr', {});
+  var hit2 = inspectResponse('POST /device/qr', r2);
+  if (hit2) return hit2;
+
+  // Langkah 2: Jalankan POST /device/connect untuk memulai sesi WhatsApp & membangkitkan QR
+  // (Catatan: GET /device/connect TIDAK didukung oleh Wapisender — hanya POST!)
+  var connectInitiated = false;
+  var connectPayloads = [{}, { method: 'qr' }];
+  for (var cp = 0; cp < connectPayloads.length; cp++) {
+    var rConn = wapisenderApiRequest_('POST', '/device/connect', connectPayloads[cp]);
+    var hitConn = inspectResponse('POST /device/connect', rConn);
+    if (hitConn) return hitConn;
+    if (rConn.ok) {
+      connectInitiated = true;
+      break;
+    }
+    if (rConn.status === 401 || rConn.status === 403) {
+      return { ok: false, error: rConn.error || 'API Key Wapisender tidak valid.', gatewayMeta: meta, timestamp: nowWita_() };
     }
   }
+
+  // Langkah 3: Jika sesi baru dihidupkan lewat POST /device/connect, tunggu sebentar lalu ambil QR dari /device/qr & /device/info
+  if (connectInitiated) {
+    for (var retry = 0; retry < 2; retry++) {
+      Utilities.sleep(retry === 0 ? 2500 : 2000);
+      var rAfterQr = wapisenderApiRequest_('GET', '/device/qr', null);
+      var hitAfterQr = inspectResponse('GET /device/qr#' + (retry + 2), rAfterQr);
+      if (hitAfterQr) return hitAfterQr;
+
+      var rAfterPostQr = wapisenderApiRequest_('POST', '/device/qr', {});
+      var hitAfterPostQr = inspectResponse('POST /device/qr#' + (retry + 2), rAfterPostQr);
+      if (hitAfterPostQr) return hitAfterPostQr;
+    }
+  }
+
+  // Langkah 4: Cek juga /device/info barangkali QR disematkan di object info perangkat
+  var rInfo = wapisenderApiRequest_('POST', '/device/info', {});
+  var hitInfo = inspectResponse('POST /device/info', rInfo);
+  if (hitInfo) return hitInfo;
+
   return {
     ok: false,
-    error: lastErr || 'QR Code belum tersedia dari Wapisender. Pastikan Device Key aktif atau cek panel wapisender.id.',
+    error: 'QR Code belum tersedia dari Wapisender. Detail respons: ' + diag.slice(0, 4).join(' | '),
     gatewayMeta: meta,
     timestamp: nowWita_()
   };
