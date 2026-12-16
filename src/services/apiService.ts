@@ -3769,11 +3769,55 @@ export const apiService = {
     return { ok: false, error: res.error || `Gagal menjalankan perintah ${command}.` };
   },
 
+  async waUploadAttachment(params: {
+    fileName: string;
+    mimeType: string;
+    base64: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{
+    ok: boolean;
+    fileId?: string;
+    url?: string;
+    fileName?: string;
+    mimeType?: string;
+    mediaType?: 'image' | 'document' | 'video' | 'audio';
+    sizeBytes?: number;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('waUploadAttachment', {
+      fileName: params.fileName,
+      mimeType: params.mimeType,
+      base64: params.base64,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Super Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.data) {
+      return {
+        ok: Boolean(res.data.ok),
+        fileId: String(res.data.fileId || ''),
+        url: String(res.data.url || ''),
+        fileName: String(res.data.fileName || params.fileName),
+        mimeType: String(res.data.mimeType || params.mimeType),
+        mediaType: (res.data.mediaType as 'image' | 'document' | 'video' | 'audio') || 'document',
+        sizeBytes: Number(res.data.sizeBytes || 0),
+        error: res.data.error ? String(res.data.error) : res.error,
+      };
+    }
+    return { ok: false, error: res.error || 'Gagal mengunggah file lampiran WhatsApp.' };
+  },
+
   async waSendMessage(params: {
     to?: string;
     group?: string;
     targetName?: string;
     message: string;
+    mediaUrl?: string;
+    mediaType?: 'image' | 'document' | 'video' | 'audio';
+    mediaFilename?: string;
+    mediaMimeType?: string;
     simulateTyping?: boolean;
     isPriority?: boolean;
     actorId?: string;
@@ -3785,6 +3829,10 @@ export const apiService = {
       group: params.group || '',
       targetName: params.targetName || '',
       message: params.message,
+      mediaUrl: params.mediaUrl || '',
+      mediaType: params.mediaType || '',
+      mediaFilename: params.mediaFilename || '',
+      mediaMimeType: params.mediaMimeType || '',
       simulateTyping: Boolean(params.simulateTyping),
       isPriority: params.isPriority !== false,
       actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,

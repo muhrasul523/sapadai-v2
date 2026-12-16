@@ -1,9 +1,11 @@
+import * as XLSX from 'xlsx';
 import type {
   KelompokDai,
   UserAccount,
   WaGroupAuditRule,
   WaLiveGroupItem,
   WaLiveGroupParticipant,
+  WaMediaAttachment,
   WaSpecialContact,
 } from '../../types/sapadai';
 import { normalizeWhatsApp } from '../../utils/formatters';
@@ -428,4 +430,407 @@ export function randomDelayMs(minSec: number, maxSec: number): number {
   const lo = Math.max(1, Math.min(minSec, maxSec));
   const hi = Math.max(lo, Math.max(minSec, maxSec));
   return Math.round((lo + Math.random() * (hi - lo)) * 1000);
+}
+
+export interface ImportedWaRecipient {
+  wa: string;
+  nama: string;
+  unit: string;
+  provinsi: string;
+  kelompok: string;
+  keterangan: string;
+}
+
+/**
+ * Parse teks manual / copas (mendukung daftar nomor biasa, "Nama - 0812...", "0812..., Nama", atau salinan kolom Excel).
+ */
+export function parseManualRecipientsText(raw: string): ImportedWaRecipient[] {
+  const lines = String(raw || '')
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const map = new Map<string, ImportedWaRecipient>();
+
+  const register = (waRaw: string, namaRaw?: string, unit?: string, provinsi?: string, kelompok?: string) => {
+    const wa = normalizeWhatsApp(waRaw);
+    if (!wa || wa.length < 10 || wa.length > 15) return;
+    if (map.has(wa)) return;
+    const cleanNama = String(namaRaw || '').trim();
+    map.set(wa, {
+      wa,
+      nama: cleanNama && cleanNama !== wa ? cleanNama : wa,
+      unit: String(unit || '').trim(),
+      provinsi: String(provinsi || '').trim(),
+      kelompok: String(kelompok || '').trim(),
+      keterangan: 'Impor Manual',
+    });
+  };
+
+  for (const line of lines) {
+    // Cek jika 1 baris berisi beberapa nomor dipisah koma tanpa nama (contoh: "0812..., 0813..., 0852...")
+    const commaTokens = line.split(/[,;]+/).map((t) => t.trim()).filter(Boolean);
+    const allLookLikePhones =
+      commaTokens.length > 1 &&
+      commaTokens.every((t) => {
+        const digits = t.replace(/\D+/g, '');
+        return digits.length >= 10 && digits.length <= 15 && !/[a-zA-Z]{2,}/.test(t);
+      });
+    if (allLookLikePhones) {
+      commaTokens.forEach((tok) => register(tok));
+      continue;
+    }
+
+    // Cek pemisah tab / pipa / titik-koma / koma / strip
+    const parts = line.includes('\t')
+      ? line.split('\t').map((p) => p.trim())
+      : line.includes('|')
+        ? line.split('|').map((p) => p.trim())
+        : line.includes(';')
+          ? line.split(';').map((p) => p.trim())
+          : line.includes(',')
+            ? line.split(',').map((p) => p.trim())
+            : line.split(/\s+[-–—]\s+/).map((p) => p.trim());
+
+    if (parts.length >= 2) {
+      // Cari kolom mana yang merupakan nomor WA
+      let phoneIdx = -1;
+      for (let i = 0; i < parts.length; i++) {
+        const norm = normalizeWhatsApp(parts[i]);
+        if (norm.length >= 10 && norm.length <= 15 && !/[a-zA-Z]{3,}/.test(parts[i])) {
+          phoneIdx = i;
+          break;
+        }
+      }
+      if (phoneIdx !== -1) {
+        const otherParts = parts.filter((_, idx) => idx !== phoneIdx);
+        register(parts[phoneIdx], otherParts[0] || '', otherParts[1] || '', otherParts[2] || '', otherParts[3] || '');
+        continue;
+      }
+    }
+
+    // Fallback: cari pola nomor HP di dalam baris
+    const match = line.match(/(?:\+?62|0)?8\d[\d\s\-().]{7,16}/);
+    if (match) {
+      const waRaw = match[0];
+      const namaPart = line.replace(waRaw, '').replace(/^[\s\-–—,:;|]+|[\s\-–—,:;|]+$/g, '').trim();
+      register(waRaw, namaPart);
+    }
+  }
+
+  return Array.from(map.values());
+}
+
+/**
+ * Unduh template Excel (.xlsx) untuk impor penerima Broadcast atau peserta Grup WA.
+ */
+export function downloadWaRecipientsExcelTemplate(kind: 'broadcast' | 'group'): void {
+  const rows =
+    kind === 'broadcast'
+      ? [
+          {
+            Nama: 'Ustadz Ahmad Fauzi',
+            Nomor_WA: '6281234567890',
+            Unit: 'DPD Makassar',
+            Provinsi: 'Sulawesi Selatan',
+            Kelompok: 'Kelompok 1',
+            Keterangan: 'Contoh baris 1 (hapus/ganti dengan data asli)',
+          },
+          {
+            Nama: 'Ustadzah Fatimah Azzahra',
+            Nomor_WA: '085298765432',
+            Unit: 'MWC Gowa',
+            Provinsi: 'Sulawesi Selatan',
+            Kelompok: 'Kelompok 2',
+            Keterangan: 'Format 08... otomatis diubah ke 628...',
+          },
+        ]
+      : [
+          {
+            Nama: 'Ustadz Ahmad Fauzi',
+            Nomor_WA: '6281234567890',
+            Keterangan: 'Koordinator Wilayah',
+          },
+          {
+            Nama: 'Ustadzah Fatimah Azzahra',
+            Nomor_WA: '085298765432',
+            Keterangan: 'Peserta Grup',
+          },
+        ];
+
+  const ws = XLSX.utils.json_to_sheet(rows);
+  ws['!cols'] =
+    kind === 'broadcast'
+      ? [{ wch: 28 }, { wch: 18 }, { wch: 22 }, { wch: 20 }, { wch: 18 }, { wch: 36 }]
+      : [{ wch: 28 }, { wch: 18 }, { wch: 28 }];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, kind === 'broadcast' ? 'Penerima_Broadcast' : 'Peserta_Grup');
+  XLSX.writeFile(
+    wb,
+    kind === 'broadcast'
+      ? 'Template_Penerima_Broadcast_WA_SAPADAI.xlsx'
+      : 'Template_Peserta_Grup_WA_SAPADAI.xlsx'
+  );
+}
+
+/**
+ * Parse file Excel (.xlsx / .xls / .csv) menjadi daftar penerima valid ternormalisasi.
+ */
+export async function parseWaRecipientsExcelFile(file: File): Promise<{
+  items: ImportedWaRecipient[];
+  skipped: number;
+  error?: string;
+}> {
+  try {
+    const buf = await file.arrayBuffer();
+    const wb = XLSX.read(buf, { type: 'array' });
+    const firstSheetName = wb.SheetNames[0];
+    if (!firstSheetName) {
+      return { items: [], skipped: 0, error: 'Sheet Excel tidak ditemukan.' };
+    }
+    const ws = wb.Sheets[firstSheetName];
+    const rows = XLSX.utils.sheet_to_json<Record<string, unknown>>(ws, { defval: '' });
+    if (!rows || rows.length === 0) {
+      return { items: [], skipped: 0, error: 'File Excel kosong atau tidak memiliki baris data.' };
+    }
+
+    const pickField = (row: Record<string, unknown>, candidates: string[]): string => {
+      const entries = Object.entries(row);
+      for (const cand of candidates) {
+        const lowerCand = cand.toLowerCase();
+        for (const [k, v] of entries) {
+          const cleanK = k.trim().toLowerCase().replace(/[\s_.-]+/g, '');
+          if (cleanK === lowerCand.replace(/[\s_.-]+/g, '')) {
+            return String(v ?? '').trim();
+          }
+        }
+      }
+      // Partial match fallback
+      for (const cand of candidates) {
+        const lowerCand = cand.toLowerCase();
+        for (const [k, v] of entries) {
+          if (k.trim().toLowerCase().includes(lowerCand)) {
+            return String(v ?? '').trim();
+          }
+        }
+      }
+      return '';
+    };
+
+    const map = new Map<string, ImportedWaRecipient>();
+    let skipped = 0;
+
+    for (const row of rows) {
+      const rawWa = pickField(row, [
+        'nomor_wa',
+        'no_wa',
+        'whatsapp',
+        'wa',
+        'nomor',
+        'phone',
+        'hp',
+        'no_hp',
+        'telepon',
+        'telp',
+      ]);
+      const wa = normalizeWhatsApp(rawWa);
+      if (!wa || wa.length < 10 || wa.length > 15) {
+        skipped++;
+        continue;
+      }
+      if (map.has(wa)) continue;
+      const nama =
+        pickField(row, ['nama_lengkap', 'nama', 'name', 'peserta', 'penerima', 'kontak']) || wa;
+      const unit = pickField(row, ['unit', 'unit_penempatan', 'instansi', 'lembaga']);
+      const provinsi = pickField(row, ['provinsi', 'wilayah', 'daerah']);
+      const kelompok = pickField(row, ['kelompok', 'grup', 'group']);
+      const keterangan = pickField(row, ['keterangan', 'catatan', 'jabatan', 'status']) || 'Impor Excel';
+      map.set(wa, { wa, nama, unit, provinsi, kelompok, keterangan });
+    }
+
+    return { items: Array.from(map.values()), skipped };
+  } catch (err) {
+    return {
+      items: [],
+      skipped: 0,
+      error: err instanceof Error ? err.message : 'Gagal membaca file Excel/CSV.',
+    };
+  }
+}
+
+export function inferWaMediaType(
+  mimeType: string,
+  fileName: string
+): 'image' | 'document' | 'video' | 'audio' {
+  const m = String(mimeType || '').toLowerCase();
+  const f = String(fileName || '').toLowerCase();
+  if (m.startsWith('image/') || /\.(jpg|jpeg|png|gif|webp|bmp)$/i.test(f)) return 'image';
+  if (m.startsWith('video/') || /\.(mp4|mov|mkv|webm|3gp)$/i.test(f)) return 'video';
+  if (m.startsWith('audio/') || /\.(mp3|ogg|wav|m4a|aac|opus)$/i.test(f)) return 'audio';
+  return 'document';
+}
+
+export function formatFileSizeBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+export function readFileAsWaAttachment(file: File): Promise<WaMediaAttachment> {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => {
+      const base64 = String(reader.result || '');
+      const mimeType = file.type || 'application/octet-stream';
+      const mediaType = inferWaMediaType(mimeType, file.name);
+      resolve({
+        fileName: file.name,
+        mimeType,
+        sizeBytes: file.size,
+        mediaType,
+        base64,
+        localPreviewUrl: mediaType === 'image' ? base64 : undefined,
+      });
+    };
+    reader.onerror = () => reject(new Error('Gagal membaca berkas dari perangkat.'));
+    reader.readAsDataURL(file);
+  });
+}
+
+export function formatDurationId(totalSec: number): string {
+  const sec = Math.max(0, Math.round(totalSec));
+  if (sec < 60) return `${sec} detik`;
+  const mins = Math.floor(sec / 60);
+  const remSec = sec % 60;
+  if (mins < 60) {
+    return remSec > 0 ? `${mins} menit ${remSec} detik` : `${mins} menit`;
+  }
+  const hrs = Math.floor(mins / 60);
+  const remMin = mins % 60;
+  return remMin > 0 ? `${hrs} jam ${remMin} menit` : `${hrs} jam`;
+}
+
+export interface BatchScheduleEstimate {
+  totalTargets: number;
+  totalBatches: number;
+  avgDurationSec: number;
+  minDurationSec: number;
+  maxDurationSec: number;
+  durationLabel: string;
+  startTimeLabel: string;
+  estimatedEndLabel: string;
+  estimatedEndMaxLabel: string;
+  batchMilestones: {
+    batchNo: number;
+    fromIndex: number;
+    toIndex: number;
+    count: number;
+    startLabel: string;
+    endLabel: string;
+  }[];
+}
+
+export function estimateBatchSchedule(params: {
+  totalTargets: number;
+  batchSize: number;
+  minDelaySec: number;
+  maxDelaySec: number;
+  batchPauseSec: number;
+  startTimeMs?: number;
+  /** true = setiap pesan dalam batch ada delay (broadcast), false = kirim 1 batch sekaligus lalu jeda antar batch (tambah grup) */
+  delayPerItem?: boolean;
+}): BatchScheduleEstimate {
+  const totalTargets = Math.max(0, Math.floor(params.totalTargets));
+  const batchSize = Math.max(1, Math.floor(params.batchSize || 1));
+  const minD = Math.max(1, Number(params.minDelaySec) || 1);
+  const maxD = Math.max(minD, Number(params.maxDelaySec) || minD);
+  const avgD = (minD + maxD) / 2;
+  const batchPause = Math.max(0, Number(params.batchPauseSec) || 0);
+  const startMs = params.startTimeMs || Date.now();
+  const delayPerItem = params.delayPerItem !== false;
+
+  const fmtClock = (ms: number) =>
+    new Date(ms).toLocaleTimeString('id-ID', {
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+    });
+
+  if (totalTargets === 0) {
+    const nowLbl = fmtClock(startMs);
+    return {
+      totalTargets: 0,
+      totalBatches: 0,
+      avgDurationSec: 0,
+      minDurationSec: 0,
+      maxDurationSec: 0,
+      durationLabel: '0 detik',
+      startTimeLabel: nowLbl,
+      estimatedEndLabel: nowLbl,
+      estimatedEndMaxLabel: nowLbl,
+      batchMilestones: [],
+    };
+  }
+
+  const totalBatches = Math.ceil(totalTargets / batchSize);
+  const batchPausesCount = Math.max(0, totalBatches - 1);
+
+  let minSec = 0;
+  let avgSec = 0;
+  let maxSec = 0;
+
+  if (delayPerItem) {
+    // Setiap pesan ~1.5 detik eksekusi API + jeda antar pesan di dalam batch + jeda antar batch
+    const inBatchGaps = Math.max(0, totalTargets - 1 - batchPausesCount);
+    const apiOverhead = totalTargets * 1.5;
+    minSec = apiOverhead + inBatchGaps * minD + batchPausesCount * batchPause;
+    avgSec = apiOverhead + inBatchGaps * avgD + batchPausesCount * batchPause;
+    maxSec = apiOverhead + inBatchGaps * maxD + batchPausesCount * batchPause;
+  } else {
+    // Group add: 1 batch request (~2 detik) + jeda antar batch
+    const apiOverhead = totalBatches * 2;
+    minSec = apiOverhead + batchPausesCount * (batchPause > 0 ? batchPause : minD);
+    avgSec = apiOverhead + batchPausesCount * (batchPause > 0 ? batchPause : avgD);
+    maxSec = apiOverhead + batchPausesCount * (batchPause > 0 ? batchPause : maxD);
+  }
+
+  // Hitung timeline per batch (maksimal 12 baris milestone agar ringkas)
+  const batchMilestones: BatchScheduleEstimate['batchMilestones'] = [];
+  let cursorMs = startMs;
+  for (let b = 0; b < totalBatches; b++) {
+    const fromIdx = b * batchSize + 1;
+    const toIdx = Math.min(totalTargets, (b + 1) * batchSize);
+    const count = toIdx - fromIdx + 1;
+    const bStart = cursorMs;
+    const bExecSec = delayPerItem
+      ? count * 1.5 + Math.max(0, count - 1) * avgD
+      : 2;
+    const bEnd = bStart + Math.round(bExecSec * 1000);
+    if (b < 8 || b === totalBatches - 1) {
+      batchMilestones.push({
+        batchNo: b + 1,
+        fromIndex: fromIdx,
+        toIndex: toIdx,
+        count,
+        startLabel: fmtClock(bStart),
+        endLabel: fmtClock(bEnd),
+      });
+    }
+    cursorMs = bEnd + Math.round((delayPerItem ? batchPause : (batchPause > 0 ? batchPause : avgD)) * 1000);
+  }
+
+  return {
+    totalTargets,
+    totalBatches,
+    avgDurationSec: Math.round(avgSec),
+    minDurationSec: Math.round(minSec),
+    maxDurationSec: Math.round(maxSec),
+    durationLabel: formatDurationId(avgSec),
+    startTimeLabel: fmtClock(startMs),
+    estimatedEndLabel: fmtClock(startMs + Math.round(avgSec * 1000)),
+    estimatedEndMaxLabel: fmtClock(startMs + Math.round(maxSec * 1000)),
+    batchMilestones,
+  };
 }

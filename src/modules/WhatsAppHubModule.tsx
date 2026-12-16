@@ -18,18 +18,22 @@ import type {
   GroupCreationHistoryItem,
   KelompokDai,
   UserAccount,
+  WaBroadcastCampaignJob,
   WaBroadcastHistoryItem,
+  WaBroadcastJobItem,
   WaDeviceStatusResponse,
   WaGroupAuditRule,
   WaLiveGroupItem,
+  WaMediaAttachment,
   WaSpecialContact,
 } from '../types/sapadai';
 import {
   WaChatBroadcastTab,
   WaConnectTab,
-  type BroadcastJobState,
   type BroadcastRecipientItem,
+  type CreateBroadcastJobParams,
 } from './whatsapp/WaConnectChatTabs';
+import type { WaRecipientRowAction } from './whatsapp/WaBroadcastQueuePanel';
 import {
   WaCreateGroupTab,
   WaGroupsManagerTab,
@@ -59,20 +63,9 @@ interface WhatsAppHubModuleProps {
   onToast: (msg: string) => void;
 }
 
-const EMPTY_BROADCAST_JOB: BroadcastJobState = {
-  running: false,
-  paused: false,
-  total: 0,
-  processed: 0,
-  sent: 0,
-  failed: 0,
-  currentName: '',
-  statusText: '',
-  logs: [],
-};
-
 const EMPTY_BATCH_JOB: GroupBatchJobState = {
   running: false,
+  paused: false,
   groupJid: '',
   groupName: '',
   actionLabel: 'Tambah Peserta Batch',
@@ -84,6 +77,14 @@ const EMPTY_BATCH_JOB: GroupBatchJobState = {
   statusText: '',
   logs: [],
 };
+
+function nowTimeId(): string {
+  return new Date().toLocaleTimeString('id-ID', {
+    hour: '2-digit',
+    minute: '2-digit',
+    second: '2-digit',
+  });
+}
 
 export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
   role,
@@ -123,15 +124,28 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
   const [loadingAuditConfig, setLoadingAuditConfig] = useState(false);
   const [ruleEditorSeedGroup, setRuleEditorSeedGroup] = useState<WaLiveGroupItem | null>(null);
 
-  // Background Job Runners (persist across tab switches)
-  const [broadcastJob, setBroadcastJob] = useState<BroadcastJobState>(EMPTY_BROADCAST_JOB);
+  // Multi-Broadcast Queue & Live Progress (persists across tab switches)
+  const [broadcastJobs, setBroadcastJobs] = useState<WaBroadcastCampaignJob[]>([]);
+  const broadcastJobsRef = useRef<WaBroadcastCampaignJob[]>([]);
+  const dispatcherRunningRef = useRef(false);
+  const skipWaitJobIdRef = useRef<string | null>(null);
   const [broadcastHistory, setBroadcastHistory] = useState<WaBroadcastHistoryItem[]>([]);
-  const bcStopRef = useRef(false);
-  const bcPauseRef = useRef(false);
+
+  const updateBroadcastJobs = useCallback(
+    (updater: (prev: WaBroadcastCampaignJob[]) => WaBroadcastCampaignJob[]) => {
+      setBroadcastJobs((prev) => {
+        const next = updater(prev);
+        broadcastJobsRef.current = next;
+        return next;
+      });
+    },
+    []
+  );
 
   const [batchJob, setBatchJob] = useState<GroupBatchJobState>(EMPTY_BATCH_JOB);
   const [groupHistory, setGroupHistory] = useState<GroupCreationHistoryItem[]>([]);
   const batchStopRef = useRef(false);
+  const batchPauseRef = useRef(false);
 
   const refreshStatus = useCallback(async () => {
     setCheckingStatus(true);
@@ -215,157 +229,594 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
     }
   }, [deviceStatus?.connected, refreshGroups]);
 
-  // Broadcast Anti-Ban Runner
-  const handleStartBroadcast = useCallback(
-    async (params: {
-      recipients: BroadcastRecipientItem[];
-      messageTemplate: string;
-      batchSize: number;
-      minDelaySec: number;
-      maxDelaySec: number;
-      batchPauseSec: number;
-      simulateTyping: boolean;
-      targetSummary: string;
-      linkGrup?: string;
-      namaGrup?: string;
-    }) => {
-      bcStopRef.current = false;
-      bcPauseRef.current = false;
-      const total = params.recipients.length;
-      let sent = 0;
-      let failed = 0;
+  // Helper: Upload attachment ONCE per broadcast job before first send
+  const ensureJobAttachmentUploaded = useCallback(
+    async (jobId: string): Promise<{ ok: boolean; attachment?: WaMediaAttachment | null; error?: string }> => {
+      const currentJob = broadcastJobsRef.current.find((j) => j.id === jobId);
+      if (!currentJob) return { ok: false, error: 'Broadcast tidak ditemukan.' };
+      const att = currentJob.attachment;
+      if (!att) return { ok: true, attachment: null };
+      if (att.uploadedUrl) return { ok: true, attachment: att };
+      if (!att.base64) return { ok: false, error: 'Data lampiran tidak ditemukan.' };
 
-      setBroadcastJob({
-        running: true,
-        paused: false,
-        total,
-        processed: 0,
-        sent: 0,
-        failed: 0,
-        currentName: '',
-        statusText: `Memulai broadcast ke ${total} penerima...`,
-        logs: [],
+      updateBroadcastJobs((prev) =>
+        prev.map((j) =>
+          j.id === jobId
+            ? { ...j, statusText: `Mengunggah lampiran "${att.fileName}" ke Google Drive...` }
+            : j
+        )
+      );
+
+      const upRes = await apiService.waUploadAttachment({
+        fileName: att.fileName,
+        mimeType: att.mimeType,
+        base64: att.base64,
+        ...actor,
       });
 
-      for (let i = 0; i < total; i++) {
-        if (bcStopRef.current) break;
-
-        while (bcPauseRef.current && !bcStopRef.current) {
-          setBroadcastJob((prev) => ({
-            ...prev,
-            paused: true,
-            statusText: `Dijeda pada penerima ke-${i + 1} dari ${total}...`,
-          }));
-          await sleepMs(600);
-        }
-        if (bcStopRef.current) break;
-
-        const r = params.recipients[i];
-        setBroadcastJob((prev) => ({
-          ...prev,
-          paused: false,
-          currentName: r.nama,
-          statusText: `Mengirim ke ${r.nama} (${i + 1}/${total})...`,
-        }));
-
-        const templateVars = r.user
-          ? buildTemplateVarsFromUser(r.user, r.kelompok, {
-              linkGrup: params.linkGrup || '',
-              namaGrup: params.namaGrup || '',
-            })
-          : {
-              nama: r.nama,
-              id: r.id,
-              wa: r.wa,
-              provinsi: r.provinsi,
-              kabupaten: r.kabupaten,
-              unit: r.unit,
-              kelompok: r.kelompok,
-              status: r.status,
-              linkGrup: params.linkGrup || '',
-              namaGrup: params.namaGrup || '',
-            };
-        const text = interpolateWaTemplate(params.messageTemplate, templateVars);
-
-        const res = await apiService.waSendMessage({
-          to: r.wa,
-          targetName: r.nama,
-          message: text,
-          simulateTyping: params.simulateTyping,
-          isPriority: false,
-          ...actor,
-        });
-
-        const nowTime = new Date().toLocaleTimeString('id-ID', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        });
-        if (res.ok) sent++;
-        else failed++;
-
-        const processed = i + 1;
-        setBroadcastJob((prev) => ({
-          ...prev,
-          processed,
-          sent,
-          failed,
-          logs: [
-            {
-              time: nowTime,
-              target: `${r.nama} (${r.wa})`,
-              ok: res.ok,
-              note: res.ok ? 'Terkirim' : res.error || 'Gagal',
-            },
-            ...prev.logs,
-          ].slice(0, 60),
-        }));
-
-        if (processed < total && !bcStopRef.current) {
-          const isBatchEnd = processed % params.batchSize === 0;
-          const waitMs = isBatchEnd
-            ? params.batchPauseSec * 1000
-            : randomDelayMs(params.minDelaySec, params.maxDelaySec);
-          setBroadcastJob((prev) => ({
-            ...prev,
-            statusText: isBatchEnd
-              ? `Istirahat antar batch ${params.batchPauseSec} detik (${processed}/${total})...`
-              : `Menunggu jeda aman ${Math.round(waitMs / 1000)} detik sebelum pesan berikutnya...`,
-          }));
-          await sleepMs(waitMs);
-        }
+      if (!upRes.ok || !upRes.url) {
+        const errMsg = upRes.error || 'Gagal mengunggah lampiran file.';
+        updateBroadcastJobs((prev) =>
+          prev.map((j) =>
+            j.id === jobId
+              ? { ...j, status: 'paused', statusText: `Gagal unggah lampiran: ${errMsg}` }
+              : j
+          )
+        );
+        onToast(`Gagal unggah lampiran: ${errMsg}`);
+        return { ok: false, error: errMsg };
       }
 
-      const stopped = bcStopRef.current;
-      const finalStatus: WaBroadcastHistoryItem['status'] = stopped ? 'Dihentikan' : 'Selesai';
-      setBroadcastJob((prev) => ({
-        ...prev,
-        running: false,
-        paused: false,
-        statusText: `${finalStatus}: ${sent} terkirim, ${failed} gagal dari ${total} target.`,
-      }));
-      setBroadcastHistory((prev) => [
-        {
-          id: `BC-${Date.now().toString(36).toUpperCase()}`,
-          timestamp: new Date().toLocaleTimeString('id-ID', {
-            hour: '2-digit',
-            minute: '2-digit',
-            second: '2-digit',
-          }),
-          mode: 'broadcast',
-          targetSummary: params.targetSummary,
-          messagePreview: params.messageTemplate.slice(0, 90),
-          total,
-          sent,
-          failed,
-          status: finalStatus,
-        },
-        ...prev,
-      ]);
-      onToast(`Broadcast ${finalStatus.toLowerCase()}: ${sent} terkirim, ${failed} gagal.`);
+      const uploadedAtt: WaMediaAttachment = {
+        ...att,
+        uploadedUrl: upRes.url,
+        fileId: upRes.fileId,
+        mediaType: upRes.mediaType || att.mediaType,
+      };
+      updateBroadcastJobs((prev) =>
+        prev.map((j) =>
+          j.id === jobId
+            ? {
+                ...j,
+                attachment: uploadedAtt,
+                statusText: `Lampiran "${uploadedAtt.fileName}" siap. Memulai pengiriman...`,
+              }
+            : j
+        )
+      );
+      return { ok: true, attachment: uploadedAtt };
     },
-    [actor, onToast]
+    [actor, onToast, updateBroadcastJobs]
   );
+
+  // Helper: Send single recipient inside a broadcast job
+  const sendSingleBroadcastItem = useCallback(
+    async (job: WaBroadcastCampaignJob, item: WaBroadcastJobItem, attachment?: WaMediaAttachment | null) => {
+      const templateVars = item.user
+        ? buildTemplateVarsFromUser(item.user, item.kelompok, {
+            linkGrup: job.linkGrup || '',
+            namaGrup: job.namaGrup || '',
+          })
+        : {
+            nama: item.nama,
+            id: item.id,
+            wa: item.wa,
+            provinsi: item.provinsi,
+            kabupaten: item.kabupaten,
+            unit: item.unit,
+            kelompok: item.kelompok,
+            status: item.statusKeaktifan,
+            linkGrup: job.linkGrup || '',
+            namaGrup: job.namaGrup || '',
+          };
+      const text = interpolateWaTemplate(job.messageTemplate, templateVars);
+
+      const res = await apiService.waSendMessage({
+        to: item.wa,
+        targetName: item.nama,
+        message: text,
+        mediaUrl: attachment?.uploadedUrl || undefined,
+        mediaType: attachment?.uploadedUrl ? attachment.mediaType : undefined,
+        mediaFilename: attachment?.uploadedUrl ? attachment.fileName : undefined,
+        mediaMimeType: attachment?.uploadedUrl ? attachment.mimeType : undefined,
+        simulateTyping: job.simulateTyping,
+        isPriority: false,
+        ...actor,
+      });
+
+      const sentAt = nowTimeId();
+      updateBroadcastJobs((prev) =>
+        prev.map((j) => {
+          if (j.id !== job.id) return j;
+          return {
+            ...j,
+            items: j.items.map((it) =>
+              it.key === item.key
+                ? {
+                    ...it,
+                    deliveryStatus: res.ok ? 'sent' : 'failed',
+                    note: res.ok
+                      ? attachment?.uploadedUrl
+                        ? `Terkirim + ${attachment.fileName}`
+                        : 'Terkirim'
+                      : res.error || 'Gagal kirim',
+                    sentAt,
+                  }
+                : it
+            ),
+          };
+        })
+      );
+
+      return res.ok;
+    },
+    [actor, updateBroadcastJobs]
+  );
+
+  // Interruptible wait for broadcast anti-ban loop
+  const waitInterruptibleBroadcastMs = useCallback(async (ms: number, jobId: string) => {
+    const endAt = Date.now() + ms;
+    while (Date.now() < endAt) {
+      if (skipWaitJobIdRef.current === jobId || skipWaitJobIdRef.current === '*') {
+        skipWaitJobIdRef.current = null;
+        return;
+      }
+      const cur = broadcastJobsRef.current.find((j) => j.id === jobId);
+      if (!cur || cur.status !== 'running') return;
+      await sleepMs(Math.min(250, Math.max(40, endAt - Date.now())));
+    }
+  }, []);
+
+  // Single Anti-Ban Multi-Broadcast Dispatcher Loop
+  const ensureDispatcherRunning = useCallback(() => {
+    if (dispatcherRunningRef.current) return;
+    dispatcherRunningRef.current = true;
+
+    const runLoop = async () => {
+      try {
+        while (true) {
+          // Pick oldest running job (or first running in array order)
+          const activeJob = broadcastJobsRef.current.find((j) => j.status === 'running');
+          if (!activeJob) break;
+
+          // Ensure attachment uploaded once before sending
+          let activeAttachment = activeJob.attachment || null;
+          if (activeAttachment && !activeAttachment.uploadedUrl) {
+            const up = await ensureJobAttachmentUploaded(activeJob.id);
+            if (!up.ok) {
+              continue;
+            }
+            activeAttachment = up.attachment || null;
+          }
+
+          let sentInSession = 0;
+
+          while (true) {
+            const latestJob = broadcastJobsRef.current.find((j) => j.id === activeJob.id);
+            if (!latestJob || latestJob.status !== 'running') break;
+
+            const nextItem = latestJob.items.find((it) => it.deliveryStatus === 'queued');
+            if (!nextItem) {
+              // No more queued items: check if any individual items are paused
+              const pausedCount = latestJob.items.filter((it) => it.deliveryStatus === 'paused').length;
+              const sentCount = latestJob.items.filter((it) => it.deliveryStatus === 'sent').length;
+              const failedCount = latestJob.items.filter((it) => it.deliveryStatus === 'failed').length;
+              const canceledCount = latestJob.items.filter((it) => it.deliveryStatus === 'canceled').length;
+
+              if (pausedCount > 0) {
+                updateBroadcastJobs((prev) =>
+                  prev.map((j) =>
+                    j.id === latestJob.id
+                      ? {
+                          ...j,
+                          status: 'paused',
+                          statusText: `Sisa ${pausedCount} penerima yang dijeda manual. Lanjutkan penerima tersebut untuk mengirim.`,
+                        }
+                      : j
+                  )
+                );
+              } else {
+                updateBroadcastJobs((prev) =>
+                  prev.map((j) =>
+                    j.id === latestJob.id
+                      ? {
+                          ...j,
+                          status: 'completed',
+                          finishedAtMs: Date.now(),
+                          statusText: `Selesai: ${sentCount} terkirim, ${failedCount} gagal, ${canceledCount} cancel.`,
+                        }
+                      : j
+                  )
+                );
+                setBroadcastHistory((prev) => [
+                  {
+                    id: latestJob.id,
+                    timestamp: nowTimeId(),
+                    mode: 'broadcast',
+                    targetSummary: latestJob.title,
+                    messagePreview:
+                      latestJob.messageTemplate.slice(0, 90) ||
+                      (latestJob.attachment ? `[Lampiran: ${latestJob.attachment.fileName}]` : ''),
+                    attachmentName: latestJob.attachment?.fileName,
+                    total: latestJob.items.length,
+                    sent: sentCount,
+                    failed: failedCount,
+                    canceled: canceledCount,
+                    status: 'Selesai',
+                  },
+                  ...prev.filter((h) => h.id !== latestJob.id),
+                ]);
+                onToast(
+                  `Broadcast "${latestJob.title}" selesai: ${sentCount} terkirim, ${failedCount} gagal.`
+                );
+              }
+              break;
+            }
+
+            const total = latestJob.items.length;
+            const doneBefore = latestJob.items.filter(
+              (it) =>
+                it.deliveryStatus === 'sent' ||
+                it.deliveryStatus === 'failed' ||
+                it.deliveryStatus === 'canceled'
+            ).length;
+
+            // Mark current item as sending
+            updateBroadcastJobs((prev) =>
+              prev.map((j) =>
+                j.id === latestJob.id
+                  ? {
+                      ...j,
+                      startedAtMs: j.startedAtMs || Date.now(),
+                      statusText: `Mengirim ke ${nextItem.nama} (${doneBefore + 1}/${total})...`,
+                      items: j.items.map((it) =>
+                        it.key === nextItem.key
+                          ? { ...it, deliveryStatus: 'sending', note: 'Sedang mengirim...' }
+                          : it
+                      ),
+                    }
+                  : j
+              )
+            );
+
+            await sendSingleBroadcastItem(latestJob, nextItem, activeAttachment);
+            sentInSession++;
+
+            const afterJob = broadcastJobsRef.current.find((j) => j.id === latestJob.id);
+            if (!afterJob || afterJob.status !== 'running') break;
+
+            const hasMoreQueued = afterJob.items.some((it) => it.deliveryStatus === 'queued');
+            if (hasMoreQueued) {
+              const isBatchEnd = sentInSession % Math.max(1, afterJob.batchSize) === 0;
+              const waitMs = isBatchEnd
+                ? Math.max(1, afterJob.batchPauseSec) * 1000
+                : randomDelayMs(afterJob.minDelaySec, afterJob.maxDelaySec);
+              const waitSec = Math.round(waitMs / 1000);
+              const doneNow = afterJob.items.filter(
+                (it) =>
+                  it.deliveryStatus === 'sent' ||
+                  it.deliveryStatus === 'failed' ||
+                  it.deliveryStatus === 'canceled'
+              ).length;
+
+              updateBroadcastJobs((prev) =>
+                prev.map((j) =>
+                  j.id === afterJob.id
+                    ? {
+                        ...j,
+                        statusText: isBatchEnd
+                          ? `Istirahat antar batch ${waitSec} detik (${doneNow}/${total})...`
+                          : `Menunggu jeda aman ${waitSec} detik sebelum pesan berikutnya (${doneNow}/${total})...`,
+                      }
+                    : j
+                )
+              );
+
+              await waitInterruptibleBroadcastMs(waitMs, afterJob.id);
+            }
+          }
+        }
+      } finally {
+        dispatcherRunningRef.current = false;
+        // Re-check in case another job became running right as we exited
+        if (broadcastJobsRef.current.some((j) => j.status === 'running')) {
+          ensureDispatcherRunning();
+        }
+      }
+    };
+
+    void runLoop();
+  }, [
+    ensureJobAttachmentUploaded,
+    onToast,
+    sendSingleBroadcastItem,
+    updateBroadcastJobs,
+    waitInterruptibleBroadcastMs,
+  ]);
+
+  // Create & optionally immediately start a broadcast campaign job
+  const handleCreateBroadcastJob = useCallback(
+    (params: CreateBroadcastJobParams) => {
+      const startImmediately = params.startImmediately !== false;
+      const nowMs = Date.now();
+      const jobId = `BC-${nowMs.toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
+
+      const items: WaBroadcastJobItem[] = params.recipients.map((r) => ({
+        key: r.key,
+        nama: r.nama,
+        wa: r.wa,
+        id: r.id,
+        kind: r.kind,
+        provinsi: r.provinsi,
+        kabupaten: r.kabupaten,
+        unit: r.unit,
+        kelompok: r.kelompok,
+        statusKeaktifan: r.status,
+        user: r.user,
+        deliveryStatus: 'queued',
+      }));
+
+      const title = (params.title || '').trim() || params.targetSummary || `Broadcast (${items.length} target)`;
+
+      const newJob: WaBroadcastCampaignJob = {
+        id: jobId,
+        title,
+        createdAt: nowTimeId(),
+        createdAtMs: nowMs,
+        startedAtMs: startImmediately ? nowMs : undefined,
+        status: startImmediately ? 'running' : 'queued',
+        messageTemplate: params.messageTemplate,
+        attachment: params.attachment || null,
+        batchSize: Math.max(1, Math.min(30, params.batchSize)),
+        minDelaySec: Math.max(2, params.minDelaySec),
+        maxDelaySec: Math.max(params.minDelaySec, params.maxDelaySec),
+        batchPauseSec: Math.max(3, params.batchPauseSec),
+        simulateTyping: params.simulateTyping,
+        targetSummary: params.targetSummary,
+        linkGrup: params.linkGrup,
+        namaGrup: params.namaGrup,
+        statusText: startImmediately
+          ? `Memulai broadcast ke ${items.length} penerima...`
+          : `Tersimpan di antrean (${items.length} target). Klik Kirim Sekarang atau centang untuk kirim massal.`,
+        items,
+      };
+
+      updateBroadcastJobs((prev) => [newJob, ...prev]);
+
+      if (startImmediately) {
+        onToast(`Broadcast "${title}" dimulai (${items.length} target).`);
+        ensureDispatcherRunning();
+      } else {
+        onToast(`Broadcast "${title}" ditambahkan ke antrean (${items.length} target).`);
+      }
+    },
+    [ensureDispatcherRunning, onToast, updateBroadcastJobs]
+  );
+
+  // Bulk Start Now / Resume Selected Broadcasts
+  const handleBulkStartNow = useCallback(
+    (jobIds: string[]) => {
+      if (jobIds.length === 0) return;
+      const targetSet = new Set(jobIds);
+      let activated = 0;
+
+      updateBroadcastJobs((prev) =>
+        prev.map((j) => {
+          if (!targetSet.has(j.id)) return j;
+          const hasActionable = j.items.some(
+            (it) => it.deliveryStatus === 'queued' || it.deliveryStatus === 'paused'
+          );
+          if (!hasActionable) return j;
+          activated++;
+          return {
+            ...j,
+            status: 'running',
+            startedAtMs: j.startedAtMs || Date.now(),
+            statusText: 'Siap mengirim (aktif dalam antrean berjalan)...',
+            // If all remaining items were paused individually and user clicked Start Now on job, resume them too
+            items: j.items.some((it) => it.deliveryStatus === 'queued')
+              ? j.items
+              : j.items.map((it) =>
+                  it.deliveryStatus === 'paused'
+                    ? { ...it, deliveryStatus: 'queued', note: '' }
+                    : it
+                ),
+          };
+        })
+      );
+
+      if (activated > 0) {
+        skipWaitJobIdRef.current = '*';
+        ensureDispatcherRunning();
+        onToast(`${activated} broadcast diaktifkan untuk pengiriman sekarang.`);
+      } else {
+        onToast('Tidak ada penerima antri/dijeda pada broadcast yang dipilih.');
+      }
+    },
+    [ensureDispatcherRunning, onToast, updateBroadcastJobs]
+  );
+
+  // Bulk Pause Selected Broadcasts
+  const handleBulkPause = useCallback(
+    (jobIds: string[]) => {
+      if (jobIds.length === 0) return;
+      const targetSet = new Set(jobIds);
+      let pausedCount = 0;
+
+      updateBroadcastJobs((prev) =>
+        prev.map((j) => {
+          if (!targetSet.has(j.id)) return j;
+          if (j.status !== 'running' && j.status !== 'queued') return j;
+          pausedCount++;
+          return {
+            ...j,
+            status: 'paused',
+            statusText: 'Dijeda oleh admin. Klik Lanjutkan untuk meneruskan sisa antrean.',
+          };
+        })
+      );
+
+      if (pausedCount > 0) {
+        skipWaitJobIdRef.current = '*';
+        onToast(`${pausedCount} broadcast dijeda.`);
+      }
+    },
+    [onToast, updateBroadcastJobs]
+  );
+
+  // Bulk Cancel Selected Broadcasts
+  const handleBulkCancel = useCallback(
+    (jobIds: string[]) => {
+      if (jobIds.length === 0) return;
+      const targetSet = new Set(jobIds);
+      const newlyCanceled: WaBroadcastHistoryItem[] = [];
+
+      updateBroadcastJobs((prev) =>
+        prev.map((j) => {
+          if (!targetSet.has(j.id)) return j;
+          if (j.status === 'completed' || j.status === 'canceled') return j;
+          const nextItems = j.items.map((it) =>
+            it.deliveryStatus === 'queued' || it.deliveryStatus === 'paused'
+              ? { ...it, deliveryStatus: 'canceled' as const, note: 'Dibatalkan' }
+              : it
+          );
+          const sent = nextItems.filter((it) => it.deliveryStatus === 'sent').length;
+          const failed = nextItems.filter((it) => it.deliveryStatus === 'failed').length;
+          const canceled = nextItems.filter((it) => it.deliveryStatus === 'canceled').length;
+
+          newlyCanceled.push({
+            id: j.id,
+            timestamp: nowTimeId(),
+            mode: 'broadcast',
+            targetSummary: j.title,
+            messagePreview:
+              j.messageTemplate.slice(0, 90) ||
+              (j.attachment ? `[Lampiran: ${j.attachment.fileName}]` : ''),
+            attachmentName: j.attachment?.fileName,
+            total: nextItems.length,
+            sent,
+            failed,
+            canceled,
+            status: 'Dihentikan',
+          });
+
+          return {
+            ...j,
+            status: 'canceled',
+            finishedAtMs: Date.now(),
+            statusText: `Dibatalkan: ${sent} terkirim, ${failed} gagal, ${canceled} cancel.`,
+            items: nextItems,
+          };
+        })
+      );
+
+      if (newlyCanceled.length > 0) {
+        skipWaitJobIdRef.current = '*';
+        setBroadcastHistory((prev) => {
+          const existingIds = new Set(newlyCanceled.map((x) => x.id));
+          return [...newlyCanceled, ...prev.filter((h) => !existingIds.has(h.id))];
+        });
+        onToast(`${newlyCanceled.length} broadcast dibatalkan.`);
+      }
+    },
+    [onToast, updateBroadcastJobs]
+  );
+
+  // Per-Recipient Action inside a Broadcast Job (Pause / Resume / Cancel / Requeue / Send Now)
+  const handleRecipientAction = useCallback(
+    (jobId: string, itemKey: string, action: WaRecipientRowAction) => {
+      if (action === 'send_now') {
+        const job = broadcastJobsRef.current.find((j) => j.id === jobId);
+        const item = job?.items.find((it) => it.key === itemKey);
+        if (!job || !item) return;
+
+        void (async () => {
+          let att = job.attachment || null;
+          if (att && !att.uploadedUrl) {
+            const up = await ensureJobAttachmentUploaded(job.id);
+            if (!up.ok) return;
+            att = up.attachment || null;
+          }
+          updateBroadcastJobs((prev) =>
+            prev.map((j) =>
+              j.id === jobId
+                ? {
+                    ...j,
+                    items: j.items.map((it) =>
+                      it.key === itemKey
+                        ? { ...it, deliveryStatus: 'sending', note: 'Mengirim langsung...' }
+                        : it
+                    ),
+                  }
+                : j
+            )
+          );
+          const ok = await sendSingleBroadcastItem(job, item, att);
+          onToast(
+            ok
+              ? `Pesan ke ${item.nama} berhasil dikirim.`
+              : `Gagal mengirim pesan ke ${item.nama}.`
+          );
+        })();
+        return;
+      }
+
+      updateBroadcastJobs((prev) =>
+        prev.map((j) => {
+          if (j.id !== jobId) return j;
+          const nextItems = j.items.map((it) => {
+            if (it.key !== itemKey) return it;
+            if (action === 'pause') {
+              return { ...it, deliveryStatus: 'paused' as const, note: 'Dijeda per orang' };
+            }
+            if (action === 'resume') {
+              return { ...it, deliveryStatus: 'queued' as const, note: 'Dilanjutkan' };
+            }
+            if (action === 'cancel') {
+              return { ...it, deliveryStatus: 'canceled' as const, note: 'Dibatalkan per orang' };
+            }
+            if (action === 'requeue') {
+              return { ...it, deliveryStatus: 'queued' as const, note: 'Diantrikan ulang', sentAt: undefined };
+            }
+            return it;
+          });
+
+          const nextStatus =
+            (action === 'requeue' || action === 'resume') &&
+            (j.status === 'completed' || j.status === 'canceled')
+              ? 'paused'
+              : j.status;
+
+          return {
+            ...j,
+            status: nextStatus,
+            items: nextItems,
+          };
+        })
+      );
+    },
+    [ensureJobAttachmentUploaded, onToast, sendSingleBroadcastItem, updateBroadcastJobs]
+  );
+
+  const handleRemoveBroadcastJob = useCallback(
+    (jobId: string) => {
+      updateBroadcastJobs((prev) => prev.filter((j) => j.id !== jobId));
+    },
+    [updateBroadcastJobs]
+  );
+
+  // Interruptible wait for Group Batch Add
+  const waitInterruptibleBatchMs = useCallback(async (ms: number) => {
+    const endAt = Date.now() + ms;
+    while (Date.now() < endAt) {
+      if (batchStopRef.current) return;
+      while (batchPauseRef.current && !batchStopRef.current) {
+        await sleepMs(300);
+      }
+      if (batchStopRef.current) return;
+      await sleepMs(Math.min(250, Math.max(40, endAt - Date.now())));
+    }
+  }, []);
 
   // Batch Add Group Participants Anti-Ban Runner
   const handleRunBatchAdd = useCallback(
@@ -376,11 +827,18 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
       batchSize: number;
       minDelaySec: number;
       maxDelaySec: number;
+      longPauseEveryBatches?: number;
+      longPauseSec?: number;
       fallbackInvite: boolean;
       inviteMessageTemplate: string;
     }) => {
       batchStopRef.current = false;
+      batchPauseRef.current = false;
       const total = params.members.length;
+      const safeBatchSize = Math.max(1, Math.min(20, params.batchSize || 3));
+      const longEvery = Math.max(0, Number(params.longPauseEveryBatches) || 0);
+      const longPauseSec = Math.max(0, Number(params.longPauseSec) || 0);
+
       let processed = 0;
       let added = 0;
       let invited = 0;
@@ -408,6 +866,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
 
       setBatchJob({
         running: true,
+        paused: false,
         groupJid: params.groupJid,
         groupName: params.groupName,
         actionLabel: 'Tambah Peserta Batch Anti-Ban',
@@ -416,19 +875,28 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
         added: 0,
         invited: 0,
         failed: 0,
-        statusText: `Memproses ${total} peserta ke grup ${params.groupName}...`,
+        statusText: `Memproses ${total} peserta ke grup ${params.groupName} (${safeBatchSize} orang/batch)...`,
         logs: [],
       });
       emitBanner(true, `Menambahkan ${total} peserta secara bertahap...`);
 
-      for (let i = 0; i < total; i += params.batchSize) {
+      for (let i = 0; i < total; i += safeBatchSize) {
         if (batchStopRef.current) break;
-        const chunk = params.members.slice(i, i + params.batchSize);
-        const batchIdx = Math.floor(i / params.batchSize) + 1;
-        const totalBatches = Math.ceil(total / params.batchSize);
+
+        while (batchPauseRef.current && !batchStopRef.current) {
+          const pauseTxt = `Dijeda oleh admin (${processed}/${total} diproses)...`;
+          setBatchJob((prev) => ({ ...prev, paused: true, statusText: pauseTxt }));
+          emitBanner(true, pauseTxt);
+          await sleepMs(350);
+        }
+        if (batchStopRef.current) break;
+
+        const chunk = params.members.slice(i, i + safeBatchSize);
+        const batchIdx = Math.floor(i / safeBatchSize) + 1;
+        const totalBatches = Math.ceil(total / safeBatchSize);
 
         const stepText = `Batch ${batchIdx}/${totalBatches} (${chunk.length} peserta)...`;
-        setBatchJob((prev) => ({ ...prev, statusText: stepText }));
+        setBatchJob((prev) => ({ ...prev, paused: false, statusText: stepText }));
         emitBanner(true, stepText);
 
         const res = await apiService.waGroupParticipantsAction({
@@ -438,11 +906,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
           ...actor,
         });
 
-        const nowTime = new Date().toLocaleTimeString('id-ID', {
-          hour: '2-digit',
-          minute: '2-digit',
-          second: '2-digit',
-        });
+        const nowTime = nowTimeId();
 
         const failedChunk: BatchMemberCandidate[] = [];
         for (const c of chunk) {
@@ -474,6 +938,12 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
 
           for (const fc of failedChunk) {
             if (batchStopRef.current) break;
+            while (batchPauseRef.current && !batchStopRef.current) {
+              setBatchJob((prev) => ({ ...prev, paused: true, statusText: `Dijeda saat kirim undangan (${processed}/${total})...` }));
+              await sleepMs(350);
+            }
+            if (batchStopRef.current) break;
+
             if (cachedInviteLink) {
               const msg = interpolateWaTemplate(params.inviteMessageTemplate, {
                 nama: fc.name,
@@ -497,7 +967,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
                   invited,
                   logs: [
                     {
-                      time: nowTime,
+                      time: nowTimeId(),
                       phone: fc.phone,
                       name: fc.name,
                       status: 'invited' as const,
@@ -514,7 +984,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
                   failed,
                   logs: [
                     {
-                      time: nowTime,
+                      time: nowTimeId(),
                       phone: fc.phone,
                       name: fc.name,
                       status: 'fail' as const,
@@ -524,7 +994,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
                   ].slice(0, 80),
                 }));
               }
-              await sleepMs(2500);
+              await waitInterruptibleBatchMs(2500);
             } else {
               processed++;
               failed++;
@@ -534,7 +1004,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
                 failed,
                 logs: [
                   {
-                    time: nowTime,
+                    time: nowTimeId(),
                     phone: fc.phone,
                     name: fc.name,
                     status: 'fail' as const,
@@ -567,24 +1037,29 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
           }
         }
 
-        if (i + params.batchSize < total && !batchStopRef.current) {
-          const waitMs = randomDelayMs(params.minDelaySec, params.maxDelaySec);
-          const waitText = `Jeda Anti-Ban ${Math.round(waitMs / 1000)} detik sebelum batch berikutnya (${processed}/${total})...`;
+        if (i + safeBatchSize < total && !batchStopRef.current) {
+          const isLongPause = longEvery > 0 && longPauseSec > 0 && batchIdx % longEvery === 0;
+          const waitMs = isLongPause
+            ? longPauseSec * 1000
+            : randomDelayMs(params.minDelaySec, params.maxDelaySec);
+          const waitText = isLongPause
+            ? `Istirahat panjang anti-ban ${longPauseSec} detik setelah batch ke-${batchIdx} (${processed}/${total})...`
+            : `Jeda antar batch ${Math.round(waitMs / 1000)} detik sebelum batch ${batchIdx + 1}/${totalBatches} (${processed}/${total})...`;
           setBatchJob((prev) => ({ ...prev, statusText: waitText }));
           emitBanner(true, waitText);
-          await sleepMs(waitMs);
+          await waitInterruptibleBatchMs(waitMs);
         }
       }
 
       const stopped = batchStopRef.current;
       const doneText = `${stopped ? 'Dihentikan' : 'Selesai'}: ${added} masuk langsung, ${invited} dikirim link undangan, ${failed} gagal.`;
-      setBatchJob((prev) => ({ ...prev, running: false, statusText: doneText }));
+      setBatchJob((prev) => ({ ...prev, running: false, paused: false, statusText: doneText }));
       emitBanner(false, doneText);
       onToast(doneText);
       void loadGroupDetail(params.groupJid);
       return { added, invited, failed, stopped };
     },
-    [actor, groupDetailsMap, groups, loadGroupDetail, onActiveJobChange, onToast]
+    [actor, groupDetailsMap, groups, loadGroupDetail, onActiveJobChange, onToast, waitInterruptibleBatchMs]
   );
 
   // Create Group + Staged Anti-Ban Batch Addition + Optional Auto-Audit Rule
@@ -597,6 +1072,8 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
       batchSize: number;
       minDelaySec: number;
       maxDelaySec: number;
+      longPauseEveryBatches?: number;
+      longPauseSec?: number;
       fallbackInvite: boolean;
       inviteTemplate: string;
       autoMonitorAudit: boolean;
@@ -645,18 +1122,13 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
       }
 
       const histId = `GRP-${Date.now().toString(36).toUpperCase()}`;
-      const nowStr = new Date().toLocaleTimeString('id-ID', {
-        hour: '2-digit',
-        minute: '2-digit',
-        second: '2-digit',
-      });
       setGroupHistory((prev) => [
         {
           id: histId,
           groupName: newGroup.name,
           groupJid: newGroup.jid,
           inviteLink: newGroup.inviteLink || '',
-          createdAtWita: nowStr,
+          createdAtWita: nowTimeId(),
           status: params.stagedMembers.length > 0 ? 'Berjalan' : 'Selesai',
           totalTarget: params.initialMembers.length + params.stagedMembers.length,
           addedCount: params.initialMembers.length,
@@ -675,6 +1147,8 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
           batchSize: params.batchSize,
           minDelaySec: params.minDelaySec,
           maxDelaySec: params.maxDelaySec,
+          longPauseEveryBatches: params.longPauseEveryBatches,
+          longPauseSec: params.longPauseSec,
           fallbackInvite: params.fallbackInvite,
           inviteMessageTemplate: params.inviteTemplate,
         });
@@ -698,6 +1172,27 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
     [actor, handleRunBatchAdd, onToast]
   );
 
+  const activeBroadcastSummary = useMemo(() => {
+    const runningJobs = broadcastJobs.filter((j) => j.status === 'running');
+    const pendingJobs = broadcastJobs.filter(
+      (j) => j.status === 'running' || j.status === 'queued' || j.status === 'paused'
+    );
+    if (runningJobs.length > 0) {
+      const first = runningJobs[0];
+      const done = first.items.filter(
+        (it) =>
+          it.deliveryStatus === 'sent' ||
+          it.deliveryStatus === 'failed' ||
+          it.deliveryStatus === 'canceled'
+      ).length;
+      return `${done}/${first.items.length}`;
+    }
+    if (pendingJobs.length > 0) {
+      return `${pendingJobs.length} antri`;
+    }
+    return undefined;
+  }, [broadcastJobs]);
+
   const tabs: { key: WaTabKey; label: string; icon: React.FC<{ className?: string }>; badge?: string }[] = [
     {
       key: 'connect',
@@ -714,7 +1209,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
       key: 'chat',
       label: 'Chat & Broadcast',
       icon: Send,
-      badge: broadcastJob.running ? `${broadcastJob.processed}/${broadcastJob.total}` : undefined,
+      badge: activeBroadcastSummary,
     },
     {
       key: 'groups',
@@ -752,7 +1247,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
             </h2>
           </div>
           <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            Koneksi QR/Passkey, Webhook, Live Chat masuk/keluar, broadcast personal, manajemen grup, audit keanggotaan, dan analitik keaktifan grup.
+            Koneksi QR/Passkey, Webhook, Live Chat masuk/keluar, broadcast lampiran file & antrean multi-broadcast, manajemen grup batch, audit keanggotaan, dan analitik keaktifan grup.
           </p>
         </div>
 
@@ -851,17 +1346,14 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
           groupDetailsMap={groupDetailsMap}
           auditRules={auditRules}
           specialContacts={specialContacts}
-          broadcastJob={broadcastJob}
+          broadcastJobs={broadcastJobs}
           broadcastHistory={broadcastHistory}
-          onStartBroadcast={(p) => void handleStartBroadcast(p)}
-          onTogglePauseBroadcast={() => {
-            bcPauseRef.current = !bcPauseRef.current;
-            setBroadcastJob((prev) => ({ ...prev, paused: bcPauseRef.current }));
-          }}
-          onStopBroadcast={() => {
-            bcStopRef.current = true;
-            bcPauseRef.current = false;
-          }}
+          onCreateBroadcastJob={handleCreateBroadcastJob}
+          onBulkStartNow={handleBulkStartNow}
+          onBulkPause={handleBulkPause}
+          onBulkCancel={handleBulkCancel}
+          onRecipientAction={handleRecipientAction}
+          onRemoveBroadcastJob={handleRemoveBroadcastJob}
           onAppendSingleHistory={(item) => setBroadcastHistory((prev) => [item, ...prev])}
           onToast={onToast}
         />
@@ -881,8 +1373,13 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
           onRefreshGroups={refreshGroups}
           onLoadGroupDetail={loadGroupDetail}
           onRunBatchAdd={(p) => void handleRunBatchAdd(p)}
+          onTogglePauseBatchJob={() => {
+            batchPauseRef.current = !batchPauseRef.current;
+            setBatchJob((prev) => ({ ...prev, paused: batchPauseRef.current }));
+          }}
           onStopBatchJob={() => {
             batchStopRef.current = true;
+            batchPauseRef.current = false;
           }}
           onOpenRuleEditorForGroup={(g) => {
             setRuleEditorSeedGroup(g);
@@ -925,9 +1422,23 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
           onRefreshAuditConfig={refreshAuditConfig}
           onLoadGroupDetail={loadGroupDetail}
           onRunBatchAdd={(p) => void handleRunBatchAdd(p)}
-          onStartInviteBroadcast={(p) => {
+          onStartInviteBroadcast={(p: {
+            recipients: BroadcastRecipientItem[];
+            messageTemplate: string;
+            batchSize: number;
+            minDelaySec: number;
+            maxDelaySec: number;
+            batchPauseSec: number;
+            simulateTyping: boolean;
+            targetSummary: string;
+            linkGrup?: string;
+            namaGrup?: string;
+          }) => {
             setActiveTab('chat');
-            void handleStartBroadcast(p);
+            handleCreateBroadcastJob({
+              ...p,
+              startImmediately: true,
+            });
           }}
           onToast={onToast}
         />

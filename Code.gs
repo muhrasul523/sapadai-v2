@@ -4590,48 +4590,249 @@ function waDeviceAction_(payload) {
   return { ok: false, error: lastErr || ('Gagal menjalankan aksi perangkat: ' + cmd), timestamp: nowWita_() };
 }
 
+function waInferMediaType_(mimeType, fileName) {
+  var m = String(mimeType || '').toLowerCase();
+  var f = String(fileName || '').toLowerCase();
+  if (m.indexOf('image/') === 0 || /\.(jpg|jpeg|png|gif|webp|bmp)$/i.test(f)) return 'image';
+  if (m.indexOf('video/') === 0 || /\.(mp4|mov|mkv|webm|3gp)$/i.test(f)) return 'video';
+  if (m.indexOf('audio/') === 0 || /\.(mp3|ogg|wav|m4a|aac|opus)$/i.test(f)) return 'audio';
+  return 'document';
+}
+
+function waUploadAttachment_(payload) {
+  var guard = assertWaRole_(payload, false);
+  if (!guard.ok) return guard;
+  try {
+    var rawB64 = String((payload && payload.base64) || '').trim();
+    if (!rawB64) {
+      return { ok: false, error: 'File lampiran kosong atau tidak terbaca.' };
+    }
+    var b64Part = rawB64;
+    var detectedMime = String((payload && payload.mimeType) || '').trim();
+    if (rawB64.indexOf('base64,') !== -1) {
+      var headerPart = rawB64.substring(0, rawB64.indexOf('base64,'));
+      b64Part = rawB64.substring(rawB64.indexOf('base64,') + 7);
+      if (!detectedMime) {
+        var mMatch = headerPart.match(/^data:([^;]+);/i);
+        if (mMatch && mMatch[1]) detectedMime = mMatch[1].trim();
+      }
+    }
+    if (!detectedMime) detectedMime = 'application/octet-stream';
+
+    var bytes = Utilities.base64Decode(b64Part);
+    if (!bytes || bytes.length === 0) {
+      return { ok: false, error: 'Isi file lampiran tidak valid.' };
+    }
+    if (bytes.length > 12 * 1024 * 1024) {
+      return { ok: false, error: 'Ukuran file lampiran melebihi batas maksimal 12 MB.' };
+    }
+
+    var safeName = String((payload && payload.fileName) || 'lampiran_wa')
+      .trim()
+      .replace(/[\\/:*?"<>|]+/g, '_')
+      .slice(0, 140);
+    var tsStamp = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMdd_HHmmss');
+    var driveFileName = 'WA_' + tsStamp + '_' + safeName;
+    var blob = Utilities.newBlob(bytes, detectedMime, driveFileName);
+
+    var folder = null;
+    var waFolderId = '';
+    try {
+      waFolderId = getDriveFolderIdByKey_('wa_media', '');
+    } catch (eKey) {}
+    if (!waFolderId) {
+      try {
+        waFolderId = getDrafFolderId_();
+      } catch (eDraf) {}
+    }
+    if (waFolderId) {
+      try {
+        folder = DriveApp.getFolderById(waFolderId);
+      } catch (eOpen) {
+        folder = null;
+      }
+    }
+    var file = folder ? folder.createFile(blob) : DriveApp.createFile(blob);
+    try {
+      file.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (eShare) {}
+
+    var fileId = file.getId();
+    var mediaType = waInferMediaType_(detectedMime, safeName);
+    var directUrl =
+      mediaType === 'image'
+        ? 'https://drive.google.com/uc?export=view&id=' + fileId
+        : 'https://drive.google.com/uc?export=download&id=' + fileId;
+
+    return {
+      ok: true,
+      fileId: fileId,
+      url: directUrl,
+      fileName: safeName,
+      mimeType: detectedMime,
+      mediaType: mediaType,
+      sizeBytes: bytes.length,
+      timestamp: nowWita_()
+    };
+  } catch (err) {
+    Logger.log('waUploadAttachment_ error: ' + err);
+    return {
+      ok: false,
+      error: 'Gagal mengunggah lampiran WA ke Drive: ' + (err.message || String(err)),
+      timestamp: nowWita_()
+    };
+  }
+}
+
 function waSendMessage_(payload) {
   var guard = assertWaRole_(payload, false);
   if (!guard.ok) return guard;
   var rawTarget = String((payload && (payload.group || payload.to)) || '').trim();
   var message = String((payload && payload.message) || '').trim();
+  var mediaUrl = String((payload && (payload.mediaUrl || payload.media_url || payload.url)) || '').trim();
+  var mediaFilename = String((payload && (payload.mediaFilename || payload.filename)) || '').trim();
+  var mediaMimeType = String((payload && (payload.mediaMimeType || payload.mimeType)) || '').trim();
+  var mediaType = String((payload && (payload.mediaType || payload.media_type)) || '').trim().toLowerCase();
+  if (mediaUrl && !mediaType) {
+    mediaType = waInferMediaType_(mediaMimeType, mediaFilename || mediaUrl);
+  }
+
   if (!rawTarget) return { ok: false, error: 'Nomor WhatsApp atau ID Grup tujuan wajib diisi.' };
-  if (!message) return { ok: false, error: 'Isi pesan WhatsApp tidak boleh kosong.' };
+  if (!message && !mediaUrl) {
+    return { ok: false, error: 'Isi pesan WhatsApp atau file lampiran wajib diisi.' };
+  }
 
   var isGroup = rawTarget.indexOf('@g.us') !== -1;
-  var body = {
-    message: message,
-    is_priority: payload.isPriority !== false,
-    simulate_typing: Boolean(payload.simulateTyping)
-  };
-  if (isGroup) {
-    body.group = rawTarget;
-  } else {
-    var cleanTo = normalizeWhatsApp_(rawTarget);
+  var cleanTo = '';
+  if (!isGroup) {
+    cleanTo = normalizeWhatsApp_(rawTarget);
     if (!cleanTo || cleanTo.length < 10) {
       return { ok: false, error: 'Format nomor WhatsApp tidak valid: ' + rawTarget };
     }
-    body.to = cleanTo;
   }
 
-  var res = wapisenderApiRequest_('POST', '/message/send', body);
-  if (!res.ok && res.status !== 429 && (body.simulate_typing || body.is_priority)) {
-    // Fallback payload minimal agar pesan tetap terkirim
-    var minimal = isGroup ? { group: rawTarget, message: message } : { to: body.to, message: message };
-    res = wapisenderApiRequest_('POST', '/message/send', minimal);
+  var res = null;
+  if (mediaUrl) {
+    var baseTarget = isGroup ? { group: rawTarget } : { to: cleanTo };
+    var commonExtras = {
+      is_priority: payload.isPriority !== false,
+      simulate_typing: Boolean(payload.simulateTyping)
+    };
+    var attempts = [];
+
+    if (mediaType === 'image') {
+      attempts.push({
+        path: '/message/send-image',
+        body: Object.assign({}, baseTarget, commonExtras, {
+          image: mediaUrl,
+          url: mediaUrl,
+          media_url: mediaUrl,
+          caption: message,
+          message: message
+        })
+      });
+    } else if (mediaType === 'video') {
+      attempts.push({
+        path: '/message/send-video',
+        body: Object.assign({}, baseTarget, commonExtras, {
+          video: mediaUrl,
+          url: mediaUrl,
+          media_url: mediaUrl,
+          caption: message,
+          message: message
+        })
+      });
+    } else if (mediaType === 'audio') {
+      attempts.push({
+        path: '/message/send-audio',
+        body: Object.assign({}, baseTarget, commonExtras, {
+          audio: mediaUrl,
+          url: mediaUrl,
+          media_url: mediaUrl
+        })
+      });
+    } else {
+      attempts.push({
+        path: '/message/send-document',
+        body: Object.assign({}, baseTarget, commonExtras, {
+          document: mediaUrl,
+          url: mediaUrl,
+          media_url: mediaUrl,
+          filename: mediaFilename || 'dokumen',
+          file_name: mediaFilename || 'dokumen',
+          caption: message,
+          message: message
+        })
+      });
+    }
+
+    attempts.push({
+      path: '/message/send-media',
+      body: Object.assign({}, baseTarget, commonExtras, {
+        type: mediaType,
+        media_type: mediaType,
+        url: mediaUrl,
+        media_url: mediaUrl,
+        filename: mediaFilename || undefined,
+        caption: message,
+        message: message
+      })
+    });
+
+    attempts.push({
+      path: '/message/send',
+      body: Object.assign({}, baseTarget, commonExtras, {
+        type: mediaType,
+        media_type: mediaType,
+        media_url: mediaUrl,
+        url: mediaUrl,
+        filename: mediaFilename || undefined,
+        caption: message,
+        message: message || mediaFilename || 'Lampiran file'
+      })
+    });
+
+    var lastErr = '';
+    for (var a = 0; a < attempts.length; a++) {
+      res = wapisenderApiRequest_('POST', attempts[a].path, attempts[a].body);
+      if (res.ok) break;
+      lastErr = res.error || '';
+      if (res.status === 401 || res.status === 403 || res.status === 429) break;
+    }
+    if (!res) res = { ok: false, error: lastErr || 'Gagal mengirim pesan media WhatsApp.' };
+  } else {
+    var body = {
+      message: message,
+      is_priority: payload.isPriority !== false,
+      simulate_typing: Boolean(payload.simulateTyping)
+    };
+    if (isGroup) {
+      body.group = rawTarget;
+    } else {
+      body.to = cleanTo;
+    }
+    res = wapisenderApiRequest_('POST', '/message/send', body);
+    if (!res.ok && res.status !== 429 && (body.simulate_typing || body.is_priority)) {
+      var minimal = isGroup ? { group: rawTarget, message: message } : { to: cleanTo, message: message };
+      res = wapisenderApiRequest_('POST', '/message/send', minimal);
+    }
   }
+
   if (res.ok) {
     var sentMsgId = String((res.data && (res.data.message_id || (res.data.data && res.data.data.message_id))) || '');
+    var loggedText = mediaUrl
+      ? ((message ? message + '\n' : '') + '[Lampiran ' + mediaType + ': ' + (mediaFilename || 'file') + ']')
+      : message;
     try {
       appendWaChatLogEntry_({
         direction: 'OUT',
         chatType: isGroup ? 'group' : 'private',
-        chatJid: isGroup ? rawTarget : (body.to + '@s.whatsapp.net'),
-        chatName: String((payload && payload.targetName) || (isGroup ? rawTarget : body.to)),
+        chatJid: isGroup ? rawTarget : (cleanTo + '@s.whatsapp.net'),
+        chatName: String((payload && payload.targetName) || (isGroup ? rawTarget : cleanTo)),
         senderPhone: getProp_('LAST_WA_DEVICE_PHONE', '') || 'ME',
         senderName: String((payload && payload.actorName) || 'Super Admin'),
-        messageType: 'text',
-        messageText: message,
+        messageType: mediaUrl ? mediaType : 'text',
+        messageText: loggedText,
         messageId: sentMsgId,
         deviceKey: getProp_('WAPISENDER_DEVICE_KEY', ''),
         status: 'SENT'
@@ -4639,9 +4840,10 @@ function waSendMessage_(payload) {
     } catch (eLog) {}
     return {
       ok: true,
-      target: isGroup ? rawTarget : body.to,
+      target: isGroup ? rawTarget : cleanTo,
       isGroup: isGroup,
       messageId: sentMsgId,
+      mediaSent: Boolean(mediaUrl),
       timestamp: nowWita_()
     };
   }
@@ -9695,6 +9897,7 @@ function doPost(e) {
     action === 'waGetQr' ||
     action === 'waRequestPairingCode' ||
     action === 'waDeviceAction' ||
+    action === 'waUploadAttachment' ||
     action === 'waSendMessage' ||
     action === 'waListGroups' ||
     action === 'waGetGroupDetail' ||
@@ -9716,6 +9919,7 @@ function doPost(e) {
     if (action === 'waGetQr') return jsonOut_(waGetQr_(body.payload || {}));
     if (action === 'waRequestPairingCode') return jsonOut_(waRequestPairingCode_(body.payload || {}));
     if (action === 'waDeviceAction') return jsonOut_(waDeviceAction_(body.payload || {}));
+    if (action === 'waUploadAttachment') return jsonOut_(waUploadAttachment_(body.payload || {}));
     if (action === 'waSendMessage') return jsonOut_(waSendMessage_(body.payload || {}));
     if (action === 'waListGroups') return jsonOut_(waListGroups_(body.payload || {}));
     if (action === 'waGetGroupDetail') return jsonOut_(waGetGroupDetail_(body.payload || {}));

@@ -1,32 +1,40 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import QRCode from 'qrcode';
 import {
   Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   Copy,
+  Download,
   Eye,
+  FileSpreadsheet,
+  FileText,
+  Image as ImageIcon,
   KeyRound,
   Link2,
+  ListChecks,
+  ListPlus,
   Loader2,
   LogOut,
   MessageSquare,
-  Pause,
-  Play,
+  Paperclip,
   QrCode,
   RefreshCw,
+  Search,
   Send,
   Settings2,
   ShieldAlert,
   Smartphone,
   Sparkles,
-  Square,
   Trash2,
+  Upload,
   Users,
   Webhook,
   Wifi,
   WifiOff,
+  X,
 } from 'lucide-react';
 import { AppModal } from '../../components/AppModal';
 import { apiService } from '../../services/apiService';
@@ -34,10 +42,12 @@ import type {
   AuthRole,
   KelompokDai,
   UserAccount,
+  WaBroadcastCampaignJob,
   WaBroadcastHistoryItem,
   WaDeviceStatusResponse,
   WaGroupAuditRule,
   WaLiveGroupItem,
+  WaMediaAttachment,
   WaSpecialContact,
 } from '../../types/sapadai';
 import { formatNumberId, normalizeWhatsApp } from '../../utils/formatters';
@@ -47,21 +57,48 @@ import {
   buildTemplateVarsFromUser,
   buildUserKelompokNamesMap,
   computeGroupAudit,
+  downloadWaRecipientsExcelTemplate,
+  estimateBatchSchedule,
+  formatFileSizeBytes,
   interpolateWaTemplate,
+  parseManualRecipientsText,
+  parseWaRecipientsExcelFile,
+  readFileAsWaAttachment,
+  type ImportedWaRecipient,
 } from './waAuditHelpers';
+import {
+  WaBroadcastQueuePanel,
+  type WaRecipientRowAction,
+} from './WaBroadcastQueuePanel';
 
 export interface BroadcastRecipientItem {
   key: string;
   nama: string;
   wa: string;
   id: string;
-  kind: 'dai' | 'special';
+  kind: 'dai' | 'special' | 'manual' | 'excel';
   provinsi: string;
   kabupaten: string;
   unit: string;
   kelompok: string;
   status: string;
   user?: UserAccount;
+}
+
+export interface CreateBroadcastJobParams {
+  title?: string;
+  recipients: BroadcastRecipientItem[];
+  messageTemplate: string;
+  attachment?: WaMediaAttachment | null;
+  batchSize: number;
+  minDelaySec: number;
+  maxDelaySec: number;
+  batchPauseSec: number;
+  simulateTyping: boolean;
+  targetSummary: string;
+  linkGrup?: string;
+  namaGrup?: string;
+  startImmediately?: boolean;
 }
 
 export interface BroadcastJobState {
@@ -1594,22 +1631,14 @@ interface WaChatBroadcastTabProps {
   groupDetailsMap: Record<string, WaLiveGroupItem>;
   auditRules: WaGroupAuditRule[];
   specialContacts: WaSpecialContact[];
-  broadcastJob: BroadcastJobState;
+  broadcastJobs: WaBroadcastCampaignJob[];
   broadcastHistory: WaBroadcastHistoryItem[];
-  onStartBroadcast: (params: {
-    recipients: BroadcastRecipientItem[];
-    messageTemplate: string;
-    batchSize: number;
-    minDelaySec: number;
-    maxDelaySec: number;
-    batchPauseSec: number;
-    simulateTyping: boolean;
-    targetSummary: string;
-    linkGrup?: string;
-    namaGrup?: string;
-  }) => void;
-  onTogglePauseBroadcast: () => void;
-  onStopBroadcast: () => void;
+  onCreateBroadcastJob: (params: CreateBroadcastJobParams) => void;
+  onBulkStartNow: (jobIds: string[]) => void;
+  onBulkPause: (jobIds: string[]) => void;
+  onBulkCancel: (jobIds: string[]) => void;
+  onRecipientAction: (jobId: string, itemKey: string, action: WaRecipientRowAction) => void;
+  onRemoveBroadcastJob: (jobId: string) => void;
   onAppendSingleHistory: (item: WaBroadcastHistoryItem) => void;
   onToast: (msg: string) => void;
 }
@@ -1713,6 +1742,8 @@ const WaPlaceholderTray: React.FC<{
   );
 };
 
+const MAX_WA_ATTACHMENT_BYTES = 10 * 1024 * 1024; // 10 MB aman untuk GAS + Wapisender
+
 export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
   actor,
   users,
@@ -1721,15 +1752,18 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
   groupDetailsMap,
   auditRules,
   specialContacts,
-  broadcastJob,
+  broadcastJobs,
   broadcastHistory,
-  onStartBroadcast,
-  onTogglePauseBroadcast,
-  onStopBroadcast,
+  onCreateBroadcastJob,
+  onBulkStartNow,
+  onBulkPause,
+  onBulkCancel,
+  onRecipientAction,
+  onRemoveBroadcastJob,
   onAppendSingleHistory,
   onToast,
 }) => {
-  const [subMode, setSubMode] = useState<'single' | 'broadcast'>('single');
+  const [subMode, setSubMode] = useState<'single' | 'broadcast'>('broadcast');
 
   // --- SINGLE CHAT STATE ---
   const [singleTargetType, setSingleTargetType] = useState<'dai' | 'special' | 'group' | 'manual'>('dai');
@@ -1737,10 +1771,13 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
   const [selectedSingleTarget, setSelectedSingleTarget] = useState('');
   const [manualPhone, setManualPhone] = useState('');
   const [singleMessage, setSingleMessage] = useState('');
+  const [singleAttachment, setSingleAttachment] = useState<WaMediaAttachment | null>(null);
   const [singleSimulateTyping, setSingleSimulateTyping] = useState(true);
   const [sendingSingle, setSendingSingle] = useState(false);
+  const singleFileInputRef = useRef<HTMLInputElement | null>(null);
 
-  // --- BROADCAST FILTER STATE ---
+  // --- BROADCAST AUDIENCE SOURCE & FILTER STATE ---
+  const [bcSourceTab, setBcSourceTab] = useState<'sdm' | 'manual' | 'excel'>('sdm');
   const [bcStatuses, setBcStatuses] = useState<string[]>(['Aktif']);
   const [bcGender, setBcGender] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [bcKelompokIds, setBcKelompokIds] = useState<string[]>([]);
@@ -1748,16 +1785,37 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
   const [bcIncludeSpecial, setBcIncludeSpecial] = useState(false);
   const [bcMissingRuleId, setBcMissingRuleId] = useState('');
   const [bcSearch, setBcSearch] = useState('');
-  const [bcExcludedKeys, setBcExcludedKeys] = useState<Set<string>>(new Set());
+  const [bcCheckedKeys, setBcCheckedKeys] = useState<Set<string>>(new Set());
 
+  // Manual Paste & Excel Import state
+  const [bcManualText, setBcManualText] = useState('');
+  const [bcExcelFileName, setBcExcelFileName] = useState('');
+  const [bcExcelItems, setBcExcelItems] = useState<ImportedWaRecipient[]>([]);
+  const [bcExcelSkipped, setBcExcelSkipped] = useState(0);
+  const [bcExcelLoading, setBcExcelLoading] = useState(false);
+  const bcExcelInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Final Staging Recipient List (Daftar Penerima Final yang bisa ditinjau & dihapus)
+  const [stagedRecipients, setStagedRecipients] = useState<BroadcastRecipientItem[]>([]);
+  const [stagedSearch, setStagedSearch] = useState('');
+
+  // --- BROADCAST MESSAGE, ATTACHMENT & DELAY STATE ---
+  const [bcTitle, setBcTitle] = useState('');
   const [bcMessage, setBcMessage] = useState(
-    'Assalamualaikum warahmatullahi wabarakatuh Ustadz/Ustadzah {nama},\n\n'
+    'Assalamualaikum warahmatullahi wabarakatuh {sapaan} {nama},\n\n'
   );
+  const [bcAttachment, setBcAttachment] = useState<WaMediaAttachment | null>(null);
+  const bcFileInputRef = useRef<HTMLInputElement | null>(null);
   const [bcBatchSize, setBcBatchSize] = useState(8);
   const [bcMinDelay, setBcMinDelay] = useState(4);
   const [bcMaxDelay, setBcMaxDelay] = useState(9);
   const [bcBatchPause, setBcBatchPause] = useState(25);
   const [bcSimulateTyping, setBcSimulateTyping] = useState(true);
+
+  // Pre-Send Preview Modal state
+  const [previewModalOpen, setPreviewModalOpen] = useState(false);
+  const [previewSampleIdx, setPreviewSampleIdx] = useState(0);
+  const [previewSnapshotMs, setPreviewSnapshotMs] = useState<number>(() => Date.now());
 
   const userKelompokMap = useMemo(() => buildUserKelompokNamesMap(kelompokList), [kelompokList]);
 
@@ -1933,11 +1991,6 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
     userKelompokMap,
   ]);
 
-  const activeBroadcastRecipients = useMemo(
-    () => matchedBroadcastRecipients.filter((r) => !bcExcludedKeys.has(r.key)),
-    [matchedBroadcastRecipients, bcExcludedKeys]
-  );
-
   const visibleRecipientsPreview = useMemo(() => {
     const q = bcSearch.trim().toLowerCase();
     if (!q) return matchedBroadcastRecipients;
@@ -1946,9 +1999,204 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
         r.nama.toLowerCase().includes(q) ||
         r.wa.includes(q) ||
         r.id.toLowerCase().includes(q) ||
-        r.kelompok.toLowerCase().includes(q)
+        r.kelompok.toLowerCase().includes(q) ||
+        r.unit.toLowerCase().includes(q)
     );
   }, [matchedBroadcastRecipients, bcSearch]);
+
+  const checkedInVisible = useMemo(
+    () => visibleRecipientsPreview.filter((r) => bcCheckedKeys.has(r.key)),
+    [visibleRecipientsPreview, bcCheckedKeys]
+  );
+
+  const parsedManualItems = useMemo(
+    () => parseManualRecipientsText(bcManualText),
+    [bcManualText]
+  );
+
+  const filteredStagedRecipients = useMemo(() => {
+    const q = stagedSearch.trim().toLowerCase();
+    if (!q) return stagedRecipients;
+    return stagedRecipients.filter(
+      (r) =>
+        r.nama.toLowerCase().includes(q) ||
+        r.wa.includes(q) ||
+        r.kelompok.toLowerCase().includes(q) ||
+        r.unit.toLowerCase().includes(q)
+    );
+  }, [stagedRecipients, stagedSearch]);
+
+  const stagedPhoneSet = useMemo(
+    () => new Set(stagedRecipients.map((r) => r.wa)),
+    [stagedRecipients]
+  );
+
+  // Add recipients into Staging List (deduplicated by WA)
+  const addToStagingList = (incoming: BroadcastRecipientItem[], sourceLabel: string) => {
+    if (incoming.length === 0) {
+      onToast(`Belum ada penerima yang dipilih dari ${sourceLabel}.`);
+      return;
+    }
+    const existingSet = new Set(stagedRecipients.map((r) => r.wa));
+    const toAdd: BroadcastRecipientItem[] = [];
+    let dup = 0;
+    for (const item of incoming) {
+      if (!item.wa || item.wa.length < 10) continue;
+      if (existingSet.has(item.wa)) {
+        dup++;
+        continue;
+      }
+      existingSet.add(item.wa);
+      toAdd.push(item);
+    }
+    if (toAdd.length === 0) {
+      onToast(`Semua nomor (${dup}) sudah ada di Daftar Penerima.`);
+      return;
+    }
+    setStagedRecipients((prev) => [...prev, ...toAdd]);
+    onToast(
+      `${formatNumberId(toAdd.length)} penerima dari ${sourceLabel} ditambahkan ke Daftar Penerima${
+        dup > 0 ? ` (${dup} duplikat dilewati)` : ''
+      }.`
+    );
+  };
+
+  const handleSelectAllFiltered = () => {
+    setBcCheckedKeys((prev) => {
+      const next = new Set(prev);
+      visibleRecipientsPreview.forEach((r) => next.add(r.key));
+      return next;
+    });
+  };
+
+  const handleDeselectAllFiltered = () => {
+    setBcCheckedKeys((prev) => {
+      const next = new Set(prev);
+      visibleRecipientsPreview.forEach((r) => next.delete(r.key));
+      return next;
+    });
+  };
+
+  const handleAddCheckedSdmToStaging = () => {
+    addToStagingList(checkedInVisible, 'Filter SDM');
+  };
+
+  const handleAddManualToStaging = () => {
+    const mapped: BroadcastRecipientItem[] = parsedManualItems.map((m) => ({
+      key: `MAN:${m.wa}`,
+      nama: m.nama,
+      wa: m.wa,
+      id: m.wa,
+      kind: 'manual',
+      provinsi: m.provinsi,
+      kabupaten: '',
+      unit: m.unit,
+      kelompok: m.kelompok,
+      status: m.keterangan || 'Impor Manual',
+    }));
+    addToStagingList(mapped, 'Impor Manual');
+    if (mapped.length > 0) setBcManualText('');
+  };
+
+  const handleExcelFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setBcExcelLoading(true);
+    try {
+      const parsed = await parseWaRecipientsExcelFile(file);
+      if (parsed.error) {
+        onToast(parsed.error);
+        setBcExcelItems([]);
+        setBcExcelFileName('');
+        setBcExcelSkipped(0);
+      } else {
+        setBcExcelFileName(file.name);
+        setBcExcelItems(parsed.items);
+        setBcExcelSkipped(parsed.skipped);
+        onToast(
+          `File "${file.name}" terbaca: ${parsed.items.length} nomor valid${
+            parsed.skipped > 0 ? `, ${parsed.skipped} baris dilewati` : ''
+          }.`
+        );
+      }
+    } finally {
+      setBcExcelLoading(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleAddExcelToStaging = () => {
+    const mapped: BroadcastRecipientItem[] = bcExcelItems.map((m) => ({
+      key: `XLS:${m.wa}`,
+      nama: m.nama,
+      wa: m.wa,
+      id: m.wa,
+      kind: 'excel',
+      provinsi: m.provinsi,
+      kabupaten: '',
+      unit: m.unit,
+      kelompok: m.kelompok,
+      status: m.keterangan || 'Impor Excel',
+    }));
+    addToStagingList(mapped, `Excel (${bcExcelFileName || 'file'})`);
+    if (mapped.length > 0) {
+      setBcExcelItems([]);
+      setBcExcelFileName('');
+      setBcExcelSkipped(0);
+    }
+  };
+
+  const handlePickAttachment = async (
+    e: React.ChangeEvent<HTMLInputElement>,
+    target: 'single' | 'broadcast'
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    e.target.value = '';
+    if (file.size > MAX_WA_ATTACHMENT_BYTES) {
+      onToast(
+        `Ukuran file "${file.name}" (${formatFileSizeBytes(file.size)}) melebihi batas maksimal 10 MB.`
+      );
+      return;
+    }
+    try {
+      const att = await readFileAsWaAttachment(file);
+      if (target === 'single') setSingleAttachment(att);
+      else setBcAttachment(att);
+      onToast(`Lampiran "${att.fileName}" siap dikirim (${formatFileSizeBytes(att.sizeBytes)}).`);
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Gagal membaca file lampiran.');
+    }
+  };
+
+  // Helper to render message template for any BroadcastRecipientItem
+  const renderBroadcastMessageFor = (recipient?: BroadcastRecipientItem): string => {
+    if (!recipient) return bcMessage;
+    const missingRule = bcMissingRuleId
+      ? auditRules.find((r) => r.id === bcMissingRuleId)
+      : undefined;
+    const missingLive = missingRule
+      ? groupDetailsMap[missingRule.groupJid] || groups.find((g) => g.jid === missingRule.groupJid)
+      : undefined;
+    const vars = recipient.user
+      ? buildTemplateVarsFromUser(recipient.user, recipient.kelompok, {
+          namaGrup: missingRule?.groupName || '',
+          linkGrup: missingLive?.inviteLink || '',
+        })
+      : {
+          nama: recipient.nama,
+          id: recipient.id,
+          wa: recipient.wa,
+          provinsi: recipient.provinsi,
+          kabupaten: recipient.kabupaten,
+          unit: recipient.unit,
+          kelompok: recipient.kelompok,
+          status: recipient.status,
+          namaGrup: missingRule?.groupName || '',
+          linkGrup: missingLive?.inviteLink || '',
+        };
+    return interpolateWaTemplate(bcMessage, vars);
+  };
 
   const singlePreviewText = useMemo(() => {
     if (!singleMessage.trim()) return '';
@@ -1984,42 +2232,32 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
     return '';
   }, [singleMessage, singleTargetType, selectedSingleTarget, users, specialContacts, groups, userKelompokMap]);
 
-  const broadcastPreview = useMemo(() => {
-    if (!bcMessage.trim() || activeBroadcastRecipients.length === 0) return null;
-    const first = activeBroadcastRecipients[0];
-    const missingRule = bcMissingRuleId
-      ? auditRules.find((r) => r.id === bcMissingRuleId)
-      : undefined;
-    const missingLive = missingRule
-      ? groupDetailsMap[missingRule.groupJid] || groups.find((g) => g.jid === missingRule.groupJid)
-      : undefined;
-    const vars = first.user
-      ? buildTemplateVarsFromUser(first.user, first.kelompok, {
-          namaGrup: missingRule?.groupName || '',
-          linkGrup: missingLive?.inviteLink || '',
-        })
-      : {
-          nama: first.nama,
-          id: first.id,
-          wa: first.wa,
-          provinsi: first.provinsi,
-          kabupaten: first.kabupaten,
-          unit: first.unit,
-          kelompok: first.kelompok,
-          status: first.status,
-          namaGrup: missingRule?.groupName || '',
-          linkGrup: missingLive?.inviteLink || '',
-        };
-    return {
-      sampleName: first.nama,
-      rendered: interpolateWaTemplate(bcMessage, vars),
-    };
-  }, [bcMessage, activeBroadcastRecipients, bcMissingRuleId, auditRules, groupDetailsMap, groups]);
+  const scheduleEstimate = useMemo(
+    () =>
+      estimateBatchSchedule({
+        totalTargets: stagedRecipients.length,
+        batchSize: Math.max(1, Math.min(30, bcBatchSize)),
+        minDelaySec: Math.max(2, bcMinDelay),
+        maxDelaySec: Math.max(bcMinDelay, bcMaxDelay),
+        batchPauseSec: Math.max(3, bcBatchPause),
+        startTimeMs: previewModalOpen ? previewSnapshotMs : Date.now(),
+        delayPerItem: true,
+      }),
+    [
+      stagedRecipients.length,
+      bcBatchSize,
+      bcMinDelay,
+      bcMaxDelay,
+      bcBatchPause,
+      previewModalOpen,
+      previewSnapshotMs,
+    ]
+  );
 
   const handleSendSingle = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!singleMessage.trim()) {
-      onToast('Isi pesan WhatsApp tidak boleh kosong.');
+    if (!singleMessage.trim() && !singleAttachment) {
+      onToast('Isi pesan atau lampirkan file terlebih dahulu.');
       return;
     }
     let to = '';
@@ -2090,11 +2328,44 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
 
     setSendingSingle(true);
     try {
+      let mediaUrl: string | undefined;
+      let mediaType: 'image' | 'document' | 'video' | 'audio' | undefined;
+      let mediaFilename: string | undefined;
+      let mediaMimeType: string | undefined;
+
+      if (singleAttachment) {
+        if (singleAttachment.uploadedUrl) {
+          mediaUrl = singleAttachment.uploadedUrl;
+          mediaType = singleAttachment.mediaType;
+          mediaFilename = singleAttachment.fileName;
+          mediaMimeType = singleAttachment.mimeType;
+        } else if (singleAttachment.base64) {
+          const upRes = await apiService.waUploadAttachment({
+            fileName: singleAttachment.fileName,
+            mimeType: singleAttachment.mimeType,
+            base64: singleAttachment.base64,
+            ...actor,
+          });
+          if (!upRes.ok || !upRes.url) {
+            onToast(upRes.error || 'Gagal mengunggah file lampiran ke Google Drive.');
+            return;
+          }
+          mediaUrl = upRes.url;
+          mediaType = upRes.mediaType || singleAttachment.mediaType;
+          mediaFilename = singleAttachment.fileName;
+          mediaMimeType = singleAttachment.mimeType;
+        }
+      }
+
       const res = await apiService.waSendMessage({
         to: to || undefined,
         group: group || undefined,
         targetName: targetCleanName,
         message: finalMsg,
+        mediaUrl,
+        mediaType,
+        mediaFilename,
+        mediaMimeType,
         simulateTyping: singleSimulateTyping,
         isPriority: true,
         ...actor,
@@ -2103,16 +2374,23 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
         onToast(`Pesan berhasil dikirim ke ${targetLabel}.`);
         onAppendSingleHistory({
           id: `MSG-${Date.now().toString(36).toUpperCase()}`,
-          timestamp: new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' }),
+          timestamp: new Date().toLocaleTimeString('id-ID', {
+            hour: '2-digit',
+            minute: '2-digit',
+            second: '2-digit',
+          }),
           mode: 'single',
           targetSummary: targetLabel,
-          messagePreview: finalMsg.slice(0, 90),
+          messagePreview:
+            finalMsg.slice(0, 90) || (mediaFilename ? `[Lampiran: ${mediaFilename}]` : ''),
+          attachmentName: mediaFilename,
           total: 1,
           sent: 1,
           failed: 0,
           status: 'Selesai',
         });
         setSingleMessage('');
+        setSingleAttachment(null);
       } else {
         onToast(res.error || 'Gagal mengirim pesan WhatsApp.');
       }
@@ -2121,19 +2399,29 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
     }
   };
 
-  const handleLaunchBroadcast = () => {
-    if (broadcastJob.running) {
-      onToast('Broadcast masih berjalan. Hentikan atau tunggu selesai terlebih dahulu.');
-      return;
+  const validateBeforeBroadcast = (): boolean => {
+    if (stagedRecipients.length === 0) {
+      onToast(
+        'Daftar Penerima masih kosong. Pilih target atau impor nomor lalu klik "Tambahkan ke Daftar Penerima".'
+      );
+      return false;
     }
-    if (activeBroadcastRecipients.length === 0) {
-      onToast('Tidak ada penerima terpilih untuk broadcast.');
-      return;
+    if (!bcMessage.trim() && !bcAttachment) {
+      onToast('Isi pesan broadcast atau lampirkan file terlebih dahulu.');
+      return false;
     }
-    if (!bcMessage.trim()) {
-      onToast('Template pesan broadcast tidak boleh kosong.');
-      return;
-    }
+    return true;
+  };
+
+  const handleOpenPreviewModal = () => {
+    if (!validateBeforeBroadcast()) return;
+    setPreviewSampleIdx(0);
+    setPreviewSnapshotMs(Date.now());
+    setPreviewModalOpen(true);
+  };
+
+  const handleDispatchBroadcast = (startImmediately: boolean) => {
+    if (!validateBeforeBroadcast()) return;
     const missingRule = bcMissingRuleId
       ? auditRules.find((r) => r.id === bcMissingRuleId)
       : undefined;
@@ -2141,20 +2429,30 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
       ? groupDetailsMap[missingRule.groupJid] || groups.find((g) => g.jid === missingRule.groupJid)
       : undefined;
 
-    onStartBroadcast({
-      recipients: activeBroadcastRecipients,
+    const autoTitle =
+      bcTitle.trim() ||
+      (missingRule
+        ? `Undangan Grup: ${missingRule.groupName} (${stagedRecipients.length} org)`
+        : `Broadcast ${new Date().toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })} (${stagedRecipients.length} target)`);
+
+    onCreateBroadcastJob({
+      title: autoTitle,
+      recipients: [...stagedRecipients],
       messageTemplate: bcMessage,
+      attachment: bcAttachment ? { ...bcAttachment } : null,
       batchSize: Math.max(1, Math.min(30, bcBatchSize)),
       minDelaySec: Math.max(2, bcMinDelay),
       maxDelaySec: Math.max(bcMinDelay, bcMaxDelay),
-      batchPauseSec: Math.max(5, bcBatchPause),
+      batchPauseSec: Math.max(3, bcBatchPause),
       simulateTyping: bcSimulateTyping,
-      targetSummary: missingRule
-        ? `Belum Gabung: ${missingRule.groupName} (${activeBroadcastRecipients.length} orang)`
-        : `Broadcast Terfilter (${activeBroadcastRecipients.length} penerima)`,
+      targetSummary: autoTitle,
       linkGrup: missingLive?.inviteLink || '',
       namaGrup: missingRule?.groupName || '',
+      startImmediately,
     });
+
+    setPreviewModalOpen(false);
+    setBcTitle('');
   };
 
   const toggleStatusChip = (st: string) => {
@@ -2169,6 +2467,12 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
     );
   };
 
+  const activeRunningCount = broadcastJobs.filter((j) => j.status === 'running').length;
+  const activeQueuedCount = broadcastJobs.filter((j) => j.status === 'queued' || j.status === 'paused').length;
+
+  const previewSampleRecipient =
+    stagedRecipients[Math.min(previewSampleIdx, Math.max(0, stagedRecipients.length - 1))];
+
   return (
     <div className="space-y-4">
       {/* Sub-mode switch */}
@@ -2177,6 +2481,18 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
           className="inline-flex rounded-xl p-1 border"
           style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
         >
+          <button
+            type="button"
+            onClick={() => setSubMode('broadcast')}
+            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5"
+            style={{
+              backgroundColor: subMode === 'broadcast' ? 'var(--accent-primary)' : 'transparent',
+              color: subMode === 'broadcast' ? '#ffffff' : 'var(--text-secondary)',
+            }}
+          >
+            <Users className="h-3.5 w-3.5" />
+            Broadcast Massal & Antrean
+          </button>
           <button
             type="button"
             onClick={() => setSubMode('single')}
@@ -2189,105 +2505,32 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
             <MessageSquare className="h-3.5 w-3.5" />
             Chat Langsung
           </button>
-          <button
-            type="button"
-            onClick={() => setSubMode('broadcast')}
-            className="px-3.5 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5"
-            style={{
-              backgroundColor: subMode === 'broadcast' ? 'var(--accent-primary)' : 'transparent',
-              color: subMode === 'broadcast' ? '#ffffff' : 'var(--text-secondary)',
-            }}
-          >
-            <Users className="h-3.5 w-3.5" />
-            Broadcast Massal (Anti-Ban)
-          </button>
         </div>
-        {broadcastJob.running && (
-          <span className="text-xs font-semibold text-amber-600 inline-flex items-center gap-1.5 tabular-nums">
-            <Loader2 className="h-3.5 w-3.5 animate-spin" />
-            Broadcast berjalan: {broadcastJob.processed}/{broadcastJob.total}
-          </span>
+
+        {(activeRunningCount > 0 || activeQueuedCount > 0) && (
+          <div className="flex items-center gap-2 text-xs font-semibold tabular-nums">
+            {activeRunningCount > 0 && (
+              <span className="text-emerald-600 inline-flex items-center gap-1.5">
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                {activeRunningCount} broadcast berjalan
+              </span>
+            )}
+            {activeQueuedCount > 0 && (
+              <span className="text-amber-600">· {activeQueuedCount} antri/dijeda</span>
+            )}
+          </div>
         )}
       </div>
 
-      {/* Live Broadcast Progress Banner (visible in both sub-modes if active) */}
-      {(broadcastJob.running || broadcastJob.processed > 0) && (
-        <div className="surface-card p-4 space-y-2.5">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                Progres Pengiriman Broadcast
-              </p>
-              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                {broadcastJob.statusText}
-              </p>
-            </div>
-            <div className="flex items-center gap-2">
-              <span className="text-xs font-bold tabular-nums text-emerald-600">
-                Terkirim: {broadcastJob.sent}
-              </span>
-              <span className="text-xs font-bold tabular-nums text-rose-600">
-                Gagal: {broadcastJob.failed}
-              </span>
-              {broadcastJob.running && (
-                <>
-                  <button
-                    type="button"
-                    onClick={onTogglePauseBroadcast}
-                    className="btn-secondary px-2.5 py-1.5 text-xs font-semibold inline-flex items-center gap-1"
-                  >
-                    {broadcastJob.paused ? (
-                      <>
-                        <Play className="h-3.5 w-3.5" /> Lanjut
-                      </>
-                    ) : (
-                      <>
-                        <Pause className="h-3.5 w-3.5" /> Jeda
-                      </>
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={onStopBroadcast}
-                    className="px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-rose-600 text-white hover:bg-rose-700 inline-flex items-center gap-1 cursor-pointer"
-                  >
-                    <Square className="h-3 w-3" /> Stop
-                  </button>
-                </>
-              )}
-            </div>
-          </div>
-          <div
-            className="h-2 rounded-full overflow-hidden"
-            style={{ backgroundColor: 'var(--bg-subtle)' }}
-          >
-            <div
-              className="h-full transition-all duration-300"
-              style={{
-                width: `${broadcastJob.total > 0 ? Math.round((broadcastJob.processed / broadcastJob.total) * 100) : 0}%`,
-                backgroundColor: 'var(--accent-primary)',
-              }}
-            />
-          </div>
-          {broadcastJob.logs.length > 0 && (
-            <div
-              className="max-h-28 overflow-y-auto rounded-lg p-2 space-y-1 text-[11px] font-mono"
-              style={{ backgroundColor: 'var(--bg-subtle)' }}
-            >
-              {broadcastJob.logs.slice(0, 12).map((l, idx) => (
-                <div key={idx} className="flex items-center justify-between gap-2">
-                  <span className="truncate" style={{ color: 'var(--text-secondary)' }}>
-                    [{l.time}] {l.target}
-                  </span>
-                  <span className={l.ok ? 'text-emerald-600 shrink-0' : 'text-rose-600 shrink-0'}>
-                    {l.note}
-                  </span>
-                </div>
-              ))}
-            </div>
-          )}
-        </div>
-      )}
+      {/* Multi-Broadcast Queue, Progress, Bulk & Per-Person Controls */}
+      <WaBroadcastQueuePanel
+        jobs={broadcastJobs}
+        onBulkStartNow={onBulkStartNow}
+        onBulkPause={onBulkPause}
+        onBulkCancel={onBulkCancel}
+        onRecipientAction={onRecipientAction}
+        onRemoveJob={onRemoveBroadcastJob}
+      />
 
       {subMode === 'single' ? (
         <form onSubmit={handleSendSingle} className="grid grid-cols-1 lg:grid-cols-12 gap-4">
@@ -2406,19 +2649,80 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
             <div className="space-y-3">
               <div className="space-y-2">
                 <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                  2. Tulis Pesan WhatsApp
+                  2. Tulis Pesan & Lampiran File
                 </h4>
                 <WaPlaceholderTray
                   onInsert={(token) => setSingleMessage((prev) => `${prev}${token}`)}
                 />
               </div>
               <textarea
-                rows={7}
+                rows={6}
                 value={singleMessage}
                 onChange={(e) => setSingleMessage(e.target.value)}
                 placeholder="Tulis pesan di sini... Variabel seperti {sapaan}, {nama}, {sk_penempatan}, {unit}, {provinsi}, {kelompok} otomatis terisi saat dikirim."
                 className="input-field w-full text-sm resize-y"
               />
+
+              {/* Single Chat Attachment Picker */}
+              <div className="space-y-1.5">
+                <input
+                  ref={singleFileInputRef}
+                  type="file"
+                  className="hidden"
+                  accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.mp4,.mp3"
+                  onChange={(e) => void handlePickAttachment(e, 'single')}
+                />
+                {!singleAttachment ? (
+                  <button
+                    type="button"
+                    onClick={() => singleFileInputRef.current?.click()}
+                    className="btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <Paperclip className="h-3.5 w-3.5" />
+                    Lampirkan Gambar / PDF / Dokumen (Maks. 10 MB)
+                  </button>
+                ) : (
+                  <div
+                    className="rounded-xl border p-2.5 flex items-center justify-between gap-2.5"
+                    style={{ borderColor: 'var(--accent-primary)', backgroundColor: 'var(--accent-soft)' }}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {singleAttachment.localPreviewUrl ? (
+                        <img
+                          src={singleAttachment.localPreviewUrl}
+                          alt={singleAttachment.fileName}
+                          className="h-11 w-11 rounded-lg object-cover border shrink-0"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        />
+                      ) : (
+                        <div
+                          className="h-10 w-10 rounded-lg flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: 'var(--bg-card)', color: 'var(--accent-primary)' }}
+                        >
+                          <FileText className="h-5 w-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                          {singleAttachment.fileName}
+                        </p>
+                        <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {singleAttachment.mediaType.toUpperCase()} · {formatFileSizeBytes(singleAttachment.sizeBytes)}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setSingleAttachment(null)}
+                      className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                      title="Hapus lampiran"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
+                )}
+              </div>
+
               {singlePreviewText && singlePreviewText !== singleMessage && (
                 <div
                   className="rounded-xl border p-2.5 text-xs space-y-1"
@@ -2454,219 +2758,507 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
                 ) : (
                   <Send className="h-3.5 w-3.5" />
                 )}
-                Kirim Pesan
+                {sendingSingle ? 'Mengirim...' : 'Kirim Pesan'}
               </button>
             </div>
           </div>
         </form>
       ) : (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-          {/* Left: Audience Filter & Preview */}
-          <div className="lg:col-span-6 surface-card p-4 space-y-3">
-            <div className="flex items-center justify-between gap-2">
-              <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                1. Filter Target Broadcast
-              </h4>
-              <span
-                className="text-xs font-bold tabular-nums px-2 py-0.5 rounded-md"
-                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
-              >
-                {formatNumberId(activeBroadcastRecipients.length)} penerima
-              </span>
-            </div>
+          {/* Left Column: 1. Pilih / Impor Sumber + Daftar Penerima Final (Staging List) */}
+          <div className="lg:col-span-6 space-y-4">
+            <div className="surface-card p-4 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                  1. Pilih atau Impor Target Broadcast
+                </h4>
+                <div
+                  className="inline-flex rounded-lg p-0.5 border text-[11px]"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+                >
+                  {(
+                    [
+                      { id: 'sdm', label: 'Data SDM' },
+                      { id: 'manual', label: 'Impor Manual' },
+                      { id: 'excel', label: 'Impor Excel' },
+                    ] as const
+                  ).map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() => setBcSourceTab(t.id)}
+                      className="px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors"
+                      style={{
+                        backgroundColor: bcSourceTab === t.id ? 'var(--accent-primary)' : 'transparent',
+                        color: bcSourceTab === t.id ? '#ffffff' : 'var(--text-secondary)',
+                      }}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
 
-            {/* Mode khusus: Belum gabung grup terpantau */}
-            <div>
-              <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Mode Cepat — Target Belum Gabung Grup Terpantau (Opsional)
-              </label>
-              <select
-                value={bcMissingRuleId}
-                onChange={(e) => {
-                  setBcMissingRuleId(e.target.value);
-                  setBcExcludedKeys(new Set());
-                }}
-                className="input-field w-full text-xs"
-              >
-                <option value="">-- Gunakan Filter SDM Normal (Status / Kelompok / Wilayah) --</option>
-                {auditRules.map((r) => (
-                  <option key={r.id} value={r.id}>
-                    Belum Gabung di: {r.groupName}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {!bcMissingRuleId && (
-              <div className="space-y-2.5">
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              {bcSourceTab === 'sdm' && (
+                <div className="space-y-2.5">
+                  {/* Mode khusus: Belum gabung grup terpantau */}
                   <div>
                     <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                      Status Keaktifan Dai
+                      Mode Cepat — Target Belum Gabung Grup Terpantau (Opsional)
                     </label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {['Aktif', 'Cuti', 'Tidak Aktif', 'Mutasi'].map((st) => {
-                        const on = bcStatuses.includes(st);
-                        return (
-                          <button
-                            key={st}
-                            type="button"
-                            onClick={() => toggleStatusChip(st)}
-                            className="px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer"
-                            style={{
-                              borderColor: on ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                              backgroundColor: on ? 'var(--accent-soft)' : 'transparent',
-                              color: on ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                            }}
-                          >
-                            {st}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <select
+                      value={bcMissingRuleId}
+                      onChange={(e) => {
+                        setBcMissingRuleId(e.target.value);
+                        setBcCheckedKeys(new Set());
+                      }}
+                      className="input-field w-full text-xs"
+                    >
+                      <option value="">-- Gunakan Filter SDM Normal (Status / Kelompok / Wilayah) --</option>
+                      {auditRules.map((r) => (
+                        <option key={r.id} value={r.id}>
+                          Belum Gabung di: {r.groupName}
+                        </option>
+                      ))}
+                    </select>
                   </div>
-                  <div>
-                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                      Kategori & Provinsi
-                    </label>
-                    <div className="flex gap-1.5">
-                      <select
-                        value={bcGender}
-                        onChange={(e) => setBcGender(e.target.value as 'ALL' | 'L' | 'P')}
-                        className="input-field text-xs flex-1"
+
+                  {!bcMissingRuleId && (
+                    <div className="space-y-2.5">
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                        <div>
+                          <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Status Keaktifan Dai
+                          </label>
+                          <div className="flex flex-wrap gap-1.5">
+                            {['Aktif', 'Cuti', 'Tidak Aktif', 'Mutasi'].map((st) => {
+                              const on = bcStatuses.includes(st);
+                              return (
+                                <button
+                                  key={st}
+                                  type="button"
+                                  onClick={() => toggleStatusChip(st)}
+                                  className="px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer"
+                                  style={{
+                                    borderColor: on ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                                    backgroundColor: on ? 'var(--accent-soft)' : 'transparent',
+                                    color: on ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {st}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div>
+                          <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Kategori & Provinsi
+                          </label>
+                          <div className="flex gap-1.5">
+                            <select
+                              value={bcGender}
+                              onChange={(e) => setBcGender(e.target.value as 'ALL' | 'L' | 'P')}
+                              className="input-field text-xs flex-1"
+                            >
+                              <option value="ALL">Dai & Daiyah</option>
+                              <option value="L">Khusus Dai</option>
+                              <option value="P">Khusus Daiyah</option>
+                            </select>
+                            <select
+                              value={bcProvinsi}
+                              onChange={(e) => setBcProvinsi(e.target.value)}
+                              className="input-field text-xs flex-1"
+                            >
+                              <option value="ALL">Semua Provinsi</option>
+                              {provinsiOptions.map((p) => (
+                                <option key={p} value={p}>
+                                  {p}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                        </div>
+                      </div>
+
+                      {kelompokList.length > 0 && (
+                        <div>
+                          <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                            Kelompok Dai (kosong = semua kelompok)
+                          </label>
+                          <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
+                            {kelompokList.map((k) => {
+                              const on = bcKelompokIds.includes(k.id);
+                              return (
+                                <button
+                                  key={k.id}
+                                  type="button"
+                                  onClick={() => toggleKelompokChip(k.id)}
+                                  className="px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer"
+                                  style={{
+                                    borderColor: on ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                                    backgroundColor: on ? 'var(--accent-soft)' : 'transparent',
+                                    color: on ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {k.namaKelompok} ({k.memberIds.length})
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      )}
+
+                      <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                        <input
+                          type="checkbox"
+                          checked={bcIncludeSpecial}
+                          onChange={(e) => setBcIncludeSpecial(e.target.checked)}
+                        />
+                        Sertakan Orang Khusus / Non-Dai ({specialContacts.length} kontak)
+                      </label>
+                    </div>
+                  )}
+
+                  {/* Search + Filter-scoped Pilih Semua / Batal Pilih Semua */}
+                  <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <div className="relative">
+                      <Search
+                        className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2"
+                        style={{ color: 'var(--text-muted)' }}
+                      />
+                      <input
+                        type="text"
+                        value={bcSearch}
+                        onChange={(e) => setBcSearch(e.target.value)}
+                        placeholder="Cari nama, WA, ID Dai, unit, atau kelompok..."
+                        className="input-field pl-8 w-full text-xs"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-1.5">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={handleSelectAllFiltered}
+                          disabled={visibleRecipientsPreview.length === 0}
+                          className="btn-secondary px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1"
+                        >
+                          <ListChecks className="h-3.5 w-3.5" />
+                          Pilih Semua ({formatNumberId(visibleRecipientsPreview.length)})
+                        </button>
+                        <button
+                          type="button"
+                          onClick={handleDeselectAllFiltered}
+                          disabled={checkedInVisible.length === 0}
+                          className="btn-secondary px-2.5 py-1 text-[11px] font-semibold"
+                        >
+                          Batal Pilih Semua
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddCheckedSdmToStaging}
+                        disabled={checkedInVisible.length === 0}
+                        className="btn-primary px-3 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-45"
                       >
-                        <option value="ALL">Dai & Daiyah</option>
-                        <option value="L">Khusus Dai</option>
-                        <option value="P">Khusus Daiyah</option>
-                      </select>
-                      <select
-                        value={bcProvinsi}
-                        onChange={(e) => setBcProvinsi(e.target.value)}
-                        className="input-field text-xs flex-1"
-                      >
-                        <option value="ALL">Semua Provinsi</option>
-                        {provinsiOptions.map((p) => (
-                          <option key={p} value={p}>
-                            {p}
-                          </option>
-                        ))}
-                      </select>
+                        <ListPlus className="h-3.5 w-3.5" />
+                        Tambahkan ke Daftar Penerima ({formatNumberId(checkedInVisible.length)})
+                      </button>
+                    </div>
+
+                    <div
+                      className="max-h-44 overflow-y-auto rounded-xl border divide-y"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      {visibleRecipientsPreview.length === 0 ? (
+                        <p className="p-4 text-xs text-center" style={{ color: 'var(--text-muted)' }}>
+                          Tidak ada penerima dengan nomor WA valid sesuai filter aktif.
+                        </p>
+                      ) : (
+                        visibleRecipientsPreview.slice(0, 150).map((r) => {
+                          const checked = bcCheckedKeys.has(r.key);
+                          const alreadyStaged = stagedPhoneSet.has(r.wa);
+                          return (
+                            <label
+                              key={r.key}
+                              className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs cursor-pointer hover:bg-black/[0.02]"
+                            >
+                              <div className="flex items-center gap-2 min-w-0">
+                                <input
+                                  type="checkbox"
+                                  checked={checked}
+                                  onChange={() => {
+                                    setBcCheckedKeys((prev) => {
+                                      const next = new Set(prev);
+                                      if (next.has(r.key)) next.delete(r.key);
+                                      else next.add(r.key);
+                                      return next;
+                                    });
+                                  }}
+                                />
+                                <div className="min-w-0">
+                                  <p className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                                    {r.nama}
+                                  </p>
+                                  <p className="text-[11px] truncate tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                    {r.wa} · {r.status} {r.kelompok ? `· ${r.kelompok}` : ''}
+                                  </p>
+                                </div>
+                              </div>
+                              {alreadyStaged && (
+                                <span className="text-[10px] font-semibold text-emerald-600 shrink-0">
+                                  Di Daftar
+                                </span>
+                              )}
+                            </label>
+                          );
+                        })
+                      )}
                     </div>
                   </div>
                 </div>
+              )}
 
-                {kelompokList.length > 0 && (
-                  <div>
-                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                      Kelompok Dai / PJ Dai (kosong = semua kelompok)
-                    </label>
-                    <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
-                      {kelompokList.map((k) => {
-                        const on = bcKelompokIds.includes(k.id);
-                        return (
-                          <button
-                            key={k.id}
-                            type="button"
-                            onClick={() => toggleKelompokChip(k.id)}
-                            className="px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer"
-                            style={{
-                              borderColor: on ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                              backgroundColor: on ? 'var(--accent-soft)' : 'transparent',
-                              color: on ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                            }}
-                          >
-                            {k.namaKelompok} ({k.memberIds.length})
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
-
-                <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
-                  <input
-                    type="checkbox"
-                    checked={bcIncludeSpecial}
-                    onChange={(e) => setBcIncludeSpecial(e.target.checked)}
+              {bcSourceTab === 'manual' && (
+                <div className="space-y-2.5">
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Tempel nomor WA per baris atau dipisah koma. Mendukung format{' '}
+                    <code>Nama - 0812...</code>, <code>0812..., Nama</code>, atau salin-tempel langsung dari kolom Excel.
+                  </p>
+                  <textarea
+                    rows={6}
+                    value={bcManualText}
+                    onChange={(e) => setBcManualText(e.target.value)}
+                    placeholder={`Contoh:\nUstadz Ahmad Fauzi - 081234567890\nUstadzah Fatimah, 6285298765432, DPD Makassar\n085311223344`}
+                    className="input-field w-full text-xs font-mono"
                   />
-                  Sertakan daftar Orang Khusus / Non-Dai ({specialContacts.length} kontak)
-                </label>
-              </div>
-            )}
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                      Terdeteksi: {formatNumberId(parsedManualItems.length)} nomor valid unik
+                    </span>
+                    <button
+                      type="button"
+                      onClick={handleAddManualToStaging}
+                      disabled={parsedManualItems.length === 0}
+                      className="btn-primary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
+                    >
+                      <ListPlus className="h-3.5 w-3.5" />
+                      Tambahkan ke Daftar Penerima ({formatNumberId(parsedManualItems.length)})
+                    </button>
+                  </div>
+                </div>
+              )}
 
-            {/* Preview & individual toggle */}
-            <div className="space-y-1.5 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-              <div className="flex items-center gap-2">
-                <input
-                  type="text"
-                  value={bcSearch}
-                  onChange={(e) => setBcSearch(e.target.value)}
-                  placeholder="Cari penerima dalam hasil filter..."
-                  className="input-field flex-1 text-xs"
-                />
-                {bcExcludedKeys.size > 0 && (
+              {bcSourceTab === 'excel' && (
+                <div className="space-y-3">
+                  <div
+                    className="rounded-xl border p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+                  >
+                    <div className="text-xs">
+                      <p className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                        Template Excel Penerima Broadcast
+                      </p>
+                      <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        Kolom: Nama, Nomor_WA (wajib), Unit, Provinsi, Kelompok, Keterangan.
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => downloadWaRecipientsExcelTemplate('broadcast')}
+                      className="btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                      Unduh Template (.xlsx)
+                    </button>
+                  </div>
+
+                  <div>
+                    <input
+                      ref={bcExcelInputRef}
+                      type="file"
+                      accept=".xlsx,.xls,.csv"
+                      className="hidden"
+                      onChange={(e) => void handleExcelFileChange(e)}
+                    />
+                    <button
+                      type="button"
+                      onClick={() => bcExcelInputRef.current?.click()}
+                      disabled={bcExcelLoading}
+                      className="w-full py-5 px-4 rounded-xl border-2 border-dashed text-center cursor-pointer transition-colors hover:opacity-85"
+                      style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+                    >
+                      <FileSpreadsheet className="h-6 w-6 mx-auto mb-1.5" style={{ color: 'var(--accent-primary)' }} />
+                      <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                        {bcExcelLoading
+                          ? 'Membaca file Excel...'
+                          : bcExcelFileName
+                            ? `File terunggah: ${bcExcelFileName}`
+                            : 'Klik untuk pilih file Excel (.xlsx / .xls / .csv)'}
+                      </p>
+                      <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                        Nomor 08... atau +628... otomatis dinormalisasi ke 628...
+                      </p>
+                    </button>
+                  </div>
+
+                  {bcExcelItems.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-xs font-semibold tabular-nums text-emerald-600">
+                          {formatNumberId(bcExcelItems.length)} baris valid
+                          {bcExcelSkipped > 0 ? ` (${bcExcelSkipped} baris tanpa WA valid dilewati)` : ''}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={handleAddExcelToStaging}
+                          className="btn-primary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
+                        >
+                          <ListPlus className="h-3.5 w-3.5" />
+                          Tambahkan ke Daftar Penerima ({formatNumberId(bcExcelItems.length)})
+                        </button>
+                      </div>
+                      <div
+                        className="max-h-32 overflow-y-auto rounded-lg border divide-y text-[11px]"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        {bcExcelItems.slice(0, 20).map((it) => (
+                          <div key={it.wa} className="px-2.5 py-1 flex items-center justify-between gap-2">
+                            <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                              {it.nama}
+                            </span>
+                            <span className="tabular-nums shrink-0" style={{ color: 'var(--text-muted)' }}>
+                              {it.wa}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+
+            {/* Daftar Penerima Final (Staging List — Tinjau & Hapus sebelum kirim) */}
+            <div className="surface-card p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                    Daftar Penerima Broadcast
+                  </h4>
+                  <span
+                    className="text-xs font-extrabold tabular-nums px-2 py-0.5 rounded-md"
+                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+                  >
+                    {formatNumberId(stagedRecipients.length)} orang
+                  </span>
+                </div>
+                {stagedRecipients.length > 0 && (
                   <button
                     type="button"
-                    onClick={() => setBcExcludedKeys(new Set())}
-                    className="btn-secondary px-2.5 py-1.5 text-[11px] font-semibold"
+                    onClick={() => setStagedRecipients([])}
+                    className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer inline-flex items-center gap-1"
                   >
-                    Centang Semua
+                    <Trash2 className="h-3 w-3" />
+                    Kosongkan Daftar
                   </button>
                 )}
               </div>
-              <div
-                className="max-h-48 overflow-y-auto rounded-xl border divide-y"
-                style={{ borderColor: 'var(--border-subtle)' }}
-              >
-                {visibleRecipientsPreview.length === 0 ? (
-                  <p className="p-4 text-xs text-center" style={{ color: 'var(--text-muted)' }}>
-                    Tidak ada penerima dengan nomor WA valid sesuai filter.
-                  </p>
-                ) : (
-                  visibleRecipientsPreview.slice(0, 120).map((r) => {
-                    const checked = !bcExcludedKeys.has(r.key);
-                    return (
-                      <label
-                        key={r.key}
-                        className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs cursor-pointer hover:bg-black/[0.02]"
+
+              {stagedRecipients.length === 0 ? (
+                <div
+                  className="rounded-xl border border-dashed p-5 text-center text-xs"
+                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                >
+                  Belum ada penerima di daftar. Pilih dari <strong>Data SDM</strong>,{' '}
+                  <strong>Impor Manual</strong>, atau <strong>Impor Excel</strong> di atas, lalu klik{' '}
+                  <strong>Tambahkan ke Daftar Penerima</strong> untuk meninjau daftar keseluruhan.
+                </div>
+              ) : (
+                <>
+                  <div className="relative">
+                    <Search
+                      className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2"
+                      style={{ color: 'var(--text-muted)' }}
+                    />
+                    <input
+                      type="text"
+                      value={stagedSearch}
+                      onChange={(e) => setStagedSearch(e.target.value)}
+                      placeholder="Cari dalam Daftar Penerima Final..."
+                      className="input-field pl-8 w-full text-xs"
+                    />
+                  </div>
+                  <div
+                    className="max-h-56 overflow-y-auto rounded-xl border divide-y"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    {filteredStagedRecipients.slice(0, 200).map((r, idx) => (
+                      <div
+                        key={r.wa}
+                        className="px-3 py-1.5 flex items-center justify-between gap-2 text-xs"
                       >
-                        <div className="flex items-center gap-2 min-w-0">
-                          <input
-                            type="checkbox"
-                            checked={checked}
-                            onChange={() => {
-                              setBcExcludedKeys((prev) => {
-                                const next = new Set(prev);
-                                if (next.has(r.key)) next.delete(r.key);
-                                else next.add(r.key);
-                                return next;
-                              });
-                            }}
-                          />
-                          <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5">
+                            <span className="text-[10px] tabular-nums opacity-60">{idx + 1}.</span>
                             <p className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
                               {r.nama}
                             </p>
-                            <p className="text-[11px] truncate tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                              {r.wa} · {r.status} {r.kelompok ? `· ${r.kelompok}` : ''}
-                            </p>
+                            <span
+                              className="text-[9px] font-bold uppercase px-1.5 py-0.2 rounded"
+                              style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+                            >
+                              {r.kind}
+                            </span>
                           </div>
+                          <p className="text-[11px] truncate tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                            {r.wa}
+                            {r.kelompok ? ` · ${r.kelompok}` : r.unit ? ` · ${r.unit}` : ''}
+                          </p>
                         </div>
-                      </label>
-                    );
-                  })
-                )}
-              </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setStagedRecipients((prev) => prev.filter((item) => item.wa !== r.wa))
+                          }
+                          className="p-1 rounded-md text-rose-600 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                          title="Hapus dari daftar penerima"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                  {filteredStagedRecipients.length > 200 && (
+                    <p className="text-[10px] text-center" style={{ color: 'var(--text-muted)' }}>
+                      Menampilkan 200 dari {formatNumberId(filteredStagedRecipients.length)} penerima.
+                    </p>
+                  )}
+                </>
+              )}
             </div>
           </div>
 
-          {/* Right: Message & Anti-Ban Batch Controls */}
+          {/* Right Column: 2. Pesan, Lampiran File, Delay Per Pesan & Batch, Preview & Kirim */}
           <div className="lg:col-span-6 surface-card p-4 flex flex-col justify-between gap-3">
             <div className="space-y-3">
               <div className="space-y-2">
                 <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                  2. Pesan & Pengaturan Anti-Ban
+                  2. Pesan, Lampiran File & Pengaturan Delay Anti-Ban
                 </h4>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Nama / Label Broadcast (Opsional — memudahkan saat antre beberapa broadcast)
+                  </label>
+                  <input
+                    type="text"
+                    value={bcTitle}
+                    onChange={(e) => setBcTitle(e.target.value)}
+                    placeholder="Contoh: Edaran Laporan Bulanan Desember 2026"
+                    className="input-field w-full text-xs"
+                  />
+                </div>
                 <WaPlaceholderTray
                   onInsert={(token) => setBcMessage((prev) => `${prev}${token}`)}
                 />
@@ -2680,103 +3272,368 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
                 className="input-field w-full text-sm resize-y"
               />
 
-              {broadcastPreview && (
-                <div
-                  className="rounded-xl border p-2.5 text-xs space-y-1"
-                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
-                >
-                  <div className="flex items-center gap-1.5 text-[11px] font-bold" style={{ color: 'var(--accent-primary)' }}>
-                    <Eye className="h-3.5 w-3.5" />
-                    Pratinjau Pesan (Contoh: {broadcastPreview.sampleName})
+              {/* Broadcast File Attachment Uploader */}
+              <div className="space-y-1.5">
+                <label className="block text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                  Lampiran File Broadcast (Gambar, PDF, Word, Excel, dll — Maks. 10 MB)
+                </label>
+                <input
+                  ref={bcFileInputRef}
+                  type="file"
+                  className="hidden"
+                  accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.zip,.mp4,.mp3"
+                  onChange={(e) => void handlePickAttachment(e, 'broadcast')}
+                />
+                {!bcAttachment ? (
+                  <button
+                    type="button"
+                    onClick={() => bcFileInputRef.current?.click()}
+                    className="w-full py-2.5 px-3 rounded-xl border border-dashed text-xs font-semibold inline-flex items-center justify-center gap-2 cursor-pointer hover:opacity-85"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-subtle)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    <Upload className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+                    Pilih File Lampiran (Diunggah 1x ke Drive lalu dikirim ke semua penerima)
+                  </button>
+                ) : (
+                  <div
+                    className="rounded-xl border p-2.5 flex items-center justify-between gap-2.5"
+                    style={{ borderColor: 'var(--accent-primary)', backgroundColor: 'var(--accent-soft)' }}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      {bcAttachment.localPreviewUrl ? (
+                        <img
+                          src={bcAttachment.localPreviewUrl}
+                          alt={bcAttachment.fileName}
+                          className="h-12 w-12 rounded-lg object-cover border shrink-0"
+                          style={{ borderColor: 'var(--border-subtle)' }}
+                        />
+                      ) : (
+                        <div
+                          className="h-10 w-10 rounded-lg flex items-center justify-center shrink-0"
+                          style={{ backgroundColor: 'var(--bg-card)', color: 'var(--accent-primary)' }}
+                        >
+                          <FileText className="h-5 w-5" />
+                        </div>
+                      )}
+                      <div className="min-w-0">
+                        <p className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                          {bcAttachment.fileName}
+                        </p>
+                        <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          {bcAttachment.mediaType.toUpperCase()} · {formatFileSizeBytes(bcAttachment.sizeBytes)}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setBcAttachment(null)}
+                      className="p-1.5 rounded-lg text-rose-600 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                      title="Hapus lampiran"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
                   </div>
-                  <p className="whitespace-pre-wrap leading-relaxed max-h-28 overflow-y-auto" style={{ color: 'var(--text-primary)' }}>
-                    {broadcastPreview.rendered}
-                  </p>
-                </div>
-              )}
-
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <div>
-                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Pesan / Batch
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={30}
-                    value={bcBatchSize}
-                    onChange={(e) => setBcBatchSize(Number(e.target.value) || 5)}
-                    className="input-field w-full text-xs tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Jeda Min (dtk)
-                  </label>
-                  <input
-                    type="number"
-                    min={2}
-                    max={60}
-                    value={bcMinDelay}
-                    onChange={(e) => setBcMinDelay(Number(e.target.value) || 4)}
-                    className="input-field w-full text-xs tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Jeda Max (dtk)
-                  </label>
-                  <input
-                    type="number"
-                    min={2}
-                    max={120}
-                    value={bcMaxDelay}
-                    onChange={(e) => setBcMaxDelay(Number(e.target.value) || 9)}
-                    className="input-field w-full text-xs tabular-nums"
-                  />
-                </div>
-                <div>
-                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Istirahat Batch (dtk)
-                  </label>
-                  <input
-                    type="number"
-                    min={5}
-                    max={300}
-                    value={bcBatchPause}
-                    onChange={(e) => setBcBatchPause(Number(e.target.value) || 25)}
-                    className="input-field w-full text-xs tabular-nums"
-                  />
-                </div>
+                )}
               </div>
 
-              <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
-                <input
-                  type="checkbox"
-                  checked={bcSimulateTyping}
-                  onChange={(e) => setBcSimulateTyping(e.target.checked)}
-                />
-                Aktifkan simulasi mengetik sebelum pesan terkirim
-              </label>
+              {/* Delay Per Pesan & Per Batch Controls */}
+              <div
+                className="rounded-xl border p-3 space-y-2.5"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+              >
+                <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                  Pengaturan Delay Per Pesan & Per Batch
+                </p>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Jeda Pesan Min (dtk)
+                    </label>
+                    <input
+                      type="number"
+                      min={2}
+                      max={60}
+                      value={bcMinDelay}
+                      onChange={(e) => setBcMinDelay(Number(e.target.value) || 4)}
+                      className="input-field w-full text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Jeda Pesan Max (dtk)
+                    </label>
+                    <input
+                      type="number"
+                      min={2}
+                      max={120}
+                      value={bcMaxDelay}
+                      onChange={(e) => setBcMaxDelay(Number(e.target.value) || 9)}
+                      className="input-field w-full text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Pesan / Batch
+                    </label>
+                    <input
+                      type="number"
+                      min={1}
+                      max={30}
+                      value={bcBatchSize}
+                      onChange={(e) => setBcBatchSize(Number(e.target.value) || 8)}
+                      className="input-field w-full text-xs tabular-nums"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Jeda Antar Batch (dtk)
+                    </label>
+                    <input
+                      type="number"
+                      min={3}
+                      max={300}
+                      value={bcBatchPause}
+                      onChange={(e) => setBcBatchPause(Number(e.target.value) || 25)}
+                      className="input-field w-full text-xs tabular-nums"
+                    />
+                  </div>
+                </div>
+
+                <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={bcSimulateTyping}
+                    onChange={(e) => setBcSimulateTyping(e.target.checked)}
+                  />
+                  Aktifkan simulasi mengetik sebelum pesan terkirim
+                </label>
+
+                {stagedRecipients.length > 0 && (
+                  <div
+                    className="rounded-lg p-2.5 border grid grid-cols-3 gap-2 text-center"
+                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-card)' }}
+                  >
+                    <div>
+                      <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Total Batch</p>
+                      <p className="text-xs font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                        {formatNumberId(scheduleEstimate.totalBatches)} batch
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Estimasi Durasi</p>
+                      <p className="text-xs font-extrabold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
+                        ~{scheduleEstimate.durationLabel}
+                      </p>
+                    </div>
+                    <div>
+                      <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Perkiraan Selesai</p>
+                      <p className="text-xs font-extrabold tabular-nums text-emerald-600">
+                        ~{scheduleEstimate.estimatedEndLabel}
+                      </p>
+                    </div>
+                  </div>
+                )}
+              </div>
             </div>
 
-            <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-              <span className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                Estimasi: ~{Math.ceil((activeBroadcastRecipients.length * ((bcMinDelay + bcMaxDelay) / 2)) / 60)} menit
-              </span>
+            {/* Footer Action Buttons: Preview, Simpan ke Antrean, Kirim Sekarang */}
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
               <button
                 type="button"
-                onClick={handleLaunchBroadcast}
-                disabled={broadcastJob.running || activeBroadcastRecipients.length === 0}
-                className="btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+                onClick={handleOpenPreviewModal}
+                disabled={stagedRecipients.length === 0}
+                className="btn-secondary px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
               >
-                <Send className="h-3.5 w-3.5" />
-                Mulai Broadcast ({formatNumberId(activeBroadcastRecipients.length)})
+                <Eye className="h-3.5 w-3.5" />
+                Preview & Estimasi
               </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDispatchBroadcast(false)}
+                  disabled={stagedRecipients.length === 0}
+                  className="btn-secondary px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
+                >
+                  <Clock className="h-3.5 w-3.5" />
+                  Simpan ke Antrean
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleDispatchBroadcast(true)}
+                  disabled={stagedRecipients.length === 0}
+                  className="btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
+                >
+                  <Send className="h-3.5 w-3.5" />
+                  Kirim Sekarang ({formatNumberId(stagedRecipients.length)})
+                </button>
+              </div>
             </div>
           </div>
         </div>
       )}
+
+      {/* Pre-Send Broadcast Preview & Schedule Estimate Modal */}
+      <AppModal
+        open={previewModalOpen}
+        onClose={() => setPreviewModalOpen(false)}
+        title="Pratinjau Pesan & Estimasi Jadwal Broadcast"
+        subtitle={`Total ${formatNumberId(stagedRecipients.length)} penerima · ${scheduleEstimate.totalBatches} batch`}
+        maxWidthClass="max-w-2xl"
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setPreviewModalOpen(false)}
+              className="btn-secondary px-3.5 py-2 text-xs font-semibold"
+            >
+              Tutup
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDispatchBroadcast(false)}
+              className="btn-secondary px-3.5 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Clock className="h-3.5 w-3.5" />
+              Simpan ke Antrean
+            </button>
+            <button
+              type="button"
+              onClick={() => handleDispatchBroadcast(true)}
+              className="btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+            >
+              <Send className="h-3.5 w-3.5" />
+              Kirim Sekarang ({formatNumberId(stagedRecipients.length)})
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          {/* Sample Recipient Switcher */}
+          {stagedRecipients.length > 0 && (
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                Contoh Tampilan Penerima:
+              </span>
+              <select
+                value={Math.min(previewSampleIdx, stagedRecipients.length - 1)}
+                onChange={(e) => setPreviewSampleIdx(Number(e.target.value) || 0)}
+                className="input-field text-xs max-w-xs"
+              >
+                {stagedRecipients.slice(0, 50).map((r, idx) => (
+                  <option key={r.wa} value={idx}>
+                    #{idx + 1} {r.nama} ({r.wa})
+                  </option>
+                ))}
+              </select>
+            </div>
+          )}
+
+          {/* Realistic WA Bubble Preview */}
+          <div
+            className="rounded-2xl border p-3.5 space-y-2.5"
+            style={{
+              borderColor: 'rgba(16,185,129,0.3)',
+              backgroundColor: 'rgba(16,185,129,0.06)',
+            }}
+          >
+            {bcAttachment && (
+              <div
+                className="rounded-xl border p-2.5 flex items-center gap-2.5"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-card)' }}
+              >
+                {bcAttachment.localPreviewUrl ? (
+                  <img
+                    src={bcAttachment.localPreviewUrl}
+                    alt={bcAttachment.fileName}
+                    className="h-16 w-16 rounded-lg object-cover border shrink-0"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  />
+                ) : (
+                  <div
+                    className="h-12 w-12 rounded-lg flex items-center justify-center shrink-0"
+                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+                  >
+                    {bcAttachment.mediaType === 'image' ? (
+                      <ImageIcon className="h-6 w-6" />
+                    ) : (
+                      <FileText className="h-6 w-6" />
+                    )}
+                  </div>
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                    {bcAttachment.fileName}
+                  </p>
+                  <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    Lampiran {bcAttachment.mediaType.toUpperCase()} · {formatFileSizeBytes(bcAttachment.sizeBytes)}
+                  </p>
+                </div>
+              </div>
+            )}
+            <p
+              className="text-xs whitespace-pre-wrap leading-relaxed max-h-48 overflow-y-auto"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              {renderBroadcastMessageFor(previewSampleRecipient) || '(Hanya lampiran file tanpa caption teks)'}
+            </p>
+          </div>
+
+          {/* Time & Batch Schedule Estimate */}
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
+            <div className="rounded-xl border p-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}>
+              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Mulai Kirim</p>
+              <p className="text-xs font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                {scheduleEstimate.startTimeLabel}
+              </p>
+            </div>
+            <div className="rounded-xl border p-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}>
+              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Estimasi Selesai</p>
+              <p className="text-xs font-extrabold tabular-nums text-emerald-600">
+                ~{scheduleEstimate.estimatedEndLabel}
+              </p>
+            </div>
+            <div className="rounded-xl border p-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}>
+              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Batas Maksimal</p>
+              <p className="text-xs font-extrabold tabular-nums text-amber-600">
+                {scheduleEstimate.estimatedEndMaxLabel}
+              </p>
+            </div>
+            <div className="rounded-xl border p-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}>
+              <p className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Durasi Rata-rata</p>
+              <p className="text-xs font-extrabold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
+                {scheduleEstimate.durationLabel}
+              </p>
+            </div>
+          </div>
+
+          {scheduleEstimate.batchMilestones.length > 0 && (
+            <div className="space-y-1.5">
+              <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                Rincian Jadwal Per Batch ({bcBatchSize} pesan/batch · jeda pesan {bcMinDelay}–{bcMaxDelay} dtk · jeda batch {bcBatchPause} dtk)
+              </p>
+              <div
+                className="max-h-40 overflow-y-auto rounded-xl border divide-y text-xs"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                {scheduleEstimate.batchMilestones.map((m) => (
+                  <div key={m.batchNo} className="px-3 py-1.5 flex items-center justify-between gap-2 tabular-nums">
+                    <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      Batch {m.batchNo} (Penerima #{m.fromIndex}–#{m.toIndex} · {m.count} org)
+                    </span>
+                    <span style={{ color: 'var(--text-muted)' }}>
+                      {m.startLabel} → {m.endLabel}
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      </AppModal>
 
       {/* Recent Send & Broadcast History */}
       {broadcastHistory.length > 0 && (
@@ -2790,7 +3647,7 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
                 <tr className="border-b text-left" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
                   <th className="py-1.5 pr-3">Waktu</th>
                   <th className="py-1.5 pr-3">Target</th>
-                  <th className="py-1.5 pr-3">Ringkasan Pesan</th>
+                  <th className="py-1.5 pr-3">Ringkasan Pesan & Lampiran</th>
                   <th className="py-1.5 pr-3 text-right">Hasil</th>
                   <th className="py-1.5 text-right">Status</th>
                 </tr>
@@ -2805,11 +3662,20 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
                       {h.targetSummary}
                     </td>
                     <td className="py-1.5 pr-3 max-w-xs truncate" style={{ color: 'var(--text-secondary)' }}>
+                      {h.attachmentName && (
+                        <span className="inline-flex items-center gap-1 mr-1.5 font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                          <Paperclip className="h-3 w-3" />
+                          {h.attachmentName}
+                        </span>
+                      )}
                       {h.messagePreview}
                     </td>
                     <td className="py-1.5 pr-3 text-right tabular-nums whitespace-nowrap">
                       <span className="text-emerald-600 font-semibold">{h.sent}</span>
                       {h.failed > 0 && <span className="text-rose-600 ml-1">/ {h.failed} gagal</span>}
+                      {h.canceled && h.canceled > 0 ? (
+                        <span className="text-slate-500 ml-1">/ {h.canceled} cancel</span>
+                      ) : null}
                     </td>
                     <td className="py-1.5 text-right font-semibold whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
                       {h.status}

@@ -1266,15 +1266,82 @@ export interface WaAuditConfigResponse {
   timestamp?: string;
 }
 
+export interface WaMediaAttachment {
+  fileName: string;
+  mimeType: string;
+  sizeBytes: number;
+  mediaType: 'image' | 'document' | 'video' | 'audio';
+  localPreviewUrl?: string;
+  base64?: string;
+  uploadedUrl?: string;
+  fileId?: string;
+}
+
+export type WaBroadcastRecipientStatus =
+  | 'queued'
+  | 'paused'
+  | 'sending'
+  | 'sent'
+  | 'failed'
+  | 'canceled';
+
+export interface WaBroadcastJobItem {
+  key: string;
+  nama: string;
+  wa: string;
+  id: string;
+  kind: 'dai' | 'special' | 'manual' | 'excel';
+  provinsi: string;
+  kabupaten: string;
+  unit: string;
+  kelompok: string;
+  statusKeaktifan: string;
+  user?: UserAccount;
+  deliveryStatus: WaBroadcastRecipientStatus;
+  note?: string;
+  sentAt?: string;
+}
+
+export type WaBroadcastJobStatus =
+  | 'queued'
+  | 'running'
+  | 'paused'
+  | 'completed'
+  | 'canceled';
+
+export interface WaBroadcastCampaignJob {
+  id: string;
+  title: string;
+  createdAt: string;
+  createdAtMs: number;
+  startedAtMs?: number;
+  finishedAtMs?: number;
+  status: WaBroadcastJobStatus;
+  messageTemplate: string;
+  attachment?: WaMediaAttachment | null;
+  batchSize: number;
+  minDelaySec: number;
+  maxDelaySec: number;
+  batchPauseSec: number;
+  simulateTyping: boolean;
+  targetSummary: string;
+  linkGrup?: string;
+  namaGrup?: string;
+  statusText: string;
+  items: WaBroadcastJobItem[];
+}
+
 export interface WaBroadcastHistoryItem {
   id: string;
   timestamp: string;
   mode: 'single' | 'broadcast';
   targetSummary: string;
   messagePreview: string;
+  attachmentName?: string;
   total: number;
   sent: number;
   failed: number;
+  canceled?: number;
   status: 'Selesai' | 'Dihentikan' | 'Berjalan';
 }
 

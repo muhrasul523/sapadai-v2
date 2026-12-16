@@ -1,10 +1,17 @@
-import React, { useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   Check,
+  Clock,
   Copy,
   Crown,
+  Download,
+  FileSpreadsheet,
   Link2,
+  ListChecks,
+  ListPlus,
   Loader2,
+  Pause,
+  Play,
   Plus,
   RefreshCw,
   Search,
@@ -32,11 +39,18 @@ import { getCanonicalDaiName } from '../../utils/kinerjaHelpers';
 import {
   buildPhoneLookupMaps,
   buildUserKelompokNamesMap,
+  downloadWaRecipientsExcelTemplate,
+  estimateBatchSchedule,
+  formatDurationId,
+  parseManualRecipientsText,
   parsePhoneListText,
+  parseWaRecipientsExcelFile,
+  type ImportedWaRecipient,
 } from './waAuditHelpers';
 
 export interface GroupBatchJobState {
   running: boolean;
+  paused?: boolean;
   groupJid: string;
   groupName: string;
   actionLabel: string;
@@ -52,6 +66,8 @@ export interface GroupBatchJobState {
 export interface BatchMemberCandidate {
   phone: string;
   name: string;
+  source?: 'sdm' | 'special' | 'manual' | 'excel';
+  sub?: string;
 }
 
 interface WaGroupsManagerTabProps {
@@ -73,9 +89,12 @@ interface WaGroupsManagerTabProps {
     batchSize: number;
     minDelaySec: number;
     maxDelaySec: number;
+    longPauseEveryBatches?: number;
+    longPauseSec?: number;
     fallbackInvite: boolean;
     inviteMessageTemplate: string;
   }) => void;
+  onTogglePauseBatchJob?: () => void;
   onStopBatchJob: () => void;
   onOpenRuleEditorForGroup: (group: WaLiveGroupItem) => void;
   onToast: (msg: string) => void;
@@ -94,6 +113,7 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
   onRefreshGroups,
   onLoadGroupDetail,
   onRunBatchAdd,
+  onTogglePauseBatchJob,
   onStopBatchJob,
   onOpenRuleEditorForGroup,
   onToast,
@@ -110,17 +130,31 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
   const [rowBusyPhone, setRowBusyPhone] = useState('');
   const [confirmRemoveTarget, setConfirmRemoveTarget] = useState<WaLiveGroupParticipant | null>(null);
 
-  // Batch Add Modal State
+  // Batch Add Modal State (with Source Tabs, Excel Import, Staging List & Full Batch Delay)
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [addSourceTab, setAddSourceTab] = useState<'sdm' | 'manual' | 'excel'>('sdm');
   const [addStatusFilter, setAddStatusFilter] = useState<string>('Aktif');
   const [addGenderFilter, setAddGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [addKelompokFilter, setAddKelompokFilter] = useState<string>('ALL');
   const [addSearch, setAddSearch] = useState('');
   const [selectedPhonesToAdd, setSelectedPhonesToAdd] = useState<Set<string>>(new Set());
   const [pastePhonesText, setPastePhonesText] = useState('');
+  const [addExcelFileName, setAddExcelFileName] = useState('');
+  const [addExcelItems, setAddExcelItems] = useState<ImportedWaRecipient[]>([]);
+  const [addExcelSkipped, setAddExcelSkipped] = useState(0);
+  const [addExcelLoading, setAddExcelLoading] = useState(false);
+  const addExcelInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Final Staging List for Existing Group Add
+  const [stagedGroupMembers, setStagedGroupMembers] = useState<BatchMemberCandidate[]>([]);
+  const [stagedGroupSearch, setStagedGroupSearch] = useState('');
+
+  // Complete Batch Delay Settings
   const [addBatchSize, setAddBatchSize] = useState(3);
   const [addMinDelay, setAddMinDelay] = useState(6);
   const [addMaxDelay, setAddMaxDelay] = useState(14);
+  const [addLongPauseEvery, setAddLongPauseEvery] = useState(5);
+  const [addLongPauseSec, setAddLongPauseSec] = useState(30);
   const [addFallbackInvite, setAddFallbackInvite] = useState(true);
   const [addInviteMsg, setAddInviteMsg] = useState(
     'Assalamualaikum Ustadz/Ustadzah {nama}, silakan bergabung ke grup WhatsApp *{nama_grup}* melalui tautan berikut:\n{link_grup}'
@@ -346,39 +380,147 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
     }
   };
 
+  const parsedAddManual = useMemo(
+    () => parseManualRecipientsText(pastePhonesText),
+    [pastePhonesText]
+  );
+
+  const eligibleVisibleCandidates = useMemo(
+    () => addCandidates.filter((c) => !c.alreadyIn),
+    [addCandidates]
+  );
+
+  const checkedVisibleAddCandidates = useMemo(
+    () => eligibleVisibleCandidates.filter((c) => selectedPhonesToAdd.has(c.phone)),
+    [eligibleVisibleCandidates, selectedPhonesToAdd]
+  );
+
+  const stagedGroupPhoneSet = useMemo(
+    () => new Set(stagedGroupMembers.map((m) => m.phone)),
+    [stagedGroupMembers]
+  );
+
+  const filteredStagedGroupMembers = useMemo(() => {
+    const q = stagedGroupSearch.trim().toLowerCase();
+    if (!q) return stagedGroupMembers;
+    return stagedGroupMembers.filter(
+      (m) =>
+        m.name.toLowerCase().includes(q) ||
+        m.phone.includes(q) ||
+        (m.sub || '').toLowerCase().includes(q)
+    );
+  }, [stagedGroupMembers, stagedGroupSearch]);
+
+  const addBatchSchedule = useMemo(() => {
+    const base = estimateBatchSchedule({
+      totalTargets: stagedGroupMembers.length,
+      batchSize: Math.max(1, Math.min(20, addBatchSize)),
+      minDelaySec: Math.max(2, addMinDelay),
+      maxDelaySec: Math.max(addMinDelay, addMaxDelay),
+      batchPauseSec: 0,
+      delayPerItem: false,
+    });
+    const extraPauses =
+      addLongPauseEvery > 0 && addLongPauseSec > 0
+        ? Math.floor(Math.max(0, base.totalBatches - 1) / addLongPauseEvery) *
+          Math.max(0, addLongPauseSec - (addMinDelay + addMaxDelay) / 2)
+        : 0;
+    const totalSec = Math.max(0, base.avgDurationSec + extraPauses);
+    return {
+      totalBatches: base.totalBatches,
+      durationLabel: formatDurationId(totalSec),
+      estimatedEndLabel: new Date(Date.now() + totalSec * 1000).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+    };
+  }, [stagedGroupMembers.length, addBatchSize, addMinDelay, addMaxDelay, addLongPauseEvery, addLongPauseSec]);
+
+  const appendToStagedGroupMembers = (incoming: BatchMemberCandidate[], sourceLabel: string) => {
+    if (incoming.length === 0) {
+      onToast(`Belum ada peserta yang dipilih dari ${sourceLabel}.`);
+      return;
+    }
+    const existingStaged = new Set(stagedGroupMembers.map((m) => m.phone));
+    const toAdd: BatchMemberCandidate[] = [];
+    let skippedInGroup = 0;
+    let skippedDup = 0;
+    for (const item of incoming) {
+      const ph = normalizeWhatsApp(item.phone);
+      if (!ph || ph.length < 10) continue;
+      if (existingPhonesSet.has(ph)) {
+        skippedInGroup++;
+        continue;
+      }
+      if (existingStaged.has(ph)) {
+        skippedDup++;
+        continue;
+      }
+      existingStaged.add(ph);
+      toAdd.push({ ...item, phone: ph });
+    }
+    if (toAdd.length === 0) {
+      onToast(
+        `Tidak ada peserta baru ditambahkan (${skippedInGroup} sudah di grup, ${skippedDup} sudah di daftar).`
+      );
+      return;
+    }
+    setStagedGroupMembers((prev) => [...prev, ...toAdd]);
+    onToast(
+      `${formatNumberId(toAdd.length)} peserta dari ${sourceLabel} ditambahkan ke Daftar Peserta${
+        skippedInGroup > 0 ? ` (${skippedInGroup} sudah di grup dilewati)` : ''
+      }${skippedDup > 0 ? ` (${skippedDup} duplikat dilewati)` : ''}.`
+    );
+  };
+
+  const handleAddExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setAddExcelLoading(true);
+    try {
+      const parsed = await parseWaRecipientsExcelFile(file);
+      if (parsed.error) {
+        onToast(parsed.error);
+        setAddExcelItems([]);
+        setAddExcelFileName('');
+        setAddExcelSkipped(0);
+      } else {
+        setAddExcelFileName(file.name);
+        setAddExcelItems(parsed.items);
+        setAddExcelSkipped(parsed.skipped);
+        onToast(`File "${file.name}" terbaca: ${parsed.items.length} nomor valid.`);
+      }
+    } finally {
+      setAddExcelLoading(false);
+      e.target.value = '';
+    }
+  };
+
   const handleSubmitBatchAdd = () => {
     if (!activeGroup) return;
-    const candidateMap = new Map<string, string>();
-    for (const c of addCandidates) {
-      if (selectedPhonesToAdd.has(c.phone) && !c.alreadyIn) {
-        candidateMap.set(c.phone, c.name);
-      }
-    }
-    for (const rawPh of parsePhoneListText(pastePhonesText)) {
-      if (!existingPhonesSet.has(rawPh) && !candidateMap.has(rawPh)) {
-        const u = userByPhone.get(rawPh);
-        const s = specialByPhone.get(rawPh);
-        candidateMap.set(rawPh, u ? getCanonicalDaiName(u) : s ? s.nama : rawPh);
-      }
-    }
-    const members: BatchMemberCandidate[] = Array.from(candidateMap.entries()).map(([phone, name]) => ({
-      phone,
-      name,
-    }));
+    const members = stagedGroupMembers.filter((m) => !existingPhonesSet.has(m.phone));
     if (members.length === 0) {
-      onToast('Pilih minimal 1 peserta yang belum berada di grup.');
+      onToast(
+        'Daftar Peserta masih kosong. Pilih peserta atau impor manual/Excel lalu klik "Tambahkan ke Daftar Peserta".'
+      );
       return;
     }
     setAddModalOpen(false);
     setSelectedPhonesToAdd(new Set());
     setPastePhonesText('');
+    setAddExcelItems([]);
+    setAddExcelFileName('');
+    setStagedGroupMembers([]);
     onRunBatchAdd({
       groupJid: activeGroup.jid,
       groupName: activeGroup.name,
       members,
-      batchSize: Math.max(1, Math.min(10, addBatchSize)),
+      batchSize: Math.max(1, Math.min(20, addBatchSize)),
       minDelaySec: Math.max(2, addMinDelay),
       maxDelaySec: Math.max(addMinDelay, addMaxDelay),
+      longPauseEveryBatches: Math.max(0, addLongPauseEvery),
+      longPauseSec: Math.max(0, addLongPauseSec),
       fallbackInvite: addFallbackInvite,
       inviteMessageTemplate: addInviteMsg,
     });
@@ -398,10 +540,27 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
                 {batchJob.statusText}
               </p>
             </div>
-            <div className="flex items-center gap-3 text-xs font-bold tabular-nums">
+            <div className="flex flex-wrap items-center gap-2 text-xs font-bold tabular-nums">
               <span className="text-emerald-600">Masuk: {batchJob.added}</span>
               <span className="text-sky-600">Undangan WA: {batchJob.invited}</span>
               <span className="text-rose-600">Gagal: {batchJob.failed}</span>
+              {batchJob.running && onTogglePauseBatchJob && (
+                <button
+                  type="button"
+                  onClick={onTogglePauseBatchJob}
+                  className="btn-secondary px-2.5 py-1 text-xs font-semibold inline-flex items-center gap-1"
+                >
+                  {batchJob.paused ? (
+                    <>
+                      <Play className="h-3 w-3" /> Lanjut
+                    </>
+                  ) : (
+                    <>
+                      <Pause className="h-3 w-3" /> Jeda
+                    </>
+                  )}
+                </button>
+              )}
               {batchJob.running && (
                 <button
                   type="button"
@@ -832,13 +991,13 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
         </p>
       </AppModal>
 
-      {/* Batch Add Participants Modal */}
+      {/* Batch Add Participants Modal (with Filter Select All/Deselect All, Manual/Excel Import, Staging List & Full Batch Delays) */}
       <AppModal
         open={addModalOpen}
         onClose={() => setAddModalOpen(false)}
         title={`Tambah Peserta (Batch Anti-Ban) — ${activeGroup?.name || ''}`}
-        subtitle="Penambahan bertahap dengan jeda acak + opsi kirim link undangan otomatis jika nomor membatasi privasi grup."
-        maxWidthClass="max-w-3xl"
+        subtitle="Pilih dari SDM, impor manual, atau Excel → tinjau Daftar Peserta → atur batch & jeda anti-ban."
+        maxWidthClass="max-w-4xl"
         footer={
           <>
             <button
@@ -851,177 +1010,481 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
             <button
               type="button"
               onClick={handleSubmitBatchAdd}
-              className="btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
+              disabled={stagedGroupMembers.length === 0}
+              className="btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
             >
               <UserPlus className="h-3.5 w-3.5" />
-              Mulai Tambah Peserta ({selectedPhonesToAdd.size + parsePhoneListText(pastePhonesText).length})
+              Mulai Tambah Peserta ({formatNumberId(stagedGroupMembers.length)})
             </button>
           </>
         }
       >
-        <div className="space-y-3">
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            <select
-              value={addStatusFilter}
-              onChange={(e) => setAddStatusFilter(e.target.value)}
-              className="input-field text-xs"
+        <div className="space-y-4">
+          {/* Source Tabs */}
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div
+              className="inline-flex rounded-lg p-0.5 border text-xs"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
             >
-              <option value="ALL">Semua Status Keaktifan</option>
-              <option value="Aktif">Status: Aktif</option>
-              <option value="Cuti">Status: Cuti</option>
-              <option value="Tidak Aktif">Status: Tidak Aktif</option>
-            </select>
-            <select
-              value={addGenderFilter}
-              onChange={(e) => setAddGenderFilter(e.target.value as 'ALL' | 'L' | 'P')}
-              className="input-field text-xs"
-            >
-              <option value="ALL">Dai & Daiyah</option>
-              <option value="L">Khusus Dai</option>
-              <option value="P">Khusus Daiyah</option>
-            </select>
-            <select
-              value={addKelompokFilter}
-              onChange={(e) => setAddKelompokFilter(e.target.value)}
-              className="input-field text-xs"
-            >
-              <option value="ALL">Semua Kelompok Dai</option>
-              {kelompokList.map((k) => (
-                <option key={k.id} value={k.id}>
-                  {k.namaKelompok} ({k.memberIds.length})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <input
-              type="text"
-              value={addSearch}
-              onChange={(e) => setAddSearch(e.target.value)}
-              placeholder="Cari Dai/Daiyah atau Orang Khusus..."
-              className="input-field flex-1 text-xs"
-            />
-            <button
-              type="button"
-              onClick={() => {
-                const next = new Set(selectedPhonesToAdd);
-                addCandidates.forEach((c) => {
-                  if (!c.alreadyIn) next.add(c.phone);
-                });
-                setSelectedPhonesToAdd(next);
-              }}
-              className="btn-secondary px-2.5 py-1.5 text-[11px] font-semibold"
-            >
-              Pilih Semua yg Belum Masuk
-            </button>
-            <button
-              type="button"
-              onClick={() => setSelectedPhonesToAdd(new Set())}
-              className="btn-secondary px-2.5 py-1.5 text-[11px] font-semibold"
-            >
-              Reset
-            </button>
-          </div>
-
-          <div
-            className="max-h-48 overflow-y-auto rounded-xl border divide-y"
-            style={{ borderColor: 'var(--border-subtle)' }}
-          >
-            {addCandidates.slice(0, 150).map((c) => {
-              const checked = selectedPhonesToAdd.has(c.phone);
-              return (
-                <label
-                  key={c.key}
-                  className={`flex items-center justify-between gap-2 px-3 py-1.5 text-xs ${
-                    c.alreadyIn ? 'opacity-50' : 'cursor-pointer hover:bg-black/[0.02]'
-                  }`}
+              {(
+                [
+                  { id: 'sdm', label: 'Data SDM & Khusus' },
+                  { id: 'manual', label: 'Impor Manual / Copas' },
+                  { id: 'excel', label: 'Impor Excel / CSV' },
+                ] as const
+              ).map((t) => (
+                <button
+                  key={t.id}
+                  type="button"
+                  onClick={() => setAddSourceTab(t.id)}
+                  className="px-3 py-1.5 rounded-md font-semibold cursor-pointer transition-colors"
+                  style={{
+                    backgroundColor: addSourceTab === t.id ? 'var(--accent-primary)' : 'transparent',
+                    color: addSourceTab === t.id ? '#ffffff' : 'var(--text-secondary)',
+                  }}
                 >
-                  <div className="flex items-center gap-2 min-w-0">
-                    <input
-                      type="checkbox"
-                      disabled={c.alreadyIn}
-                      checked={c.alreadyIn || checked}
-                      onChange={() => {
-                        setSelectedPhonesToAdd((prev) => {
-                          const next = new Set(prev);
-                          if (next.has(c.phone)) next.delete(c.phone);
-                          else next.add(c.phone);
-                          return next;
-                        });
-                      }}
-                    />
-                    <div className="min-w-0">
-                      <p className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                        {c.name}
-                      </p>
-                      <p className="text-[11px] truncate tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                        {c.sub}
-                      </p>
+                  {t.label}
+                </button>
+              ))}
+            </div>
+            <span
+              className="text-xs font-bold tabular-nums px-2.5 py-1 rounded-lg"
+              style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+            >
+              Daftar Peserta Final: {formatNumberId(stagedGroupMembers.length)} orang
+            </span>
+          </div>
+
+          {addSourceTab === 'sdm' && (
+            <div className="space-y-2.5">
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                <select
+                  value={addStatusFilter}
+                  onChange={(e) => setAddStatusFilter(e.target.value)}
+                  className="input-field text-xs"
+                >
+                  <option value="ALL">Semua Status Keaktifan</option>
+                  <option value="Aktif">Status: Aktif</option>
+                  <option value="Cuti">Status: Cuti</option>
+                  <option value="Tidak Aktif">Status: Tidak Aktif</option>
+                </select>
+                <select
+                  value={addGenderFilter}
+                  onChange={(e) => setAddGenderFilter(e.target.value as 'ALL' | 'L' | 'P')}
+                  className="input-field text-xs"
+                >
+                  <option value="ALL">Dai & Daiyah</option>
+                  <option value="L">Khusus Dai</option>
+                  <option value="P">Khusus Daiyah</option>
+                </select>
+                <select
+                  value={addKelompokFilter}
+                  onChange={(e) => setAddKelompokFilter(e.target.value)}
+                  className="input-field text-xs"
+                >
+                  <option value="ALL">Semua Kelompok Dai</option>
+                  {kelompokList.map((k) => (
+                    <option key={k.id} value={k.id}>
+                      {k.namaKelompok} ({k.memberIds.length})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="relative">
+                <Search
+                  className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2"
+                  style={{ color: 'var(--text-muted)' }}
+                />
+                <input
+                  type="text"
+                  value={addSearch}
+                  onChange={(e) => setAddSearch(e.target.value)}
+                  placeholder="Cari nama, ID Dai, nomor WA, atau Orang Khusus..."
+                  className="input-field pl-8 w-full text-xs"
+                />
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPhonesToAdd((prev) => {
+                        const next = new Set(prev);
+                        eligibleVisibleCandidates.forEach((c) => next.add(c.phone));
+                        return next;
+                      });
+                    }}
+                    disabled={eligibleVisibleCandidates.length === 0}
+                    className="btn-secondary px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1"
+                  >
+                    <ListChecks className="h-3.5 w-3.5" />
+                    Pilih Semua ({formatNumberId(eligibleVisibleCandidates.length)})
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectedPhonesToAdd((prev) => {
+                        const next = new Set(prev);
+                        eligibleVisibleCandidates.forEach((c) => next.delete(c.phone));
+                        return next;
+                      });
+                    }}
+                    disabled={checkedVisibleAddCandidates.length === 0}
+                    className="btn-secondary px-2.5 py-1 text-[11px] font-semibold"
+                  >
+                    Batal Pilih Semua
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  disabled={checkedVisibleAddCandidates.length === 0}
+                  onClick={() => {
+                    appendToStagedGroupMembers(
+                      checkedVisibleAddCandidates.map((c) => ({
+                        phone: c.phone,
+                        name: c.name,
+                        source: c.key.startsWith('SPC:') ? 'special' : 'sdm',
+                        sub: c.sub,
+                      })),
+                      'Filter SDM'
+                    );
+                  }}
+                  className="btn-primary px-3 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-45"
+                >
+                  <ListPlus className="h-3.5 w-3.5" />
+                  Tambahkan ke Daftar Peserta ({formatNumberId(checkedVisibleAddCandidates.length)})
+                </button>
+              </div>
+
+              <div
+                className="max-h-44 overflow-y-auto rounded-xl border divide-y"
+                style={{ borderColor: 'var(--border-subtle)' }}
+              >
+                {addCandidates.length === 0 ? (
+                  <p className="p-4 text-xs text-center" style={{ color: 'var(--text-muted)' }}>
+                    Tidak ada kandidat sesuai filter aktif.
+                  </p>
+                ) : (
+                  addCandidates.slice(0, 150).map((c) => {
+                    const checked = selectedPhonesToAdd.has(c.phone);
+                    const inStaging = stagedGroupPhoneSet.has(c.phone);
+                    return (
+                      <label
+                        key={c.key}
+                        className={`flex items-center justify-between gap-2 px-3 py-1.5 text-xs ${
+                          c.alreadyIn ? 'opacity-50' : 'cursor-pointer hover:bg-black/[0.02]'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <input
+                            type="checkbox"
+                            disabled={c.alreadyIn}
+                            checked={c.alreadyIn || checked}
+                            onChange={() => {
+                              setSelectedPhonesToAdd((prev) => {
+                                const next = new Set(prev);
+                                if (next.has(c.phone)) next.delete(c.phone);
+                                else next.add(c.phone);
+                                return next;
+                              });
+                            }}
+                          />
+                          <div className="min-w-0">
+                            <p className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                              {c.name}
+                            </p>
+                            <p className="text-[11px] truncate tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                              {c.sub}
+                            </p>
+                          </div>
+                        </div>
+                        {c.alreadyIn ? (
+                          <span className="text-[10px] font-semibold text-emerald-600 shrink-0">
+                            Sudah di grup
+                          </span>
+                        ) : inStaging ? (
+                          <span className="text-[10px] font-semibold text-sky-600 shrink-0">
+                            Di Daftar
+                          </span>
+                        ) : null}
+                      </label>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
+
+          {addSourceTab === 'manual' && (
+            <div className="space-y-2">
+              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Tempel daftar nomor atau format <code>Nama - 0812...</code> / salinan kolom Excel (1 per baris atau pisah koma).
+              </p>
+              <textarea
+                rows={4}
+                value={pastePhonesText}
+                onChange={(e) => setPastePhonesText(e.target.value)}
+                placeholder={`Ustadz Ahmad - 081234567890\n6285298765432, Ustadzah Fatimah`}
+                className="input-field w-full text-xs font-mono"
+              />
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                  Terdeteksi: {formatNumberId(parsedAddManual.length)} nomor valid
+                </span>
+                <button
+                  type="button"
+                  disabled={parsedAddManual.length === 0}
+                  onClick={() => {
+                    appendToStagedGroupMembers(
+                      parsedAddManual.map((m) => {
+                        const u = userByPhone.get(m.wa);
+                        const s = specialByPhone.get(m.wa);
+                        return {
+                          phone: m.wa,
+                          name: m.nama !== m.wa ? m.nama : u ? getCanonicalDaiName(u) : s ? s.nama : m.wa,
+                          source: 'manual',
+                          sub: m.keterangan || 'Impor Manual',
+                        };
+                      }),
+                      'Impor Manual'
+                    );
+                    setPastePhonesText('');
+                  }}
+                  className="btn-primary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
+                >
+                  <ListPlus className="h-3.5 w-3.5" />
+                  Tambahkan ke Daftar Peserta ({formatNumberId(parsedAddManual.length)})
+                </button>
+              </div>
+            </div>
+          )}
+
+          {addSourceTab === 'excel' && (
+            <div className="space-y-2.5">
+              <div
+                className="rounded-xl border p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+              >
+                <div className="text-xs">
+                  <p className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                    Template Excel Peserta Grup WA
+                  </p>
+                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Kolom: Nama, Nomor_WA (wajib), Keterangan.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => downloadWaRecipientsExcelTemplate('group')}
+                  className="btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                >
+                  <Download className="h-3.5 w-3.5" />
+                  Unduh Template (.xlsx)
+                </button>
+              </div>
+              <input
+                ref={addExcelInputRef}
+                type="file"
+                accept=".xlsx,.xls,.csv"
+                className="hidden"
+                onChange={(e) => void handleAddExcelUpload(e)}
+              />
+              <button
+                type="button"
+                onClick={() => addExcelInputRef.current?.click()}
+                disabled={addExcelLoading}
+                className="w-full py-4 px-3 rounded-xl border-2 border-dashed text-center cursor-pointer"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+              >
+                <FileSpreadsheet className="h-5 w-5 mx-auto mb-1" style={{ color: 'var(--accent-primary)' }} />
+                <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                  {addExcelLoading
+                    ? 'Membaca file Excel...'
+                    : addExcelFileName
+                      ? `Terunggah: ${addExcelFileName} (${addExcelItems.length} valid)`
+                      : 'Klik untuk unggah file Excel (.xlsx / .xls / .csv)'}
+                </p>
+              </button>
+              {addExcelItems.length > 0 && (
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold tabular-nums text-emerald-600">
+                    {formatNumberId(addExcelItems.length)} nomor valid
+                    {addExcelSkipped > 0 ? ` (${addExcelSkipped} dilewati)` : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      appendToStagedGroupMembers(
+                        addExcelItems.map((m) => ({
+                          phone: m.wa,
+                          name: m.nama,
+                          source: 'excel',
+                          sub: m.keterangan || 'Impor Excel',
+                        })),
+                        `Excel (${addExcelFileName})`
+                      );
+                      setAddExcelItems([]);
+                      setAddExcelFileName('');
+                      setAddExcelSkipped(0);
+                    }}
+                    className="btn-primary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
+                  >
+                    <ListPlus className="h-3.5 w-3.5" />
+                    Tambahkan ke Daftar Peserta ({formatNumberId(addExcelItems.length)})
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Staging List (Daftar Peserta Final yang akan ditambahkan ke grup) */}
+          <div
+            className="rounded-xl border p-3 space-y-2"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                Daftar Peserta Akan Ditambahkan ({formatNumberId(stagedGroupMembers.length)} orang)
+              </p>
+              {stagedGroupMembers.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setStagedGroupMembers([])}
+                  className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer inline-flex items-center gap-1"
+                >
+                  <Trash2 className="h-3 w-3" /> Kosongkan
+                </button>
+              )}
+            </div>
+
+            {stagedGroupMembers.length === 0 ? (
+              <p className="text-[11px] text-center py-2" style={{ color: 'var(--text-muted)' }}>
+                Belum ada peserta di daftar final. Pilih peserta di atas lalu klik <strong>Tambahkan ke Daftar Peserta</strong> untuk meninjau sebelum dikirim.
+              </p>
+            ) : (
+              <>
+                <input
+                  type="text"
+                  value={stagedGroupSearch}
+                  onChange={(e) => setStagedGroupSearch(e.target.value)}
+                  placeholder="Cari dalam daftar peserta final..."
+                  className="input-field w-full text-xs"
+                />
+                <div
+                  className="max-h-36 overflow-y-auto rounded-lg border divide-y"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-card)' }}
+                >
+                  {filteredStagedGroupMembers.slice(0, 150).map((m, idx) => (
+                    <div key={m.phone} className="px-2.5 py-1.5 flex items-center justify-between gap-2 text-xs">
+                      <div className="min-w-0 flex-1">
+                        <span className="text-[10px] opacity-60 mr-1.5 tabular-nums">{idx + 1}.</span>
+                        <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{m.name}</span>
+                        <span className="text-[11px] ml-1.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                          ({m.phone})
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setStagedGroupMembers((prev) => prev.filter((x) => x.phone !== m.phone))
+                        }
+                        className="p-1 rounded text-rose-600 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                        title="Hapus dari daftar"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
                     </div>
-                  </div>
-                  {c.alreadyIn && (
-                    <span className="text-[10px] font-semibold text-emerald-600 shrink-0">
-                      Sudah di grup
-                    </span>
-                  )}
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+
+          {/* Complete Batch & Delay Settings */}
+          <div
+            className="rounded-xl border p-3 space-y-2.5"
+            style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                Pengaturan Batch & Jeda Anti-Ban
+              </p>
+              {stagedGroupMembers.length > 0 && (
+                <span className="text-[11px] font-semibold tabular-nums inline-flex items-center gap-1" style={{ color: 'var(--accent-primary)' }}>
+                  <Clock className="h-3 w-3" />
+                  {addBatchSchedule.totalBatches} batch · ~{addBatchSchedule.durationLabel} (selesai ~{addBatchSchedule.estimatedEndLabel})
+                </span>
+              )}
+            </div>
+            <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+              <div>
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Orang / Batch
                 </label>
-              );
-            })}
-          </div>
-
-          <div>
-            <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-              Tempel Nomor Tambahan Manual (pisahkan baris atau koma, opsional)
-            </label>
-            <textarea
-              rows={2}
-              value={pastePhonesText}
-              onChange={(e) => setPastePhonesText(e.target.value)}
-              placeholder="62812..., 62813..."
-              className="input-field w-full text-xs font-mono"
-            />
-          </div>
-
-          <div className="grid grid-cols-3 gap-2">
-            <div>
-              <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Peserta / Batch (1–5 aman)
-              </label>
-              <input
-                type="number"
-                min={1}
-                max={10}
-                value={addBatchSize}
-                onChange={(e) => setAddBatchSize(Number(e.target.value) || 3)}
-                className="input-field w-full text-xs tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Jeda Min (dtk)
-              </label>
-              <input
-                type="number"
-                min={2}
-                max={60}
-                value={addMinDelay}
-                onChange={(e) => setAddMinDelay(Number(e.target.value) || 6)}
-                className="input-field w-full text-xs tabular-nums"
-              />
-            </div>
-            <div>
-              <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Jeda Max (dtk)
-              </label>
-              <input
-                type="number"
-                min={3}
-                max={120}
-                value={addMaxDelay}
-                onChange={(e) => setAddMaxDelay(Number(e.target.value) || 14)}
-                className="input-field w-full text-xs tabular-nums"
-              />
+                <input
+                  type="number"
+                  min={1}
+                  max={20}
+                  value={addBatchSize}
+                  onChange={(e) => setAddBatchSize(Number(e.target.value) || 3)}
+                  className="input-field w-full text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Jeda Batch Min (dtk)
+                </label>
+                <input
+                  type="number"
+                  min={2}
+                  max={120}
+                  value={addMinDelay}
+                  onChange={(e) => setAddMinDelay(Number(e.target.value) || 6)}
+                  className="input-field w-full text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Jeda Batch Max (dtk)
+                </label>
+                <input
+                  type="number"
+                  min={3}
+                  max={240}
+                  value={addMaxDelay}
+                  onChange={(e) => setAddMaxDelay(Number(e.target.value) || 14)}
+                  className="input-field w-full text-xs tabular-nums"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Istirahat Tiap (Batch)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={50}
+                  value={addLongPauseEvery}
+                  onChange={(e) => setAddLongPauseEvery(Math.max(0, Number(e.target.value) || 0))}
+                  className="input-field w-full text-xs tabular-nums"
+                  title="0 = nonaktifkan istirahat panjang"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Durasi Istirahat (dtk)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={600}
+                  value={addLongPauseSec}
+                  onChange={(e) => setAddLongPauseSec(Math.max(0, Number(e.target.value) || 0))}
+                  className="input-field w-full text-xs tabular-nums"
+                />
+              </div>
             </div>
           </div>
 
@@ -1068,6 +1531,8 @@ interface WaCreateGroupTabProps {
     batchSize: number;
     minDelaySec: number;
     maxDelaySec: number;
+    longPauseEveryBatches?: number;
+    longPauseSec?: number;
     fallbackInvite: boolean;
     inviteTemplate: string;
     autoMonitorAudit: boolean;
@@ -1094,21 +1559,43 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
   const [selectedInitialPhones, setSelectedInitialPhones] = useState<string[]>([]);
   const [initialSearch, setInitialSearch] = useState('');
 
+  // Staged Participants Source Tabs, Filters, Manual/Excel Import & Final Staging List
+  const [stagedSourceTab, setStagedSourceTab] = useState<'sdm' | 'manual' | 'excel'>('sdm');
   const [stagedStatuses, setStagedStatuses] = useState<string[]>(['Aktif']);
   const [stagedGender, setStagedGender] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [stagedKelompokIds, setStagedKelompokIds] = useState<string[]>([]);
-  const [stagedSpecialIds, setStagedSpecialIds] = useState<string[]>([]);
-  const [stagedPaste, setStagedPaste] = useState('');
+  const [stagedIncludeSpecial, setStagedIncludeSpecial] = useState(false);
+  const [stagedFilterSearch, setStagedFilterSearch] = useState('');
+  const [stagedCheckedPhones, setStagedCheckedPhones] = useState<Set<string>>(new Set());
 
+  const [stagedPaste, setStagedPaste] = useState('');
+  const [stagedExcelFileName, setStagedExcelFileName] = useState('');
+  const [stagedExcelItems, setStagedExcelItems] = useState<ImportedWaRecipient[]>([]);
+  const [stagedExcelSkipped, setStagedExcelSkipped] = useState(0);
+  const [stagedExcelLoading, setStagedExcelLoading] = useState(false);
+  const stagedExcelInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Final Staging List for New Group Batch Addition
+  const [finalStagedMembers, setFinalStagedMembers] = useState<BatchMemberCandidate[]>([]);
+  const [finalStagedSearch, setFinalStagedSearch] = useState('');
+
+  // Complete Batch Delay Settings
   const [batchSize, setBatchSize] = useState(3);
   const [minDelaySec, setMinDelaySec] = useState(8);
   const [maxDelaySec, setMaxDelaySec] = useState(16);
+  const [longPauseEveryBatches, setLongPauseEveryBatches] = useState(5);
+  const [longPauseSec, setLongPauseSec] = useState(30);
   const [fallbackInvite, setFallbackInvite] = useState(true);
   const [autoMonitorAudit, setAutoMonitorAudit] = useState(true);
   const [inviteTemplate, setInviteTemplate] = useState(
     'Assalamualaikum Ustadz/Ustadzah {nama}, silakan bergabung ke grup WhatsApp *{nama_grup}* melalui tautan berikut:\n{link_grup}'
   );
   const [creating, setCreating] = useState(false);
+
+  const initialPhoneSet = useMemo(
+    () => new Set([...selectedInitialPhones, ...parsePhoneListText(initialPhonesText)]),
+    [selectedInitialPhones, initialPhonesText]
+  );
 
   const initialPickerOptions = useMemo(() => {
     const q = initialSearch.trim().toLowerCase();
@@ -1132,8 +1619,7 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
     return list.slice(0, 40);
   }, [users, specialContacts, initialSearch]);
 
-  const stagedCandidates = useMemo(() => {
-    const initialSet = new Set([...selectedInitialPhones, ...parsePhoneListText(initialPhonesText)]);
+  const filteredStagedCandidates = useMemo(() => {
     const statusSet = new Set(stagedStatuses.map((s) => s.toLowerCase()));
     const klpMembers = new Set<string>();
     if (stagedKelompokIds.length > 0) {
@@ -1143,38 +1629,165 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
         }
       }
     }
-    const map = new Map<string, string>();
+    const q = stagedFilterSearch.trim().toLowerCase();
+    const rows: BatchMemberCandidate[] = [];
+    const seen = new Set<string>();
+
     for (const u of users) {
       const ph = normalizeWhatsApp(u.whatsapp);
-      if (!ph || ph.length < 10 || initialSet.has(ph)) continue;
+      if (!ph || ph.length < 10 || initialPhoneSet.has(ph) || seen.has(ph)) continue;
       const st = String(u.statusKeaktifan || 'Aktif').toLowerCase();
       if (statusSet.size > 0 && !statusSet.has(st)) continue;
       if (stagedGender !== 'ALL' && u.gender !== stagedGender) continue;
       if (stagedKelompokIds.length > 0 && !klpMembers.has(u.id.toUpperCase())) continue;
-      if (!map.has(ph)) map.set(ph, getCanonicalDaiName(u));
+      const name = getCanonicalDaiName(u);
+      const sub = `${u.id} · ${ph} · ${u.statusKeaktifan}`;
+      if (q && !name.toLowerCase().includes(q) && !sub.toLowerCase().includes(q)) continue;
+      seen.add(ph);
+      rows.push({ phone: ph, name, source: 'sdm', sub });
     }
-    for (const sc of specialContacts) {
-      if (!stagedSpecialIds.includes(sc.id)) continue;
-      const ph = normalizeWhatsApp(sc.wa);
-      if (!ph || ph.length < 10 || initialSet.has(ph)) continue;
-      if (!map.has(ph)) map.set(ph, sc.nama);
+
+    if (stagedIncludeSpecial) {
+      for (const sc of specialContacts) {
+        const ph = normalizeWhatsApp(sc.wa);
+        if (!ph || ph.length < 10 || initialPhoneSet.has(ph) || seen.has(ph)) continue;
+        const sub = `Orang Khusus · ${sc.jabatan || '-'} · ${ph}`;
+        if (q && !sc.nama.toLowerCase().includes(q) && !sub.toLowerCase().includes(q)) continue;
+        seen.add(ph);
+        rows.push({ phone: ph, name: sc.nama, source: 'special', sub });
+      }
     }
-    for (const ph of parsePhoneListText(stagedPaste)) {
-      if (!initialSet.has(ph) && !map.has(ph)) map.set(ph, ph);
-    }
-    return Array.from(map.entries()).map(([phone, name]) => ({ phone, name }));
+
+    return rows;
   }, [
     users,
     kelompokList,
     specialContacts,
-    selectedInitialPhones,
-    initialPhonesText,
+    initialPhoneSet,
     stagedStatuses,
     stagedGender,
     stagedKelompokIds,
-    stagedSpecialIds,
-    stagedPaste,
+    stagedIncludeSpecial,
+    stagedFilterSearch,
   ]);
+
+  const checkedVisibleStaged = useMemo(
+    () => filteredStagedCandidates.filter((c) => stagedCheckedPhones.has(c.phone)),
+    [filteredStagedCandidates, stagedCheckedPhones]
+  );
+
+  const parsedStagedManual = useMemo(
+    () => parseManualRecipientsText(stagedPaste),
+    [stagedPaste]
+  );
+
+  const finalStagedPhoneSet = useMemo(
+    () => new Set(finalStagedMembers.map((m) => m.phone)),
+    [finalStagedMembers]
+  );
+
+  const visibleFinalStaged = useMemo(() => {
+    const q = finalStagedSearch.trim().toLowerCase();
+    const list = finalStagedMembers.filter((m) => !initialPhoneSet.has(m.phone));
+    if (!q) return list;
+    return list.filter(
+      (m) => m.name.toLowerCase().includes(q) || m.phone.includes(q)
+    );
+  }, [finalStagedMembers, finalStagedSearch, initialPhoneSet]);
+
+  const createBatchSchedule = useMemo(() => {
+    const count = finalStagedMembers.filter((m) => !initialPhoneSet.has(m.phone)).length;
+    const base = estimateBatchSchedule({
+      totalTargets: count,
+      batchSize: Math.max(1, Math.min(20, batchSize)),
+      minDelaySec: Math.max(3, minDelaySec),
+      maxDelaySec: Math.max(minDelaySec, maxDelaySec),
+      batchPauseSec: 0,
+      delayPerItem: false,
+    });
+    const extraPauses =
+      longPauseEveryBatches > 0 && longPauseSec > 0
+        ? Math.floor(Math.max(0, base.totalBatches - 1) / longPauseEveryBatches) *
+          Math.max(0, longPauseSec - (minDelaySec + maxDelaySec) / 2)
+        : 0;
+    const totalSec = Math.max(0, base.avgDurationSec + extraPauses);
+    return {
+      count,
+      totalBatches: base.totalBatches,
+      durationLabel: formatDurationId(totalSec),
+      estimatedEndLabel: new Date(Date.now() + totalSec * 1000).toLocaleTimeString('id-ID', {
+        hour: '2-digit',
+        minute: '2-digit',
+        second: '2-digit',
+      }),
+    };
+  }, [
+    finalStagedMembers,
+    initialPhoneSet,
+    batchSize,
+    minDelaySec,
+    maxDelaySec,
+    longPauseEveryBatches,
+    longPauseSec,
+  ]);
+
+  const appendToFinalStaged = (incoming: BatchMemberCandidate[], sourceLabel: string) => {
+    if (incoming.length === 0) {
+      onToast(`Belum ada peserta yang dipilih dari ${sourceLabel}.`);
+      return;
+    }
+    const existingSet = new Set(finalStagedMembers.map((m) => m.phone));
+    const toAdd: BatchMemberCandidate[] = [];
+    let skippedInit = 0;
+    let skippedDup = 0;
+    for (const item of incoming) {
+      const ph = normalizeWhatsApp(item.phone);
+      if (!ph || ph.length < 10) continue;
+      if (initialPhoneSet.has(ph)) {
+        skippedInit++;
+        continue;
+      }
+      if (existingSet.has(ph)) {
+        skippedDup++;
+        continue;
+      }
+      existingSet.add(ph);
+      toAdd.push({ ...item, phone: ph });
+    }
+    if (toAdd.length === 0) {
+      onToast(
+        `Tidak ada peserta baru ditambahkan (${skippedInit} sudah di peserta awal, ${skippedDup} duplikat).`
+      );
+      return;
+    }
+    setFinalStagedMembers((prev) => [...prev, ...toAdd]);
+    onToast(
+      `${formatNumberId(toAdd.length)} peserta dari ${sourceLabel} ditambahkan ke Daftar Peserta Bertahap.`
+    );
+  };
+
+  const handleStagedExcelUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setStagedExcelLoading(true);
+    try {
+      const parsed = await parseWaRecipientsExcelFile(file);
+      if (parsed.error) {
+        onToast(parsed.error);
+        setStagedExcelItems([]);
+        setStagedExcelFileName('');
+        setStagedExcelSkipped(0);
+      } else {
+        setStagedExcelFileName(file.name);
+        setStagedExcelItems(parsed.items);
+        setStagedExcelSkipped(parsed.skipped);
+        onToast(`File "${file.name}" terbaca: ${parsed.items.length} nomor valid.`);
+      }
+    } finally {
+      setStagedExcelLoading(false);
+      e.target.value = '';
+    }
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -1182,9 +1795,7 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
       onToast('Nama grup WhatsApp wajib diisi.');
       return;
     }
-    const initPhones = Array.from(
-      new Set([...selectedInitialPhones, ...parsePhoneListText(initialPhonesText)])
-    );
+    const initPhones = Array.from(initialPhoneSet);
     if (initPhones.length === 0) {
       onToast('Pilih minimal 1 peserta awal (disarankan 1–3 kontak yang saling simpan).');
       return;
@@ -1193,6 +1804,7 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
       phone: ph,
       name: initialPickerOptions.find((x) => x.phone === ph)?.name || ph,
     }));
+    const stagedClean = finalStagedMembers.filter((m) => !initialPhoneSet.has(m.phone));
 
     setCreating(true);
     try {
@@ -1200,23 +1812,27 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
         groupName: groupName.trim(),
         description: description.trim(),
         initialMembers,
-        stagedMembers: stagedCandidates,
-        batchSize: Math.max(1, Math.min(8, batchSize)),
+        stagedMembers: stagedClean,
+        batchSize: Math.max(1, Math.min(20, batchSize)),
         minDelaySec: Math.max(3, minDelaySec),
         maxDelaySec: Math.max(minDelaySec, maxDelaySec),
+        longPauseEveryBatches: Math.max(0, longPauseEveryBatches),
+        longPauseSec: Math.max(0, longPauseSec),
         fallbackInvite,
         inviteTemplate,
         autoMonitorAudit,
         auditStatuses: stagedStatuses.length > 0 ? stagedStatuses : ['Aktif'],
         auditGender: stagedGender,
         auditKelompokIds: stagedKelompokIds,
-        auditSpecialIds: stagedSpecialIds,
+        auditSpecialIds: stagedIncludeSpecial ? specialContacts.map((s) => s.id) : [],
       });
       setGroupName('');
       setDescription('');
       setInitialPhonesText('');
       setSelectedInitialPhones([]);
       setStagedPaste('');
+      setFinalStagedMembers([]);
+      setStagedCheckedPhones(new Set());
     } finally {
       setCreating(false);
     }
@@ -1267,7 +1883,7 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
               className="input-field w-full text-xs"
             />
             <div
-              className="max-h-36 overflow-y-auto rounded-xl border divide-y"
+              className="max-h-40 overflow-y-auto rounded-xl border divide-y"
               style={{ borderColor: 'var(--border-subtle)' }}
             >
               {initialPickerOptions.map((o) => {
@@ -1310,183 +1926,500 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
           </div>
         </div>
 
-        {/* Step 2: Staged Batch Participants & Anti-Ban Config */}
+        {/* Step 2: Staged Batch Participants, Import, Staging List & Complete Anti-Ban Delay Config */}
         <div className="lg:col-span-7 surface-card p-4 flex flex-col justify-between gap-3">
           <div className="space-y-3">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
                 2. Target Peserta Bertahap (Batch + Jeda Anti-Ban)
               </h4>
-              <span
-                className="text-xs font-bold tabular-nums px-2 py-0.5 rounded-md"
-                style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+              <div
+                className="inline-flex rounded-lg p-0.5 border text-[11px]"
+                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
               >
-                {formatNumberId(stagedCandidates.length)} peserta bertahap
-              </span>
+                {(
+                  [
+                    { id: 'sdm', label: 'Data SDM' },
+                    { id: 'manual', label: 'Impor Manual' },
+                    { id: 'excel', label: 'Impor Excel' },
+                  ] as const
+                ).map((t) => (
+                  <button
+                    key={t.id}
+                    type="button"
+                    onClick={() => setStagedSourceTab(t.id)}
+                    className="px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors"
+                    style={{
+                      backgroundColor: stagedSourceTab === t.id ? 'var(--accent-primary)' : 'transparent',
+                      color: stagedSourceTab === t.id ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    {t.label}
+                  </button>
+                ))}
+              </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-              <div>
-                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Status Keaktifan Dai
-                </label>
-                <div className="flex flex-wrap gap-1.5">
-                  {['Aktif', 'Cuti', 'Tidak Aktif'].map((st) => {
-                    const on = stagedStatuses.includes(st);
-                    return (
-                      <button
-                        key={st}
-                        type="button"
-                        onClick={() =>
-                          setStagedStatuses((prev) =>
-                            prev.includes(st) ? prev.filter((x) => x !== st) : [...prev, st]
-                          )
-                        }
-                        className="px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer"
-                        style={{
-                          borderColor: on ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                          backgroundColor: on ? 'var(--accent-soft)' : 'transparent',
-                          color: on ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                        }}
-                      >
-                        {st}
-                      </button>
-                    );
-                  })}
+            {stagedSourceTab === 'sdm' && (
+              <div className="space-y-2.5">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Status Keaktifan Dai
+                    </label>
+                    <div className="flex flex-wrap gap-1.5">
+                      {['Aktif', 'Cuti', 'Tidak Aktif'].map((st) => {
+                        const on = stagedStatuses.includes(st);
+                        return (
+                          <button
+                            key={st}
+                            type="button"
+                            onClick={() =>
+                              setStagedStatuses((prev) =>
+                                prev.includes(st) ? prev.filter((x) => x !== st) : [...prev, st]
+                              )
+                            }
+                            className="px-2 py-1 rounded-md text-[11px] font-semibold border cursor-pointer"
+                            style={{
+                              borderColor: on ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                              backgroundColor: on ? 'var(--accent-soft)' : 'transparent',
+                              color: on ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                            }}
+                          >
+                            {st}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Kategori Gender
+                    </label>
+                    <select
+                      value={stagedGender}
+                      onChange={(e) => setStagedGender(e.target.value as 'ALL' | 'L' | 'P')}
+                      className="input-field w-full text-xs"
+                    >
+                      <option value="ALL">Semua (Dai & Daiyah)</option>
+                      <option value="L">Khusus Dai (Laki-laki)</option>
+                      <option value="P">Khusus Daiyah (Perempuan)</option>
+                    </select>
+                  </div>
                 </div>
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Kategori Gender
+
+                {kelompokList.length > 0 && (
+                  <div>
+                    <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                      Kelompok Dai (kosong = semua kelompok)
+                    </label>
+                    <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
+                      {kelompokList.map((k) => {
+                        const on = stagedKelompokIds.includes(k.id);
+                        return (
+                          <button
+                            key={k.id}
+                            type="button"
+                            onClick={() =>
+                              setStagedKelompokIds((prev) =>
+                                prev.includes(k.id) ? prev.filter((x) => x !== k.id) : [...prev, k.id]
+                              )
+                            }
+                            className="px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer"
+                            style={{
+                              borderColor: on ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                              backgroundColor: on ? 'var(--accent-soft)' : 'transparent',
+                              color: on ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                            }}
+                          >
+                            {k.namaKelompok} ({k.memberIds.length})
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={stagedIncludeSpecial}
+                    onChange={(e) => setStagedIncludeSpecial(e.target.checked)}
+                  />
+                  Tampilkan juga Orang Khusus / Non-Dai ({specialContacts.length} kontak)
                 </label>
-                <select
-                  value={stagedGender}
-                  onChange={(e) => setStagedGender(e.target.value as 'ALL' | 'L' | 'P')}
-                  className="input-field w-full text-xs"
+
+                <div className="relative">
+                  <Search
+                    className="h-3.5 w-3.5 absolute left-2.5 top-1/2 -translate-y-1/2"
+                    style={{ color: 'var(--text-muted)' }}
+                  />
+                  <input
+                    type="text"
+                    value={stagedFilterSearch}
+                    onChange={(e) => setStagedFilterSearch(e.target.value)}
+                    placeholder="Cari nama, ID Dai, atau WA dalam hasil filter..."
+                    className="input-field pl-8 w-full text-xs"
+                  />
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-1.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStagedCheckedPhones((prev) => {
+                          const next = new Set(prev);
+                          filteredStagedCandidates.forEach((c) => next.add(c.phone));
+                          return next;
+                        });
+                      }}
+                      disabled={filteredStagedCandidates.length === 0}
+                      className="btn-secondary px-2.5 py-1 text-[11px] font-semibold inline-flex items-center gap-1"
+                    >
+                      <ListChecks className="h-3.5 w-3.5" />
+                      Pilih Semua ({formatNumberId(filteredStagedCandidates.length)})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setStagedCheckedPhones((prev) => {
+                          const next = new Set(prev);
+                          filteredStagedCandidates.forEach((c) => next.delete(c.phone));
+                          return next;
+                        });
+                      }}
+                      disabled={checkedVisibleStaged.length === 0}
+                      className="btn-secondary px-2.5 py-1 text-[11px] font-semibold"
+                    >
+                      Batal Pilih Semua
+                    </button>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={checkedVisibleStaged.length === 0}
+                    onClick={() => appendToFinalStaged(checkedVisibleStaged, 'Filter SDM')}
+                    className="btn-primary px-3 py-1.5 text-[11px] font-semibold inline-flex items-center gap-1 disabled:opacity-45"
+                  >
+                    <ListPlus className="h-3.5 w-3.5" />
+                    Tambahkan ke Daftar Peserta ({formatNumberId(checkedVisibleStaged.length)})
+                  </button>
+                </div>
+
+                <div
+                  className="max-h-36 overflow-y-auto rounded-xl border divide-y"
+                  style={{ borderColor: 'var(--border-subtle)' }}
                 >
-                  <option value="ALL">Semua (Dai & Daiyah)</option>
-                  <option value="L">Khusus Dai (Laki-laki)</option>
-                  <option value="P">Khusus Daiyah (Perempuan)</option>
-                </select>
-              </div>
-            </div>
-
-            {kelompokList.length > 0 && (
-              <div>
-                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Kelompok Dai / PJ Dai (kosong = semua sesuai status & gender)
-                </label>
-                <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
-                  {kelompokList.map((k) => {
-                    const on = stagedKelompokIds.includes(k.id);
-                    return (
-                      <button
-                        key={k.id}
-                        type="button"
-                        onClick={() =>
-                          setStagedKelompokIds((prev) =>
-                            prev.includes(k.id) ? prev.filter((x) => x !== k.id) : [...prev, k.id]
-                          )
-                        }
-                        className="px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer"
-                        style={{
-                          borderColor: on ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                          backgroundColor: on ? 'var(--accent-soft)' : 'transparent',
-                          color: on ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                        }}
-                      >
-                        {k.namaKelompok} ({k.memberIds.length})
-                      </button>
-                    );
-                  })}
+                  {filteredStagedCandidates.length === 0 ? (
+                    <p className="p-3 text-xs text-center" style={{ color: 'var(--text-muted)' }}>
+                      Tidak ada kandidat sesuai filter aktif.
+                    </p>
+                  ) : (
+                    filteredStagedCandidates.slice(0, 150).map((c) => {
+                      const checked = stagedCheckedPhones.has(c.phone);
+                      const inFinal = finalStagedPhoneSet.has(c.phone);
+                      return (
+                        <label
+                          key={c.phone}
+                          className="flex items-center justify-between gap-2 px-3 py-1.5 text-xs cursor-pointer hover:bg-black/[0.02]"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <input
+                              type="checkbox"
+                              checked={checked}
+                              onChange={() => {
+                                setStagedCheckedPhones((prev) => {
+                                  const next = new Set(prev);
+                                  if (next.has(c.phone)) next.delete(c.phone);
+                                  else next.add(c.phone);
+                                  return next;
+                                });
+                              }}
+                            />
+                            <div className="min-w-0">
+                              <p className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+                                {c.name}
+                              </p>
+                              <p className="text-[11px] truncate tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                {c.sub || c.phone}
+                              </p>
+                            </div>
+                          </div>
+                          {inFinal && (
+                            <span className="text-[10px] font-semibold text-emerald-600 shrink-0">
+                              Di Daftar
+                            </span>
+                          )}
+                        </label>
+                      );
+                    })
+                  )}
                 </div>
               </div>
             )}
 
-            {specialContacts.length > 0 && (
-              <div>
-                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Sertakan Orang Khusus (Non-Dai)
-                </label>
-                <div className="flex flex-wrap gap-1.5 max-h-20 overflow-y-auto">
-                  {specialContacts.map((sc) => {
-                    const on = stagedSpecialIds.includes(sc.id);
-                    return (
-                      <button
-                        key={sc.id}
-                        type="button"
-                        onClick={() =>
-                          setStagedSpecialIds((prev) =>
-                            prev.includes(sc.id) ? prev.filter((x) => x !== sc.id) : [...prev, sc.id]
-                          )
-                        }
-                        className="px-2 py-1 rounded-md text-[11px] font-medium border cursor-pointer"
-                        style={{
-                          borderColor: on ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                          backgroundColor: on ? 'var(--accent-soft)' : 'transparent',
-                          color: on ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                        }}
-                      >
-                        {sc.nama} ({sc.jabatan || 'Khusus'})
-                      </button>
-                    );
-                  })}
+            {stagedSourceTab === 'manual' && (
+              <div className="space-y-2">
+                <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                  Tempel daftar nomor WA atau <code>Nama - 0812...</code> (pisah baris/koma/tab Excel).
+                </p>
+                <textarea
+                  rows={4}
+                  value={stagedPaste}
+                  onChange={(e) => setStagedPaste(e.target.value)}
+                  placeholder={`Ustadz Ahmad - 081234567890\n6285298765432, Ustadzah Fatimah`}
+                  className="input-field w-full text-xs font-mono"
+                />
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                    Terdeteksi: {formatNumberId(parsedStagedManual.length)} nomor valid
+                  </span>
+                  <button
+                    type="button"
+                    disabled={parsedStagedManual.length === 0}
+                    onClick={() => {
+                      appendToFinalStaged(
+                        parsedStagedManual.map((m) => ({
+                          phone: m.wa,
+                          name: m.nama,
+                          source: 'manual',
+                          sub: m.keterangan,
+                        })),
+                        'Impor Manual'
+                      );
+                      setStagedPaste('');
+                    }}
+                    className="btn-primary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 disabled:opacity-45"
+                  >
+                    <ListPlus className="h-3.5 w-3.5" />
+                    Tambahkan ke Daftar Peserta ({formatNumberId(parsedStagedManual.length)})
+                  </button>
                 </div>
               </div>
             )}
 
-            <div>
-              <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Nomor Tambahan Manual (Opsional, pisah baris/koma)
-              </label>
-              <textarea
-                rows={2}
-                value={stagedPaste}
-                onChange={(e) => setStagedPaste(e.target.value)}
-                placeholder="62812..., 62813..."
-                className="input-field w-full text-xs font-mono"
-              />
+            {stagedSourceTab === 'excel' && (
+              <div className="space-y-2.5">
+                <div
+                  className="rounded-xl border p-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+                >
+                  <div className="text-xs">
+                    <p className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                      Template Excel Peserta Grup WA
+                    </p>
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Kolom: Nama, Nomor_WA (wajib), Keterangan.
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => downloadWaRecipientsExcelTemplate('group')}
+                    className="btn-secondary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5 shrink-0"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Unduh Template (.xlsx)
+                  </button>
+                </div>
+                <input
+                  ref={stagedExcelInputRef}
+                  type="file"
+                  accept=".xlsx,.xls,.csv"
+                  className="hidden"
+                  onChange={(e) => void handleStagedExcelUpload(e)}
+                />
+                <button
+                  type="button"
+                  onClick={() => stagedExcelInputRef.current?.click()}
+                  disabled={stagedExcelLoading}
+                  className="w-full py-4 px-3 rounded-xl border-2 border-dashed text-center cursor-pointer"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+                >
+                  <FileSpreadsheet className="h-5 w-5 mx-auto mb-1" style={{ color: 'var(--accent-primary)' }} />
+                  <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                    {stagedExcelLoading
+                      ? 'Membaca file Excel...'
+                      : stagedExcelFileName
+                        ? `Terunggah: ${stagedExcelFileName} (${stagedExcelItems.length} valid)`
+                        : 'Klik untuk unggah file Excel (.xlsx / .xls / .csv)'}
+                  </p>
+                </button>
+                {stagedExcelItems.length > 0 && (
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold tabular-nums text-emerald-600">
+                      {formatNumberId(stagedExcelItems.length)} nomor valid
+                      {stagedExcelSkipped > 0 ? ` (${stagedExcelSkipped} dilewati)` : ''}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        appendToFinalStaged(
+                          stagedExcelItems.map((m) => ({
+                            phone: m.wa,
+                            name: m.nama,
+                            source: 'excel',
+                            sub: m.keterangan,
+                          })),
+                          `Excel (${stagedExcelFileName})`
+                        );
+                        setStagedExcelItems([]);
+                        setStagedExcelFileName('');
+                        setStagedExcelSkipped(0);
+                      }}
+                      className="btn-primary px-3 py-1.5 text-xs font-semibold inline-flex items-center gap-1.5"
+                    >
+                      <ListPlus className="h-3.5 w-3.5" />
+                      Tambahkan ke Daftar Peserta ({formatNumberId(stagedExcelItems.length)})
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {/* Final Staging List for New Group */}
+            <div
+              className="rounded-xl border p-3 space-y-2"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Daftar Peserta Bertahap Final ({formatNumberId(createBatchSchedule.count)} orang)
+                </p>
+                {finalStagedMembers.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setFinalStagedMembers([])}
+                    className="text-[11px] font-semibold text-rose-600 hover:underline cursor-pointer inline-flex items-center gap-1"
+                  >
+                    <Trash2 className="h-3 w-3" /> Kosongkan
+                  </button>
+                )}
+              </div>
+              {createBatchSchedule.count === 0 ? (
+                <p className="text-[11px] text-center py-2" style={{ color: 'var(--text-muted)' }}>
+                  Opsional: pilih atau impor peserta di atas lalu klik <strong>Tambahkan ke Daftar Peserta</strong> agar otomatis dimasukkan bertahap setelah grup dibuat.
+                </p>
+              ) : (
+                <>
+                  <input
+                    type="text"
+                    value={finalStagedSearch}
+                    onChange={(e) => setFinalStagedSearch(e.target.value)}
+                    placeholder="Cari dalam daftar peserta bertahap..."
+                    className="input-field w-full text-xs"
+                  />
+                  <div
+                    className="max-h-32 overflow-y-auto rounded-lg border divide-y"
+                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-card)' }}
+                  >
+                    {visibleFinalStaged.slice(0, 150).map((m, idx) => (
+                      <div key={m.phone} className="px-2.5 py-1 flex items-center justify-between gap-2 text-xs">
+                        <div className="min-w-0 flex-1">
+                          <span className="text-[10px] opacity-60 mr-1.5 tabular-nums">{idx + 1}.</span>
+                          <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>{m.name}</span>
+                          <span className="text-[11px] ml-1.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                            ({m.phone})
+                          </span>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFinalStagedMembers((prev) => prev.filter((x) => x.phone !== m.phone))
+                          }
+                          className="p-1 rounded text-rose-600 hover:bg-rose-500/10 cursor-pointer shrink-0"
+                          title="Hapus dari daftar"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
 
-            <div className="grid grid-cols-3 gap-2">
-              <div>
-                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Ukuran Batch
-                </label>
-                <input
-                  type="number"
-                  min={1}
-                  max={8}
-                  value={batchSize}
-                  onChange={(e) => setBatchSize(Number(e.target.value) || 3)}
-                  className="input-field w-full text-xs tabular-nums"
-                />
+            {/* Complete Batch Delay Controls for New Group */}
+            <div
+              className="rounded-xl border p-3 space-y-2"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)' }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                  Pengaturan Batch & Jeda Anti-Ban
+                </p>
+                {createBatchSchedule.count > 0 && (
+                  <span className="text-[11px] font-semibold tabular-nums inline-flex items-center gap-1" style={{ color: 'var(--accent-primary)' }}>
+                    <Clock className="h-3 w-3" />
+                    {createBatchSchedule.totalBatches} batch · ~{createBatchSchedule.durationLabel} (selesai ~{createBatchSchedule.estimatedEndLabel})
+                  </span>
+                )}
               </div>
-              <div>
-                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Jeda Min (dtk)
-                </label>
-                <input
-                  type="number"
-                  min={3}
-                  max={60}
-                  value={minDelaySec}
-                  onChange={(e) => setMinDelaySec(Number(e.target.value) || 8)}
-                  className="input-field w-full text-xs tabular-nums"
-                />
-              </div>
-              <div>
-                <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Jeda Max (dtk)
-                </label>
-                <input
-                  type="number"
-                  min={4}
-                  max={120}
-                  value={maxDelaySec}
-                  onChange={(e) => setMaxDelaySec(Number(e.target.value) || 16)}
-                  className="input-field w-full text-xs tabular-nums"
-                />
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Orang / Batch
+                  </label>
+                  <input
+                    type="number"
+                    min={1}
+                    max={20}
+                    value={batchSize}
+                    onChange={(e) => setBatchSize(Number(e.target.value) || 3)}
+                    className="input-field w-full text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Jeda Batch Min (dtk)
+                  </label>
+                  <input
+                    type="number"
+                    min={3}
+                    max={120}
+                    value={minDelaySec}
+                    onChange={(e) => setMinDelaySec(Number(e.target.value) || 8)}
+                    className="input-field w-full text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Jeda Batch Max (dtk)
+                  </label>
+                  <input
+                    type="number"
+                    min={4}
+                    max={240}
+                    value={maxDelaySec}
+                    onChange={(e) => setMaxDelaySec(Number(e.target.value) || 16)}
+                    className="input-field w-full text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Istirahat Tiap (Batch)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={50}
+                    value={longPauseEveryBatches}
+                    onChange={(e) => setLongPauseEveryBatches(Math.max(0, Number(e.target.value) || 0))}
+                    className="input-field w-full text-xs tabular-nums"
+                  />
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Durasi Istirahat (dtk)
+                  </label>
+                  <input
+                    type="number"
+                    min={0}
+                    max={600}
+                    value={longPauseSec}
+                    onChange={(e) => setLongPauseSec(Math.max(0, Number(e.target.value) || 0))}
+                    className="input-field w-full text-xs tabular-nums"
+                  />
+                </div>
               </div>
             </div>
 
@@ -1499,6 +2432,14 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
                 />
                 Fallback kirim link undangan via WA jika nomor membatasi privasi grup
               </label>
+              {fallbackInvite && (
+                <textarea
+                  rows={2}
+                  value={inviteTemplate}
+                  onChange={(e) => setInviteTemplate(e.target.value)}
+                  className="input-field w-full text-xs"
+                />
+              )}
               <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
                 <input
                   type="checkbox"
@@ -1517,7 +2458,7 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
               className="btn-primary px-4 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
             >
               {creating ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
-              Buat Grup & Jalankan Batch Anti-Ban
+              Buat Grup & Jalankan Batch Anti-Ban ({formatNumberId(createBatchSchedule.count)} bertahap)
             </button>
           </div>
         </div>
