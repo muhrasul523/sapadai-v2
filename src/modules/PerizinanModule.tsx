@@ -33,6 +33,7 @@ import {
 import { AppModal } from '../components/AppModal';
 import { SortableHeader, TablePagination, useTablePagination, type SortDirection } from '../components/DataTableControls';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
+import { SmartLoader } from '../components/SmartLoader';
 import type {
   AuthRole,
   LeaveConfig,
@@ -107,10 +108,7 @@ const LeaveEvidencePhoto: React.FC<{
     >
       {loading && !errored && (
         <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 z-10 bg-black/5">
-          <Loader2 className="h-6 w-6 animate-spin" style={{ color: 'var(--accent-primary)' }} />
-          <span className="text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-            Memuat bukti #{index + 1}...
-          </span>
+          <SmartLoader size="sm" label={`Memuat bukti #${index + 1}...`} context="perizinan-foto" />
         </div>
       )}
       {errored ? (

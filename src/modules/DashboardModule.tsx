@@ -22,6 +22,7 @@ import {
 import { SortableHeader, type SortDirection } from '../components/DataTableControls';
 import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
+import { SmartLoader } from '../components/SmartLoader';
 import type {
   KafalahRecord,
   KinerjaInitData,
@@ -327,6 +328,12 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 : 'Buka Laporan Kinerja'
           }
         />
+      )}
+
+      {isLoading && daiList.length === 0 && (
+        <div className="surface-card px-4 py-3.5 flex items-center justify-center">
+          <SmartLoader size="sm" inline label="Memuat ringkasan data SAPADAI terbaru..." context="dashboard" />
+        </div>
       )}
 
       {/* 4-Column KPI Grid */}

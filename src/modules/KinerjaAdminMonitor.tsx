@@ -28,6 +28,7 @@ import {
   type SortDirection,
 } from '../components/DataTableControls';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
+import { SmartLoader } from '../components/SmartLoader';
 import type {
   AuthRole,
   KinerjaReportRecord,
@@ -692,8 +693,8 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
           </div>
 
           {isLoading && reports.length === 0 ? (
-            <div className="py-12 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-              Memuat daftar laporan kinerja...
+            <div className="py-12 flex items-center justify-center">
+              <SmartLoader size="md" label="Memuat daftar laporan kinerja..." context="kinerja-monitor" />
             </div>
           ) : paginatedReports.length === 0 ? (
             <div

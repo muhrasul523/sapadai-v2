@@ -688,9 +688,30 @@ const SESSION_SEED_KEY = 'sapadai_ui_session_seed_v1';
 
 let liveGlobalUiConfig: UiExperienceConfig = loadCachedUiExperienceConfig();
 let liveActiveMenuKey = 'dashboard';
+const uiExperienceListeners = new Set<() => void>();
+
+function notifyUiExperienceListeners(): void {
+  uiExperienceListeners.forEach((fn) => {
+    try {
+      fn();
+    } catch {
+      // ignore listener error
+    }
+  });
+}
+
+export function subscribeUiExperience(listener: () => void): () => void {
+  uiExperienceListeners.add(listener);
+  return () => {
+    uiExperienceListeners.delete(listener);
+  };
+}
 
 export function setLiveActiveMenuKey(menuKey: string): void {
-  liveActiveMenuKey = menuKey || 'dashboard';
+  const next = menuKey || 'dashboard';
+  if (liveActiveMenuKey === next) return;
+  liveActiveMenuKey = next;
+  notifyUiExperienceListeners();
 }
 
 export function getLiveActiveMenuKey(): string {
@@ -709,6 +730,7 @@ export function setLiveUiExperienceConfig(next: UiExperienceConfig): UiExperienc
   } catch {
     // ignore storage quota
   }
+  notifyUiExperienceListeners();
   return normalized;
 }
 

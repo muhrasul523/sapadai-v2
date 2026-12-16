@@ -6665,6 +6665,118 @@ function writeChunkedPropIds_(props, prefix, idList) {
   return clean;
 }
 
+function normalizeKinerjaWaDigits_(raw) {
+  var digits = String(raw || '').replace(/\D+/g, '');
+  if (!digits) return '';
+  if (digits.indexOf('0062') === 0) {
+    digits = '62' + digits.substring(4);
+  } else if (digits.indexOf('0') === 0) {
+    digits = '62' + digits.substring(1);
+  } else if (digits.indexOf('8') === 0 && digits.length >= 9 && digits.length <= 13) {
+    digits = '62' + digits;
+  }
+  return digits;
+}
+
+function parseKinerjaTimestampMs_(str) {
+  var raw = String(str || '').trim();
+  if (!raw) return 0;
+  var m = raw.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})(?:\s+(\d{1,2})[:.](\d{1,2})(?:[:.](\d{1,2}))?)?/);
+  if (m) {
+    var d = parseInt(m[1], 10);
+    var mo = parseInt(m[2], 10) - 1;
+    var y = parseInt(m[3], 10);
+    var hh = parseInt(m[4] || '0', 10);
+    var mm = parseInt(m[5] || '0', 10);
+    var ss = parseInt(m[6] || '0', 10);
+    return new Date(y, mo, d, hh, mm, ss).getTime() || 0;
+  }
+  var parsed = Date.parse(raw);
+  return isNaN(parsed) ? 0 : parsed;
+}
+
+function hasAnyKaryaRincianValues_(obj) {
+  if (!obj) return false;
+  var keys = ['a1_rincian', 'a2_rincian', 'a3_rincian', 'a4_rincian', 'a5_rincian'];
+  for (var i = 0; i < keys.length; i++) {
+    var val = String(obj[keys[i]] || '').trim();
+    if (!val || val === '-') continue;
+    var lines = val.split(/\r?\n/);
+    for (var j = 0; j < lines.length; j++) {
+      var l = String(lines[j] || '').trim();
+      if (l && l !== '-') return true;
+    }
+  }
+  return false;
+}
+
+function buildRegisteredDaiWaDirectory_(ss) {
+  var map = {};
+  var list = [];
+  function registerEntry(waRaw, idRaw, namaRaw) {
+    var waNorm = normalizeKinerjaWaDigits_(waRaw);
+    if (!waNorm || waNorm.length < 9) return;
+    var idClean = String(idRaw || '').trim().toUpperCase();
+    var namaClean = String(namaRaw || '').trim();
+    if (!map[waNorm]) {
+      var entry = { wa: waNorm, id: idClean, nama: namaClean || idClean || 'Dai Utusan' };
+      map[waNorm] = entry;
+      list.push(entry);
+    } else {
+      if (!map[waNorm].id && idClean) map[waNorm].id = idClean;
+      if ((!map[waNorm].nama || map[waNorm].nama === 'Dai Utusan') && namaClean) {
+        map[waNorm].nama = namaClean;
+      }
+    }
+  }
+
+  function scanSheet(sheetName, idKeys, namaKeys, waKeys) {
+    try {
+      var sh = resolveSheet_(ss, sheetName);
+      if (!sh || sh.getLastRow() < 2) return;
+      var hm = getHeaderMap_(sh);
+      var lowerMap = {};
+      hm.headers.forEach(function(h, idx) {
+        var k = String(h || '').trim().toLowerCase();
+        if (k && lowerMap[k] === undefined) lowerMap[k] = idx;
+      });
+      function findCol(candidates) {
+        for (var c = 0; c < candidates.length; c++) {
+          var key = String(candidates[c]).toLowerCase();
+          if (lowerMap[key] !== undefined) return lowerMap[key];
+        }
+        return -1;
+      }
+      var idxId = findCol(idKeys);
+      var idxNama = findCol(namaKeys);
+      var waCols = [];
+      waKeys.forEach(function(wk) {
+        var col = findCol([wk]);
+        if (col !== -1 && waCols.indexOf(col) === -1) waCols.push(col);
+      });
+      if (waCols.length === 0) return;
+      var rows = sh.getRange(2, 1, sh.getLastRow() - 1, hm.headers.length).getDisplayValues();
+      for (var r = 0; r < rows.length; r++) {
+        var row = rows[r];
+        var idVal = idxId !== -1 ? row[idxId] : '';
+        var namaVal = idxNama !== -1 ? row[idxNama] : '';
+        for (var w = 0; w < waCols.length; w++) {
+          var waVal = row[waCols[w]];
+          if (waVal) registerEntry(waVal, idVal, namaVal);
+        }
+      }
+    } catch (eScan) {
+      Logger.log('buildRegisteredDaiWaDirectory_ scan ' + sheetName + ' error: ' + eScan);
+    }
+  }
+
+  scanSheet('Akun', ['ID', 'id', 'ID_Dai'], ['Nama', 'Nama Lengkap', 'nama'], ['WA', 'WhatsApp', 'Nomor WA', 'No WA', 'No. WA', 'HP', 'Telp']);
+  scanSheet('SDM', ['id', 'ID'], ['namaLengkap', 'Nama'], ['whatsapp', 'WA', 'wa']);
+  scanSheet('Profil', ['ID', 'ID_Dai', 'id'], ['Nama', 'Nama_Lengkap', 'Nama Lengkap'], ['WA', 'WA_Aktif', 'WhatsApp', 'No_WA', 'Nomor_WA']);
+
+  return { map: map, list: list };
+}
+
 function getKinerjaInitData_() {
   var props = PropertiesService.getScriptProperties();
   var ss = getSpreadsheet_();
@@ -6882,12 +6994,20 @@ function getKinerjaInitData_() {
     Logger.log('getKinerjaInitData_ error: ' + err);
   }
 
+  var registeredDaiWa = [];
+  try {
+    registeredDaiWa = buildRegisteredDaiWaDirectory_(ss).list;
+  } catch (eWaDir) {
+    Logger.log('getKinerjaInitData_ registeredDaiWa error: ' + eWaDir);
+  }
+
   return {
     ok: true,
     bulan: bulanAktif,
     allBulan: allBulan,
     amanah: amanahList,
     config: config,
+    registeredDaiWa: registeredDaiWa,
     serverTimeWita: serverTimeIsoWita,
     timestamp: nowWita_()
   };
@@ -6898,7 +7018,7 @@ function checkKinerjaBulan_(daiId, bulan) {
   try {
     var sheet = resolveSheet_(ss, 'Laporan');
     if (!sheet || sheet.getLastRow() < 2) {
-      return { ok: true, found: false, data: null, latest_karya: null };
+      return { ok: true, found: false, data: null, latest_karya: null, latest_karya_bulan: '' };
     }
     var hm = getHeaderMap_(sheet);
     var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
@@ -6907,30 +7027,57 @@ function checkKinerjaBulan_(daiId, bulan) {
 
     var cleanDaiId = String(daiId || '').trim().toUpperCase();
     var cleanBulan = String(bulan || '').trim().toLowerCase();
-    var targetData = null;
-    var latestKarya = null;
+    var userRows = [];
 
-    for (var i = values.length - 1; i >= 0; i--) {
-      if (String(values[i][idxDai] || '').trim().toUpperCase() === cleanDaiId) {
-        if (!latestKarya) {
-          latestKarya = {};
-          hm.headers.forEach(function(h, colIdx) {
-            if (['a1_rincian', 'a2_rincian', 'a3_rincian', 'a4_rincian', 'a5_rincian'].indexOf(h) !== -1) {
-              latestKarya[h] = values[i][colIdx];
-            }
-          });
-        }
-        if (!targetData && String(values[i][idxBulan] || '').trim().toLowerCase() === cleanBulan) {
-          targetData = {};
-          hm.headers.forEach(function(h, colIdx) {
-            targetData[h] = values[i][colIdx];
-          });
-        }
-        if (targetData && latestKarya) break;
-      }
+    for (var i = 0; i < values.length; i++) {
+      if (String(values[i][idxDai] || '').trim().toUpperCase() !== cleanDaiId) continue;
+      var obj = {};
+      hm.headers.forEach(function(h, colIdx) {
+        if (h) obj[h] = values[i][colIdx];
+      });
+      userRows.push({
+        rowIdx: i,
+        tsMs: parseKinerjaTimestampMs_(obj.timestamp),
+        bulanLower: String(values[i][idxBulan] || '').trim().toLowerCase(),
+        obj: obj
+      });
     }
 
-    return { ok: true, found: !!targetData, data: targetData, latest_karya: latestKarya };
+    // Urutkan dari yang paling terbaru secara kronologis (fallback indeks baris terbaru)
+    userRows.sort(function(a, b) {
+      if (b.tsMs !== a.tsMs) return b.tsMs - a.tsMs;
+      return b.rowIdx - a.rowIdx;
+    });
+
+    var targetData = null;
+    var latestKarya = null;
+    var latestKaryaBulan = '';
+
+    for (var u = 0; u < userRows.length; u++) {
+      var item = userRows[u];
+      if (!targetData && item.bulanLower === cleanBulan) {
+        targetData = item.obj;
+      }
+      if (!latestKarya && hasAnyKaryaRincianValues_(item.obj)) {
+        latestKarya = {
+          a1_rincian: item.obj.a1_rincian || '-',
+          a2_rincian: item.obj.a2_rincian || '-',
+          a3_rincian: item.obj.a3_rincian || '-',
+          a4_rincian: item.obj.a4_rincian || '-',
+          a5_rincian: item.obj.a5_rincian || '-'
+        };
+        latestKaryaBulan = String(item.obj.bulan_laporan || '').trim();
+      }
+      if (targetData && latestKarya) break;
+    }
+
+    return {
+      ok: true,
+      found: !!targetData,
+      data: targetData,
+      latest_karya: latestKarya,
+      latest_karya_bulan: latestKaryaBulan
+    };
   } catch (err) {
     return { ok: false, error: err.message };
   }
@@ -7079,6 +7226,45 @@ function saveKinerjaLaporan_(payload) {
             }
             break;
           }
+        }
+      }
+    }
+
+    // Validasi server-side Karya Unggulan: tolak jika ada nomor WA yang terdaftar sebagai Dai/Daiyah Utusan
+    var daiWaDir = buildRegisteredDaiWaDirectory_(ss);
+    var karyaFieldsCheck = [
+      { key: 'a1_rincian', label: 'Pengajar Al-Quran' },
+      { key: 'a2_rincian', label: 'Murabbi / Pra Murabbi' },
+      { key: 'a3_rincian', label: 'Pengurus / Pra Pengurus' },
+      { key: 'a4_rincian', label: 'Camaba STIBA' },
+      { key: 'a5_rincian', label: 'Camaba Sekolah Dai' }
+    ];
+    for (var kf = 0; kf < karyaFieldsCheck.length; kf++) {
+      var rawKarya = String(payload[karyaFieldsCheck[kf].key] || '').trim();
+      if (!rawKarya || rawKarya === '-') continue;
+      var karyaLines = rawKarya.split(/\r?\n/);
+      for (var kl = 0; kl < karyaLines.length; kl++) {
+        var line = String(karyaLines[kl] || '').trim();
+        if (!line || line === '-') continue;
+        var sepMatch = line.match(/^(.*)\s+[-–—]\s+([^\s-–—]+)$/);
+        var rawWaPart = sepMatch ? sepMatch[2] : (line.split(/\s+[-–—]\s+/).pop() || '');
+        var waNorm = normalizeKinerjaWaDigits_(rawWaPart);
+        if (waNorm && waNorm.length >= 9 && daiWaDir.map[waNorm]) {
+          var hitDai = daiWaDir.map[waNorm];
+          return {
+            ok: false,
+            error:
+              'Pengisian ditolak: Nomor WA ' +
+              waNorm +
+              ' pada Karya Unggulan (' +
+              karyaFieldsCheck[kf].label +
+              ', baris #' +
+              (kl + 1) +
+              ') terdaftar sebagai Dai/Daiyah Utusan (' +
+              hitDai.nama +
+              (hitDai.id ? ' / ' + hitDai.id : '') +
+              '). Karya Unggulan tidak boleh memasukkan sesama Dai Utusan.'
+          };
         }
       }
     }

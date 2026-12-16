@@ -5,6 +5,7 @@ import type { LoaderStyleId } from '../types/sapadai';
 import {
   getLiveUiExperienceConfig,
   resolveEffectiveLoader,
+  subscribeUiExperience,
 } from '../utils/uiExperience';
 
 export type LoaderVariant =
@@ -62,6 +63,13 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
   size = 'md',
   className = '',
 }) => {
+  const [uiRev, setUiRev] = useState(0);
+
+  useEffect(() => {
+    if (variant && variant !== 'auto') return;
+    return subscribeUiExperience(() => setUiRev((r) => r + 1));
+  }, [variant]);
+
   const effectiveSeed = useMemo(() => {
     if (seed !== undefined) return seed;
     if (userId || context || stepSeed !== undefined) {
@@ -72,13 +80,14 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
 
   const resolved: LoaderStyleId = useMemo(() => {
     if (!variant || variant === 'auto') {
+      void uiRev;
       return pickLoaderVariant(effectiveSeed);
     }
     if (LEGACY_VARIANT_MAP[variant]) {
       return LEGACY_VARIANT_MAP[variant];
     }
     return variant as LoaderStyleId;
-  }, [variant, effectiveSeed]);
+  }, [variant, effectiveSeed, uiRev]);
 
   const [progressPct, setProgressPct] = useState(24);
   const [iconIdx, setIconIdx] = useState(0);

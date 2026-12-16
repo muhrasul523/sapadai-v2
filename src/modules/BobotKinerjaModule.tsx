@@ -29,6 +29,7 @@ import {
   type SortDirection,
 } from '../components/DataTableControls';
 import { wilayahService, type WilayahProvinsi } from '../services/wilayahService';
+import { SmartLoader } from '../components/SmartLoader';
 import type {
   KafalahTariffConfig,
   KinerjaInitData,
@@ -1984,9 +1985,8 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
             </div>
 
             {loadingProvinces ? (
-              <div className="py-8 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                Memuat daftar seluruh provinsi...
+              <div className="py-8 flex items-center justify-center">
+                <SmartLoader size="sm" inline label="Memuat daftar seluruh provinsi..." context="bobot-provinsi" />
               </div>
             ) : (
               <div className="max-h-[54vh] overflow-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>

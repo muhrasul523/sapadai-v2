@@ -1641,7 +1641,7 @@ export default function App() {
 
   return (
     <>
-      <TopTransitionBar active={navTransitioning || syncingOverlay.active} />
+      <TopTransitionBar active={navTransitioning || syncingOverlay.active || isBootstrapping} />
 
       <AnimatePresence mode="wait" initial={false}>
         {session.role === 'public' ? (
@@ -1720,9 +1720,9 @@ export default function App() {
         )}
       </AnimatePresence>
 
-      {/* Brief Rotating Per-Dai SmartLoader Toast Overlay during Role Switch / Sync */}
+      {/* Brief Rotating Per-Dai SmartLoader Toast Overlay during Role Switch / Sync / Bootstrap */}
       <AnimatePresence>
-        {syncingOverlay.active && (
+        {(syncingOverlay.active || isBootstrapping) && (
           <motion.div
             initial={{ opacity: 0, y: -14, scale: 0.96 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
@@ -1732,10 +1732,11 @@ export default function App() {
           >
             <SmartLoader
               userId={currentUser?.id || 'GUEST'}
-              context="navigation"
-              stepSeed={syncingOverlay.seed}
+              context={syncingOverlay.active ? 'navigation' : 'bootstrap'}
+              stepSeed={syncingOverlay.active ? syncingOverlay.seed : activeMenu}
               size="sm"
-              label={syncingOverlay.label}
+              inline
+              label={syncingOverlay.active ? syncingOverlay.label : 'Menyinkronkan data SAPADAI...'}
             />
           </motion.div>
         )}

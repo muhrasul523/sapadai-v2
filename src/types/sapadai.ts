@@ -446,6 +446,7 @@ export interface KinerjaInitData {
   allBulan: KinerjaMonthItem[];
   amanah: string[];
   config: KinerjaConfig;
+  registeredDaiWa?: { wa: string; id: string; nama: string }[];
   serverTimeWita: string;
 }
 

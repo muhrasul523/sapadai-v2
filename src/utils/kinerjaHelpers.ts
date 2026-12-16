@@ -433,21 +433,33 @@ export function parseKaryaRincian(text?: string): KaryaRowItem[] {
   if (!text || text.trim() === '' || text.trim() === '-') return [];
   const rows: KaryaRowItem[] = [];
   text.split(/\r?\n/).forEach((line) => {
-    const l = line.trim();
+    const raw = line.trim();
+    if (!raw || raw === '-') return;
+    // Strip optional leading numbering such as "1. " or "1) "
+    const l = raw.replace(/^\d+\s*[.)]\s+/, '').trim();
     if (!l || l === '-') return;
-    const idx = l.lastIndexOf(' - ');
-    if (idx !== -1) {
+    // Match separator " - ", " – ", or " — " (taking the last occurrence so hyphenated names work)
+    const sepMatch = l.match(/^(.*)\s+[-–—]\s+(.+)$/);
+    if (sepMatch) {
+      const nama = sepMatch[1].trim();
+      const waRaw = sepMatch[2].trim();
+      if (nama || waRaw) {
+        rows.push({
+          id: createRowUid(),
+          nama,
+          wa: normalizeKinerjaWaInput(waRaw) || waRaw,
+        });
+      }
+      return;
+    }
+    const p = l.split(/\s*[-–—]\s*/);
+    const nama = (p[0] || '').trim();
+    const waRaw = (p.slice(1).join(' ') || '').trim();
+    if (nama || waRaw) {
       rows.push({
         id: createRowUid(),
-        nama: l.substring(0, idx).trim(),
-        wa: l.substring(idx + 3).trim(),
-      });
-    } else {
-      const p = l.split(' - ');
-      rows.push({
-        id: createRowUid(),
-        nama: (p[0] || '').trim(),
-        wa: (p[1] || '').trim(),
+        nama,
+        wa: normalizeKinerjaWaInput(waRaw) || waRaw,
       });
     }
   });

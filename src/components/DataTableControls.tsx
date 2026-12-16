@@ -8,6 +8,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
 } from 'lucide-react';
+import { SmartLoader } from './SmartLoader';
 
 export type PageSizeOption = number | 'ALL';
 export type SortDirection = 'asc' | 'desc';
@@ -531,17 +532,28 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
 interface TableSkeletonRowsProps {
   rows?: number;
   columns: number;
+  label?: string;
 }
 
 /**
- * Shimmer skeleton rows rendered inside <tbody> while loading or switching large pages.
+ * Active SmartLoader + shimmer skeleton rows rendered inside <tbody> while loading or switching large pages.
  */
 export const TableSkeletonRows: React.FC<TableSkeletonRowsProps> = ({
   rows = 6,
   columns,
+  label = 'Memuat data...',
 }) => (
   <>
-    {Array.from({ length: rows }).map((_, rIdx) => (
+    <tr>
+      <td
+        colSpan={columns}
+        className="py-5 px-4 text-center border-b"
+        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+      >
+        <SmartLoader size="sm" inline label={label} context="table-load" />
+      </td>
+    </tr>
+    {Array.from({ length: Math.min(rows, 4) }).map((_, rIdx) => (
       <tr key={`sk-row-${rIdx}`} className="animate-pulse">
         {Array.from({ length: columns }).map((__, cIdx) => {
           const widthClass =
@@ -571,23 +583,30 @@ export const TableSkeletonRows: React.FC<TableSkeletonRowsProps> = ({
 interface CardGridSkeletonProps {
   count?: number;
   gridClassName?: string;
+  label?: string;
 }
 
 export const CardGridSkeleton: React.FC<CardGridSkeletonProps> = ({
   count = 6,
   gridClassName = 'grid-cols-1 md:grid-cols-2 lg:grid-cols-3',
+  label = 'Memuat data...',
 }) => (
-  <div className={`grid ${gridClassName} gap-4`}>
-    {Array.from({ length: count }).map((_, idx) => (
-      <div key={`card-sk-${idx}`} className="surface-card p-5 space-y-3 animate-pulse">
-        <div className="flex items-center justify-between gap-2">
-          <div className="h-4 w-24 rounded-md" style={{ backgroundColor: 'var(--border-subtle)' }} />
-          <div className="h-4 w-16 rounded-md" style={{ backgroundColor: 'var(--border-subtle)' }} />
+  <div className="space-y-4">
+    <div className="surface-card py-4 px-5 flex items-center justify-center">
+      <SmartLoader size="sm" inline label={label} context="card-load" />
+    </div>
+    <div className={`grid ${gridClassName} gap-4`}>
+      {Array.from({ length: Math.min(count, 6) }).map((_, idx) => (
+        <div key={`card-sk-${idx}`} className="surface-card p-5 space-y-3 animate-pulse">
+          <div className="flex items-center justify-between gap-2">
+            <div className="h-4 w-24 rounded-md" style={{ backgroundColor: 'var(--border-subtle)' }} />
+            <div className="h-4 w-16 rounded-md" style={{ backgroundColor: 'var(--border-subtle)' }} />
+          </div>
+          <div className="h-4 w-3/4 rounded-md" style={{ backgroundColor: 'var(--border-subtle)' }} />
+          <div className="h-3 w-full rounded-md" style={{ backgroundColor: 'var(--border-subtle)' }} />
+          <div className="h-3 w-2/3 rounded-md" style={{ backgroundColor: 'var(--border-subtle)' }} />
         </div>
-        <div className="h-4 w-3/4 rounded-md" style={{ backgroundColor: 'var(--border-subtle)' }} />
-        <div className="h-3 w-full rounded-md" style={{ backgroundColor: 'var(--border-subtle)' }} />
-        <div className="h-3 w-2/3 rounded-md" style={{ backgroundColor: 'var(--border-subtle)' }} />
-      </div>
-    ))}
+      ))}
+    </div>
   </div>
 );

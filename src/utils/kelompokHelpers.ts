@@ -176,10 +176,10 @@ export function getKelompokFilterLabel(
   if (!filterValue || filterValue === KELOMPOK_FILTER_ALL) return 'Semua Kelompok Dai';
   if (filterValue === KELOMPOK_FILTER_MY_PJ) {
     return myPjKelompoks.length > 1
-      ? `Semua Kelompok PJ Saya (${myPjKelompoks.length})`
-      : myPjKelompoks[0]?.namaKelompok || 'Kelompok PJ Saya';
+      ? `Semua Kelompok Saya (${myPjKelompoks.length})`
+      : myPjKelompoks[0]?.namaKelompok || 'Kelompok Saya';
   }
   if (filterValue === KELOMPOK_FILTER_UNASSIGNED) return 'Belum Masuk Kelompok';
   const found = kelompokList.find((k) => k.id === filterValue);
-  return found ? `${found.namaKelompok} · PJ ${found.pjNama}` : 'Semua Kelompok Dai';
+  return found ? found.namaKelompok : 'Semua Kelompok Dai';
 }

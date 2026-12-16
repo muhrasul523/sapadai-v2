@@ -32,6 +32,7 @@ import {
   X,
 } from 'lucide-react';
 import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
+import { SmartLoader } from '../components/SmartLoader';
 import { apiService } from '../services/apiService';
 import type {
   AdminAccount,
@@ -1113,8 +1114,8 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
         ) : (
           <div className="space-y-3">
             {reportsLoading && scopedKinerjaReports.length === 0 ? (
-              <div className="surface-card p-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                Memuat riwayat laporan kinerja Anda...
+              <div className="surface-card p-10 flex items-center justify-center">
+                <SmartLoader size="md" label="Memuat riwayat laporan kinerja Anda..." context="kinerja-riwayat" />
               </div>
             ) : scopedKinerjaReports.length === 0 ? (
               <div className="surface-card p-8 text-center space-y-2">

@@ -20,6 +20,7 @@ import {
   Webhook,
 } from 'lucide-react';
 import { apiService } from '../../services/apiService';
+import { SmartLoader } from '../../components/SmartLoader';
 import type {
   KelompokDai,
   UserAccount,
@@ -429,9 +430,8 @@ export const WaLiveChatTab: React.FC<WaLiveChatTabProps> = ({
 
           <div className="flex-1 overflow-y-auto divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
             {loading && threads.length === 0 ? (
-              <div className="h-full flex flex-col items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-                <Loader2 className="h-5 w-5 animate-spin" />
-                <span>Memuat riwayat chat...</span>
+              <div className="h-full flex items-center justify-center p-6">
+                <SmartLoader size="sm" label="Memuat riwayat chat..." context="wa-livechat" />
               </div>
             ) : filteredThreads.length === 0 ? (
               <div className="h-full flex flex-col items-center justify-center text-center px-4 gap-1.5">
@@ -1410,9 +1410,8 @@ export const WaGroupActivityTab: React.FC<WaGroupActivityTabProps> = ({
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {loadingStats && filteredAndSortedRows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="py-8 text-center" style={{ color: 'var(--text-muted)' }}>
-                    <Loader2 className="h-5 w-5 animate-spin mx-auto mb-1" />
-                    Memuat statistik keaktifan grup...
+                  <td colSpan={8} className="py-10 text-center">
+                    <SmartLoader size="md" label="Memuat statistik keaktifan grup..." context="wa-activity" />
                   </td>
                 </tr>
               ) : filteredAndSortedRows.length === 0 ? (

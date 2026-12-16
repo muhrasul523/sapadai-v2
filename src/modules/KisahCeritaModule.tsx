@@ -29,6 +29,7 @@ import {
   type SortDirection,
 } from '../components/DataTableControls';
 import { UnifiedFilterBar, type UnifiedFilterField } from '../components/UnifiedFilterBar';
+import { SmartLoader } from '../components/SmartLoader';
 import { apiService } from '../services/apiService';
 import type {
   AuthRole,
@@ -958,8 +959,12 @@ export const KisahCeritaModule: React.FC<KisahCeritaModuleProps> = ({
         onResetAll={handleResetAllFilters}
       />
 
-      {/* Main Content: Empty / Table / Cards */}
-      {filteredEntries.length === 0 ? (
+      {/* Main Content: Loading / Empty / Table / Cards */}
+      {isLoading && allEntries.length === 0 ? (
+        <div className="surface-card p-12 flex items-center justify-center">
+          <SmartLoader size="md" label="Memuat kisah dan tantangan dakwah..." context="kisah-cerita" />
+        </div>
+      ) : filteredEntries.length === 0 ? (
         <div className="surface-card p-10 text-center space-y-2">
           <BookOpen className="w-9 h-9 mx-auto opacity-35" style={{ color: 'var(--text-muted)' }} />
           <div className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>

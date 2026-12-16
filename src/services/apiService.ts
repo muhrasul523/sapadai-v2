@@ -2805,6 +2805,17 @@ export const apiService = {
               jadwal: [],
               min_uraian_chars: 50,
             },
+            registeredDaiWa: Array.isArray(json.registeredDaiWa)
+              ? json.registeredDaiWa
+                  .filter((item: unknown): item is { wa: string; id: string; nama: string } =>
+                    Boolean(item && typeof item === 'object' && 'wa' in (item as Record<string, unknown>))
+                  )
+                  .map((item: { wa: unknown; id?: unknown; nama?: unknown }) => ({
+                    wa: String(item.wa || '').trim(),
+                    id: String(item.id || '').trim(),
+                    nama: String(item.nama || '').trim(),
+                  }))
+              : [],
             serverTimeWita: json.serverTimeWita || new Date().toISOString(),
           };
           try {
@@ -2830,6 +2841,7 @@ export const apiService = {
     found: boolean;
     data: KinerjaReportRecord | null;
     latest_karya: Partial<KinerjaReportRecord> | null;
+    latest_karya_bulan?: string;
     error?: string;
   }> {
     const res = await this.postToGasIfEnabled('checkKinerjaBulan', {
@@ -2842,6 +2854,7 @@ export const apiService = {
         found: Boolean(res.data.found),
         data: (res.data.data as KinerjaReportRecord | null) || null,
         latest_karya: (res.data.latest_karya as Partial<KinerjaReportRecord> | null) || null,
+        latest_karya_bulan: String(res.data.latest_karya_bulan || '').trim(),
       };
     }
     return {
@@ -2849,6 +2862,7 @@ export const apiService = {
       found: false,
       data: null,
       latest_karya: null,
+      latest_karya_bulan: '',
       error: res.error || 'Gagal mengecek riwayat laporan bulan ini.',
     };
   },

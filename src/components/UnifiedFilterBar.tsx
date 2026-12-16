@@ -6,7 +6,6 @@ import {
   ArrowUpDown,
   Check,
   ChevronDown,
-  MessageCircle,
   RotateCcw,
   Search,
   SlidersHorizontal,
@@ -20,7 +19,7 @@ import {
   KELOMPOK_FILTER_UNASSIGNED,
   getKelompokFilterLabel,
 } from '../utils/kelompokHelpers';
-import { formatNumberId, getWhatsAppUrl } from '../utils/formatters';
+import { formatNumberId } from '../utils/formatters';
 import type { SortDirection } from './DataTableControls';
 
 export interface FilterOption {
@@ -981,15 +980,15 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
           </div>
         )}
 
-        {/* Filter Utama 1: Kelompok Dai (PJ Dai) — Searchable Autocomplete */}
+        {/* Filter Utama 1: Kelompok Dai — Searchable Autocomplete (hanya nama kelompok) */}
         {showKelompokInline && (
           <div className="inline-flex items-center gap-1 shrink-0 min-w-0">
             <SearchableSelectDropdown
-              ariaLabel="Filter Kelompok Dai (PJ Dai)"
+              ariaLabel="Filter Kelompok Dai"
               value={kelompokCtx.activeKelompokFilter}
               onChange={(v) => kelompokCtx.setActiveKelompokFilter(v)}
               isActive={hasKelompokActive}
-              placeholder="Cari Kelompok / PJ..."
+              placeholder="Cari Kelompok..."
               className="w-[180px] xl:w-[220px]"
               leadingIcon={
                 <UsersRound
@@ -1008,7 +1007,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                   ? [
                       {
                         value: KELOMPOK_FILTER_MY_PJ,
-                        label: `★ Semua PJ Saya (${kelompokCtx.myPjKelompoks.length} Klp)`,
+                        label: `★ Semua Kelompok Saya (${kelompokCtx.myPjKelompoks.length} Klp)`,
                       },
                     ]
                   : []),
@@ -1016,42 +1015,25 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                   ? [
                       ...kelompokCtx.myPjKelompoks.map((klp) => ({
                         value: klp.id,
-                        label: `★ ${klp.namaKelompok} · PJ ${klp.pjNama}`,
+                        label: `★ ${klp.namaKelompok}`,
                         count: klp.memberIds.length,
-                        group: 'Kelompok PJ Saya',
+                        group: 'Kelompok Saya',
                       })),
                       ...otherKelompoks.map((klp) => ({
                         value: klp.id,
-                        label: `${klp.namaKelompok} · PJ ${klp.pjNama}`,
+                        label: klp.namaKelompok,
                         count: klp.memberIds.length,
                         group: 'Kelompok Dai Lainnya',
                       })),
                     ]
                   : kelompokCtx.kelompokList.map((klp) => ({
                       value: klp.id,
-                      label: `${klp.namaKelompok} · PJ ${klp.pjNama}`,
+                      label: klp.namaKelompok,
                       count: klp.memberIds.length,
                     }))),
                 { value: KELOMPOK_FILTER_UNASSIGNED, label: 'Belum Masuk Kelompok' },
               ]}
             />
-
-            {kelompokCtx.selectedKelompok?.pjWa && (
-              <a
-                href={getWhatsAppUrl(kelompokCtx.selectedKelompok.pjWa)}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex h-9 w-9 items-center justify-center rounded-lg border text-xs font-semibold transition-colors hover:opacity-85 shrink-0"
-                style={{
-                  backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--accent-primary)',
-                }}
-                title={`Hubungi PJ ${kelompokCtx.selectedKelompok.pjNama} via WhatsApp`}
-              >
-                <MessageCircle className="h-3.5 w-3.5" />
-              </a>
-            )}
 
             {kelompokCtx.myPjKelompoks.length > 0 &&
               kelompokCtx.activeKelompokFilter !== myDefaultFilter && (
@@ -1064,9 +1046,9 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                     borderColor: 'var(--accent-primary)',
                     color: 'var(--accent-primary)',
                   }}
-                  title="Kembali ke daftar Dai binaan PJ saya"
+                  title="Kembali ke daftar Dai kelompok saya"
                 >
-                  PJ Saya
+                  Kelompok Saya
                 </button>
               )}
           </div>

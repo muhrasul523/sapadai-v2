@@ -30,6 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
+import { SmartLoader } from '../components/SmartLoader';
 import { apiService } from '../services/apiService';
 import type {
   AuthRole,
@@ -219,6 +220,10 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
   const [fieldErrors, setFieldErrors] = useState<Record<string, FieldErrorItem>>({});
   const [errorOrder, setErrorOrder] = useState<FieldErrorItem[]>([]);
   const [historyLoadedNotice, setHistoryLoadedNotice] = useState(false);
+  const [karyaAutoFilledMeta, setKaryaAutoFilledMeta] = useState<{
+    bulan: string;
+    total: number;
+  } | null>(null);
 
   // Uploaded / existing approval photos (NO compression — original files preserved)
   const [existingPhotoUrls, setExistingPhotoUrls] = useState<string[]>([]);
@@ -234,6 +239,43 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
   const [karyaPengurus, setKaryaPengurus] = useState<KaryaRowItem[]>([]);
   const [karyaStiba, setKaryaStiba] = useState<KaryaRowItem[]>([]);
   const [karyaDai, setKaryaDai] = useState<KaryaRowItem[]>([]);
+
+  // Direktori Nomor WA seluruh Dai/Daiyah Utusan terdaftar (untuk validasi real-time Karya Unggulan)
+  const registeredDaiWaMap = useMemo(() => {
+    const map = new Map<string, { id: string; nama: string }>();
+    const addEntry = (waRaw?: string | null, idRaw?: string | null, namaRaw?: string | null) => {
+      const norm = normalizeKinerjaWaInput(String(waRaw || ''));
+      if (!norm || norm.length < 9) return;
+      if (!map.has(norm)) {
+        map.set(norm, {
+          id: String(idRaw || '').trim().toUpperCase(),
+          nama: String(namaRaw || '').trim() || String(idRaw || '').trim() || 'Dai Utusan',
+        });
+      }
+    };
+
+    // 1. Dari backend getKinerjaInit (mencakup seluruh Dai/Daiyah di 01_Akun_Dai, SDM, Profil)
+    (initData?.registeredDaiWa || []).forEach((item) => {
+      addEntry(item.wa, item.id, item.nama);
+    });
+
+    // 2. Dari daftar allUsers yang sudah dimuat di aplikasi
+    (allUsers || []).forEach((u) => {
+      const displayNama = getCanonicalDaiName(u);
+      addEntry(u.whatsapp, u.id, displayNama);
+    });
+
+    // 3. Pastikan nomor WA pengguna yang sedang login juga selalu terdaftar
+    addEntry(currentUser.whatsapp, currentUser.id, canonicalNamaDai);
+
+    return map;
+  }, [initData?.registeredDaiWa, allUsers, currentUser, canonicalNamaDai]);
+
+  const findRegisteredDaiByWa = (rawWa: string): { id: string; nama: string } | null => {
+    const norm = normalizeKinerjaWaInput(rawWa);
+    if (!norm || norm.length < 9) return null;
+    return registeredDaiWaMap.get(norm) || null;
+  };
 
   const [waktuBerkantorJam, setWaktuBerkantorJam] = useState('');
   const [sharingRows, setSharingRows] = useState<SharingRowItem[]>([]);
@@ -469,6 +511,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     setFieldErrors({});
     setErrorOrder([]);
     setHistoryLoadedNotice(false);
+    setKaryaAutoFilledMeta(null);
   };
 
   // Status verifikasi untuk bulan yang dipilih saat ini
@@ -504,19 +547,30 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     resetFormFields();
     try {
       const res = await apiService.checkKinerjaBulan(currentUser.id, selectedBulan);
+      const userReportsSorted = existingReports
+        .filter((r) => String(r.id_pengguna || '').trim().toUpperCase() === currentUser.id.toUpperCase())
+        .sort((a, b) => parseIndoTimestampMs(b.timestamp) - parseIndoTimestampMs(a.timestamp));
+
       const localMatch =
-        existingReports.find(
-          (r) =>
-            String(r.id_pengguna || '').trim().toUpperCase() === currentUser.id.toUpperCase() &&
-            String(r.bulan_laporan || '').trim().toLowerCase() === selectedBulan.trim().toLowerCase()
-        ) || null;
-      const localLatest =
-        existingReports.find(
-          (r) => String(r.id_pengguna || '').trim().toUpperCase() === currentUser.id.toUpperCase()
+        userReportsSorted.find(
+          (r) => String(r.bulan_laporan || '').trim().toLowerCase() === selectedBulan.trim().toLowerCase()
         ) || null;
 
+      const countKaryaInRecord = (rec?: Partial<KinerjaReportRecord> | null): number => {
+        if (!rec) return 0;
+        return (
+          parseKaryaRincian(rec.a1_rincian).length +
+          parseKaryaRincian(rec.a2_rincian).length +
+          parseKaryaRincian(rec.a3_rincian).length +
+          parseKaryaRincian(rec.a4_rincian).length +
+          parseKaryaRincian(rec.a5_rincian).length
+        );
+      };
+
+      const localLatestWithKarya =
+        userReportsSorted.find((r) => countKaryaInRecord(r) > 0) || userReportsSorted[0] || null;
+
       const hist = (res.ok && res.found && res.data ? res.data : null) || localMatch;
-      const latestKarya = (res.ok ? res.latest_karya : null) || localLatest;
 
       if (hist) {
         setHistoryLoadedNotice(true);
@@ -559,13 +613,50 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
         onToast(`Data terakhir bulan ${selectedBulan} berhasil dimuat termasuk lampiran foto.`);
       }
 
-      const sourceKarya = hist || latestKarya || null;
+      // Karya Unggulan (5 kategori): muat dari bulan ini jika ada isinya,
+      // jika tidak (bulan baru), otomatis isi dari laporan terakhir yang memuat data Karya Unggulan
+      const serverLatestKarya = res.ok && res.latest_karya ? res.latest_karya : null;
+      const histKaryaCount = countKaryaInRecord(hist);
+      const serverLatestCount = countKaryaInRecord(serverLatestKarya);
+      const localLatestCount = countKaryaInRecord(localLatestWithKarya);
+
+      let sourceKarya: Partial<KinerjaReportRecord> | null = null;
+      let autoFilledSourceBulan = '';
+
+      if (hist && histKaryaCount > 0) {
+        sourceKarya = hist;
+      } else if (serverLatestKarya && serverLatestCount > 0) {
+        sourceKarya = serverLatestKarya;
+        autoFilledSourceBulan =
+          res.latest_karya_bulan || localLatestWithKarya?.bulan_laporan || 'laporan terakhir';
+      } else if (localLatestWithKarya && localLatestCount > 0) {
+        sourceKarya = localLatestWithKarya;
+        autoFilledSourceBulan = localLatestWithKarya.bulan_laporan || 'laporan terakhir';
+      } else if (hist) {
+        sourceKarya = hist;
+      }
+
       if (sourceKarya) {
-        setKaryaQuran(parseKaryaRincian(sourceKarya.a1_rincian));
-        setKaryaMurabbi(parseKaryaRincian(sourceKarya.a2_rincian));
-        setKaryaPengurus(parseKaryaRincian(sourceKarya.a3_rincian));
-        setKaryaStiba(parseKaryaRincian(sourceKarya.a4_rincian));
-        setKaryaDai(parseKaryaRincian(sourceKarya.a5_rincian));
+        const p1 = parseKaryaRincian(sourceKarya.a1_rincian);
+        const p2 = parseKaryaRincian(sourceKarya.a2_rincian);
+        const p3 = parseKaryaRincian(sourceKarya.a3_rincian);
+        const p4 = parseKaryaRincian(sourceKarya.a4_rincian);
+        const p5 = parseKaryaRincian(sourceKarya.a5_rincian);
+        setKaryaQuran(p1);
+        setKaryaMurabbi(p2);
+        setKaryaPengurus(p3);
+        setKaryaStiba(p4);
+        setKaryaDai(p5);
+        const totalLoaded = p1.length + p2.length + p3.length + p4.length + p5.length;
+        if (!hist && totalLoaded > 0) {
+          setKaryaAutoFilledMeta({
+            bulan: autoFilledSourceBulan || 'laporan terakhir',
+            total: totalLoaded,
+          });
+          onToast(
+            `${totalLoaded} data Karya Unggulan dari ${autoFilledSourceBulan || 'laporan terakhir'} terisi otomatis (tetap dapat diedit & ditambah).`
+          );
+        }
       }
 
       setStep('form');
@@ -617,7 +708,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     }
   };
 
-  // Dynamic row adders with previous-row completeness check
+  // Dynamic row adders with previous-row completeness & registered Dai WA check
   const addKaryaRow = (
     list: KaryaRowItem[],
     setter: React.Dispatch<React.SetStateAction<KaryaRowItem[]>>
@@ -626,6 +717,13 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
       const last = list[list.length - 1];
       if (!last.nama.trim() || !last.wa.trim()) {
         onToast('Lengkapi Nama Lengkap dan Nomor WhatsApp pada baris sebelumnya terlebih dahulu.');
+        return;
+      }
+      const daiConflict = findRegisteredDaiByWa(last.wa);
+      if (daiConflict) {
+        onToast(
+          `Ditolak: Nomor WA pada baris sebelumnya terdaftar sebagai Dai/Daiyah Utusan (${daiConflict.nama}${daiConflict.id ? ` · ${daiConflict.id}` : ''}). Karya Unggulan tidak boleh memasukkan sesama Dai Utusan.`
+        );
         return;
       }
     }
@@ -740,6 +838,17 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
             `Nomor WhatsApp pada baris #${idx + 1} belum sesuai format.`,
             'Masukkan nomor WhatsApp aktif diawali 08... atau 628... (10–14 digit angka tanpa huruf).'
           );
+        } else {
+          const daiConflict = findRegisteredDaiByWa(w);
+          if (daiConflict) {
+            rowOk = false;
+            addErr(
+              `karya_${prefix}_${r.id}_wa`,
+              `Karya Unggulan (${label})`,
+              `Nomor WhatsApp pada baris #${idx + 1} terdaftar sebagai Dai/Daiyah Utusan (${daiConflict.nama}${daiConflict.id ? ` · ${daiConflict.id}` : ''}).`,
+              'Karya Unggulan tidak boleh merupakan sesama Dai/Daiyah Utusan. Silakan ganti dengan nomor kader/binaan lokal atau hapus baris ini.'
+            );
+          }
         }
         if (rowOk) lines.push(`${n} - ${w}`);
       });
@@ -1519,6 +1628,24 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
             </div>
           )}
 
+          {(initLoading || checkingHistory) && (
+            <div
+              className="rounded-xl border px-4 py-3 flex items-center justify-center"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+            >
+              <SmartLoader
+                size="sm"
+                inline
+                context={checkingHistory ? 'kinerja-history' : 'kinerja-init'}
+                label={
+                  checkingHistory
+                    ? `Memuat data bulan ${selectedBulan} & Karya Unggulan terakhir...`
+                    : 'Memuat daftar bulan & jadwal laporan...'
+                }
+              />
+            </div>
+          )}
+
           <button
             type="button"
             onClick={handleProceedMonth}
@@ -1998,8 +2125,62 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
             stepNo="03"
             icon={<Star className="h-4 w-4" />}
             title="Karya Unggulan Dai (KUD)"
-            subtitle="Catat kader, pengajar, pengurus, atau calon mahasiswa binaan Anda pada 5 kategori berikut."
+            subtitle="Catat kader, pengajar, pengurus, atau calon mahasiswa binaan lokal Anda pada 5 kategori berikut (bukan sesama Dai/Daiyah Utusan)."
           />
+
+          {karyaAutoFilledMeta && (
+            <div
+              className="rounded-xl border px-3.5 py-2.5 flex items-start gap-2.5 text-xs"
+              style={{
+                borderColor: 'rgba(16, 185, 129, 0.35)',
+                backgroundColor: 'rgba(16, 185, 129, 0.08)',
+                color: 'var(--text-primary)',
+              }}
+            >
+              <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5 text-emerald-600 dark:text-emerald-400" />
+              <div className="leading-relaxed">
+                <strong>Terisi otomatis {karyaAutoFilledMeta.total} data Karya Unggulan</strong> dari{' '}
+                <strong>{karyaAutoFilledMeta.bulan}</strong> (seluruh 5 kategori). Anda tetap dapat
+                mengedit nama/nomor WA, menghapus baris, atau menambah data baru.
+              </div>
+            </div>
+          )}
+
+          {(() => {
+            const totalKaryaNow =
+              karyaQuran.length +
+              karyaMurabbi.length +
+              karyaPengurus.length +
+              karyaStiba.length +
+              karyaDai.length;
+            const totalConflictNow = [
+              ...karyaQuran,
+              ...karyaMurabbi,
+              ...karyaPengurus,
+              ...karyaStiba,
+              ...karyaDai,
+            ].filter((r) => Boolean(findRegisteredDaiByWa(r.wa))).length;
+            return (
+              <>
+                {totalKaryaNow > 0 && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] px-1">
+                    <span style={{ color: 'var(--text-secondary)' }}>
+                      Total seluruh Karya Unggulan saat ini:{' '}
+                      <strong className="tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                        {totalKaryaNow} orang
+                      </strong>
+                    </span>
+                    {totalConflictNow > 0 && (
+                      <span className="font-bold text-red-600 dark:text-red-400 inline-flex items-center gap-1">
+                        <AlertCircle className="h-3.5 w-3.5" />
+                        {totalConflictNow} nomor WA terdeteksi sebagai Dai/Daiyah Utusan (wajib diperbaiki)
+                      </span>
+                    )}
+                  </div>
+                )}
+              </>
+            );
+          })()}
 
           <div className="space-y-3">
             {(
@@ -2053,16 +2234,19 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                     {group.list.map((row, idx) => {
                       const namaFieldId = `karya_${group.prefix}_${row.id}_nama`;
                       const waFieldId = `karya_${group.prefix}_${row.id}_wa`;
+                      const daiConflict = findRegisteredDaiByWa(row.wa);
+                      const hasRowError = Boolean(
+                        fieldErrors[namaFieldId] || fieldErrors[waFieldId] || daiConflict
+                      );
                       return (
                         <div
                           key={row.id}
                           className="rounded-xl border p-3 space-y-2"
                           style={{
-                            borderColor:
-                              fieldErrors[namaFieldId] || fieldErrors[waFieldId]
-                                ? '#ef4444'
-                                : 'var(--border-subtle)',
-                            backgroundColor: 'var(--bg-surface)',
+                            borderColor: hasRowError ? '#ef4444' : 'var(--border-subtle)',
+                            backgroundColor: daiConflict
+                              ? 'rgba(239, 68, 68, 0.05)'
+                              : 'var(--bg-surface)',
                           }}
                         >
                           <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-start">
@@ -2101,9 +2285,27 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                                   );
                                   clearFieldError(waFieldId);
                                 }}
-                                className={`input-field w-full px-3 py-2 text-xs font-mono-code${invalidClass(waFieldId)}`}
+                                className={`input-field w-full px-3 py-2 text-xs font-mono-code${
+                                  daiConflict || fieldErrors[waFieldId]
+                                    ? ' border-red-500 ring-2 ring-red-500/20'
+                                    : ''
+                                }`}
                               />
-                              <FieldErrorInline err={fieldErrors[waFieldId]} />
+                              {daiConflict ? (
+                                <div className="mt-1.5 rounded-lg border border-red-500/40 bg-red-500/10 px-2.5 py-2 text-[11px] text-red-700 dark:text-red-300 leading-snug space-y-0.5">
+                                  <div className="font-bold flex items-center gap-1">
+                                    <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                                    <span>Ditolak: Nomor WA Dai Utusan!</span>
+                                  </div>
+                                  <p>
+                                    Terdaftar atas nama <strong>{daiConflict.nama}</strong>
+                                    {daiConflict.id ? ` (${daiConflict.id})` : ''}. Karya Unggulan
+                                    tidak boleh merupakan sesama Dai/Daiyah Utusan.
+                                  </p>
+                                </div>
+                              ) : (
+                                <FieldErrorInline err={fieldErrors[waFieldId]} />
+                              )}
                             </div>
                             <div className="sm:pt-5 flex justify-end">
                               <button
@@ -3295,6 +3497,14 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
             tersimpan, Anda dapat langsung menekan tombol{' '}
             <strong>Konfirmasi ke Lajnah Dai</strong> dan <strong>Konfirmasi ke Pimpinan</strong>.
           </p>
+          {saving && (
+            <div
+              className="rounded-xl border px-4 py-3 flex items-center justify-center"
+              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+            >
+              <SmartLoader size="sm" inline context="kinerja-save" label="Mengirim & menyimpan Laporan Kinerja..." />
+            </div>
+          )}
           <div className="flex items-center justify-end gap-2.5 pt-2">
             <button
               type="button"

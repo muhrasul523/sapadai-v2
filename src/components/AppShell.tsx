@@ -61,29 +61,53 @@ import {
   KELOMPOK_FILTER_UNASSIGNED,
 } from '../utils/kelompokHelpers';
 
+type SidebarGroupId = 'utama' | 'kinerja_layanan' | 'administrasi';
+
 interface NavItem {
   key: MenuKey;
   label: string;
   icon: React.FC<{ className?: string }>;
   roles: AuthRole[];
+  groupId: SidebarGroupId;
   dividerBefore?: boolean;
   sectionTitle?: string;
 }
 
+const SIDEBAR_GROUP_DEFS: {
+  id: SidebarGroupId;
+  title: string;
+  shortTitle: string;
+  icon: React.FC<{ className?: string }>;
+}[] = [
+  {
+    id: 'utama',
+    title: 'Utama & Profil SDM',
+    shortTitle: 'Utama',
+    icon: LayoutDashboard,
+  },
+  {
+    id: 'kinerja_layanan',
+    title: 'Kinerja, Kafalah & Layanan',
+    shortTitle: 'Kinerja',
+    icon: Wallet,
+  },
+  {
+    id: 'administrasi',
+    title: 'Administrasi Sistem',
+    shortTitle: 'Sistem',
+    icon: Settings,
+  },
+];
+
 /**
- * Exact Top-to-Bottom Menu Order Requested by User:
- * 1. Beranda
- * 2. SDM
- * 3. Penempatan Dai
- * 4. Akun Dai
- * 5. Profil Dai
- * 6. Laporan Kinerja Dai
- * 7. Kinerja dan Kafalah Dai
- * 8. Tanggungan Kafalah Dai
- * 9. Perizinan Dai
- * 10. Dokumen
- * 11. Admin & Muslimah (Super Admin)
- * 12. Pengaturan (Super Admin — paling bawah sekali)
+ * Urutan & pengelompokan menu kanonik (TETAP di semua tema, warna, dan gaya sidebar):
+ * Bagian 1 — Utama & Profil SDM:
+ *   Beranda, WhatsApp (Super Admin), SDM, Penempatan, Akun, Profil
+ * Bagian 2 — Kinerja, Kafalah & Layanan:
+ *   Laporan Kinerja, Verifikasi Laporan, Kisah & Cerita, Tren & Nilai Kinerja,
+ *   Tanggungan Kafalah, Kafalah, Perizinan, Rekening Berkah, Dokumen
+ * Bagian 3 — Administrasi Sistem:
+ *   Bobot & Level Kinerja, Riwayat Aktivitas, Admin, Pengaturan
  */
 export const SIDEBAR_NAV_ITEMS: NavItem[] = [
   {
@@ -91,42 +115,49 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     label: 'Beranda',
     icon: LayoutDashboard,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+    groupId: 'utama',
   },
   {
     key: 'whatsapp_hub',
     label: 'WhatsApp',
     icon: MessageCircle,
     roles: ['super_admin'],
+    groupId: 'utama',
   },
   {
     key: 'sdm',
     label: 'SDM',
     icon: Users,
     roles: ['super_admin', 'admin', 'admin_muslimah'],
+    groupId: 'utama',
   },
   {
     key: 'penempatan',
     label: 'Penempatan',
     icon: MapPin,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+    groupId: 'utama',
   },
   {
     key: 'akun',
     label: 'Akun',
     icon: UserCog,
     roles: ['super_admin', 'dai', 'daiyah'],
+    groupId: 'utama',
   },
   {
     key: 'profil',
     label: 'Profil',
     icon: UserPen,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+    groupId: 'utama',
   },
   {
     key: 'laporan',
     label: 'Laporan Kinerja',
     icon: FileSpreadsheet,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+    groupId: 'kinerja_layanan',
     dividerBefore: true,
     sectionTitle: 'Kinerja, Kafalah & Layanan',
   },
@@ -135,54 +166,63 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     label: 'Verifikasi Laporan',
     icon: ShieldCheck,
     roles: ['super_admin', 'admin', 'admin_muslimah'],
+    groupId: 'kinerja_layanan',
   },
   {
     key: 'kisah_cerita',
     label: 'Kisah & Cerita',
     icon: BookOpenText,
     roles: ['super_admin', 'admin', 'admin_muslimah'],
+    groupId: 'kinerja_layanan',
   },
   {
     key: 'tren_kinerja',
     label: 'Tren & Nilai Kinerja',
     icon: TrendingUp,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+    groupId: 'kinerja_layanan',
   },
   {
     key: 'tanggungan_kafalah',
     label: 'Tanggungan Kafalah',
     icon: HeartHandshake,
     roles: ['super_admin', 'admin', 'admin_muslimah'],
+    groupId: 'kinerja_layanan',
   },
   {
     key: 'kinerja_kafalah',
     label: 'Kafalah',
     icon: Wallet,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+    groupId: 'kinerja_layanan',
   },
   {
     key: 'perizinan',
     label: 'Perizinan',
     icon: CalendarClock,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+    groupId: 'kinerja_layanan',
   },
   {
     key: 'rekening_berkah',
     label: 'Rekening Berkah',
     icon: CreditCard,
     roles: ['super_admin'],
+    groupId: 'kinerja_layanan',
   },
   {
     key: 'dokumen',
     label: 'Dokumen',
     icon: FolderOpen,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+    groupId: 'kinerja_layanan',
   },
   {
     key: 'bobot_kinerja',
     label: 'Bobot & Level Kinerja',
     icon: SlidersHorizontal,
     roles: ['super_admin'],
+    groupId: 'administrasi',
     dividerBefore: true,
     sectionTitle: 'Administrasi Sistem',
   },
@@ -191,18 +231,21 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     label: 'Riwayat Aktivitas',
     icon: History,
     roles: ['super_admin'],
+    groupId: 'administrasi',
   },
   {
     key: 'manajemen_admin',
     label: 'Admin',
     icon: ShieldCheck,
     roles: ['super_admin'],
+    groupId: 'administrasi',
   },
   {
     key: 'konfigurasi_gas',
     label: 'Pengaturan',
     icon: Settings,
     roles: ['super_admin'],
+    groupId: 'administrasi',
   },
 ];
 
@@ -338,57 +381,12 @@ export const AppShell: React.FC<AppShellProps> = ({
     [role]
   );
 
-  // Semantic menu groups derived cleanly from visibleItems for Drill-Down & Workspaces sidebars
+  // Urutan kategori & sub-menu SELALU TETAP sesuai SIDEBAR_GROUP_DEFS & SIDEBAR_NAV_ITEMS
   const navGroups = useMemo(() => {
-    const groups: {
-      id: string;
-      title: string;
-      shortTitle: string;
-      icon: React.FC<{ className?: string }>;
-      items: NavItem[];
-    }[] = [];
-
-    const classify = (item: NavItem): { id: string; title: string; shortTitle: string; icon: React.FC<{ className?: string }> } => {
-      if (
-        item.key === 'dashboard' ||
-        item.key === 'sdm' ||
-        item.key === 'penempatan' ||
-        item.key === 'akun' ||
-        item.key === 'profil'
-      ) {
-        return { id: 'utama', title: 'Utama & Profil SDM', shortTitle: 'Utama', icon: LayoutDashboard };
-      }
-      if (
-        item.key === 'laporan' ||
-        item.key === 'verifikasi_laporan' ||
-        item.key === 'tren_kinerja' ||
-        item.key === 'kinerja_kafalah' ||
-        item.key === 'tanggungan_kafalah' ||
-        item.key === 'bobot_kinerja'
-      ) {
-        return { id: 'kinerja', title: 'Kinerja & Kafalah', shortTitle: 'Kinerja', icon: Wallet };
-      }
-      if (
-        item.key === 'perizinan' ||
-        item.key === 'rekening_berkah' ||
-        item.key === 'dokumen' ||
-        item.key === 'narahubung'
-      ) {
-        return { id: 'layanan', title: 'Layanan & Arsip', shortTitle: 'Layanan', icon: FolderOpen };
-      }
-      return { id: 'sistem', title: 'Administrasi & Sistem', shortTitle: 'Sistem', icon: Settings };
-    };
-
-    for (const item of visibleItems) {
-      const meta = classify(item);
-      let existing = groups.find((g) => g.id === meta.id);
-      if (!existing) {
-        existing = { ...meta, items: [] };
-        groups.push(existing);
-      }
-      existing.items.push(item);
-    }
-    return groups;
+    return SIDEBAR_GROUP_DEFS.map((def) => ({
+      ...def,
+      items: visibleItems.filter((item) => item.groupId === def.id),
+    })).filter((grp) => grp.items.length > 0);
   }, [visibleItems]);
 
   // Keep active workspace synced when activeMenu changes externally
@@ -563,19 +561,35 @@ export const AppShell: React.FC<AppShellProps> = ({
                       const active = activeMenu === item.key;
                       const labelOverride = getRoleNavLabel(item);
                       return (
-                        <button
-                          key={item.key}
-                          type="button"
-                          onClick={() => handleNavPick(item.key)}
-                          className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
-                          style={{
-                            backgroundColor: active ? 'var(--bg-sidebar-active)' : 'transparent',
-                            color: active ? 'var(--text-sidebar)' : 'var(--text-sidebar-muted)',
-                          }}
-                        >
-                          <Icon className="h-4 w-4 shrink-0" />
-                          <span className="truncate">{labelOverride}</span>
-                        </button>
+                        <React.Fragment key={item.key}>
+                          {!q && item.dividerBefore && (
+                            <div
+                              className="my-2 pt-2 border-t"
+                              style={{ borderColor: 'var(--border-sidebar)' }}
+                            >
+                              {item.sectionTitle && (
+                                <div
+                                  className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider"
+                                  style={{ color: 'var(--text-sidebar-muted)' }}
+                                >
+                                  {item.sectionTitle}
+                                </div>
+                              )}
+                            </div>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => handleNavPick(item.key)}
+                            className="w-full flex items-center gap-3 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap"
+                            style={{
+                              backgroundColor: active ? 'var(--bg-sidebar-active)' : 'transparent',
+                              color: active ? 'var(--text-sidebar)' : 'var(--text-sidebar-muted)',
+                            }}
+                          >
+                            <Icon className="h-4 w-4 shrink-0" />
+                            <span className="truncate">{labelOverride}</span>
+                          </button>
+                        </React.Fragment>
                       );
                     })
                   )}

@@ -51,6 +51,7 @@ import {
   type SortDirection,
 } from '../components/DataTableControls';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
+import { SmartLoader } from '../components/SmartLoader';
 import { KafalahTrendView } from './KafalahTrendView';
 import type {
   AuthRole,
@@ -2718,9 +2719,8 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
 
         {/* Tabel Scroll Mandiri dengan Header Sticky, Sortable & Pagination */}
         {isLoading && filteredRows.length === 0 ? (
-          <div className="py-12 flex items-center justify-center gap-2 text-xs" style={{ color: 'var(--text-muted)' }}>
-            <Loader2 className="h-4 w-4 animate-spin" />
-            Menghitung data kafalah bulanan...
+          <div className="py-12 flex items-center justify-center">
+            <SmartLoader size="md" label="Menghitung data kafalah bulanan..." context="kafalah" />
           </div>
         ) : (
           <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
