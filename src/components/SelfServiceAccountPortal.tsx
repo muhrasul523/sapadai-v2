@@ -10,10 +10,12 @@ import {
   KeyRound,
   Mail,
   MessageCircle,
+  RefreshCw,
   Search,
   Send,
   ShieldCheck,
   Smartphone,
+  Timer,
   UserCheck,
 } from 'lucide-react';
 import { apiService } from '../services/apiService';
@@ -45,9 +47,37 @@ interface SelfServiceAccountPortalProps {
 }
 
 function formatCountdown(sec: number): string {
-  const m = Math.floor(sec / 60);
-  const s = sec % 60;
+  const safe = Math.max(0, Math.floor(sec));
+  const m = Math.floor(safe / 60);
+  const s = safe % 60;
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+}
+
+const OTP_COOLDOWN_KEY_WA = 'sapadai_otp_cooldown_wa_until';
+const OTP_COOLDOWN_KEY_PASS = 'sapadai_otp_cooldown_pass_until';
+
+function readStoredCooldownSec(storageKey: string): number {
+  try {
+    const raw = sessionStorage.getItem(storageKey);
+    if (!raw) return 0;
+    const until = Number(raw);
+    if (!Number.isFinite(until)) return 0;
+    return Math.max(0, Math.ceil((until - Date.now()) / 1000));
+  } catch {
+    return 0;
+  }
+}
+
+function writeStoredCooldownSec(storageKey: string, sec: number): void {
+  try {
+    if (sec <= 0) {
+      sessionStorage.removeItem(storageKey);
+    } else {
+      sessionStorage.setItem(storageKey, String(Date.now() + sec * 1000));
+    }
+  } catch {
+    // ignore storage quota errors
+  }
 }
 
 export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> = ({
@@ -78,6 +108,10 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
   const [waBaru, setWaBaru] = useState<string>('');
   const [waToken, setWaToken] = useState<string>('');
   const [waCountdown, setWaCountdown] = useState<number>(0);
+  const [waResendCooldown, setWaResendCooldown] = useState<number>(() =>
+    readStoredCooldownSec(OTP_COOLDOWN_KEY_WA)
+  );
+  const [waRateLimitInfo, setWaRateLimitInfo] = useState<string | null>(null);
   const [waSandiBaru, setWaSandiBaru] = useState<string>('');
   const [waSandiKonfirm, setWaSandiKonfirm] = useState<string>('');
   const [showWaSandi1, setShowWaSandi1] = useState(false);
@@ -97,6 +131,10 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
   } | null>(null);
   const [passToken, setPassToken] = useState<string>('');
   const [passCountdown, setPassCountdown] = useState<number>(0);
+  const [passResendCooldown, setPassResendCooldown] = useState<number>(() =>
+    readStoredCooldownSec(OTP_COOLDOWN_KEY_PASS)
+  );
+  const [passRateLimitInfo, setPassRateLimitInfo] = useState<string | null>(null);
   const [passSandiBaru, setPassSandiBaru] = useState<string>('');
   const [passSandiKonfirm, setPassSandiKonfirm] = useState<string>('');
   const [showPass1, setShowPass1] = useState(false);
@@ -152,10 +190,42 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
   }, [waCountdown]);
 
   useEffect(() => {
+    if (waResendCooldown <= 0) {
+      writeStoredCooldownSec(OTP_COOLDOWN_KEY_WA, 0);
+      setWaRateLimitInfo(null);
+      return;
+    }
+    const t = window.setInterval(() => {
+      setWaResendCooldown((c) => {
+        const next = Math.max(0, c - 1);
+        if (next === 0) writeStoredCooldownSec(OTP_COOLDOWN_KEY_WA, 0);
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [waResendCooldown > 0]);
+
+  useEffect(() => {
     if (passCountdown <= 0) return;
     const t = window.setInterval(() => setPassCountdown((c) => Math.max(0, c - 1)), 1000);
     return () => window.clearInterval(t);
   }, [passCountdown]);
+
+  useEffect(() => {
+    if (passResendCooldown <= 0) {
+      writeStoredCooldownSec(OTP_COOLDOWN_KEY_PASS, 0);
+      setPassRateLimitInfo(null);
+      return;
+    }
+    const t = window.setInterval(() => {
+      setPassResendCooldown((c) => {
+        const next = Math.max(0, c - 1);
+        if (next === 0) writeStoredCooldownSec(OTP_COOLDOWN_KEY_PASS, 0);
+        return next;
+      });
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [passResendCooldown > 0]);
 
   const activeCandidates = useMemo(() => {
     const q = waNamaQuery.trim().toLowerCase();
@@ -198,9 +268,15 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
 
   /* ===================== HANDLERS: TAB 1 (GANTI WA) ===================== */
 
-  const handleRequestOtpWa = async (e: React.FormEvent) => {
-    e.preventDefault();
+  const triggerRequestOtpWa = async () => {
     setAlert(null);
+    if (waResendCooldown > 0) {
+      setAlert({
+        type: 'error',
+        text: `Permintaan kode terlalu cepat. Tunggu ${formatCountdown(waResendCooldown)} sebelum meminta kode verifikasi baru.`,
+      });
+      return;
+    }
     const normLama = normalizeWhatsApp(waLama);
     const normBaru = normalizeWhatsApp(waBaru);
     setWaLama(normLama);
@@ -234,10 +310,20 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
     setWaLoading(false);
 
     if (!res.ok) {
+      if (res.rateLimited && res.retryAfterSec && res.retryAfterSec > 0) {
+        const waitSec = Math.ceil(res.retryAfterSec);
+        setWaResendCooldown(waitSec);
+        writeStoredCooldownSec(OTP_COOLDOWN_KEY_WA, waitSec);
+        setWaRateLimitInfo(res.message);
+      }
       setAlert({ type: 'error', text: res.message });
       return;
     }
 
+    const cooldown = Math.max(15, Number(res.resendCooldownSec || 60));
+    setWaResendCooldown(cooldown);
+    writeStoredCooldownSec(OTP_COOLDOWN_KEY_WA, cooldown);
+    setWaRateLimitInfo(null);
     setWaStep(2);
     setWaCountdown((res.ttlMinutes || 5) * 60);
     setAlert({ type: 'success', text: res.message });
@@ -254,6 +340,11 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
       status: 'Terkirim',
     });
     onToast?.('Kode verifikasi ganti WA berhasil dikirim (berlaku 5 menit).');
+  };
+
+  const handleRequestOtpWa = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await triggerRequestOtpWa();
   };
 
   const handleVerifyOtpWa = async (e: React.FormEvent) => {
@@ -350,6 +441,13 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
   const handleRequestOtpPass = async () => {
     if (!passFoundAccount) return;
     setAlert(null);
+    if (passResendCooldown > 0) {
+      setAlert({
+        type: 'error',
+        text: `Permintaan kode terlalu cepat. Tunggu ${formatCountdown(passResendCooldown)} sebelum meminta kode verifikasi baru.`,
+      });
+      return;
+    }
     setPassLoading(true);
     const res = await apiService.accountRequestOtpPassword({
       wa: passFoundAccount.wa,
@@ -357,9 +455,19 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
     });
     setPassLoading(false);
     if (!res.ok) {
+      if (res.rateLimited && res.retryAfterSec && res.retryAfterSec > 0) {
+        const waitSec = Math.ceil(res.retryAfterSec);
+        setPassResendCooldown(waitSec);
+        writeStoredCooldownSec(OTP_COOLDOWN_KEY_PASS, waitSec);
+        setPassRateLimitInfo(res.message);
+      }
       setAlert({ type: 'error', text: res.message });
       return;
     }
+    const cooldown = Math.max(15, Number(res.resendCooldownSec || 60));
+    setPassResendCooldown(cooldown);
+    writeStoredCooldownSec(OTP_COOLDOWN_KEY_PASS, cooldown);
+    setPassRateLimitInfo(null);
     setPassStep(2);
     setPassCountdown((res.ttlMinutes || 5) * 60);
     setAlert({ type: 'success', text: res.message });
@@ -741,13 +849,53 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                     </div>
                   </div>
 
+                  {waResendCooldown > 0 && (
+                    <div
+                      className="rounded-xl border px-3.5 py-2.5 flex items-center justify-between gap-2 text-xs"
+                      style={{
+                        borderColor: 'var(--status-warning)',
+                        backgroundColor: 'var(--bg-surface-muted)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <div className="flex items-start gap-2 min-w-0">
+                        <Timer className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--status-warning)' }} />
+                        <span>
+                          {waRateLimitInfo ||
+                            'Jeda keamanan pengiriman kode OTP sedang berjalan. Mohon tunggu hingga hitung mundur selesai.'}
+                        </span>
+                      </div>
+                      <span
+                        className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1 font-mono-code font-extrabold tabular-nums shrink-0"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          color: 'var(--status-warning)',
+                        }}
+                      >
+                        <Clock className="h-3.5 w-3.5" />
+                        {formatCountdown(waResendCooldown)}
+                      </span>
+                    </div>
+                  )}
+
                   <button
                     type="submit"
-                    disabled={waLoading}
+                    disabled={waLoading || waResendCooldown > 0}
                     className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                   >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>{waLoading ? 'Mengirim Kode...' : 'Kirim Kode Verifikasi ke WA Baru & Email'}</span>
+                    {waResendCooldown > 0 ? (
+                      <>
+                        <Clock className="h-3.5 w-3.5" />
+                        <span className="tabular-nums">
+                          Tunggu {formatCountdown(waResendCooldown)} untuk Minta Kode Baru
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <Send className="h-3.5 w-3.5" />
+                        <span>{waLoading ? 'Mengirim Kode...' : 'Kirim Kode Verifikasi ke WA Baru & Email'}</span>
+                      </>
+                    )}
                   </button>
                 </form>
               )}
@@ -804,6 +952,19 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                       className="btn-secondary rounded-xl px-3.5 py-2.5 text-xs font-semibold cursor-pointer"
                     >
                       Ubah Nomor WA
+                    </button>
+                    <button
+                      type="button"
+                      disabled={waLoading || waResendCooldown > 0}
+                      onClick={triggerRequestOtpWa}
+                      className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span className="tabular-nums">
+                        {waResendCooldown > 0
+                          ? `Kirim Ulang (${formatCountdown(waResendCooldown)})`
+                          : 'Kirim Ulang Kode'}
+                      </span>
                     </button>
                     <button
                       type="submit"
@@ -987,14 +1148,53 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                           </div>
                         </div>
                       </div>
+                      {passResendCooldown > 0 && (
+                        <div
+                          className="rounded-xl border px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
+                          style={{
+                            borderColor: 'var(--status-warning)',
+                            backgroundColor: 'var(--bg-surface)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          <div className="flex items-start gap-1.5 min-w-0">
+                            <Timer className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--status-warning)' }} />
+                            <span>
+                              {passRateLimitInfo ||
+                                'Jeda permintaan token aktif. Tunggu hingga hitung mundur selesai.'}
+                            </span>
+                          </div>
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 font-mono-code font-extrabold tabular-nums shrink-0"
+                            style={{
+                              backgroundColor: 'var(--bg-surface-muted)',
+                              color: 'var(--status-warning)',
+                            }}
+                          >
+                            <Clock className="h-3 w-3" />
+                            {formatCountdown(passResendCooldown)}
+                          </span>
+                        </div>
+                      )}
                       <button
                         type="button"
-                        disabled={passLoading}
+                        disabled={passLoading || passResendCooldown > 0}
                         onClick={handleRequestOtpPass}
                         className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                       >
-                        <Send className="h-3.5 w-3.5" />
-                        <span>{passLoading ? 'Mengirim Kode...' : 'Kirim Kode Verifikasi (5 Menit) ke WA & Email'}</span>
+                        {passResendCooldown > 0 ? (
+                          <>
+                            <Clock className="h-3.5 w-3.5" />
+                            <span className="tabular-nums">
+                              Tunggu {formatCountdown(passResendCooldown)} untuk Minta Kode Baru
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Send className="h-3.5 w-3.5" />
+                            <span>{passLoading ? 'Mengirim Kode...' : 'Kirim Kode Verifikasi (5 Menit) ke WA & Email'}</span>
+                          </>
+                        )}
                       </button>
                     </div>
                   )}
@@ -1055,6 +1255,19 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                       className="btn-secondary rounded-xl px-3.5 py-2.5 text-xs font-semibold cursor-pointer"
                     >
                       Kembali
+                    </button>
+                    <button
+                      type="button"
+                      disabled={passLoading || passResendCooldown > 0}
+                      onClick={handleRequestOtpPass}
+                      className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
+                    >
+                      <RefreshCw className="h-3.5 w-3.5" />
+                      <span className="tabular-nums">
+                        {passResendCooldown > 0
+                          ? `Kirim Ulang (${formatCountdown(passResendCooldown)})`
+                          : 'Kirim Ulang Kode'}
+                      </span>
                     </button>
                     <button
                       type="submit"

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   BarChart3,
+  BellRing,
+  CalendarClock,
   MessageCircle,
   MessageSquareText,
   PlusCircle,
@@ -25,6 +27,7 @@ import type {
   WaGroupAuditRule,
   WaLiveGroupItem,
   WaMediaAttachment,
+  WaNotifAutomationConfig,
   WaSpecialContact,
 } from '../types/sapadai';
 import {
@@ -51,8 +54,20 @@ import {
   randomDelayMs,
   sleepMs,
 } from './whatsapp/waAuditHelpers';
+import { WaAutoNotifTab } from './whatsapp/WaAutoNotifTab';
+import { WaKinerjaReminderTab } from './whatsapp/WaKinerjaReminderTab';
+import { mergeClientWaNotifConfig } from './whatsapp/waNotifDefaults';
 
-type WaTabKey = 'connect' | 'live_chat' | 'chat' | 'groups' | 'create_group' | 'audit' | 'activity';
+type WaTabKey =
+  | 'connect'
+  | 'live_chat'
+  | 'chat'
+  | 'auto_notif'
+  | 'reminder_kinerja'
+  | 'groups'
+  | 'create_group'
+  | 'audit'
+  | 'activity';
 
 interface WhatsAppHubModuleProps {
   role: AuthRole;
@@ -123,6 +138,18 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
   );
   const [loadingAuditConfig, setLoadingAuditConfig] = useState(false);
   const [ruleEditorSeedGroup, setRuleEditorSeedGroup] = useState<WaLiveGroupItem | null>(null);
+
+  // WA Auto-Notification & Kinerja Reminder Config (Sheet 17_Pengaturan_Sistem)
+  const [waNotifConfig, setWaNotifConfig] = useState<WaNotifAutomationConfig>(() =>
+    mergeClientWaNotifConfig(apiService.getCachedWaNotifConfig())
+  );
+  const [triggersStatus, setTriggersStatus] = useState<{
+    queueTriggerActive: boolean;
+    reminderTriggerActive: boolean;
+  } | null>(null);
+  const [loadingNotifConfig, setLoadingNotifConfig] = useState(false);
+  const [savingNotifConfig, setSavingNotifConfig] = useState(false);
+  const [syncingTriggers, setSyncingTriggers] = useState(false);
 
   // Multi-Broadcast Queue & Live Progress (persists across tab switches)
   const [broadcastJobs, setBroadcastJobs] = useState<WaBroadcastCampaignJob[]>([]);
@@ -214,11 +241,78 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
     }
   }, [actor]);
 
+  const refreshWaNotifConfig = useCallback(async () => {
+    if (role !== 'super_admin') return;
+    setLoadingNotifConfig(true);
+    try {
+      const res = await apiService.getWaNotifConfig(actor);
+      if (res.config) {
+        setWaNotifConfig(mergeClientWaNotifConfig(res.config));
+      }
+      if (res.triggers) {
+        setTriggersStatus({
+          queueTriggerActive: Boolean(res.triggers.queueTriggerActive),
+          reminderTriggerActive: Boolean(res.triggers.reminderTriggerActive),
+        });
+      }
+    } finally {
+      setLoadingNotifConfig(false);
+    }
+  }, [actor, role]);
+
+  const handleSaveWaNotifConfig = useCallback(
+    async (override?: WaNotifAutomationConfig) => {
+      const toSave = override || waNotifConfig;
+      setSavingNotifConfig(true);
+      try {
+        const res = await apiService.saveWaNotifConfig(toSave, actor);
+        if (res.ok && res.config) {
+          setWaNotifConfig(mergeClientWaNotifConfig(res.config));
+          if (res.triggers) {
+            setTriggersStatus({
+              queueTriggerActive: Boolean(res.triggers.queueTriggerActive),
+              reminderTriggerActive: Boolean(res.triggers.reminderTriggerActive),
+            });
+          }
+          onToast('Pengaturan Notifikasi Otomatis & Reminder Laporan berhasil disimpan ke server.');
+        } else {
+          onToast(res.error || 'Gagal menyimpan pengaturan notifikasi WA ke server.');
+        }
+      } finally {
+        setSavingNotifConfig(false);
+      }
+    },
+    [actor, onToast, waNotifConfig]
+  );
+
+  const handleSyncWaTriggers = useCallback(async () => {
+    setSyncingTriggers(true);
+    try {
+      const res = await apiService.syncWaAutomationTriggers(actor);
+      if (res.ok) {
+        if (res.triggers) {
+          setTriggersStatus({
+            queueTriggerActive: Boolean(res.triggers.queueTriggerActive),
+            reminderTriggerActive: Boolean(res.triggers.reminderTriggerActive),
+          });
+        }
+        onToast(res.message || 'Trigger otomatis GAS berhasil dipasang.');
+      } else {
+        onToast(res.error || 'Gagal menyinkronkan trigger otomatis GAS.');
+      }
+    } finally {
+      setSyncingTriggers(false);
+    }
+  }, [actor, onToast]);
+
   // Initial load
   useEffect(() => {
     void refreshStatus();
     void refreshAuditConfig();
-  }, [refreshStatus, refreshAuditConfig]);
+    if (role === 'super_admin') {
+      void refreshWaNotifConfig();
+    }
+  }, [refreshStatus, refreshAuditConfig, refreshWaNotifConfig, role]);
 
   // Load groups automatically once device is detected connected
   const autoLoadedGroupsRef = useRef(false);
@@ -1211,6 +1305,23 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
       icon: Send,
       badge: activeBroadcastSummary,
     },
+    ...(role === 'super_admin'
+      ? [
+          {
+            key: 'auto_notif' as WaTabKey,
+            label: 'Notifikasi Otomatis',
+            icon: BellRing,
+            badge:
+              waNotifConfig.enabledAdminGroup || waNotifConfig.enabledDai ? 'Aktif' : undefined,
+          },
+          {
+            key: 'reminder_kinerja' as WaTabKey,
+            label: 'Reminder Laporan',
+            icon: CalendarClock,
+            badge: waNotifConfig.kinerjaReminder.enabled ? 'Aktif' : undefined,
+          },
+        ]
+      : []),
     {
       key: 'groups',
       label: 'Daftar Grup WA',
@@ -1355,6 +1466,43 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
           onRecipientAction={handleRecipientAction}
           onRemoveBroadcastJob={handleRemoveBroadcastJob}
           onAppendSingleHistory={(item) => setBroadcastHistory((prev) => [item, ...prev])}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'auto_notif' && role === 'super_admin' && (
+        <WaAutoNotifTab
+          config={waNotifConfig}
+          triggersStatus={triggersStatus}
+          loadingConfig={loadingNotifConfig}
+          savingConfig={savingNotifConfig}
+          syncingTriggers={syncingTriggers}
+          groups={groups}
+          loadingGroups={loadingGroups}
+          actor={actor}
+          onChangeConfig={setWaNotifConfig}
+          onSaveConfig={handleSaveWaNotifConfig}
+          onSyncTriggers={handleSyncWaTriggers}
+          onRefreshGroups={refreshGroups}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'reminder_kinerja' && role === 'super_admin' && (
+        <WaKinerjaReminderTab
+          config={waNotifConfig}
+          triggersStatus={triggersStatus}
+          loadingConfig={loadingNotifConfig}
+          savingConfig={savingNotifConfig}
+          syncingTriggers={syncingTriggers}
+          groups={groups}
+          loadingGroups={loadingGroups}
+          kelompokList={kelompokList}
+          actor={actor}
+          onChangeConfig={setWaNotifConfig}
+          onSaveConfig={handleSaveWaNotifConfig}
+          onSyncTriggers={handleSyncWaTriggers}
+          onRefreshGroups={refreshGroups}
           onToast={onToast}
         />
       )}

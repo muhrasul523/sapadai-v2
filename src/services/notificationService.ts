@@ -24,6 +24,9 @@ export interface RequestOtpResult {
   emailSent?: boolean;
   emailError?: string;
   previewCode?: string;
+  rateLimited?: boolean;
+  retryAfterSec?: number;
+  resendCooldownSec?: number;
   logEntry: NotificationLogEntry;
   message: string;
 }
@@ -148,6 +151,10 @@ export async function requestPasswordOtpToken(
       status: anySuccess ? 'Terkirim' : 'Gagal',
     };
 
+    const rateLimited = Boolean(json.rateLimited);
+    const retryAfterSec = json.retryAfterSec !== undefined ? Number(json.retryAfterSec) : undefined;
+    const resendCooldownSec = json.resendCooldownSec !== undefined ? Number(json.resendCooldownSec) : undefined;
+
     return {
       ok: anySuccess,
       expiresAtMs,
@@ -160,10 +167,15 @@ export async function requestPasswordOtpToken(
       waError,
       emailSent,
       emailError,
+      rateLimited,
+      retryAfterSec,
+      resendCooldownSec,
       logEntry,
-      message: anySuccess
-        ? `Token 6 digit (berlaku ${ttlMinutes} menit): ${parts.join(' · ')}.`
-        : `Pengiriman token gagal — ${parts.join(' · ')}.`,
+      message: rateLimited && json.error
+        ? String(json.error)
+        : anySuccess
+          ? `Token 6 digit (berlaku ${ttlMinutes} menit): ${parts.join(' · ')}.`
+          : `Pengiriman token gagal — ${parts.join(' · ')}.`,
     };
   } catch (err) {
     const errMsg = err instanceof Error ? err.message : 'Gagal menghubungi Web App GAS';

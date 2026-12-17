@@ -2,8 +2,6 @@ import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowRight,
-  CalendarClock,
-  CalendarOff,
   Check,
   CheckCircle2,
   Code2,
@@ -20,7 +18,6 @@ import {
   Mail,
   MessageCircle,
   Palette,
-  Plus,
   RefreshCw,
   RotateCcw,
   Save,
@@ -34,7 +31,6 @@ import {
   Upload,
   Wallet,
   Wifi,
-  X,
   XCircle,
 } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
@@ -49,6 +45,7 @@ import {
 import { apiService, DEFAULT_DRIVE_FOLDERS } from '../services/apiService';
 import {
   DEFAULT_BRANDING,
+  OG_BANNER_THEMES,
   downloadDataUrlAsFile,
   generateOgPreviewDataUrl,
   resizeImageFileToDataUrl,
@@ -71,7 +68,6 @@ import type {
   MenuKey,
   NotificationLogEntry,
   SuperAdminSuiteState,
-  TerminOptionItem,
   ThemeId,
   UiExperienceConfig,
   WaGatewaySettings,
@@ -114,10 +110,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   scoringConfig,
   onSaveScoringConfig,
   savingScoringConfig = false,
-  tanggunganConfig,
-  onSaveTanggunganConfig,
-  leaveConfig,
-  onSaveLeaveConfig,
   onNavigate,
   onUpdateSuite,
   onReloadData,
@@ -137,7 +129,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     setDraftBranding({ ...DEFAULT_BRANDING, ...branding });
   }, [branding]);
 
-  // Operational settings drafts (Kinerja & Kafalah, Tanggungan, Perizinan)
+  // Operational settings drafts (Kinerja & Kafalah)
   const effectiveTariff = {
     ...DEFAULT_KAFALAH_TARIFF_CONFIG,
     ...(scoringConfig?.kafalahTariff || {}),
@@ -154,39 +146,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     }
   }, [scoringConfig?.kafalahTariff?.batasMaksimalKafalahRp]);
 
-  const [draftTanggungan, setDraftTanggungan] = useState<KafalahTanggunganConfig>(() => ({
-    allowAdminEdit: tanggunganConfig?.allowAdminEdit ?? false,
-    allowAdminMuslimahEdit: tanggunganConfig?.allowAdminMuslimahEdit ?? false,
-    pihakPenanggungOptions: tanggunganConfig?.pihakPenanggungOptions ?? ['DPW', 'DPD', 'Ponpes', 'Sekolah'],
-    terminOptions: tanggunganConfig?.terminOptions ?? [],
-    updatedAt: tanggunganConfig?.updatedAt || '',
-    updatedBy: tanggunganConfig?.updatedBy || '',
-  }));
-  const [newPihakInput, setNewPihakInput] = useState('');
-  const [newTerminName, setNewTerminName] = useState('');
-  const [newTerminStart, setNewTerminStart] = useState(1);
-  const [newTerminEnd, setNewTerminEnd] = useState(10);
-  const [tanggunganSaveState, setTanggunganSaveState] = useState<SaveVisualState>('idle');
-
-  useEffect(() => {
-    if (tanggunganConfig) {
-      setDraftTanggungan(tanggunganConfig);
-    }
-  }, [tanggunganConfig]);
-
-  const [draftLeave, setDraftLeave] = useState<LeaveConfig>(() => ({
-    jatahCutiSemester: leaveConfig?.jatahCutiSemester ?? 14,
-    jenisPerizinan: leaveConfig?.jenisPerizinan ?? ['Sakit', 'Keluarga', 'Tugas Lembaga', 'Lainnya'],
-  }));
-  const [newLeaveTypeInput, setNewLeaveTypeInput] = useState('');
-  const [leaveSaveState, setLeaveSaveState] = useState<SaveVisualState>('idle');
-
-  useEffect(() => {
-    if (leaveConfig) {
-      setDraftLeave(leaveConfig);
-    }
-  }, [leaveConfig]);
-
   const [gateway, setGateway] = useState<WaGatewaySettings>(() => ({
     ...suite.gateway,
     wapisenderBaseUrl: suite.gateway.wapisenderBaseUrl || 'https://wapisender.id/api',
@@ -202,7 +161,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   }));
 
   const [activeTab, setActiveTab] = useState<
-    'kinerja_kafalah' | 'tanggungan_perizinan' | 'ui_experience' | 'branding' | 'drive' | 'backend' | 'notifications' | 'codegs'
+    'kinerja_kafalah' | 'ui_experience' | 'branding' | 'drive' | 'backend' | 'notifications' | 'codegs'
   >('kinerja_kafalah');
 
   // Super Admin: Kelola Folder Penyimpanan Google Drive
@@ -309,21 +268,31 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     }
   };
 
-  const handleAutoGenerateOg = async () => {
+  const handleAutoGenerateOg = async (overrideThemeId?: string) => {
     setGeneratingOg(true);
     try {
       const targetW = Math.max(400, Math.min(2400, Math.round(draftBranding.ogImageWidth || 1200)));
       const targetH = Math.max(300, Math.min(2400, Math.round(draftBranding.ogImageHeight || 630)));
-      const nextDraft = { ...draftBranding, ogImageWidth: targetW, ogImageHeight: targetH };
+      const nextThemeId = overrideThemeId || draftBranding.ogThemeId || 'wahdah_emerald';
+      const nextDraft = {
+        ...draftBranding,
+        ogThemeId: nextThemeId,
+        ogImageWidth: targetW,
+        ogImageHeight: targetH,
+      };
       const dataUrl = await generateOgPreviewDataUrl(nextDraft);
       if (dataUrl) {
         setDraftBranding((prev) => ({
           ...prev,
+          ogThemeId: nextThemeId,
           ogImageDataUrl: dataUrl,
           ogImageWidth: targetW,
           ogImageHeight: targetH,
         }));
-        onToast(`Banner preview (${targetW}×${targetH} px) otomatis dibuat dengan proporsi logo asli!`);
+        const themeObj = OG_BANNER_THEMES.find((t) => t.id === nextThemeId);
+        onToast(
+          `Banner preview (${targetW}×${targetH} px${themeObj ? ` · ${themeObj.name}` : ''}) berhasil diperbarui!`
+        );
       }
     } finally {
       setGeneratingOg(false);
@@ -686,84 +655,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     }
   };
 
-  const handleSaveTanggunganSettings = async () => {
-    if (!onSaveTanggunganConfig) return;
-    setTanggunganSaveState('saving');
-    const res = await onSaveTanggunganConfig(draftTanggungan);
-    const ok = typeof res === 'boolean' ? res : Boolean(res?.ok);
-    if (ok) {
-      flashSaved(setTanggunganSaveState);
-      onToast('Pengaturan Tanggungan, Termin & Izin Edit berhasil disimpan.');
-    } else {
-      setTanggunganSaveState('idle');
-      if (typeof res === 'object' && res?.error) onToast(res.error);
-    }
-  };
-
-  const handleAddPihak = () => {
-    const val = newPihakInput.trim();
-    if (!val) return;
-    if (draftTanggungan.pihakPenanggungOptions.some((p) => p.toLowerCase() === val.toLowerCase())) {
-      onToast(`Pihak penanggung "${val}" sudah ada.`);
-      return;
-    }
-    setDraftTanggungan((prev) => ({
-      ...prev,
-      pihakPenanggungOptions: [...prev.pihakPenanggungOptions, val],
-    }));
-    setNewPihakInput('');
-  };
-
-  const handleAddTermin = () => {
-    const nama = newTerminName.trim();
-    if (!nama) return;
-    const tanggalMulai = Math.max(1, Math.min(31, newTerminStart));
-    const tanggalSelesai = Math.max(tanggalMulai, Math.min(31, newTerminEnd));
-    const nextItem: TerminOptionItem = {
-      id: `termin_${Date.now()}`,
-      nama,
-      tanggalMulai,
-      tanggalSelesai,
-    };
-    setDraftTanggungan((prev) => ({
-      ...prev,
-      terminOptions: [...(prev.terminOptions || []), nextItem],
-    }));
-    setNewTerminName('');
-  };
-
-  const handleSaveLeaveSettings = async () => {
-    if (!onSaveLeaveConfig) return;
-    setLeaveSaveState('saving');
-    const cleaned: LeaveConfig = {
-      jatahCutiSemester: Math.max(1, Math.min(90, Math.round(Number(draftLeave.jatahCutiSemester) || 14))),
-      jenisPerizinan: draftLeave.jenisPerizinan.map((s) => s.trim()).filter(Boolean),
-    };
-    const res = await onSaveLeaveConfig(cleaned);
-    const ok = typeof res === 'boolean' ? res : Boolean(res?.ok);
-    if (ok) {
-      flashSaved(setLeaveSaveState);
-      onToast('Pengaturan Jatah Cuti & Jenis Perizinan berhasil disimpan.');
-    } else {
-      setLeaveSaveState('idle');
-      if (typeof res === 'object' && res?.error) onToast(res.error);
-    }
-  };
-
-  const handleAddLeaveType = () => {
-    const val = newLeaveTypeInput.trim();
-    if (!val) return;
-    if (draftLeave.jenisPerizinan.some((j) => j.toLowerCase() === val.toLowerCase())) {
-      onToast(`Jenis perizinan "${val}" sudah terdaftar.`);
-      return;
-    }
-    setDraftLeave((prev) => ({
-      ...prev,
-      jenisPerizinan: [...prev.jenisPerizinan, val],
-    }));
-    setNewLeaveTypeInput('');
-  };
-
   const inputStyle = {
     backgroundColor: 'var(--bg-surface-muted)',
     borderColor: 'var(--border-subtle)',
@@ -782,7 +673,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
             Pengaturan Sistem
           </h1>
           <p className="mt-0.5 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Pusat pengaturan terkelompok: aturan Kinerja &amp; Kafalah, Tanggungan &amp; Perizinan, Tampilan/PWA, Folder Drive, Notifikasi, dan <span className="font-mono-code font-semibold">Code.gs</span> (17 sheet).
+            Pusat pengaturan sistem: aturan Kinerja &amp; Kafalah, Tampilan/PWA, Folder Drive, Gateway WA &amp; Email, dan <span className="font-mono-code font-semibold">Code.gs</span>. (Pengaturan Tanggungan ada di menu Tanggungan Kafalah &amp; Pengaturan Perizinan ada di menu Perizinan.)
           </p>
         </div>
 
@@ -812,7 +703,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       >
         {[
           { id: 'kinerja_kafalah' as const, label: 'Kinerja & Kafalah', icon: Wallet },
-          { id: 'tanggungan_perizinan' as const, label: 'Tanggungan & Perizinan', icon: CalendarOff },
           { id: 'ui_experience' as const, label: 'Tema, Sidebar & Efek UI', icon: Sparkles },
           { id: 'branding' as const, label: 'Branding & PWA', icon: Palette },
           { id: 'drive' as const, label: 'Folder Drive', icon: FolderOpen },
@@ -1005,300 +895,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
           </div>
         )}
 
-        {/* ================================================================
-            TAB 2: PENGATURAN TANGGUNGAN & PERIZINAN (TERPUSAT)
-            ================================================================ */}
-        {activeTab === 'tanggungan_perizinan' && (
-          <div className="space-y-4">
-            {/* Grup A: Izin Edit Tanggungan Kafalah + Termin + Pihak Penanggung */}
-            <div className="surface-card p-4 sm:p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
-                    <CalendarClock className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                    <span>Tanggungan &amp; Termin Kafalah</span>
-                  </h2>
-                  <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    Atur hak edit Admin/Admin Muslimah, daftar termin pencairan, dan daftar pihak penanggung kafalah.
-                  </p>
-                </div>
-                <SaveButton
-                  type="button"
-                  onClick={handleSaveTanggunganSettings}
-                  state={tanggunganSaveState}
-                  label="Simpan Pengaturan Tanggungan"
-                />
-              </div>
-
-              {/* Izin Edit Admin & Admin Muslimah */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <div className="rounded-xl border p-3.5 flex items-center justify-between gap-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>Izin Edit Admin (Ikhwan)</div>
-                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Izinkan Admin mengubah data Tanggungan Kafalah Dai</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setDraftTanggungan((prev) => ({ ...prev, allowAdminEdit: !prev.allowAdminEdit }))}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
-                      draftTanggungan.allowAdminEdit
-                        ? 'bg-emerald-600 text-white border-emerald-700'
-                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
-                    }`}
-                  >
-                    {draftTanggungan.allowAdminEdit ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                    <span>{draftTanggungan.allowAdminEdit ? 'Boleh Edit' : 'Hanya Lihat'}</span>
-                  </button>
-                </div>
-
-                <div className="rounded-xl border p-3.5 flex items-center justify-between gap-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                  <div className="min-w-0">
-                    <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>Izin Edit Admin Muslimah</div>
-                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Izinkan Admin Muslimah mengubah data Tanggungan Daiyah</div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setDraftTanggungan((prev) => ({ ...prev, allowAdminMuslimahEdit: !prev.allowAdminMuslimahEdit }))}
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap shrink-0 ${
-                      draftTanggungan.allowAdminMuslimahEdit
-                        ? 'bg-emerald-600 text-white border-emerald-700'
-                        : 'bg-white dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-slate-300 dark:border-slate-600'
-                    }`}
-                  >
-                    {draftTanggungan.allowAdminMuslimahEdit ? <Unlock className="h-3.5 w-3.5" /> : <Lock className="h-3.5 w-3.5" />}
-                    <span>{draftTanggungan.allowAdminMuslimahEdit ? 'Boleh Edit' : 'Hanya Lihat'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Pihak Penanggung + Termin */}
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
-                {/* Daftar Pihak Penanggung */}
-                <div className="space-y-2.5">
-                  <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Daftar Pihak Penanggung ({draftTanggungan.pihakPenanggungOptions.length})
-                  </div>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newPihakInput}
-                      onChange={(e) => setNewPihakInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddPihak();
-                        }
-                      }}
-                      placeholder="Contoh: DPW, DPD, Ponpes, Yayasan..."
-                      className="input-field flex-1 px-3 py-1.5 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddPihak}
-                      className="btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold shrink-0"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Tambah</span>
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {draftTanggungan.pihakPenanggungOptions.map((item) => (
-                      <span
-                        key={item}
-                        className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold"
-                        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-primary)' }}
-                      >
-                        <span>{item}</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDraftTanggungan((prev) => ({
-                              ...prev,
-                              pihakPenanggungOptions: prev.pihakPenanggungOptions.filter((p) => p !== item),
-                            }))
-                          }
-                          className="text-rose-600 hover:text-rose-700 cursor-pointer"
-                          aria-label={`Hapus ${item}`}
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Daftar Termin Pencairan */}
-                <div className="space-y-2.5">
-                  <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                    Daftar Termin Pencairan ({(draftTanggungan.terminOptions || []).length})
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
-                    <input
-                      type="text"
-                      value={newTerminName}
-                      onChange={(e) => setNewTerminName(e.target.value)}
-                      placeholder="Nama termin (mis. Termin 1)"
-                      className="input-field sm:col-span-5 px-3 py-1.5 text-xs"
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      max={31}
-                      value={newTerminStart}
-                      onChange={(e) => setNewTerminStart(Math.max(1, Math.min(31, Number(e.target.value) || 1)))}
-                      className="input-field sm:col-span-2 px-2 py-1.5 text-xs tabular-nums text-center"
-                      title="Tanggal Mulai"
-                    />
-                    <input
-                      type="number"
-                      min={1}
-                      max={31}
-                      value={newTerminEnd}
-                      onChange={(e) => setNewTerminEnd(Math.max(1, Math.min(31, Number(e.target.value) || 1)))}
-                      className="input-field sm:col-span-2 px-2 py-1.5 text-xs tabular-nums text-center"
-                      title="Tanggal Selesai"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddTermin}
-                      className="btn-secondary sm:col-span-3 inline-flex items-center justify-center gap-1 px-3 py-1.5 text-xs font-bold"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Tambah</span>
-                    </button>
-                  </div>
-                  <div className="space-y-1.5">
-                    {(draftTanggungan.terminOptions || []).map((t) => (
-                      <div
-                        key={t.id}
-                        className="flex items-center justify-between gap-2 rounded-lg border px-3 py-1.5 text-xs"
-                        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
-                      >
-                        <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                          {t.nama}{' '}
-                          <span className="font-normal tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                            (Tgl {t.tanggalMulai}–{t.tanggalSelesai})
-                          </span>
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDraftTanggungan((prev) => ({
-                              ...prev,
-                              terminOptions: (prev.terminOptions || []).filter((x) => x.id !== t.id),
-                            }))
-                          }
-                          className="text-rose-600 hover:text-rose-700 cursor-pointer shrink-0"
-                          aria-label={`Hapus ${t.nama}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            {/* Grup B: Jatah Cuti & Jenis Perizinan */}
-            <div className="surface-card p-4 sm:p-5 space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-                <div className="min-w-0">
-                  <h2 className="text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
-                    <CalendarOff className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                    <span>Jatah Cuti Semesteran &amp; Jenis Perizinan</span>
-                  </h2>
-                  <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    Menentukan kuota cuti per semester (mempengaruhi potongan izin kafalah) serta pilihan jenis izin di formulir.
-                  </p>
-                </div>
-                <SaveButton
-                  type="button"
-                  onClick={handleSaveLeaveSettings}
-                  state={leaveSaveState}
-                  label="Simpan Pengaturan Perizinan"
-                />
-              </div>
-
-              <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-                <div className="lg:col-span-4 space-y-1.5">
-                  <label className="text-xs font-bold block" style={{ color: 'var(--text-primary)' }}>
-                    Jatah Cuti per Semester (Hari)
-                  </label>
-                  <input
-                    type="number"
-                    min={1}
-                    max={90}
-                    value={draftLeave.jatahCutiSemester}
-                    onChange={(e) =>
-                      setDraftLeave((prev) => ({
-                        ...prev,
-                        jatahCutiSemester: Math.max(1, Math.min(90, Number(e.target.value) || 14)),
-                      }))
-                    }
-                    className="input-field w-full px-3 py-2 text-sm font-extrabold tabular-nums"
-                  />
-                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                    Kelebihan izin di atas kuota ini otomatis terhitung sebagai hari potongan izin di Kafalah.
-                  </p>
-                </div>
-
-                <div className="lg:col-span-8 space-y-2.5">
-                  <label className="text-xs font-bold block" style={{ color: 'var(--text-primary)' }}>
-                    Daftar Jenis Perizinan ({draftLeave.jenisPerizinan.length})
-                  </label>
-                  <div className="flex gap-2">
-                    <input
-                      type="text"
-                      value={newLeaveTypeInput}
-                      onChange={(e) => setNewLeaveTypeInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter') {
-                          e.preventDefault();
-                          handleAddLeaveType();
-                        }
-                      }}
-                      placeholder="Tambah jenis izin baru (mis. Izin Melahirkan / Haji)..."
-                      className="input-field flex-1 px-3 py-1.5 text-xs"
-                    />
-                    <button
-                      type="button"
-                      onClick={handleAddLeaveType}
-                      className="btn-secondary inline-flex items-center gap-1 px-3 py-1.5 text-xs font-bold shrink-0"
-                    >
-                      <Plus className="h-3.5 w-3.5" />
-                      <span>Tambah</span>
-                    </button>
-                  </div>
-                  <div className="flex flex-wrap gap-1.5">
-                    {draftLeave.jenisPerizinan.map((jt) => (
-                      <span
-                        key={jt}
-                        className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-semibold"
-                        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-primary)' }}
-                      >
-                        <span>{jt}</span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setDraftLeave((prev) => ({
-                              ...prev,
-                              jenisPerizinan: prev.jenisPerizinan.filter((x) => x !== jt),
-                            }))
-                          }
-                          className="text-rose-600 hover:text-rose-700 cursor-pointer"
-                          aria-label={`Hapus ${jt}`}
-                        >
-                          <X className="h-3 w-3" />
-                        </button>
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* Tab Tanggungan dipindahkan ke menu Tanggungan Kafalah & Tab Perizinan dipindahkan ke menu Perizinan */}
 
         {/* ================================================================
             TAB DRIVE: KELOLA FOLDER PENYIMPANAN GOOGLE DRIVE (SUPER ADMIN)
@@ -1865,7 +1462,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                   <button
                     type="button"
                     disabled={generatingOg}
-                    onClick={handleAutoGenerateOg}
+                    onClick={() => handleAutoGenerateOg()}
                     className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer"
                   >
                     <Sparkles className="h-3.5 w-3.5" />
@@ -1893,6 +1490,73 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                       <span>Unduh og-preview.png</span>
                     </button>
                   )}
+                </div>
+              </div>
+
+              {/* Multi-Theme Visual Selector for WhatsApp Link Preview */}
+              <div
+                className="rounded-xl border p-3.5 space-y-2.5"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                    <Palette className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+                    <span>Pilih Gaya &amp; Tema Tampilan Preview ({OG_BANNER_THEMES.length} Opsi)</span>
+                  </div>
+                  <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                    Klik salah satu gaya untuk langsung mengganti tampilan banner
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                  {OG_BANNER_THEMES.map((themeOpt) => {
+                    const active = (draftBranding.ogThemeId || 'wahdah_emerald') === themeOpt.id;
+                    return (
+                      <button
+                        key={themeOpt.id}
+                        type="button"
+                        disabled={generatingOg}
+                        onClick={() => handleAutoGenerateOg(themeOpt.id)}
+                        className="group rounded-xl border p-2 text-left transition-all cursor-pointer disabled:opacity-60 hover:scale-[1.01]"
+                        style={{
+                          borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                          backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                          boxShadow: active ? '0 0 0 1px var(--accent-primary)' : undefined,
+                        }}
+                      >
+                        <div
+                          className="h-8 w-full rounded-lg mb-1.5 relative overflow-hidden border"
+                          style={{
+                            background: `linear-gradient(135deg, ${themeOpt.swatches[0]} 0%, ${themeOpt.swatches[1]} 65%, ${themeOpt.swatches[2]} 100%)`,
+                            borderColor: themeOpt.isLight ? 'rgba(15,23,42,0.12)' : 'rgba(255,255,255,0.15)',
+                          }}
+                        >
+                          <div
+                            className="absolute left-1.5 top-1.5 h-1 w-6 rounded-full"
+                            style={{ backgroundColor: themeOpt.accent }}
+                          />
+                          <div
+                            className="absolute right-1.5 bottom-1.5 h-2.5 w-2.5 rounded-full opacity-80"
+                            style={{ backgroundColor: themeOpt.secondaryAccent }}
+                          />
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <span
+                            className="text-[11px] font-bold truncate"
+                            style={{ color: active ? 'var(--accent-primary)' : 'var(--text-primary)' }}
+                          >
+                            {themeOpt.name}
+                          </span>
+                          {active && <Check className="h-3 w-3 shrink-0" style={{ color: 'var(--accent-primary)' }} />}
+                        </div>
+                        <div className="text-[10px] truncate mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          {themeOpt.subtitle}
+                        </div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -1996,8 +1660,9 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                     }}
                   >
                     <div
-                      className="w-full max-h-72 bg-[#016a5c] flex items-center justify-center overflow-hidden"
+                      className="w-full max-h-72 flex items-center justify-center overflow-hidden"
                       style={{
+                        backgroundColor: 'var(--bg-surface)',
                         aspectRatio: `${Math.max(400, Math.round(draftBranding.ogImageWidth || 1200))} / ${Math.max(300, Math.round(draftBranding.ogImageHeight || 630))}`,
                       }}
                     >
@@ -2172,6 +1837,36 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                     <span className="font-mono-code">Code.gs</span>). Isi URL GAS di tab <em>Backend &amp; Data Live</em> agar pesan dapat dikirim.
                   </p>
                 </div>
+              </div>
+            )}
+
+            {onNavigate && (
+              <div
+                className="rounded-xl border p-3.5 flex flex-wrap items-center justify-between gap-3"
+                style={{
+                  borderColor: 'var(--accent-primary)',
+                  backgroundColor: 'var(--accent-soft)',
+                }}
+              >
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <MessageCircle className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--accent-primary)' }} />
+                  <div>
+                    <div className="font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
+                      Pengaturan Notifikasi Otomatis WA &amp; Reminder Laporan Kinerja
+                    </div>
+                    <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                      Atur template pesan ke Grup Admin &amp; ke Dai, jeda anti-spam latar belakang, batas OTP, dan jadwal reminder laporan kinerja bulanan langsung di menu <strong>WhatsApp</strong>.
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('whatsapp_hub')}
+                  className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer shrink-0"
+                >
+                  <span>Buka Menu WhatsApp</span>
+                  <ArrowRight className="h-3.5 w-3.5" />
+                </button>
               </div>
             )}
 

@@ -48,7 +48,10 @@ import type {
   WaGatewaySettings,
   WaGroupActivityGroupStat,
   WaGroupAuditRule,
+  WaKinerjaReminderPreviewItem,
   WaLiveGroupItem,
+  WaNotifAutomationConfig,
+  WaNotifQueueItem,
   WaPairingCodeResponse,
   WaParticipantActionResult,
   WaQrResponse,
@@ -2089,6 +2092,11 @@ export const apiService = {
     emailSent?: boolean;
     previewOtp?: string;
     ttlMinutes?: number;
+    rateLimited?: boolean;
+    retryAfterSec?: number;
+    resendCooldownSec?: number;
+    attemptsUsed?: number;
+    maxAttempts?: number;
   }> {
     const waLama = normalizeWhatsApp(params.waLama);
     const waBaru = normalizeWhatsApp(params.waBaru);
@@ -2126,9 +2134,20 @@ export const apiService = {
         waSent: Boolean(res.data.waSent),
         emailSent: Boolean(res.data.emailSent),
         ttlMinutes,
+        resendCooldownSec: Number(res.data.resendCooldownSec || res.data.cooldownSec || 60),
+        attemptsUsed: res.data.attemptsUsed !== undefined ? Number(res.data.attemptsUsed) : undefined,
+        maxAttempts: res.data.maxAttempts !== undefined ? Number(res.data.maxAttempts) : undefined,
       };
     }
-    return { ok: false, message: res.error || 'Gagal mengirim kode verifikasi ganti WA.' };
+    return {
+      ok: false,
+      message: res.error || 'Gagal mengirim kode verifikasi ganti WA.',
+      rateLimited: Boolean(res.data?.rateLimited),
+      retryAfterSec: res.data?.retryAfterSec !== undefined ? Number(res.data.retryAfterSec) : undefined,
+      resendCooldownSec: res.data?.cooldownSec !== undefined ? Number(res.data.cooldownSec) : undefined,
+      attemptsUsed: res.data?.attemptsUsed !== undefined ? Number(res.data.attemptsUsed) : undefined,
+      maxAttempts: res.data?.maxAttempts !== undefined ? Number(res.data.maxAttempts) : undefined,
+    };
   },
 
   async accountVerifyOtp(params: {
@@ -2255,6 +2274,11 @@ export const apiService = {
     emailSent?: boolean;
     previewOtp?: string;
     ttlMinutes?: number;
+    rateLimited?: boolean;
+    retryAfterSec?: number;
+    resendCooldownSec?: number;
+    attemptsUsed?: number;
+    maxAttempts?: number;
   }> {
     const wa = normalizeWhatsApp(params.wa);
     const ttlMinutes = Math.max(1, params.gateway?.passwordTokenTtlMinutes || 5);
@@ -2275,9 +2299,20 @@ export const apiService = {
         waSent: Boolean(res.data.waSent),
         emailSent: Boolean(res.data.emailSent),
         ttlMinutes,
+        resendCooldownSec: Number(res.data.resendCooldownSec || res.data.cooldownSec || 60),
+        attemptsUsed: res.data.attemptsUsed !== undefined ? Number(res.data.attemptsUsed) : undefined,
+        maxAttempts: res.data.maxAttempts !== undefined ? Number(res.data.maxAttempts) : undefined,
       };
     }
-    return { ok: false, message: res.error || 'Gagal mengirim kode verifikasi ganti sandi.' };
+    return {
+      ok: false,
+      message: res.error || 'Gagal mengirim kode verifikasi ganti sandi.',
+      rateLimited: Boolean(res.data?.rateLimited),
+      retryAfterSec: res.data?.retryAfterSec !== undefined ? Number(res.data.retryAfterSec) : undefined,
+      resendCooldownSec: res.data?.cooldownSec !== undefined ? Number(res.data.cooldownSec) : undefined,
+      attemptsUsed: res.data?.attemptsUsed !== undefined ? Number(res.data.attemptsUsed) : undefined,
+      maxAttempts: res.data?.maxAttempts !== undefined ? Number(res.data.maxAttempts) : undefined,
+    };
   },
 
   async accountExecuteChangePassword(params: {
@@ -4261,6 +4296,321 @@ export const apiService = {
       groupRules: cached.groupRules,
       specialContacts: cached.specialContacts,
       error: String((res.data && res.data.error) || res.error || 'Gagal menghapus kontak khusus WA.'),
+    };
+  },
+
+  /* ==========================================================================
+     WHATSAPP AUTO-NOTIFICATIONS, ANTREAN LATAR BELAKANG & REMINDER KINERJA
+     ========================================================================== */
+
+  getCachedWaNotifConfig(): WaNotifAutomationConfig | null {
+    try {
+      const raw = localStorage.getItem('sapadai_wa_notif_config_v1');
+      if (raw) {
+        return JSON.parse(raw) as WaNotifAutomationConfig;
+      }
+    } catch {
+      // ignore
+    }
+    return null;
+  },
+
+  saveCachedWaNotifConfig(config: WaNotifAutomationConfig): void {
+    try {
+      localStorage.setItem('sapadai_wa_notif_config_v1', JSON.stringify(config));
+    } catch {
+      // ignore
+    }
+  },
+
+  async getWaNotifConfig(
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{
+    ok: boolean;
+    config?: WaNotifAutomationConfig;
+    triggers?: { queueTriggerActive: boolean; reminderTriggerActive: boolean; totalTriggers: number };
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('getWaNotifConfig', {
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && res.data.config) {
+      const config = res.data.config as WaNotifAutomationConfig;
+      this.saveCachedWaNotifConfig(config);
+      return {
+        ok: true,
+        config,
+        triggers: res.data.triggers as
+          | { queueTriggerActive: boolean; reminderTriggerActive: boolean; totalTriggers: number }
+          | undefined,
+      };
+    }
+    return {
+      ok: false,
+      config: this.getCachedWaNotifConfig() || undefined,
+      error: String((res.data && res.data.error) || res.error || 'Gagal memuat konfigurasi notifikasi WA.'),
+    };
+  },
+
+  async saveWaNotifConfig(
+    config: WaNotifAutomationConfig,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{
+    ok: boolean;
+    config?: WaNotifAutomationConfig;
+    triggers?: { queueTriggerActive: boolean; reminderTriggerActive: boolean; totalTriggers: number };
+    error?: string;
+  }> {
+    this.saveCachedWaNotifConfig(config);
+    const res = await this.postToGasIfEnabled('saveWaNotifConfig', {
+      config,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && res.data.config) {
+      const saved = res.data.config as WaNotifAutomationConfig;
+      this.saveCachedWaNotifConfig(saved);
+      return {
+        ok: true,
+        config: saved,
+        triggers: res.data.triggers as
+          | { queueTriggerActive: boolean; reminderTriggerActive: boolean; totalTriggers: number }
+          | undefined,
+      };
+    }
+    return {
+      ok: false,
+      config,
+      error: String((res.data && res.data.error) || res.error || 'Gagal menyimpan konfigurasi notifikasi WA ke server.'),
+    };
+  },
+
+  async getWaNotifQueue(
+    actor?: { actorId?: string; actorName?: string; actorRole?: string },
+    limit = 100
+  ): Promise<{
+    ok: boolean;
+    items: WaNotifQueueItem[];
+    counts: { queued: number; sent: number; failed: number; cancelled: number };
+    serverNowMs: number;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('getWaNotifQueue', {
+      limit,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const items = Array.isArray(res.data.items) ? (res.data.items as WaNotifQueueItem[]) : [];
+      const counts = items.reduce(
+        (acc, it) => {
+          const st = String(it.status || '').toUpperCase();
+          if (st === 'QUEUED') acc.queued++;
+          else if (st === 'SENT') acc.sent++;
+          else if (st === 'FAILED') acc.failed++;
+          else if (st === 'CANCELED') acc.cancelled++;
+          return acc;
+        },
+        { queued: 0, sent: 0, failed: 0, cancelled: 0 }
+      );
+      return {
+        ok: true,
+        items,
+        counts,
+        serverNowMs: Number(res.data.serverNowMs || Date.now()),
+      };
+    }
+    return {
+      ok: false,
+      items: [],
+      counts: { queued: 0, sent: 0, failed: 0, cancelled: 0 },
+      serverNowMs: Date.now(),
+      error: String((res.data && res.data.error) || res.error || 'Gagal memuat antrean notifikasi WA.'),
+    };
+  },
+
+  async processWaNotifQueueNow(
+    actor?: { actorId?: string; actorName?: string; actorRole?: string },
+    forceNow = false
+  ): Promise<{
+    ok: boolean;
+    processed: number;
+    sent: number;
+    failed: number;
+    remaining: number;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('processWaNotifQueueNow', {
+      forceNow,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        processed: Number(res.data.processed || 0),
+        sent: Number(res.data.sent || 0),
+        failed: Number(res.data.failed || 0),
+        remaining: Number(res.data.remaining || 0),
+      };
+    }
+    return {
+      ok: false,
+      processed: 0,
+      sent: 0,
+      failed: 0,
+      remaining: 0,
+      error: String((res.data && res.data.error) || res.error || 'Gagal memproses antrean notifikasi.'),
+    };
+  },
+
+  async cancelWaNotifQueueItem(
+    actor?: { actorId?: string; actorName?: string; actorRole?: string },
+    id?: string,
+    cancelAllQueued = false
+  ): Promise<{ ok: boolean; cancelled: number; error?: string }> {
+    const res = await this.postToGasIfEnabled('cancelWaNotifQueueItem', {
+      id: id || '',
+      cancelAllQueued,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return { ok: true, cancelled: Number(res.data.canceled ?? res.data.cancelled ?? 0) };
+    }
+    return {
+      ok: false,
+      cancelled: 0,
+      error: String((res.data && res.data.error) || res.error || 'Gagal membatalkan antrean notifikasi.'),
+    };
+  },
+
+  async sendTestWaNotif(
+    target: string,
+    message: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; target?: string; error?: string }> {
+    const res = await this.postToGasIfEnabled('sendTestWaNotif', {
+      target,
+      message,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok) {
+      return { ok: true, target: String(res.data?.target || target) };
+    }
+    return {
+      ok: false,
+      error: String((res.data && res.data.error) || res.error || 'Gagal mengirim pesan uji notifikasi.'),
+    };
+  },
+
+  async previewKinerjaReminder(
+    actor?: { actorId?: string; actorName?: string; actorRole?: string },
+    config?: WaNotifAutomationConfig,
+    bulan?: string
+  ): Promise<{
+    ok: boolean;
+    bulan?: string;
+    bulanLabel?: string;
+    previews: WaKinerjaReminderPreviewItem[];
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('previewKinerjaReminder', {
+      config,
+      bulan: bulan || '',
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        bulan: String(res.data.bulan || ''),
+        bulanLabel: String(res.data.bulanLabel || ''),
+        previews: Array.isArray(res.data.previews)
+          ? (res.data.previews as WaKinerjaReminderPreviewItem[])
+          : [],
+      };
+    }
+    return {
+      ok: false,
+      previews: [],
+      error: String((res.data && res.data.error) || res.error || 'Gagal memuat preview rekap reminder kinerja.'),
+    };
+  },
+
+  async sendKinerjaReminderNow(
+    actor?: { actorId?: string; actorName?: string; actorRole?: string },
+    config?: WaNotifAutomationConfig,
+    bulan?: string
+  ): Promise<{
+    ok: boolean;
+    bulanLabel?: string;
+    sentCount: number;
+    failedCount: number;
+    results: Array<{ groupName: string; ok: boolean; error?: string }>;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('sendKinerjaReminderNow', {
+      config,
+      bulan: bulan || '',
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        bulanLabel: String(res.data.bulanLabel || ''),
+        sentCount: Number(res.data.sent ?? res.data.sentCount ?? 0),
+        failedCount: Number(res.data.failed ?? res.data.failedCount ?? 0),
+        results: Array.isArray(res.data.details)
+          ? (res.data.details as Array<{ groupName: string; ok: boolean; error?: string }>)
+          : [],
+      };
+    }
+    return {
+      ok: false,
+      sentCount: 0,
+      failedCount: 0,
+      results: [],
+      error: String((res.data && res.data.error) || res.error || 'Gagal mengirim reminder laporan kinerja.'),
+    };
+  },
+
+  async syncWaAutomationTriggers(
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{
+    ok: boolean;
+    message?: string;
+    triggers?: { queueTriggerActive: boolean; reminderTriggerActive: boolean };
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('syncWaAutomationTriggers', {
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        message: String(res.data.message || 'Trigger otomatis GAS berhasil disinkronkan.'),
+        triggers: res.data.triggers as
+          | { queueTriggerActive: boolean; reminderTriggerActive: boolean }
+          | undefined,
+      };
+    }
+    return {
+      ok: false,
+      error: String((res.data && res.data.error) || res.error || 'Gagal menyinkronkan trigger otomatis GAS.'),
     };
   },
 };

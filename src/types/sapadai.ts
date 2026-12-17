@@ -177,6 +177,7 @@ export interface AppBrandingSettings {
   ogImagePublicUrl: string;
   ogImageWidth?: number;
   ogImageHeight?: number;
+  ogThemeId?: string;
   themeColor: string;
   updatedAt: string;
 }
@@ -1343,6 +1344,106 @@ export interface WaBroadcastHistoryItem {
   failed: number;
   canceled?: number;
   status: 'Selesai' | 'Dihentikan' | 'Berjalan';
+}
+
+/* ============================================================================
+   WHATSAPP AUTO-NOTIFICATIONS, ANTI-SPAM QUEUE & KINERJA REMINDER
+   ============================================================================ */
+
+export type WaNotifEventKey =
+  | 'profil_edit'
+  | 'laporan_input'
+  | 'laporan_verifikasi'
+  | 'perizinan_ajukan'
+  | 'perizinan_keputusan'
+  | 'sdm_upsert'
+  | 'penempatan_mutasi'
+  | 'kafalah_update'
+  | 'tanggungan_update'
+  | 'akun_ubah_wa'
+  | 'akun_ubah_sandi'
+  | 'akun_admin_edit'
+  | 'dokumen_update'
+  | 'admin_kelompok_update'
+  | 'pengaturan_sistem';
+
+export interface WaNotifEventConfig {
+  enabledAdminGroup: boolean;
+  enabledDai: boolean;
+  templateAdminGroup: string;
+  templateDai: string;
+}
+
+export interface WaKinerjaReminderGroupTarget {
+  jid: string;
+  name: string;
+  genderFilter: 'ALL' | 'L' | 'P';
+  kelompokFilter?: string;
+}
+
+export interface WaKinerjaReminderConfig {
+  enabled: boolean;
+  startDay: number;
+  endDay: number;
+  sendHours: string[];
+  targetPeriodMode: 'prev_month' | 'current_month';
+  targetGroups: WaKinerjaReminderGroupTarget[];
+  includeSubmittedNames: boolean;
+  includeNotSubmittedNames: boolean;
+  includeRejectedNames: boolean;
+  template: string;
+  lastSentLog?: Record<string, string>;
+}
+
+export interface WaNotifAutomationConfig {
+  enabledAdminGroup: boolean;
+  enabledDai: boolean;
+  adminGroupJid: string;
+  adminGroupName: string;
+  samePersonDelaySec: number;
+  crossUserDelaySec: number;
+  otpCooldownSec: number;
+  otpMaxPerWindow: number;
+  otpWindowMinutes: number;
+  events: Record<WaNotifEventKey, WaNotifEventConfig>;
+  kinerjaReminder: WaKinerjaReminderConfig;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type WaNotifQueueStatus = 'QUEUED' | 'SENT' | 'FAILED' | 'CANCELED';
+
+export interface WaNotifQueueItem {
+  id: string;
+  createdAt: string;
+  scheduledAt: string;
+  scheduledAtMs?: number;
+  sentAt: string;
+  status: WaNotifQueueStatus;
+  eventKey: string;
+  targetType: 'admin_group' | 'dai' | 'reminder_group';
+  targetJidOrPhone: string;
+  targetName: string;
+  actorId: string;
+  actorName: string;
+  daiId: string;
+  daiName: string;
+  message: string;
+  attempts: number;
+  lastError: string;
+}
+
+export interface WaKinerjaReminderPreviewItem {
+  groupJid: string;
+  groupName: string;
+  genderFilter: 'ALL' | 'L' | 'P';
+  bulanLabel: string;
+  totalDai: number;
+  jmlSudah: number;
+  jmlBelum: number;
+  jmlDitolak: number;
+  persenSudah: number;
+  renderedMessage: string;
 }
 
 // Modular Form Schema definitions so individual fields can be appended easily

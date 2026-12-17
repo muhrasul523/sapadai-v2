@@ -104,10 +104,10 @@ const SIDEBAR_GROUP_DEFS: {
  * Bagian 1 — Utama & Profil SDM:
  *   Beranda, WhatsApp (Super Admin), SDM, Penempatan, Akun, Profil
  * Bagian 2 — Kinerja, Kafalah & Layanan:
- *   Laporan Kinerja, Verifikasi Laporan, Kisah & Cerita, Tren & Nilai Kinerja,
- *   Tanggungan Kafalah, Kafalah, Perizinan, Rekening Berkah, Dokumen
+ *   Bobot & Level Kinerja (Super Admin), Laporan Kinerja, Verifikasi Laporan, Kisah & Cerita,
+ *   Tren & Nilai Kinerja, Tanggungan Kafalah, Kafalah, Perizinan, Rekening Berkah, Dokumen
  * Bagian 3 — Administrasi Sistem:
- *   Bobot & Level Kinerja, Riwayat Aktivitas, Admin, Pengaturan
+ *   Riwayat Aktivitas, Admin, Pengaturan
  */
 export const SIDEBAR_NAV_ITEMS: NavItem[] = [
   {
@@ -153,13 +153,20 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     groupId: 'utama',
   },
   {
+    key: 'bobot_kinerja',
+    label: 'Bobot & Level Kinerja',
+    icon: SlidersHorizontal,
+    roles: ['super_admin'],
+    groupId: 'kinerja_layanan',
+    dividerBefore: true,
+    sectionTitle: 'Kinerja, Kafalah & Layanan',
+  },
+  {
     key: 'laporan',
     label: 'Laporan Kinerja',
     icon: FileSpreadsheet,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
     groupId: 'kinerja_layanan',
-    dividerBefore: true,
-    sectionTitle: 'Kinerja, Kafalah & Layanan',
   },
   {
     key: 'verifikasi_laporan',
@@ -218,20 +225,13 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     groupId: 'kinerja_layanan',
   },
   {
-    key: 'bobot_kinerja',
-    label: 'Bobot & Level Kinerja',
-    icon: SlidersHorizontal,
-    roles: ['super_admin'],
-    groupId: 'administrasi',
-    dividerBefore: true,
-    sectionTitle: 'Administrasi Sistem',
-  },
-  {
     key: 'riwayat_aktivitas',
     label: 'Riwayat Aktivitas',
     icon: History,
     roles: ['super_admin'],
     groupId: 'administrasi',
+    dividerBefore: true,
+    sectionTitle: 'Administrasi Sistem',
   },
   {
     key: 'manajemen_admin',
@@ -556,23 +556,27 @@ export const AppShell: React.FC<AppShellProps> = ({
                       Menu &ldquo;{sidebarSearch}&rdquo; tidak ditemukan.
                     </div>
                   ) : (
-                    filtered.map((item) => {
+                    filtered.map((item, idx) => {
                       const Icon = item.icon;
                       const active = activeMenu === item.key;
                       const labelOverride = getRoleNavLabel(item);
+                      const showSection = !q && idx > 0 && filtered[idx - 1].groupId !== item.groupId;
+                      const grpTitle = showSection
+                        ? SIDEBAR_GROUP_DEFS.find((g) => g.id === item.groupId)?.title || item.sectionTitle
+                        : undefined;
                       return (
                         <React.Fragment key={item.key}>
-                          {!q && item.dividerBefore && (
+                          {showSection && (
                             <div
                               className="my-2 pt-2 border-t"
                               style={{ borderColor: 'var(--border-sidebar)' }}
                             >
-                              {item.sectionTitle && (
+                              {grpTitle && (
                                 <div
                                   className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider"
                                   style={{ color: 'var(--text-sidebar-muted)' }}
                                 >
-                                  {item.sectionTitle}
+                                  {grpTitle}
                                 </div>
                               )}
                             </div>
@@ -771,24 +775,28 @@ export const AppShell: React.FC<AppShellProps> = ({
           if (sidebarStyle === 'stack3d') {
             return (
               <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-1.5">
-                {visibleItems.map((item) => {
+                {visibleItems.map((item, idx) => {
                   const Icon = item.icon;
                   const active = activeMenu === item.key;
                   const labelOverride = getRoleNavLabel(item);
+                  const showSection = idx > 0 && visibleItems[idx - 1].groupId !== item.groupId;
+                  const grpTitle = showSection
+                    ? SIDEBAR_GROUP_DEFS.find((g) => g.id === item.groupId)?.title || item.sectionTitle
+                    : undefined;
 
                   return (
                     <React.Fragment key={item.key}>
-                      {item.dividerBefore && (
+                      {showSection && (
                         <div
                           className="my-2 pt-2 border-t"
                           style={{ borderColor: 'var(--border-sidebar)' }}
                         >
-                          {!isMini && item.sectionTitle && (
+                          {!isMini && grpTitle && (
                             <div
                               className="px-2 mb-1 text-[10px] font-bold uppercase tracking-wider"
                               style={{ color: 'var(--text-sidebar-muted)' }}
                             >
-                              {item.sectionTitle}
+                              {grpTitle}
                             </div>
                           )}
                         </div>
@@ -824,24 +832,28 @@ export const AppShell: React.FC<AppShellProps> = ({
           // 5. CLASSIC SIDEBAR (DEFAULT)
           return (
             <nav className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3 space-y-1">
-              {visibleItems.map((item) => {
+              {visibleItems.map((item, idx) => {
                 const Icon = item.icon;
                 const active = activeMenu === item.key;
                 const labelOverride = getRoleNavLabel(item);
+                const showSection = idx > 0 && visibleItems[idx - 1].groupId !== item.groupId;
+                const grpTitle = showSection
+                  ? SIDEBAR_GROUP_DEFS.find((g) => g.id === item.groupId)?.title || item.sectionTitle
+                  : undefined;
 
                 return (
                   <React.Fragment key={item.key}>
-                    {item.dividerBefore && (
+                    {showSection && (
                       <div
                         className="my-2.5 pt-2.5 border-t"
                         style={{ borderColor: 'var(--border-sidebar)' }}
                       >
-                        {!isMini && item.sectionTitle && (
+                        {!isMini && grpTitle && (
                           <div
                             className="px-3 mb-1.5 text-[10px] font-semibold uppercase tracking-wider"
                             style={{ color: 'var(--text-sidebar-muted)' }}
                           >
-                            {item.sectionTitle}
+                            {grpTitle}
                           </div>
                         )}
                       </div>
