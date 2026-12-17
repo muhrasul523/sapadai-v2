@@ -13,6 +13,7 @@ import {
 } from 'recharts';
 import {
   Award,
+  Banknote,
   BarChart3,
   Briefcase,
   Building2,
@@ -24,6 +25,7 @@ import {
   ChevronRight,
   Clock,
   Coins,
+  CreditCard,
   Download,
   Eye,
   EyeOff,
@@ -55,6 +57,7 @@ import { SmartLoader } from '../components/SmartLoader';
 import { KafalahTrendView } from './KafalahTrendView';
 import type {
   AuthRole,
+  KafalahPenyaluranItem,
   KafalahRecord,
   KafalahTanggunganRule,
   KinerjaInitData,
@@ -112,6 +115,8 @@ interface KafalahModuleProps {
   onNavigateToBobot?: () => void;
   onNavigateToSettings?: () => void;
   onNavigateToTanggungan?: () => void;
+  disbursements?: KafalahPenyaluranItem[];
+  onNavigateToPenyaluran?: () => void;
   onSaveKafalahCap?: (nextCapRp: number) => Promise<boolean>;
   onToggleShowRincianDai?: (nextShow: boolean) => Promise<boolean>;
   onToast: (msg: string) => void;
@@ -259,12 +264,14 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   leaves,
   placementHistory = [],
   kafalahRecords = [],
+  disbursements = [],
   quotaCutiSemester = DEFAULT_SEMESTER_CUTI_QUOTA,
   isLoading,
   onRefresh,
   onNavigateToBobot,
   onNavigateToSettings,
   onNavigateToTanggungan,
+  onNavigateToPenyaluran,
   onSaveKafalahCap,
   onToggleShowRincianDai,
   onToast,
@@ -299,8 +306,14 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
         if (ym) ymSet.add(ym);
       }
     });
+    disbursements.forEach((item) => {
+      if (Number(item.nominal) > 0) {
+        const ym = normalizeYearMonth(item.bulan);
+        if (ym) ymSet.add(ym);
+      }
+    });
     return Array.from(ymSet).sort((a, b) => b.localeCompare(a));
-  }, [reports, kafalahRecords]);
+  }, [reports, kafalahRecords, disbursements]);
 
   const availableMonthsAsc = useMemo(
     () => [...availableMonths].sort((a, b) => a.localeCompare(b)),
@@ -320,11 +333,18 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           Number(rec.totalDiterima) > 0
       );
       if (hasDisbursement) return true;
+      const hasPenyaluran = disbursements.some(
+        (item) =>
+          String(item.daiId || '').trim().toUpperCase() === daiKey &&
+          normalizeYearMonth(item.bulan) === ym &&
+          Number(item.nominal) > 0
+      );
+      if (hasPenyaluran) return true;
       const rulesForMonth = resolveDaiMonthKafalahRules(currentUser.id, tanggunganRules, ym);
       if (rulesForMonth.khususRule && Number(rulesForMonth.khususRule.nominal) > 0) return true;
       return false;
     });
-  }, [isPersonalRole, availableMonths, currentUser.id, reportMaps, kafalahRecords, tanggunganRules]);
+  }, [isPersonalRole, availableMonths, currentUser.id, reportMaps, kafalahRecords, disbursements, tanggunganRules]);
 
   const personalAvailableMonthsAsc = useMemo(
     () => [...personalAvailableMonths].sort((a, b) => a.localeCompare(b)),
@@ -407,6 +427,8 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   }>({ key: 'monthYm', dir: 'desc' });
 
   const [detailRow, setDetailRow] = useState<DaiKafalahCalculationRow | null>(null);
+  const [disbursementDetailRow, setDisbursementDetailRow] =
+    useState<DaiKafalahCalculationRow | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
   // Modal Pengaturan Batasan Maksimal Kafalah (untuk Admin & Super Admin)
@@ -439,6 +461,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           quotaCutiSemester,
           placementHistory,
           kafalahRecords,
+          disbursements,
         }),
       ];
     }
@@ -465,6 +488,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
         quotaCutiSemester,
         placementHistory,
         kafalahRecords,
+        disbursements,
       });
     });
   }, [
@@ -481,6 +505,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     quotaCutiSemester,
     placementHistory,
     kafalahRecords,
+    disbursements,
   ]);
 
   const provinsiOptions = useMemo(() => {
@@ -685,6 +710,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
         quotaCutiSemester,
         placementHistory,
         kafalahRecords,
+        disbursements,
       });
     });
   }, [
@@ -699,6 +725,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     quotaCutiSemester,
     placementHistory,
     kafalahRecords,
+    disbursements,
   ]);
 
   const personalChartData = useMemo(() => {
@@ -1248,10 +1275,45 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                       <div className="font-extrabold tabular-nums">{formatRupiah(detailRow.kafalahDisalurkan)}</div>
                     </div>
                     <div className="rounded-lg px-2 py-1.5 bg-amber-500/10 text-amber-800 dark:text-amber-300">
-                      <div className="text-[10px] font-semibold opacity-80">Belum Tersalurkan</div>
+                      <div className="text-[10px] font-semibold opacity-80">Sisa Belum Disalurkan</div>
                       <div className="font-extrabold tabular-nums">{formatRupiah(detailRow.kafalahBelumTersalurkan)}</div>
                     </div>
                   </div>
+                  {detailRow.disbursementItems.length > 0 && (
+                    <div
+                      className="pt-2 border-t space-y-1.5"
+                      style={{ borderColor: 'var(--border-subtle)' }}
+                    >
+                      <div className="text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                        Riwayat Penyaluran ({detailRow.disbursementItems.length})
+                      </div>
+                      {detailRow.disbursementItems.map((tx) => (
+                        <div
+                          key={tx.id}
+                          className="rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            backgroundColor: 'var(--bg-surface-muted)',
+                          }}
+                        >
+                          <div className="min-w-0">
+                            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                              {formatDateId(tx.tanggalPenyaluran)}
+                              {tx.rekeningBerkah ? ` · Rek ${tx.rekeningBerkah}` : ''}
+                            </div>
+                            {tx.keterangan && (
+                              <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                                {tx.keterangan}
+                              </div>
+                            )}
+                          </div>
+                          <span className="font-extrabold tabular-nums text-emerald-700 dark:text-emerald-300 shrink-0">
+                            {formatRupiah(tx.nominal)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1722,24 +1784,47 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
                 <div className="space-y-2.5">
-                  <div className="font-extrabold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
-                    <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
-                    Status Penyaluran Kafalah
+                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                    <div className="font-extrabold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600 shrink-0" />
+                      Status Penyaluran Kafalah
+                    </div>
+                    <span
+                      className={`inline-flex items-center rounded-lg px-2 py-0.5 text-[11px] font-bold ${
+                        myRow.statusPenyaluran === 'Lunas'
+                          ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                          : myRow.statusPenyaluran === 'Sebagian'
+                            ? 'bg-amber-500/15 text-amber-800 dark:text-amber-300'
+                            : myRow.statusPenyaluran === 'Ditanggung Daerah'
+                              ? 'bg-blue-500/15 text-blue-700 dark:text-blue-300'
+                              : myRow.statusPenyaluran === 'Belum Disalurkan'
+                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {myRow.statusPenyaluran}
+                    </span>
                   </div>
 
                   <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 space-y-1">
                     <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-emerald-800 dark:text-emerald-300">
-                      <span>Kafalah Disalurkan</span>
+                      <span>Sudah Disalurkan</span>
                       <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
                     </div>
                     <div className="text-xl font-black tabular-nums text-emerald-700 dark:text-emerald-300">
                       {formatRupiah(myRow.kafalahDisalurkan)}
                     </div>
+                    {myRow.disbursementItems.length > 0 && (
+                      <div className="text-[11px] text-emerald-800/80 dark:text-emerald-200/80">
+                        {myRow.disbursementItems.length}x penyaluran · terakhir{' '}
+                        {formatDateId(myRow.disbursementItems[0].tanggalPenyaluran)}
+                      </div>
+                    )}
                   </div>
 
                   <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3.5 space-y-1">
                     <div className="flex items-center justify-between gap-2 text-[11px] font-bold text-amber-800 dark:text-amber-300">
-                      <span>Kafalah Belum Tersalurkan</span>
+                      <span>Sisa Belum Disalurkan</span>
                       <Clock className="h-3.5 w-3.5 shrink-0" />
                     </div>
                     <div className="text-xl font-black tabular-nums text-amber-800 dark:text-amber-300">
@@ -1748,9 +1833,22 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   </div>
                 </div>
 
-                <div className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
-                  Nominal penyaluran akan otomatis diperbarui ketika pencairan kafalah pada periode{' '}
-                  <strong style={{ color: 'var(--text-primary)' }}>{myRow.monthLabel}</strong> telah dicatat.
+                <div className="space-y-2">
+                  <button
+                    type="button"
+                    onClick={() => setDisbursementDetailRow(myRow)}
+                    className="btn-secondary w-full justify-center py-2 text-xs font-bold cursor-pointer"
+                  >
+                    <Banknote className="h-3.5 w-3.5 shrink-0" />
+                    <span>
+                      Rincian Penyaluran
+                      {myRow.disbursementItems.length > 0 ? ` (${myRow.disbursementItems.length})` : ''}
+                    </span>
+                  </button>
+                  <div className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                    Nominal penyaluran otomatis diperbarui saat pencairan kafalah periode{' '}
+                    <strong style={{ color: 'var(--text-primary)' }}>{myRow.monthLabel}</strong> dicatat oleh Lajnah Dai.
+                  </div>
                 </div>
               </div>
             </div>
@@ -2131,15 +2229,15 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                     <SortableHeader label="Persaudaraan" sortKey="tanggunganPersaudaraan" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3 min-w-[145px]" />
                     <SortableHeader label="Tangg. Lajnah Dai" sortKey="tanggunganDpp" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3 min-w-[138px]" />
                     <SortableHeader label="Disalurkan" sortKey="kafalahDisalurkan" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3 min-w-[116px]" />
-                    <SortableHeader label="Belum Tersalurkan" sortKey="kafalahBelumTersalurkan" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3 min-w-[130px]" />
-                    {showRincianToDai && <th className="py-2.5 px-3 text-center">Rincian</th>}
+                    <SortableHeader label="Sisa" sortKey="kafalahBelumTersalurkan" activeKey={personalSort.key} direction={personalSort.dir} onToggle={togglePersonalSort} align="right" className="py-2.5 px-3 min-w-[120px]" />
+                    <th className="py-2.5 px-3 text-center whitespace-nowrap">Rincian</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                   {personalPagination.paginatedItems.length === 0 ? (
                     <tr>
                       <td
-                        colSpan={showRincianToDai ? 14 : 7}
+                        colSpan={showRincianToDai ? 14 : 8}
                         className="py-8 text-center text-xs"
                         style={{ color: 'var(--text-muted)' }}
                       >
@@ -2240,22 +2338,34 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                           <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-amber-700 dark:text-amber-300">
                             {row.kafalahBelumTersalurkan > 0 ? formatRupiah(row.kafalahBelumTersalurkan) : '—'}
                           </td>
-                          {showRincianToDai && (
-                            <td className="py-2.5 px-3 text-center">
-                              {row.nilaiTersembunyiBelumVerifikasi ? (
-                                <span style={{ color: 'var(--text-muted)' }}>—</span>
-                              ) : (
+                          <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                            <div className="inline-flex items-center justify-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setDisbursementDetailRow(row)}
+                                className="btn-secondary text-[11px] py-1 px-2 cursor-pointer"
+                                title="Lihat rincian penyaluran kafalah bulan ini"
+                              >
+                                <Banknote className="h-3.5 w-3.5 shrink-0" />
+                                <span>
+                                  Penyaluran
+                                  {row.disbursementItems.length > 0
+                                    ? ` (${row.disbursementItems.length})`
+                                    : ''}
+                                </span>
+                              </button>
+                              {showRincianToDai && !row.nilaiTersembunyiBelumVerifikasi && (
                                 <button
                                   type="button"
                                   onClick={() => setDetailRow(row)}
-                                  className="btn-secondary text-[11px] py-1 px-2"
+                                  className="btn-secondary text-[11px] py-1 px-2 cursor-pointer"
                                 >
-                                  <Eye className="h-3.5 w-3.5" />
-                                  Detail
+                                  <Eye className="h-3.5 w-3.5 shrink-0" />
+                                  <span>Detail</span>
                                 </button>
                               )}
-                            </td>
-                          )}
+                            </div>
+                          </td>
                         </tr>
                       );
                     })
@@ -2279,6 +2389,182 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
         )}
 
         {renderDetailModal()}
+        <AppModal
+          open={Boolean(disbursementDetailRow)}
+          onClose={() => setDisbursementDetailRow(null)}
+          title={
+            disbursementDetailRow
+              ? `Rincian Penyaluran Kafalah · ${disbursementDetailRow.monthLabel}`
+              : 'Rincian Penyaluran Kafalah'
+          }
+          subtitle={
+            disbursementDetailRow
+              ? `${disbursementDetailRow.namaDai} (${disbursementDetailRow.daiId}) · Status: ${disbursementDetailRow.statusPenyaluran}`
+              : ''
+          }
+          maxWidthClass="max-w-xl"
+          footer={
+            <button
+              type="button"
+              onClick={() => setDisbursementDetailRow(null)}
+              className="btn-primary text-xs px-4 py-2 cursor-pointer"
+            >
+              Tutup
+            </button>
+          }
+        >
+          {disbursementDetailRow && (
+            <div className="space-y-4 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
+                <div
+                  className="rounded-xl border p-3"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                  }}
+                >
+                  <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    Total Kafalah
+                  </div>
+                  <div className="text-sm font-extrabold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                    {disbursementDetailRow.nilaiTersembunyiBelumVerifikasi
+                      ? 'Menunggu Verifikasi'
+                      : formatRupiah(disbursementDetailRow.totalKafalah)}
+                  </div>
+                </div>
+                <div
+                  className="rounded-xl border p-3"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                  }}
+                >
+                  <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    Tanggungan DPW/DPD
+                  </div>
+                  <div className="text-sm font-bold tabular-nums mt-0.5 text-indigo-700 dark:text-indigo-300">
+                    {formatRupiah(disbursementDetailRow.tanggunganPihakLain)}
+                  </div>
+                </div>
+                <div
+                  className="rounded-xl border p-3"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                  }}
+                >
+                  <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                    Tanggungan Persaudaraan
+                  </div>
+                  <div className="text-sm font-bold tabular-nums mt-0.5 text-sky-700 dark:text-sky-300">
+                    {formatRupiah(disbursementDetailRow.tanggunganPersaudaraan)}
+                  </div>
+                </div>
+                <div
+                  className="rounded-xl border p-3"
+                  style={{
+                    borderColor: 'var(--accent-primary)',
+                    backgroundColor: 'var(--accent-soft)',
+                  }}
+                >
+                  <div className="text-[10px] font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                    Tanggungan Lajnah Dai
+                  </div>
+                  <div className="text-sm font-extrabold tabular-nums mt-0.5 text-teal-700 dark:text-teal-300">
+                    {formatRupiah(disbursementDetailRow.tanggunganDpp)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3">
+                  <div className="text-[10px] font-semibold text-emerald-700 dark:text-emerald-300">
+                    Sudah Disalurkan
+                  </div>
+                  <div className="text-sm font-extrabold tabular-nums mt-0.5 text-emerald-700 dark:text-emerald-300">
+                    {formatRupiah(disbursementDetailRow.kafalahDisalurkan)}
+                  </div>
+                </div>
+                <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3">
+                  <div className="text-[10px] font-semibold text-amber-800 dark:text-amber-300">
+                    Sisa Belum Disalurkan
+                  </div>
+                  <div className="text-sm font-extrabold tabular-nums mt-0.5 text-amber-800 dark:text-amber-300">
+                    {formatRupiah(disbursementDetailRow.kafalahBelumTersalurkan)}
+                  </div>
+                </div>
+              </div>
+
+              <div className="space-y-2">
+                <div className="font-bold flex items-center justify-between" style={{ color: 'var(--text-primary)' }}>
+                  <span>Daftar Penyaluran ({disbursementDetailRow.disbursementItems.length})</span>
+                  <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                    Periode {disbursementDetailRow.monthLabel}
+                  </span>
+                </div>
+
+                {disbursementDetailRow.disbursementItems.length === 0 ? (
+                  <div
+                    className="rounded-xl border border-dashed p-6 text-center space-y-1"
+                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                  >
+                    <Banknote className="h-7 w-7 mx-auto opacity-35" />
+                    <p className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                      Belum ada catatan penyaluran pada periode ini
+                    </p>
+                    <p className="text-[11px]">
+                      Rincian tanggal, rekening Berkah, nominal, dan keterangan akan muncul otomatis setelah penyaluran dicatat.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="space-y-2">
+                    {disbursementDetailRow.disbursementItems.map((tx, idx) => (
+                      <div
+                        key={tx.id}
+                        className="rounded-xl border p-3.5 space-y-1.5"
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-surface)',
+                        }}
+                      >
+                        <div className="flex items-center justify-between gap-2 flex-wrap">
+                          <div className="flex items-center gap-2">
+                            <span
+                              className="inline-flex h-5 w-5 items-center justify-center rounded-md text-[10px] font-bold tabular-nums"
+                              style={{
+                                backgroundColor: 'var(--accent-soft)',
+                                color: 'var(--accent-primary)',
+                              }}
+                            >
+                              {idx + 1}
+                            </span>
+                            <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                              {formatDateId(tx.tanggalPenyaluran)}
+                            </span>
+                          </div>
+                          <span className="text-sm font-black tabular-nums text-emerald-700 dark:text-emerald-300">
+                            {formatRupiah(tx.nominal)}
+                          </span>
+                        </div>
+                        {tx.rekeningBerkah && (
+                          <div
+                            className="inline-flex items-center gap-1.5 text-[11px] font-mono-code"
+                            style={{ color: 'var(--text-secondary)' }}
+                          >
+                            <CreditCard className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                            <span>Rek. Berkah: {tx.rekeningBerkah}</span>
+                          </div>
+                        )}
+                        {tx.keterangan && (
+                          <div className="text-[11px]" style={{ color: 'var(--text-primary)' }}>
+                            {tx.keterangan}
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </AppModal>
       </div>
     );
   }
@@ -2362,6 +2648,18 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
             <button type="button" onClick={handleExportExcel} className="btn-secondary h-9 px-3 text-xs">
               <Download className="h-3.5 w-3.5" />
               Excel
+            </button>
+          )}
+
+          {onNavigateToPenyaluran && (
+            <button
+              type="button"
+              onClick={onNavigateToPenyaluran}
+              className="btn-secondary h-9 px-3 text-xs cursor-pointer"
+              title="Buka menu Penyaluran Kafalah untuk mencatat atau mengimpor penyaluran"
+            >
+              <Banknote className="h-3.5 w-3.5" />
+              Penyaluran
             </button>
           )}
 

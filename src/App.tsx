@@ -24,6 +24,7 @@ import {
   ContactsModuleView,
   DocumentsModuleView,
 } from './modules/LeaveDocumentsContactsModule';
+import { PenyaluranKafalahModule } from './modules/PenyaluranKafalahModule';
 import { PerizinanModule } from './modules/PerizinanModule';
 import { PlacementModule } from './modules/PlacementModule';
 import { ProfileModule } from './modules/ProfileModule';
@@ -56,6 +57,7 @@ import type {
   ContactPerson,
   DocumentCategoryItem,
   DocumentItem,
+  KafalahPenyaluranItem,
   KafalahRecord,
   KafalahTanggunganConfig,
   KafalahTanggunganRule,
@@ -177,6 +179,9 @@ export default function App() {
   );
   const [kafalahTanggunganConfig, setKafalahTanggunganConfig] = useState<KafalahTanggunganConfig>(
     () => apiService.getCachedKafalahTanggunganConfig()
+  );
+  const [penyaluranKafalahList, setPenyaluranKafalahList] = useState<KafalahPenyaluranItem[]>(
+    () => apiService.getCachedPenyaluranKafalah()
   );
   const [savingScoringConfig, setSavingScoringConfig] = useState(false);
 
@@ -323,6 +328,11 @@ export default function App() {
       if (!cancelled) {
         if (Array.isArray(ktRes.items)) setKafalahTanggunganRules(ktRes.items);
         if (ktRes.config) setKafalahTanggunganConfig(ktRes.config);
+      }
+    });
+    void apiService.listPenyaluranKafalah().then((pkRes) => {
+      if (!cancelled && Array.isArray(pkRes.items)) {
+        setPenyaluranKafalahList(pkRes.items);
       }
     });
     void apiService.listKelompokDai().then((klpRes) => {
@@ -563,6 +573,11 @@ export default function App() {
   const effectiveTanggunganRules = useMemo(
     () => filterRecordsByDaiIds(kafalahTanggunganRules, allowedKelompokDaiIds, (r) => r.daiId),
     [kafalahTanggunganRules, allowedKelompokDaiIds]
+  );
+
+  const effectiveDisbursements = useMemo(
+    () => filterRecordsByDaiIds(penyaluranKafalahList, allowedKelompokDaiIds, (d) => d.daiId),
+    [penyaluranKafalahList, allowedKelompokDaiIds]
   );
 
   const effectivePlacementHistory = useMemo(
@@ -988,6 +1003,30 @@ export default function App() {
     return { ok: res.ok, error: res.error };
   };
 
+  const handleSavePenyaluranKafalah = async (
+    items: KafalahPenyaluranItem | KafalahPenyaluranItem[]
+  ): Promise<{ ok: boolean; savedCount?: number; error?: string }> => {
+    const res = await apiService.upsertPenyaluranKafalah(items, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role === 'public' ? undefined : session.role,
+    });
+    if (Array.isArray(res.items)) setPenyaluranKafalahList(res.items);
+    return { ok: res.ok, savedCount: res.savedCount, error: res.error };
+  };
+
+  const handleDeletePenyaluranKafalah = async (
+    id: string
+  ): Promise<{ ok: boolean; error?: string }> => {
+    const res = await apiService.deletePenyaluranKafalah(id, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role === 'public' ? undefined : session.role,
+    });
+    if (Array.isArray(res.items)) setPenyaluranKafalahList(res.items);
+    return { ok: res.ok, error: res.error };
+  };
+
   const handleSaveDocument = async (
     doc: DocumentItem,
     fileData?: { name: string; mimeType: string; dataUrl: string }
@@ -1327,16 +1366,18 @@ export default function App() {
             leaves={scopedLeaves}
             placementHistory={effectivePlacementHistory}
             kafalahRecords={scopedKafalah}
+            disbursements={effectiveDisbursements}
             quotaCutiSemester={leaveConfig.jatahCutiSemester}
             isLoading={isDataLoading}
             onRefresh={async () => {
-              const [initRes, repRes, verRes, cfgRes, tangRes, leaveCfgRes, detailsSnap] =
+              const [initRes, repRes, verRes, cfgRes, tangRes, penyaluranRes, leaveCfgRes, detailsSnap] =
                 await Promise.all([
                   apiService.getKinerjaInit(),
                   apiService.listKinerjaReports(),
                   apiService.listKinerjaVerifikasi(),
                   apiService.getKinerjaScoringConfig(),
                   apiService.listKafalahTanggungan(),
+                  apiService.listPenyaluranKafalah(),
                   apiService.getLeaveConfig(),
                   apiService.bootstrapDetails(snapshot),
                 ]);
@@ -1346,9 +1387,10 @@ export default function App() {
               if (cfgRes.config) setKinerjaScoringConfig(cfgRes.config);
               if (Array.isArray(tangRes.items)) setKafalahTanggunganRules(tangRes.items);
               if (tangRes.config) setKafalahTanggunganConfig(tangRes.config);
+              if (Array.isArray(penyaluranRes.items)) setPenyaluranKafalahList(penyaluranRes.items);
               if (leaveCfgRes.config) setLeaveConfig(leaveCfgRes.config);
               if (detailsSnap) setSnapshot(detailsSnap);
-              showToast('Data perhitungan kafalah berhasil diperbarui.');
+              showToast('Data perhitungan & penyaluran kafalah berhasil diperbarui.');
             }}
             onNavigateToBobot={
               session.role === 'super_admin' ? () => handleSelectMenu('bobot_kinerja') : undefined
@@ -1361,6 +1403,13 @@ export default function App() {
               session.role === 'admin' ||
               session.role === 'admin_muslimah'
                 ? () => handleSelectMenu('tanggungan_kafalah')
+                : undefined
+            }
+            onNavigateToPenyaluran={
+              session.role === 'super_admin' ||
+              session.role === 'admin' ||
+              session.role === 'admin_muslimah'
+                ? () => handleSelectMenu('penyaluran_kafalah')
                 : undefined
             }
             onSaveKafalahCap={
@@ -1438,6 +1487,52 @@ export default function App() {
             onToast={showToast}
           />
         );
+      case 'penyaluran_kafalah':
+        return session.role === 'super_admin' ||
+          session.role === 'admin' ||
+          session.role === 'admin_muslimah' ? (
+          <PenyaluranKafalahModule
+            role={session.role}
+            currentUser={currentUser}
+            scopedUsers={scopedUsers}
+            allUsers={snapshot.users}
+            kelompokList={kelompokList}
+            reports={effectiveKinerjaReports}
+            verifikasiList={effectiveKinerjaVerifikasi}
+            scoringConfig={kinerjaScoringConfig}
+            tanggunganRules={effectiveTanggunganRules}
+            leaves={scopedLeaves}
+            placementHistory={effectivePlacementHistory}
+            kafalahRecords={scopedKafalah}
+            disbursements={effectiveDisbursements}
+            quotaCutiSemester={leaveConfig.jatahCutiSemester}
+            isLoading={isDataLoading}
+            onSaveDisbursements={handleSavePenyaluranKafalah}
+            onDeleteDisbursement={handleDeletePenyaluranKafalah}
+            onRefresh={async () => {
+              const [repRes, verRes, cfgRes, tangRes, penyaluranRes, leaveCfgRes, detailsSnap] =
+                await Promise.all([
+                  apiService.listKinerjaReports(),
+                  apiService.listKinerjaVerifikasi(),
+                  apiService.getKinerjaScoringConfig(),
+                  apiService.listKafalahTanggungan(),
+                  apiService.listPenyaluranKafalah(),
+                  apiService.getLeaveConfig(),
+                  apiService.bootstrapDetails(snapshot),
+                ]);
+              if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
+              if (verRes.ok && Array.isArray(verRes.records)) setKinerjaVerifikasi(verRes.records);
+              if (cfgRes.config) setKinerjaScoringConfig(cfgRes.config);
+              if (Array.isArray(tangRes.items)) setKafalahTanggunganRules(tangRes.items);
+              if (tangRes.config) setKafalahTanggunganConfig(tangRes.config);
+              if (Array.isArray(penyaluranRes.items)) setPenyaluranKafalahList(penyaluranRes.items);
+              if (leaveCfgRes.config) setLeaveConfig(leaveCfgRes.config);
+              if (detailsSnap) setSnapshot(detailsSnap);
+              showToast('Data Penyaluran Kafalah berhasil diperbarui.');
+            }}
+            onToast={(_type, text) => showToast(text)}
+          />
+        ) : null;
       case 'tanggungan_kafalah':
         return session.role === 'super_admin' ||
           session.role === 'admin' ||

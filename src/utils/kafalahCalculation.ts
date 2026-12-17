@@ -1,4 +1,6 @@
 import type {
+  KafalahPenyaluranItem,
+  KafalahPenyaluranStatus,
   KafalahRecord,
   KafalahTanggunganRule,
   KinerjaReportRecord,
@@ -480,6 +482,9 @@ export interface DaiKafalahCalculationRow {
   // Status Penyaluran Kafalah
   kafalahDisalurkan: number;
   kafalahBelumTersalurkan: number;
+  kafalahLebihDisalurkan: number;
+  statusPenyaluran: KafalahPenyaluranStatus;
+  disbursementItems: KafalahPenyaluranItem[];
 
   // Rincian Penambah/Pengurang & Termin dari Menu Tanggungan Kafalah
   penambahRules: KafalahTanggunganRule[];
@@ -534,6 +539,7 @@ export function computeDaiMonthlyKafalah(params: {
   quotaCutiSemester?: number;
   placementHistory?: PlacementHistoryItem[];
   kafalahRecords?: KafalahRecord[];
+  disbursements?: KafalahPenyaluranItem[];
 }): DaiKafalahCalculationRow {
   const {
     user,
@@ -545,6 +551,7 @@ export function computeDaiMonthlyKafalah(params: {
     quotaCutiSemester = DEFAULT_SEMESTER_CUTI_QUOTA,
     placementHistory = [],
     kafalahRecords = [],
+    disbursements = [],
   } = params;
 
   const normYm = normalizeYearMonth(params.monthYm) || '2026-10';
@@ -714,18 +721,62 @@ export function computeDaiMonthlyKafalah(params: {
     ? 0
     : roundToRibuan(Math.max(0, totalKafalah - tanggunganPihakLain - tanggunganPersaudaraan));
 
-  // Penyaluran Kafalah (dari catatan penyaluran yang berstatus Tersalurkan pada bulan ini)
+  // Penyaluran Kafalah: utamakan rincian dari Sheet 22_Penyaluran_Kafalah, fallback ke catatan lama 10_Kafalah
   const daiIdUpper = String(user.id || '').trim().toUpperCase();
-  const rawDisalurkan = (kafalahRecords || []).reduce((sum, rec) => {
-    if (String(rec.userId || '').trim().toUpperCase() !== daiIdUpper) return sum;
-    if (normalizeYearMonth(rec.periodeBulan) !== normYm) return sum;
-    if (rec.statusPenyaluran !== 'Tersalurkan') return sum;
-    return sum + Math.max(0, Number(rec.totalDiterima) || 0);
-  }, 0);
-  const kafalahDisalurkan = nilaiTersembunyiBelumVerifikasi ? 0 : roundToRibuan(rawDisalurkan);
+  const disbursementItems = (disbursements || [])
+    .filter((item) => {
+      if (String(item.daiId || '').trim().toUpperCase() !== daiIdUpper) return false;
+      return normalizeYearMonth(item.bulan) === normYm;
+    })
+    .sort((a, b) => {
+      const dateCmp = String(b.tanggalPenyaluran || '').localeCompare(String(a.tanggalPenyaluran || ''));
+      if (dateCmp !== 0) return dateCmp;
+      return String(b.updatedAt || b.createdAt || '').localeCompare(String(a.updatedAt || a.createdAt || ''));
+    });
+
+  const disbursementSum = disbursementItems.reduce(
+    (sum, item) => sum + Math.max(0, Math.round(Number(item.nominal) || 0)),
+    0
+  );
+
+  const legacyRawDisalurkan =
+    disbursementItems.length > 0
+      ? 0
+      : (kafalahRecords || []).reduce((sum, rec) => {
+          if (String(rec.userId || '').trim().toUpperCase() !== daiIdUpper) return sum;
+          if (normalizeYearMonth(rec.periodeBulan) !== normYm) return sum;
+          if (rec.statusPenyaluran !== 'Tersalurkan') return sum;
+          return sum + Math.max(0, Number(rec.totalDiterima) || 0);
+        }, 0);
+
+  const kafalahDisalurkan =
+    disbursementItems.length > 0
+      ? disbursementSum
+      : nilaiTersembunyiBelumVerifikasi
+        ? 0
+        : roundToRibuan(legacyRawDisalurkan);
+
   const kafalahBelumTersalurkan = nilaiTersembunyiBelumVerifikasi
     ? 0
-    : roundToRibuan(Math.max(0, totalKafalah - kafalahDisalurkan));
+    : Math.max(0, tanggunganDpp - kafalahDisalurkan);
+  const kafalahLebihDisalurkan = nilaiTersembunyiBelumVerifikasi
+    ? 0
+    : Math.max(0, kafalahDisalurkan - tanggunganDpp);
+
+  let statusPenyaluran: KafalahPenyaluranStatus;
+  if (kafalahDisalurkan > 0) {
+    if (tanggunganDpp > 0 && kafalahDisalurkan < tanggunganDpp) {
+      statusPenyaluran = 'Sebagian';
+    } else {
+      statusPenyaluran = 'Lunas';
+    }
+  } else if (nilaiTersembunyiBelumVerifikasi || totalKafalah <= 0) {
+    statusPenyaluran = 'Belum Ada Tagihan';
+  } else if (tanggunganDpp <= 0) {
+    statusPenyaluran = 'Ditanggung Daerah';
+  } else {
+    statusPenyaluran = 'Belum Disalurkan';
+  }
 
   return {
     daiId: user.id,
@@ -779,6 +830,9 @@ export function computeDaiMonthlyKafalah(params: {
     persaudaraanRulesList: tanggunganSummary.persaudaraanList,
     kafalahDisalurkan,
     kafalahBelumTersalurkan,
+    kafalahLebihDisalurkan,
+    statusPenyaluran,
+    disbursementItems,
     penambahRules: tanggunganSummary.penambahList,
     pengurangRules: tanggunganSummary.pengurangList,
     terminLabel,

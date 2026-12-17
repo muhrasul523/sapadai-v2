@@ -136,6 +136,7 @@ export type MenuKey =
   | 'bobot_kinerja'
   | 'status_laporan'
   | 'kinerja_kafalah'
+  | 'penyaluran_kafalah'
   | 'tanggungan_kafalah'
   | 'perizinan'
   | 'dokumen'
@@ -755,6 +756,34 @@ export interface KafalahTanggunganConfig {
   terminOptions: TerminOptionItem[];
   /** Kompatibilitas mundur label termin lama */
   terminPresets?: string[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export type KafalahPenyaluranStatus =
+  | 'Belum Ada Tagihan'
+  | 'Ditanggung Daerah'
+  | 'Belum Disalurkan'
+  | 'Sebagian'
+  | 'Lunas';
+
+export interface KafalahPenyaluranItem {
+  id: string;
+  daiId: string;
+  namaDai: string;
+  gender: GenderCode;
+  /** Nomor Rekening Berkah Mobile (digit saja) sebagai kunci utama pencocokan */
+  rekeningBerkah: string;
+  /** Bulan tagihan kafalah format YYYY-MM */
+  bulan: string;
+  /** Tanggal transfer / penyaluran format YYYY-MM-DD */
+  tanggalPenyaluran: string;
+  /** Nominal yang disalurkan (Rupiah) */
+  nominal: number;
+  keterangan?: string;
+  sumber?: 'manual' | 'import';
+  createdAt?: string;
+  createdBy?: string;
   updatedAt?: string;
   updatedBy?: string;
 }

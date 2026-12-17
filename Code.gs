@@ -56,7 +56,8 @@ var SAPADAI_SHEET_ORDER = [
   'KelompokDai',
   'WAGrupAturan',
   'WAChatLog',
-  'WANotifQueue'
+  'WANotifQueue',
+  'PenyaluranKafalah'
 ];
 
 var SAPADAI_SHEET_CONFIG = {
@@ -80,7 +81,8 @@ var SAPADAI_SHEET_CONFIG = {
   KelompokDai:        { name: '18_Kelompok_Dai',        aliases: ['KelompokDai', 'Kelompok_Dai'] },
   WAGrupAturan:       { name: '19_WA_Grup_Aturan',      aliases: ['WAGrupAturan', 'WA_Grup_Aturan'] },
   WAChatLog:          { name: '20_WA_Chat_Log',         aliases: ['WAChatLog', 'WA_Chat_Log'] },
-  WANotifQueue:       { name: '21_WA_Notif_Queue',      aliases: ['WANotifQueue', 'WA_Notif_Queue'] }
+  WANotifQueue:       { name: '21_WA_Notif_Queue',      aliases: ['WANotifQueue', 'WA_Notif_Queue'] },
+  PenyaluranKafalah:  { name: '22_Penyaluran_Kafalah',  aliases: ['PenyaluranKafalah', 'Penyaluran_Kafalah'] }
 };
 
 var SAPADAI_SHEETS = {
@@ -225,6 +227,11 @@ var SAPADAI_SHEETS = {
     'id', 'createdAt', 'scheduledAt', 'scheduledAtMs', 'sentAt', 'status', 'eventKey',
     'targetType', 'targetJidOrPhone', 'targetName', 'actorId', 'actorName',
     'daiId', 'daiName', 'message', 'attempts', 'lastError'
+  ],
+  PenyaluranKafalah: [
+    'id', 'daiId', 'namaDai', 'gender', 'rekeningBerkah', 'bulan',
+    'tanggalPenyaluran', 'nominal', 'keterangan', 'sumber',
+    'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
   ]
 };
 
@@ -6820,6 +6827,9 @@ function doGet(e) {
   if (action === 'listKafalahTanggungan') {
     return jsonOut_(listKafalahTanggungan_());
   }
+  if (action === 'listPenyaluranKafalah') {
+    return jsonOut_(listPenyaluranKafalah_(e && e.parameter ? e.parameter : {}));
+  }
   if (action === 'getKafalahTanggunganConfig') {
     return jsonOut_(getKafalahTanggunganConfig_());
   }
@@ -8998,6 +9008,459 @@ function deleteKafalahTanggungan_(payload) {
   }
 }
 
+/* ============================================================================
+   PENYALURAN KAFALAH BULANAN (22_Penyaluran_Kafalah)
+   Validasi utama via Rekening Berkah Mobile -> otomatis memetakan ID Dai
+   ============================================================================ */
+
+function isPenyaluranManagerRole_(role) {
+  var r = String(role || '').trim().toLowerCase();
+  return r === 'super_admin' || r === 'admin' || r === 'admin_muslimah';
+}
+
+function normalizeRekeningDigitsGas_(val) {
+  return String(val === undefined || val === null ? '' : val)
+    .replace(/^'+/, '')
+    .replace(/\D/g, '');
+}
+
+function formatSheetDateYmdGas_(val) {
+  if (val === undefined || val === null || val === '') return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    return Utilities.formatDate(val, 'Asia/Makassar', 'yyyy-MM-dd');
+  }
+  var s = String(val).replace(/^'+/, '').trim();
+  if (!s) return '';
+  var mIso = s.match(/^(\d{4})[-\/](\d{1,2})[-\/](\d{1,2})/);
+  if (mIso) {
+    return mIso[1] + '-' + ('0' + Number(mIso[2])).slice(-2) + '-' + ('0' + Number(mIso[3])).slice(-2);
+  }
+  var mDmy = s.match(/^(\d{1,2})[-\/](\d{1,2})[-\/](\d{4})/);
+  if (mDmy) {
+    return mDmy[3] + '-' + ('0' + Number(mDmy[2])).slice(-2) + '-' + ('0' + Number(mDmy[1])).slice(-2);
+  }
+  var parsed = new Date(s);
+  if (!isNaN(parsed.getTime())) {
+    return Utilities.formatDate(parsed, 'Asia/Makassar', 'yyyy-MM-dd');
+  }
+  return s;
+}
+
+function buildRekeningBerkahLookupMap_(ss) {
+  var byRek = {};
+  var byDaiId = {};
+  try {
+    var sdmSheet = resolveSheet_(ss, 'SDM');
+    if (sdmSheet && sdmSheet.getLastRow() >= 2) {
+      var sdmHm = getHeaderMap_(sdmSheet);
+      var sdmRows = sdmSheet.getRange(2, 1, sdmSheet.getLastRow() - 1, sdmHm.headers.length).getValues();
+      sdmRows.forEach(function(row) {
+        var idVal = sdmHm.map.id !== undefined ? String(row[sdmHm.map.id] || '').replace(/^'+/, '').trim() : '';
+        if (!idVal) return;
+        var namaVal = sdmHm.map.namaLengkap !== undefined ? String(row[sdmHm.map.namaLengkap] || '').trim() : '';
+        var rawGender = sdmHm.map.gender !== undefined ? String(row[sdmHm.map.gender] || '').trim().toUpperCase() : '';
+        var genderVal = rawGender === 'P' ? 'P' : (rawGender === 'L' ? 'L' : (/^SDA/i.test(idVal) ? 'P' : 'L'));
+        var rekVal = '';
+        if (sdmHm.map.profilJson !== undefined && row[sdmHm.map.profilJson]) {
+          try {
+            var pObj = JSON.parse(String(row[sdmHm.map.profilJson]));
+            if (pObj && pObj.rekeningBerkahMobile) {
+              rekVal = normalizeRekeningDigitsGas_(pObj.rekeningBerkahMobile);
+            }
+          } catch (eP) {}
+        }
+        var keyUpper = idVal.toUpperCase();
+        byDaiId[keyUpper] = {
+          daiId: idVal,
+          namaDai: namaVal,
+          gender: genderVal,
+          rekeningBerkah: rekVal
+        };
+        if (rekVal) {
+          byRek[rekVal] = byDaiId[keyUpper];
+        }
+      });
+    }
+
+    var profSheet = resolveSheet_(ss, 'Update_Profil');
+    if (profSheet && profSheet.getLastRow() >= 2) {
+      var profHm = getHeaderMap_(profSheet);
+      var profRows = profSheet.getRange(2, 1, profSheet.getLastRow() - 1, profHm.headers.length).getValues();
+      profRows.forEach(function(row) {
+        var idVal = profHm.map.dai_id !== undefined ? String(row[profHm.map.dai_id] || '').replace(/^'+/, '').trim() : '';
+        if (!idVal) return;
+        var rekVal = profHm.map.rekening_berkah_mobile !== undefined
+          ? normalizeRekeningDigitsGas_(row[profHm.map.rekening_berkah_mobile])
+          : '';
+        var namaProf = '';
+        if (profHm.map.nama_lengkap_beserta_gelar !== undefined && row[profHm.map.nama_lengkap_beserta_gelar]) {
+          namaProf = String(row[profHm.map.nama_lengkap_beserta_gelar]).trim();
+        } else if (profHm.map.nama_lengkap_tanpa_gelar !== undefined && row[profHm.map.nama_lengkap_tanpa_gelar]) {
+          namaProf = String(row[profHm.map.nama_lengkap_tanpa_gelar]).trim();
+        }
+        var keyUpper = idVal.toUpperCase();
+        var existing = byDaiId[keyUpper] || {
+          daiId: idVal,
+          namaDai: namaProf,
+          gender: /^SDA/i.test(idVal) ? 'P' : 'L',
+          rekeningBerkah: ''
+        };
+        if (namaProf && !existing.namaDai) existing.namaDai = namaProf;
+        if (rekVal) existing.rekeningBerkah = rekVal;
+        byDaiId[keyUpper] = existing;
+        if (rekVal) {
+          byRek[rekVal] = existing;
+        }
+      });
+    }
+  } catch (eLookup) {
+    Logger.log('buildRekeningBerkahLookupMap_ warn: ' + eLookup);
+  }
+  return { byRek: byRek, byDaiId: byDaiId };
+}
+
+function ensurePenyaluranTextColumns_(sheet, hm, extraRows) {
+  var textCols = ['id', 'daiId', 'rekeningBerkah', 'bulan', 'tanggalPenyaluran'];
+  var maxRows = Math.max(sheet.getLastRow() + (extraRows || 5), 20);
+  textCols.forEach(function(colName) {
+    var colZero = hm && hm.map ? hm.map[colName] : undefined;
+    if (colZero !== undefined) {
+      try {
+        sheet.getRange(2, colZero + 1, maxRows, 1).setNumberFormat('@');
+      } catch (eFmt) {}
+    }
+  });
+}
+
+function listPenyaluranKafalah_(payload) {
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'PenyaluranKafalah', SAPADAI_SHEETS.PenyaluranKafalah);
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    if (lastRow < 2 || lastCol < 1) {
+      return { ok: true, items: [], timestamp: nowWita_() };
+    }
+    var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    var headers = values[0].map(function(h) { return String(h || '').trim(); });
+    var idx = {};
+    headers.forEach(function(h, i) { if (h) idx[h] = i; });
+
+    var actorRole = String((payload && payload.actorRole) || '').trim().toLowerCase();
+    var actorIdUpper = String((payload && payload.actorId) || '').trim().toUpperCase();
+    var filterBulan = payload && payload.bulan ? formatSheetYmValue_(payload.bulan) : '';
+
+    var items = [];
+    var missingIdUpdates = [];
+    var tsSeed = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyMMddHHmm');
+    for (var r = 1; r < values.length; r++) {
+      var row = values[r];
+      var idVal = idx.id !== undefined ? String(row[idx.id] || '').replace(/^'+/, '').trim() : '';
+      var daiIdVal = idx.daiId !== undefined ? String(row[idx.daiId] || '').replace(/^'+/, '').trim() : '';
+      var rekVal = idx.rekeningBerkah !== undefined ? normalizeRekeningDigitsGas_(row[idx.rekeningBerkah]) : '';
+      if (!idVal && !daiIdVal && !rekVal) continue;
+      if (!idVal) {
+        var cleanSuffix = (daiIdVal || rekVal || 'DAI').replace(/[^A-Za-z0-9]/g, '').slice(-4);
+        idVal = 'PKF-' + tsSeed + '-' + (r + 1) + '-' + cleanSuffix;
+        if (idx.id !== undefined) {
+          missingIdUpdates.push({ rowNum: r + 1, idVal: idVal });
+        }
+      }
+      var rawGender = idx.gender !== undefined ? String(row[idx.gender] || '').trim().toUpperCase() : '';
+      var genderVal = rawGender === 'P' ? 'P' : (rawGender === 'L' ? 'L' : (/^SDA/i.test(daiIdVal) ? 'P' : 'L'));
+      var bulanVal = idx.bulan !== undefined ? formatSheetYmValue_(row[idx.bulan]) : '';
+      if (filterBulan && bulanVal !== filterBulan) continue;
+
+      if ((actorRole === 'dai' || actorRole === 'daiyah') && actorIdUpper) {
+        if (daiIdVal.toUpperCase() !== actorIdUpper) continue;
+      } else if (actorRole === 'admin' && genderVal !== 'L') {
+        continue;
+      } else if (actorRole === 'admin_muslimah' && genderVal !== 'P') {
+        continue;
+      }
+
+      var sumberRaw = idx.sumber !== undefined ? String(row[idx.sumber] || '').trim().toLowerCase() : '';
+      items.push({
+        id: idVal,
+        daiId: daiIdVal,
+        namaDai: idx.namaDai !== undefined ? String(row[idx.namaDai] || '').trim() : '',
+        gender: genderVal,
+        rekeningBerkah: rekVal,
+        bulan: bulanVal,
+        tanggalPenyaluran: idx.tanggalPenyaluran !== undefined ? formatSheetDateYmdGas_(row[idx.tanggalPenyaluran]) : '',
+        nominal: idx.nominal !== undefined ? parseRupiahGas_(row[idx.nominal]) : 0,
+        keterangan: idx.keterangan !== undefined ? String(row[idx.keterangan] || '').trim() : '',
+        sumber: sumberRaw === 'import' ? 'import' : 'manual',
+        createdAt: idx.createdAt !== undefined ? String(row[idx.createdAt] || '').trim() : '',
+        createdBy: idx.createdBy !== undefined ? String(row[idx.createdBy] || '').trim() : '',
+        updatedAt: idx.updatedAt !== undefined ? String(row[idx.updatedAt] || '').trim() : '',
+        updatedBy: idx.updatedBy !== undefined ? String(row[idx.updatedBy] || '').trim() : ''
+      });
+    }
+
+    if (missingIdUpdates.length > 0 && idx.id !== undefined) {
+      var lock = LockService.getScriptLock();
+      if (lock.tryLock(2500)) {
+        try {
+          var idColNum = idx.id + 1;
+          var colRange = sheet.getRange(2, idColNum, lastRow - 1, 1);
+          colRange.setNumberFormat('@');
+          var colVals = colRange.getValues();
+          missingIdUpdates.forEach(function(u) {
+            var arrIdx = u.rowNum - 2;
+            if (arrIdx >= 0 && arrIdx < colVals.length && !String(colVals[arrIdx][0] || '').trim()) {
+              colVals[arrIdx][0] = "'" + u.idVal;
+            }
+          });
+          colRange.setValues(colVals);
+        } catch (eAutoId) {
+        } finally {
+          lock.releaseLock();
+        }
+      }
+    }
+
+    return { ok: true, items: items, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal membaca data penyaluran kafalah: ' + err.message, items: [] };
+  }
+}
+
+function upsertPenyaluranKafalah_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var actorRole = String((payload && payload.actorRole) || '').trim().toLowerCase();
+    if (!isPenyaluranManagerRole_(actorRole)) {
+      return { ok: false, error: 'Akses ditolak: hanya Super Admin, Admin, dan Admin Muslimah yang dapat mencatat penyaluran kafalah.' };
+    }
+
+    var rawItems = Array.isArray(payload && payload.items)
+      ? payload.items
+      : (payload && payload.item ? [payload.item] : (payload && (payload.id || payload.daiId || payload.rekeningBerkah) ? [payload] : []));
+
+    if (rawItems.length === 0) {
+      return { ok: false, error: 'Tidak ada data penyaluran kafalah yang dikirim.' };
+    }
+
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'PenyaluranKafalah', SAPADAI_SHEETS.PenyaluranKafalah);
+    var hm = getHeaderMap_(sheet);
+    ensurePenyaluranTextColumns_(sheet, hm, rawItems.length + 10);
+
+    var lookup = buildRekeningBerkahLookupMap_(ss);
+
+    var idColZero = hm.map.id !== undefined ? hm.map.id : 0;
+    var lastRow = sheet.getLastRow();
+    var existingMap = {};
+    if (lastRow >= 2) {
+      var allExisting = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getValues();
+      for (var i = 0; i < allExisting.length; i++) {
+        var keyId = String(allExisting[i][idColZero] || '').replace(/^'+/, '').trim();
+        if (keyId) existingMap[keyId] = i + 2;
+      }
+    }
+
+    var now = nowWita_();
+    var actorId = String((payload && payload.actorId) || 'ADMIN');
+    var actorName = String((payload && payload.actorName) || 'Admin');
+    var savedIds = [];
+    var skippedErrors = [];
+    var rowsToAppend = [];
+
+    rawItems.forEach(function(src, idxItem) {
+      if (!src || typeof src !== 'object') return;
+      var rekClean = normalizeRekeningDigitsGas_(src.rekeningBerkah);
+      var daiIdClean = String(src.daiId || '').replace(/^'+/, '').trim();
+      var namaClean = String(src.namaDai || '').trim();
+      var genderRaw = String(src.gender || '').trim().toUpperCase();
+
+      // Validasi utama: Rekening Berkah -> otomatis melacak ID Dai, Nama Dai, dan Gender
+      var matchedProfile = rekClean && lookup.byRek[rekClean] ? lookup.byRek[rekClean] : null;
+      if (!matchedProfile && daiIdClean && lookup.byDaiId[daiIdClean.toUpperCase()]) {
+        matchedProfile = lookup.byDaiId[daiIdClean.toUpperCase()];
+      }
+      if (matchedProfile) {
+        daiIdClean = matchedProfile.daiId || daiIdClean;
+        namaClean = matchedProfile.namaDai || namaClean;
+        genderRaw = matchedProfile.gender || genderRaw;
+        if (!rekClean && matchedProfile.rekeningBerkah) {
+          rekClean = matchedProfile.rekeningBerkah;
+        }
+      }
+
+      if (!daiIdClean) {
+        skippedErrors.push('Baris #' + (idxItem + 1) + ': Rekening Berkah / ID Dai tidak terdaftar.');
+        return;
+      }
+
+      var genderClean = genderRaw === 'P' ? 'P' : (genderRaw === 'L' ? 'L' : (/^SDA/i.test(daiIdClean) ? 'P' : 'L'));
+      if (actorRole === 'admin' && genderClean !== 'L') {
+        skippedErrors.push('Baris #' + (idxItem + 1) + ' (' + daiIdClean + '): Di luar cakupan Admin (khusus Dai Ikhwan).');
+        return;
+      }
+      if (actorRole === 'admin_muslimah' && genderClean !== 'P') {
+        skippedErrors.push('Baris #' + (idxItem + 1) + ' (' + daiIdClean + '): Di luar cakupan Admin Muslimah (khusus Daiyah).');
+        return;
+      }
+
+      var bulanClean = formatSheetYmValue_(src.bulan);
+      if (!bulanClean) {
+        skippedErrors.push('Baris #' + (idxItem + 1) + ' (' + daiIdClean + '): Bulan penyaluran tidak valid.');
+        return;
+      }
+
+      var nominalNum = parseRupiahGas_(src.nominal);
+      if (!nominalNum || nominalNum <= 0) {
+        skippedErrors.push('Baris #' + (idxItem + 1) + ' (' + daiIdClean + '): Nominal penyaluran harus lebih dari 0.');
+        return;
+      }
+
+      var tanggalClean = formatSheetDateYmdGas_(src.tanggalPenyaluran) || Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyy-MM-dd');
+      var itemId = String(src.id || '').replace(/^'+/, '').trim();
+      var targetRow = itemId ? (existingMap[itemId] || -1) : -1;
+      if (!itemId) {
+        itemId = 'PKF-' + Date.now() + '-' + idxItem + '-' + Math.floor(Math.random() * 1000);
+      }
+
+      var sumberClean = String(src.sumber || '').trim().toLowerCase() === 'import' ? 'import' : 'manual';
+      var record = {
+        id: "'" + itemId,
+        daiId: "'" + daiIdClean,
+        namaDai: namaClean,
+        gender: genderClean,
+        rekeningBerkah: rekClean ? ("'" + rekClean) : '',
+        bulan: "'" + bulanClean,
+        tanggalPenyaluran: "'" + tanggalClean,
+        nominal: nominalNum,
+        keterangan: String(src.keterangan || '').trim(),
+        sumber: sumberClean,
+        createdAt: String(src.createdAt || '') || now,
+        createdBy: String(src.createdBy || '') || actorName,
+        updatedAt: now,
+        updatedBy: actorName
+      };
+
+      var rowValues = hm.headers.map(function(h) {
+        var k = String(h || '').trim();
+        var v = record[k];
+        return v === undefined || v === null ? '' : v;
+      });
+
+      if (targetRow >= 2) {
+        sheet.getRange(targetRow, 1, 1, rowValues.length).setValues([rowValues]);
+        existingMap[itemId] = targetRow;
+      } else {
+        rowsToAppend.push(rowValues);
+      }
+      savedIds.push(itemId);
+    });
+
+    if (rowsToAppend.length > 0) {
+      var startRow = Math.max(2, sheet.getLastRow() + 1);
+      sheet.getRange(startRow, 1, rowsToAppend.length, hm.headers.length).setValues(rowsToAppend);
+    }
+
+    if (savedIds.length === 0) {
+      return {
+        ok: false,
+        error: skippedErrors.length > 0 ? skippedErrors.slice(0, 5).join(' | ') : 'Tidak ada baris penyaluran yang valid untuk disimpan.'
+      };
+    }
+
+    var first = rawItems[0] || {};
+    logActivity_({
+      actorId: actorId,
+      actorName: actorName,
+      actorRole: actorRole,
+      module: 'Penyaluran Kafalah',
+      action: rawItems.length > 1 ? 'IMPORT' : 'TAMBAH',
+      targetId: String(first.daiId || savedIds[0] || ''),
+      summary: rawItems.length > 1
+        ? ('Impor/simpan ' + savedIds.length + ' transaksi Penyaluran Kafalah')
+        : ('Catat Penyaluran Kafalah Rp ' + Number(first.nominal || 0).toLocaleString('id-ID') + ' untuk ' + String(first.namaDai || first.daiId || '-') + ' (' + String(first.bulan || '-') + ')'),
+      status: 'BERHASIL'
+    });
+
+    var fresh = listPenyaluranKafalah_({ actorRole: actorRole, actorId: actorId });
+    return {
+      ok: true,
+      savedCount: savedIds.length,
+      savedIds: savedIds,
+      skippedErrors: skippedErrors,
+      items: fresh.items || [],
+      timestamp: nowWita_()
+    };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan data penyaluran kafalah: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deletePenyaluranKafalah_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var actorRole = String((payload && payload.actorRole) || '').trim().toLowerCase();
+    if (!isPenyaluranManagerRole_(actorRole)) {
+      return { ok: false, error: 'Akses ditolak: hanya Super Admin, Admin, dan Admin Muslimah yang dapat menghapus data penyaluran kafalah.' };
+    }
+    var targetId = String((payload && payload.id) || '').replace(/^'+/, '').trim();
+    if (!targetId) return { ok: false, error: 'ID data penyaluran kafalah kosong.' };
+    var ss = getSpreadsheet_();
+    var sheet = resolveSheet_(ss, 'PenyaluranKafalah');
+    if (!sheet || sheet.getLastRow() < 2) {
+      return { ok: true, items: [], timestamp: nowWita_() };
+    }
+    var hm = getHeaderMap_(sheet);
+    var idCol = hm.map.id !== undefined ? hm.map.id : 0;
+    var genderCol = hm.map.gender !== undefined ? hm.map.gender : -1;
+    var daiIdCol = hm.map.daiId !== undefined ? hm.map.daiId : -1;
+    var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+    var deleted = false;
+    for (var i = vals.length - 1; i >= 0; i--) {
+      if (String(vals[i][idCol] || '').replace(/^'+/, '').trim() === targetId) {
+        var rowGenderRaw = genderCol >= 0 ? String(vals[i][genderCol] || '').trim().toUpperCase() : '';
+        var rowDaiId = daiIdCol >= 0 ? String(vals[i][daiIdCol] || '').replace(/^'+/, '').trim() : '';
+        var rowGender = rowGenderRaw === 'P' ? 'P' : (rowGenderRaw === 'L' ? 'L' : (/^SDA/i.test(rowDaiId) ? 'P' : 'L'));
+        if (actorRole === 'admin' && rowGender !== 'L') {
+          return { ok: false, error: 'Akses ditolak: Admin hanya dapat menghapus penyaluran kafalah Dai Ikhwan.' };
+        }
+        if (actorRole === 'admin_muslimah' && rowGender !== 'P') {
+          return { ok: false, error: 'Akses ditolak: Admin Muslimah hanya dapat menghapus penyaluran kafalah Daiyah.' };
+        }
+        sheet.deleteRow(i + 2);
+        deleted = true;
+        break;
+      }
+    }
+
+    logActivity_({
+      actorId: String((payload && payload.actorId) || 'ADMIN'),
+      actorName: String((payload && payload.actorName) || 'Admin'),
+      actorRole: actorRole,
+      module: 'Penyaluran Kafalah',
+      action: 'HAPUS',
+      targetId: targetId,
+      summary: 'Hapus transaksi Penyaluran Kafalah ID ' + targetId + (deleted ? '' : ' (tidak ditemukan)'),
+      status: 'BERHASIL'
+    });
+
+    var fresh = listPenyaluranKafalah_({ actorRole: actorRole, actorId: String((payload && payload.actorId) || '') });
+    return {
+      ok: true,
+      deleted: deleted,
+      items: fresh.items || [],
+      timestamp: nowWita_()
+    };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menghapus data penyaluran kafalah: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function saveLeaveWithFiles_(payload) {
   var lock = LockService.getScriptLock();
   lock.waitLock(25000);
@@ -10906,6 +11369,42 @@ function dispatchPostActionWaNotification_(action, payload, result) {
       return;
     }
 
+    if (action === 'upsertPenyaluranKafalah') {
+      var pItems = Array.isArray(p.items) ? p.items : (p.item ? [p.item] : [p]);
+      if (pItems.length <= 5) {
+        pItems.forEach(function(item) {
+          if (!item) return;
+          var nomText = 'Rp ' + Number(item.nominal || 0).toLocaleString('id-ID');
+          enqueueWaNotification_('kafalah_update', {
+            daiId: item.daiId || '',
+            daiName: item.namaDai || '',
+            actorId: actorId || 'ADMIN',
+            actorName: actorName || 'Pengelola Kafalah',
+            actorRole: actorRole || 'super_admin',
+            menu: 'Penyaluran Kafalah',
+            aksi: 'Penyaluran Kafalah',
+            status: 'Disalurkan',
+            bulan: String(item.bulan || '-'),
+            ringkasan: 'Penyaluran kafalah bulan ' + String(item.bulan || '-') + ' sebesar ' + nomText + ' pada ' + String(item.tanggalPenyaluran || '-') + (item.rekeningBerkah ? ' ke Rek. Berkah ' + String(item.rekeningBerkah) : '') + (item.keterangan ? ' (' + String(item.keterangan) + ')' : '')
+          });
+        });
+      } else {
+        enqueueWaNotification_('kafalah_update', {
+          daiId: '',
+          daiName: pItems.length + ' Dai/Daiyah',
+          actorId: actorId || 'ADMIN',
+          actorName: actorName || 'Pengelola Kafalah',
+          actorRole: actorRole || 'super_admin',
+          menu: 'Penyaluran Kafalah',
+          aksi: 'Impor Massal Penyaluran Kafalah',
+          status: 'Berhasil',
+          bulan: String((pItems[0] && pItems[0].bulan) || '-'),
+          ringkasan: 'Impor massal ' + String((result && result.savedCount) || pItems.length) + ' transaksi penyaluran kafalah'
+        });
+      }
+      return;
+    }
+
     if (action === 'upsertKafalahTanggungan' || action === 'deleteKafalahTanggungan') {
       var tItem = Array.isArray(p.items) ? p.items[0] : (p.item || p);
       enqueueWaNotification_('tanggungan_update', {
@@ -11480,6 +11979,16 @@ function doPost(e) {
   }
   if (action === 'deleteKafalahTanggungan') {
     return finishWrite_(deleteKafalahTanggungan_(pObj));
+  }
+  // Penyaluran Kafalah Bulanan (22_Penyaluran_Kafalah)
+  if (action === 'listPenyaluranKafalah') {
+    return jsonOut_(listPenyaluranKafalah_(pObj));
+  }
+  if (action === 'upsertPenyaluranKafalah') {
+    return finishWrite_(upsertPenyaluranKafalah_(pObj));
+  }
+  if (action === 'deletePenyaluranKafalah') {
+    return finishWrite_(deletePenyaluranKafalah_(pObj));
   }
   if (action === 'getKafalahTanggunganConfig') {
     return jsonOut_(getKafalahTanggunganConfig_());

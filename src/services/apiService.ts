@@ -16,6 +16,7 @@ import type {
   DocumentCategoryItem,
   DocumentItem,
   DriveFolderEntry,
+  KafalahPenyaluranItem,
   KafalahRecord,
   KafalahTanggunganConfig,
   KafalahTanggunganRule,
@@ -1523,6 +1524,247 @@ export const apiService = {
       ok: false,
       items: localList,
       error: res.error || 'Dihapus sementara, namun gagal menyinkronkan ke pusat.',
+    };
+  },
+
+  /* --------------------------------------------------------------------------
+     PENYALURAN KAFALAH BULANAN (22_Penyaluran_Kafalah)
+     -------------------------------------------------------------------------- */
+  getCachedPenyaluranKafalah(): KafalahPenyaluranItem[] {
+    try {
+      const raw = localStorage.getItem('sapadai_penyaluran_kafalah_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          return parsed
+            .filter((x) => x && typeof x === 'object')
+            .map((x) => ({
+              id: String(x.id || '').trim(),
+              daiId: String(x.daiId || '').trim(),
+              namaDai: String(x.namaDai || '').trim(),
+              gender: x.gender === 'P' ? 'P' : 'L',
+              rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
+              bulan: String(x.bulan || '').trim(),
+              tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
+              nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+              keterangan: String(x.keterangan || '').trim(),
+              sumber: x.sumber === 'import' ? 'import' : 'manual',
+              createdAt: String(x.createdAt || ''),
+              createdBy: String(x.createdBy || ''),
+              updatedAt: String(x.updatedAt || ''),
+              updatedBy: String(x.updatedBy || ''),
+            }));
+        }
+      }
+    } catch {
+      // ignore
+    }
+    return [];
+  },
+
+  async listPenyaluranKafalah(actor?: {
+    actorId?: string;
+    actorRole?: string;
+    bulan?: string;
+  }): Promise<{
+    ok: boolean;
+    items: KafalahPenyaluranItem[];
+    error?: string;
+  }> {
+    const cfg = this.getConfig();
+    const cachedItems = this.getCachedPenyaluranKafalah();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, items: cachedItems };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const qs = new URLSearchParams({
+        action: 'listPenyaluranKafalah',
+        _t: String(Date.now()),
+      });
+      if (actor?.actorRole) qs.set('actorRole', actor.actorRole);
+      if (actor?.actorId) qs.set('actorId', actor.actorId);
+      if (actor?.bulan) qs.set('bulan', actor.bulan);
+      const res = await fetch(`${cfg.gasEndpointUrl}${sep}${qs.toString()}`, {
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && Array.isArray(json.items)) {
+          const cleanItems: KafalahPenyaluranItem[] = json.items
+            .filter((x: unknown) => x && typeof x === 'object')
+            .map((x: Partial<KafalahPenyaluranItem>) => ({
+              id: String(x.id || '').trim(),
+              daiId: String(x.daiId || '').trim(),
+              namaDai: String(x.namaDai || '').trim(),
+              gender: x.gender === 'P' ? 'P' : 'L',
+              rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
+              bulan: String(x.bulan || '').trim(),
+              tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
+              nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+              keterangan: String(x.keterangan || '').trim(),
+              sumber: x.sumber === 'import' ? 'import' : 'manual',
+              createdAt: String(x.createdAt || ''),
+              createdBy: String(x.createdBy || ''),
+              updatedAt: String(x.updatedAt || ''),
+              updatedBy: String(x.updatedBy || ''),
+            }));
+          if (!actor?.bulan) {
+            try {
+              localStorage.setItem('sapadai_penyaluran_kafalah_v1', JSON.stringify(cleanItems));
+            } catch {
+              // ignore
+            }
+          }
+          return { ok: true, items: cleanItems };
+        }
+      }
+    } catch {
+      // fallback to cache
+    }
+    return { ok: false, items: cachedItems };
+  },
+
+  async upsertPenyaluranKafalah(
+    itemsInput: KafalahPenyaluranItem | KafalahPenyaluranItem[],
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{
+    ok: boolean;
+    items: KafalahPenyaluranItem[];
+    savedCount?: number;
+    skippedErrors?: string[];
+    error?: string;
+  }> {
+    const batch: KafalahPenyaluranItem[] = (Array.isArray(itemsInput) ? itemsInput : [itemsInput]).map(
+      (x) => ({
+        id: String(x.id || '').trim() || `PKF-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+        daiId: String(x.daiId || '').trim(),
+        namaDai: String(x.namaDai || '').trim(),
+        gender: x.gender === 'P' ? 'P' : 'L',
+        rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
+        bulan: String(x.bulan || '').trim(),
+        tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
+        nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+        keterangan: String(x.keterangan || '').trim(),
+        sumber: x.sumber === 'import' ? 'import' : 'manual',
+        createdAt: x.createdAt || '',
+        createdBy: x.createdBy || actor?.actorName || '',
+        updatedAt: x.updatedAt || '',
+        updatedBy: actor?.actorName || '',
+      })
+    );
+
+    const localList = [...this.getCachedPenyaluranKafalah()];
+    for (const entry of batch) {
+      const idx = localList.findIndex((x) => x.id === entry.id);
+      if (idx >= 0) localList[idx] = entry;
+      else localList.unshift(entry);
+    }
+    try {
+      localStorage.setItem('sapadai_penyaluran_kafalah_v1', JSON.stringify(localList));
+    } catch {
+      // ignore
+    }
+
+    const res = await this.postToGasIfEnabled('upsertPenyaluranKafalah', {
+      items: batch,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+
+    if (res.ok && res.data && Array.isArray(res.data.items)) {
+      const synced: KafalahPenyaluranItem[] = res.data.items.map(
+        (x: Partial<KafalahPenyaluranItem>) => ({
+          id: String(x.id || '').trim(),
+          daiId: String(x.daiId || '').trim(),
+          namaDai: String(x.namaDai || '').trim(),
+          gender: x.gender === 'P' ? 'P' : 'L',
+          rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
+          bulan: String(x.bulan || '').trim(),
+          tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
+          nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+          keterangan: String(x.keterangan || '').trim(),
+          sumber: x.sumber === 'import' ? 'import' : 'manual',
+          createdAt: String(x.createdAt || ''),
+          createdBy: String(x.createdBy || ''),
+          updatedAt: String(x.updatedAt || ''),
+          updatedBy: String(x.updatedBy || ''),
+        })
+      );
+      try {
+        localStorage.setItem('sapadai_penyaluran_kafalah_v1', JSON.stringify(synced));
+      } catch {
+        // ignore
+      }
+      return {
+        ok: true,
+        items: synced,
+        savedCount: Number(res.data.savedCount || batch.length),
+        skippedErrors: Array.isArray(res.data.skippedErrors) ? res.data.skippedErrors : [],
+      };
+    }
+
+    return {
+      ok: false,
+      items: localList,
+      error: res.error || 'Tersimpan sementara di perangkat ini, namun gagal menyinkronkan ke Sheet 22_Penyaluran_Kafalah.',
+    };
+  },
+
+  async deletePenyaluranKafalah(
+    id: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{
+    ok: boolean;
+    items: KafalahPenyaluranItem[];
+    error?: string;
+  }> {
+    const localList = this.getCachedPenyaluranKafalah().filter((x) => x.id !== id);
+    try {
+      localStorage.setItem('sapadai_penyaluran_kafalah_v1', JSON.stringify(localList));
+    } catch {
+      // ignore
+    }
+
+    const res = await this.postToGasIfEnabled('deletePenyaluranKafalah', {
+      id,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+
+    if (res.ok && res.data && Array.isArray(res.data.items)) {
+      const synced: KafalahPenyaluranItem[] = res.data.items.map(
+        (x: Partial<KafalahPenyaluranItem>) => ({
+          id: String(x.id || '').trim(),
+          daiId: String(x.daiId || '').trim(),
+          namaDai: String(x.namaDai || '').trim(),
+          gender: x.gender === 'P' ? 'P' : 'L',
+          rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
+          bulan: String(x.bulan || '').trim(),
+          tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
+          nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+          keterangan: String(x.keterangan || '').trim(),
+          sumber: x.sumber === 'import' ? 'import' : 'manual',
+          createdAt: String(x.createdAt || ''),
+          createdBy: String(x.createdBy || ''),
+          updatedAt: String(x.updatedAt || ''),
+          updatedBy: String(x.updatedBy || ''),
+        })
+      );
+      try {
+        localStorage.setItem('sapadai_penyaluran_kafalah_v1', JSON.stringify(synced));
+      } catch {
+        // ignore
+      }
+      return { ok: true, items: synced };
+    }
+
+    return {
+      ok: false,
+      items: localList,
+      error: res.error || 'Dihapus sementara, namun gagal menyinkronkan ke Sheet 22_Penyaluran_Kafalah.',
     };
   },
 
