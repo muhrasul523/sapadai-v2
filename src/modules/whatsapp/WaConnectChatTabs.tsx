@@ -607,18 +607,11 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
       }
     }
 
-    const headerSig = qrImageUrl.startsWith('data:')
-      ? qrImageUrl.slice(0, Math.min(36, qrImageUrl.indexOf(',') > 0 ? qrImageUrl.indexOf(',') : 36))
-      : qrImageUrl.startsWith('http')
-        ? 'remote-url'
-        : 'unknown';
-    const lenInfo = qrImageUrl.length;
-
     setQrImageUrl('');
     setQrRenderSource('none');
     setQrCountdownSec(0);
     setQrMessage(
-      `Gambar QR tidak dapat didekode browser (${headerSig}, ${lenInfo} karakter). Pastikan Code.gs terbaru sudah di-deploy (New version), lalu klik "Tampilkan QR Code".`
+      'Gambar QR belum dapat dimuat saat ini. Silakan klik "Tampilkan QR Code" kembali beberapa saat lagi.'
     );
   };
 
@@ -694,10 +687,10 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         setQrFallbackString('');
         setQrRenderSource('none');
         setQrCountdownSec(0);
-        onToast('Kredensial Wapisender berhasil disimpan aman di Script Properties server.');
+        onToast('Pengaturan perangkat WhatsApp berhasil disimpan dengan aman.');
         await onRefreshStatus();
       } else {
-        onToast(res.message || 'Gagal menyimpan kredensial Wapisender ke server.');
+        onToast(res.message || 'Gagal menyimpan pengaturan perangkat WhatsApp.');
       }
     } finally {
       setSavingCred(false);
@@ -737,7 +730,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
 
   const handleCopyWebhookUrl = () => {
     if (!computedWebhookUrl) {
-      onToast('Endpoint server GAS belum dikonfigurasi di menu Pengaturan.');
+      onToast('Tautan layanan pusat belum diatur di menu Pengaturan.');
       return;
     }
     navigator.clipboard.writeText(computedWebhookUrl).catch(() => {});

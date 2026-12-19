@@ -2446,7 +2446,7 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
                   checked={autoMonitorAudit}
                   onChange={(e) => setAutoMonitorAudit(e.target.checked)}
                 />
-                Otomatis daftarkan ke Matriks Audit Grup Terpantau (Sheet 19_WA_Grup_Aturan)
+                Otomatis daftarkan ke Matriks Audit Grup Terpantau
               </label>
             </div>
           </div>

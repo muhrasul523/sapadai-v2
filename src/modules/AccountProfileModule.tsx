@@ -27,6 +27,7 @@ import { formatDateId, normalizeWhatsApp, roleLabel } from '../utils/formatters'
 
 interface AccountManagementProps {
   currentUser: UserAccount;
+  isMaintenanceReadOnly?: boolean;
   gateway?: Partial<WaGatewaySettings>;
   onSnapshotUpdated?: (snapshot: SapadaiStateSnapshot) => void;
   onNotificationLogged?: (entry: NotificationLogEntry) => void;
@@ -37,10 +38,11 @@ interface AccountManagementProps {
 /**
  * Menu Akun Dai — Khusus Dai & Daiyah (Layanan Mandiri Akun Sendiri).
  * Mendukung 3 layanan inti: Ganti WA (+ Sandi), Ganti / Lupa Kata Sandi, Cek Akun,
- * serta menampilkan Riwayat Perubahan Akun milik sendiri dari Sheet 03_Akun_Riwayat.
+ * serta menampilkan Riwayat Perubahan Akun milik sendiri.
  */
 export const AccountManagementView: React.FC<AccountManagementProps> = ({
   currentUser,
+  isMaintenanceReadOnly = false,
   gateway,
   onSnapshotUpdated,
   onNotificationLogged,
@@ -165,14 +167,30 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
       </div>
 
       {/* Portal 3-Tab Manajemen Akun Mandiri (Terkunci ke Akun Pengguna Aktif) */}
-      <SelfServiceAccountPortal
-        lockedUser={currentUser}
-        initialTab="ganti_sandi"
-        gateway={gateway}
-        onSnapshotUpdated={handleWrappedSnapshotUpdated}
-        onNotificationLogged={onNotificationLogged}
-        onToast={onToast}
-      />
+      {isMaintenanceReadOnly ? (
+        <div className="rounded-2xl border border-amber-300 bg-amber-50/80 p-5 flex items-start gap-3">
+          <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center shrink-0">
+            <ShieldAlert className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <p className="text-sm font-extrabold text-amber-950">
+              Perubahan Akun Dinonaktifkan Sementara
+            </p>
+            <p className="text-xs text-amber-900/90 leading-relaxed">
+              Selama masa pemeliharaan aplikasi, penggantian nomor WhatsApp dan kata sandi ditutup sementara. Anda tetap dapat melihat informasi akun dan riwayat perubahan di bawah ini.
+            </p>
+          </div>
+        </div>
+      ) : (
+        <SelfServiceAccountPortal
+          lockedUser={currentUser}
+          initialTab="ganti_sandi"
+          gateway={gateway}
+          onSnapshotUpdated={handleWrappedSnapshotUpdated}
+          onNotificationLogged={onNotificationLogged}
+          onToast={onToast}
+        />
+      )}
 
       {/* Riwayat Edit & Perubahan Akun Milik Sendiri (03_Akun_Riwayat) */}
       <div className="surface-card overflow-hidden">

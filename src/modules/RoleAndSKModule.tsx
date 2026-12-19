@@ -1971,7 +1971,7 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
                     }}
                   >
                     <SortableHeader label="Kode" sortKey="kode" activeKey={unitTableSort.key} direction={unitTableSort.dir} onToggle={toggleUnitTableSort} className="py-3 px-5 font-semibold w-28" />
-                    <SortableHeader label="Nama Unit (Sheet Unit)" sortKey="unit" activeKey={unitTableSort.key} direction={unitTableSort.dir} onToggle={toggleUnitTableSort} className="py-3 px-4 font-semibold" />
+                    <SortableHeader label="Nama Unit Penugasan" sortKey="unit" activeKey={unitTableSort.key} direction={unitTableSort.dir} onToggle={toggleUnitTableSort} className="py-3 px-4 font-semibold" />
                     <th className="py-3 px-5 font-semibold text-right">Hapus</th>
                   </tr>
                 </thead>
@@ -2021,7 +2021,7 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
             ? 'Tambah Dai / Daiyah & Penempatan Baru'
             : 'Pengaturan & Mutasi Penempatan Dai / Daiyah'
         }
-        subtitle="Semua pilihan wilayah memakai Kode Wilayah resmi (JSON). Tekan Enter untuk simpan atau Esc untuk tutup."
+        subtitle="Semua pilihan wilayah memakai daftar wilayah resmi. Tekan Enter untuk simpan atau Esc untuk tutup."
         maxWidthClass="max-w-2xl"
         onSubmit={handleSubmitPlacement}
         footer={

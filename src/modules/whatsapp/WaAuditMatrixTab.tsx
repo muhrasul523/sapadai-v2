@@ -270,7 +270,7 @@ export const WaAuditMatrixTab: React.FC<WaAuditMatrixTabProps> = ({
       if (res.ok) {
         onAuditConfigUpdated(res.groupRules, res.specialContacts);
         setRuleModalOpen(false);
-        onToast('Aturan Audit Grup tersimpan ke Sheet 19_WA_Grup_Aturan.');
+        onToast('Aturan Audit Grup berhasil disimpan.');
         void onLoadGroupDetail(ruleForm.groupJid.trim());
       } else {
         onToast(res.error || 'Gagal menyimpan aturan grup.');
@@ -314,7 +314,7 @@ export const WaAuditMatrixTab: React.FC<WaAuditMatrixTabProps> = ({
         onAuditConfigUpdated(res.groupRules, res.specialContacts);
         setSpecialModalOpen(false);
         setSpecialForm({ nama: '', wa: '', jabatan: '', catatan: '' });
-        onToast('Kontak Orang Khusus berhasil disimpan ke Sheet 19_WA_Grup_Aturan.');
+        onToast('Kontak Orang Khusus berhasil disimpan.');
       } else {
         onToast(res.error || 'Gagal menyimpan kontak khusus.');
       }

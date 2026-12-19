@@ -33,6 +33,7 @@ import type {
   LeaveRequest,
   LeaveUploadFile,
   LoginAuthResponse,
+  MaintenanceConfig,
   MonthlyReport,
   PlacementHistoryItem,
   PlacementUnitItem,
@@ -76,6 +77,84 @@ import {
   mergeFlatProfileIntoUser,
 } from '../utils/profileHelpers';
 import { normalizeKelompokDai } from '../utils/kelompokHelpers';
+import {
+  DEFAULT_MAINTENANCE_CONFIG,
+  normalizeMaintenanceConfig,
+} from '../components/MaintenanceNotice';
+
+const MAINTENANCE_CONFIG_CACHE_KEY = 'sapadai_maintenance_config_v1';
+
+const MAINTENANCE_CLIENT_READ_EXEMPT = new Set<string>([
+  'processLogin',
+  'getMaintenanceConfig',
+  'saveMaintenanceConfig',
+  'getUiExperienceConfig',
+  'getLeaveConfig',
+  'getKinerjaInit',
+  'checkKinerjaBulan',
+  'listKinerjaReports',
+  'listKinerjaVerifikasi',
+  'getVerifikatorAssignments',
+  'getKinerjaScoringConfig',
+  'listKafalahTanggungan',
+  'listPenyaluranKafalah',
+  'getKafalahTanggunganConfig',
+  'getDriveFolders',
+  'listAdmins',
+  'listKelompokDai',
+  'getAccountsList',
+  'listAccountEditHistory',
+  'getActivityLogs',
+  'waGetStatus',
+  'waListGroups',
+  'waGetGroupDetail',
+  'getWaAuditConfig',
+  'waGetLiveChats',
+  'waGetGroupActivityStats',
+  'getWaNotifConfig',
+  'getWaNotifQueue',
+  'previewKinerjaReminder',
+  'accountCheckWaForPassword',
+  'accountSendInfo',
+]);
+
+function readSessionActorQuick(): { userId: string; role: string } {
+  try {
+    const raw = localStorage.getItem('sapadai_session_v1');
+    if (raw) {
+      const parsed = JSON.parse(raw) as { userId?: string; role?: string };
+      return {
+        userId: String(parsed.userId || '').trim(),
+        role: String(parsed.role || 'public').trim().toLowerCase(),
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { userId: '', role: 'public' };
+}
+
+function loadCachedMaintenanceConfigSafe(): MaintenanceConfig {
+  try {
+    const raw = localStorage.getItem(MAINTENANCE_CONFIG_CACHE_KEY);
+    if (raw) {
+      return normalizeMaintenanceConfig(JSON.parse(raw) as Partial<MaintenanceConfig>);
+    }
+  } catch {
+    // ignore
+  }
+  return { ...DEFAULT_MAINTENANCE_CONFIG };
+}
+
+function saveCachedMaintenanceConfigSafe(cfg: Partial<MaintenanceConfig> | null | undefined): MaintenanceConfig {
+  const normalized = normalizeMaintenanceConfig(cfg);
+  try {
+    localStorage.setItem(MAINTENANCE_CONFIG_CACHE_KEY, JSON.stringify(normalized));
+  } catch {
+    // ignore
+  }
+  return normalized;
+}
 
 export const SUPER_ADMIN_PRIMARY_ID = 'SDI140420260100';
 export const DEFAULT_DRIVE_FOLDERS: DriveFolderEntry[] = [
@@ -454,7 +533,7 @@ export const apiService = {
     if (!url || !url.startsWith('https://script.google.com/')) {
       return {
         ok: false,
-        message: 'Masukkan URL Web App Google Apps Script yang valid (https://script.google.com/macros/s/.../exec).',
+        message: 'Masukkan tautan layanan data yang valid.',
       };
     }
     try {
@@ -462,17 +541,17 @@ export const apiService = {
         cache: 'no-store',
       });
       if (!res.ok) {
-        return { ok: false, message: `Server merespons dengan status HTTP ${res.status}.` };
+        return { ok: false, message: 'Layanan sedang tidak merespons. Silakan coba beberapa saat lagi.' };
       }
       const data = await res.json();
       if (data?.ok) {
-        return { ok: true, message: `Terhubung ke ${data.app || 'SAPADAI GAS API'} (${data.timestamp || 'OK'}).` };
+        return { ok: true, message: `Koneksi layanan data aktif (${data.timestamp || 'Siap'}).` };
       }
-      return { ok: false, message: data?.error || 'Respons GAS tidak sesuai format SAPADAI.' };
+      return { ok: false, message: data?.error || 'Respons layanan belum sesuai format aplikasi.' };
     } catch {
       return {
         ok: false,
-        message: 'Gagal menghubungi endpoint GAS. Pastikan Web App di-deploy dengan akses "Anyone" dan URL sudah benar.',
+        message: 'Gagal terhubung ke layanan data. Pastikan tautan sudah benar dan akses publik diaktifkan.',
       };
     }
   },
@@ -482,6 +561,7 @@ export const apiService = {
     documents?: DocumentItem[];
     contacts?: ContactPerson[];
     units?: PlacementUnitItem[];
+    maintenanceConfig?: MaintenanceConfig;
   } | null> {
     const cfg = this.getConfig();
     if (!cfg.gasEndpointUrl) return null;
@@ -497,11 +577,15 @@ export const apiService = {
       const branding = json.data.branding
         ? saveBrandingLocal(json.data.branding as Partial<AppBrandingSettings>)
         : undefined;
+      const maintenanceConfig = json.data.maintenanceConfig
+        ? saveCachedMaintenanceConfigSafe(json.data.maintenanceConfig as Partial<MaintenanceConfig>)
+        : undefined;
       return {
         branding,
         documents: Array.isArray(json.data.documents) ? json.data.documents : undefined,
         contacts: Array.isArray(json.data.contacts) ? json.data.contacts : undefined,
         units: Array.isArray(json.data.units) && json.data.units.length > 0 ? json.data.units : undefined,
+        maintenanceConfig,
       };
     } catch {
       return null;
@@ -586,6 +670,11 @@ export const apiService = {
               branding: json.data.branding
                 ? saveBrandingLocal(json.data.branding as Partial<AppBrandingSettings>)
                 : loadBranding(),
+              maintenanceConfig: json.data.maintenanceConfig
+                ? saveCachedMaintenanceConfigSafe(
+                    json.data.maintenanceConfig as Partial<MaintenanceConfig>
+                  )
+                : loadCachedMaintenanceConfigSafe(),
               activityLogs: Array.isArray(json.data.activityLogs)
                 ? json.data.activityLogs
                 : prevSnap.activityLogs || [],
@@ -708,6 +797,23 @@ export const apiService = {
     payload: unknown
   ): Promise<{ ok: boolean; error?: string; data?: Record<string, unknown> }> {
     const cfg = this.getConfig();
+    const sessionActor = readSessionActorQuick();
+    const isSuperAdminActor =
+      sessionActor.role === 'super_admin' ||
+      sessionActor.userId.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
+
+    // Penjaga cepat sisi perangkat: tolak pengiriman/perubahan data bagi non-Super Admin saat Mode Pemeliharaan aktif
+    if (!isSuperAdminActor && !MAINTENANCE_CLIENT_READ_EXEMPT.has(action)) {
+      const cachedMaint = loadCachedMaintenanceConfigSafe();
+      if (cachedMaint.enabled) {
+        return {
+          ok: false,
+          error:
+            'Mohon maaf, aplikasi sedang dalam pemeliharaan. Pengisian dan perubahan data sementara tidak dapat dilakukan.',
+        };
+      }
+    }
+
     if (!cfg.gasEndpointUrl) return { ok: true };
     try {
       const res = await fetch(cfg.gasEndpointUrl, {
@@ -715,6 +821,8 @@ export const apiService = {
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
         body: JSON.stringify({
           action,
+          _actorRole: sessionActor.role || undefined,
+          _actorId: sessionActor.userId || undefined,
           adminToken: cfg.apiToken || undefined,
           token: cfg.apiToken || undefined,
           payload,
@@ -726,6 +834,9 @@ export const apiService = {
         json = JSON.parse(text);
       } catch {
         return { ok: false, error: 'Layanan sedang sibuk. Silakan coba beberapa saat lagi.' };
+      }
+      if (json.maintenanceConfig && typeof json.maintenanceConfig === 'object') {
+        saveCachedMaintenanceConfigSafe(json.maintenanceConfig as Partial<MaintenanceConfig>);
       }
       if (json.ok) {
         this.saveConfig({ lastSyncedAt: new Date().toISOString() });
@@ -747,13 +858,13 @@ export const apiService = {
   }): Promise<{ ok: boolean; message: string }> {
     const cfg = this.getConfig();
     if (!cfg.gasEndpointUrl) {
-      return { ok: false, message: 'Masukkan dan simpan URL Web App GAS terlebih dahulu.' };
+      return { ok: false, message: 'Masukkan dan simpan tautan layanan data terlebih dahulu.' };
     }
     const res = await this.postToGasIfEnabled('saveGatewayConfig', payload);
     if (res.ok) {
-      return { ok: true, message: 'Konfigurasi Wapisender & Email berhasil disimpan ke Script Properties GAS.' };
+      return { ok: true, message: 'Pengaturan WhatsApp dan Email berhasil disimpan.' };
     }
-    return { ok: false, message: res.error || 'Gagal menyinkronkan konfigurasi ke GAS.' };
+    return { ok: false, message: res.error || 'Gagal menyimpan pengaturan. Silakan coba kembali.' };
   },
 
   // --- CRUD Mutations (update local store immediately + sync GAS if configured) ---
@@ -852,19 +963,19 @@ export const apiService = {
         return {
           branding: saved,
           synced: true,
-          message: 'Identitas aplikasi, logo, favicon & preview link tersimpan ke Google Sheets.',
+          message: 'Identitas aplikasi, logo, dan gambar pratinjau berhasil disimpan.',
         };
       }
       return {
         branding: saved,
         synced: false,
-        message: `Sinkronisasi GAS gagal: ${res.error || 'Periksa endpoint GAS.'}`,
+        message: `Gagal menyimpan perubahan: ${res.error || 'Silakan coba beberapa saat lagi.'}`,
       };
     }
     return {
       branding: saved,
       synced: true,
-      message: 'Identitas aplikasi, logo, favicon & preview link berhasil diperbarui.',
+      message: 'Identitas aplikasi, logo, dan gambar pratinjau berhasil diperbarui.',
     };
   },
 
@@ -1353,7 +1464,75 @@ export const apiService = {
       config: localSaved,
       error:
         res.error ||
-        'Tersimpan di perangkat ini. Perbarui deploy Code.gs (New Version) agar tersimpan ke Sheet 17_Pengaturan_Sistem.',
+        'Tersimpan sementara di perangkat ini, namun belum tersinkron ke layanan pusat.',
+    };
+  },
+
+  /* --------------------------------------------------------------------------
+     MODE PEMELIHARAAN APLIKASI (KHUSUS SUPER ADMIN)
+     -------------------------------------------------------------------------- */
+  getCachedMaintenanceConfig(): MaintenanceConfig {
+    return loadCachedMaintenanceConfigSafe();
+  },
+
+  async getMaintenanceConfig(): Promise<{
+    ok: boolean;
+    config: MaintenanceConfig;
+    error?: string;
+  }> {
+    const cfg = this.getConfig();
+    const cached = loadCachedMaintenanceConfigSafe();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, config: cached };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=getMaintenanceConfig&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = await res.json();
+        if (json?.ok && json.config && typeof json.config === 'object') {
+          const next = saveCachedMaintenanceConfigSafe(
+            json.config as Partial<MaintenanceConfig>
+          );
+          return { ok: true, config: next };
+        }
+      }
+    } catch {
+      // gunakan data terakhir di perangkat
+    }
+    return { ok: false, config: cached };
+  },
+
+  async saveMaintenanceConfig(
+    config: MaintenanceConfig,
+    actor?: { actorId?: string; actorName?: string }
+  ): Promise<{ ok: boolean; config: MaintenanceConfig; error?: string }> {
+    const normalized = normalizeMaintenanceConfig(config);
+    const res = await this.postToGasIfEnabled('saveMaintenanceConfig', {
+      config: normalized,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: 'super_admin',
+    });
+    if (res.ok && res.data && res.data.config) {
+      const synced = saveCachedMaintenanceConfigSafe(
+        res.data.config as Partial<MaintenanceConfig>
+      );
+      return { ok: true, config: synced };
+    }
+    if (res.ok) {
+      const savedLocal = saveCachedMaintenanceConfigSafe(normalized);
+      return { ok: true, config: savedLocal };
+    }
+    return {
+      ok: false,
+      config: loadCachedMaintenanceConfigSafe(),
+      error:
+        res.error ||
+        'Gagal menyimpan pengaturan Mode Pemeliharaan. Silakan coba lagi.',
     };
   },
 
@@ -1709,7 +1888,7 @@ export const apiService = {
     return {
       ok: false,
       items: localList,
-      error: res.error || 'Tersimpan sementara di perangkat ini, namun gagal menyinkronkan ke Sheet 22_Penyaluran_Kafalah.',
+      error: res.error || 'Data penyaluran kafalah belum tersimpan ke pusat. Silakan coba kembali.',
     };
   },
 
@@ -1765,7 +1944,7 @@ export const apiService = {
     return {
       ok: false,
       items: localList,
-      error: res.error || 'Dihapus sementara, namun gagal menyinkronkan ke Sheet 22_Penyaluran_Kafalah.',
+      error: res.error || 'Data belum dapat dihapus dari penyimpanan pusat. Silakan coba kembali.',
     };
   },
 
@@ -1975,9 +2154,19 @@ export const apiService = {
         this.saveLocalSnapshot(snap);
         return { ok: true, user: serverUser, source: 'gas' };
       }
+      if (json?.maintenanceConfig && typeof json.maintenanceConfig === 'object') {
+        saveCachedMaintenanceConfigSafe(
+          json.maintenanceConfig as Partial<MaintenanceConfig>
+        );
+      }
       return {
         ok: false,
         error: json?.error || json?.message || 'Nomor WhatsApp, email, atau kata sandi tidak sesuai.',
+        maintenanceBlocked: Boolean(json?.maintenanceBlocked),
+        maintenanceConfig:
+          json?.maintenanceConfig && typeof json.maintenanceConfig === 'object'
+            ? normalizeMaintenanceConfig(json.maintenanceConfig as Partial<MaintenanceConfig>)
+            : undefined,
         source: 'gas',
       };
     } catch {
@@ -3165,9 +3354,9 @@ export const apiService = {
           }
           return { ok: true, data };
         }
-        return { ok: false, error: json?.error || 'Respons getKinerjaInit tidak valid.' };
+        return { ok: false, error: json?.error || 'Data pengaturan laporan kinerja belum dapat dimuat.' };
       }
-      return { ok: false, error: `HTTP ${res.status}` };
+      return { ok: false, error: 'Layanan sedang sibuk. Silakan coba beberapa saat lagi.' };
     } catch {
       return { ok: false, error: 'Gagal memuat jadwal dan pengaturan laporan kinerja.' };
     }
@@ -3930,7 +4119,7 @@ export const apiService = {
         items: localList,
         error:
           res.error ||
-          'Gagal menyimpan Kelompok Dai ke Google Sheets. Pastikan Code.gs sudah di-deploy versi baru.',
+          'Gagal menyimpan Kelompok Dai. Silakan coba beberapa saat lagi.',
       };
     }
 
@@ -4907,7 +5096,7 @@ export const apiService = {
     if (res.ok && res.data) {
       return {
         ok: true,
-        message: String(res.data.message || 'Trigger otomatis GAS berhasil disinkronkan.'),
+        message: String(res.data.message || 'Jadwal pengiriman otomatis berhasil disinkronkan.'),
         triggers: res.data.triggers as
           | { queueTriggerActive: boolean; reminderTriggerActive: boolean }
           | undefined,
@@ -4915,7 +5104,7 @@ export const apiService = {
     }
     return {
       ok: false,
-      error: String((res.data && res.data.error) || res.error || 'Gagal menyinkronkan trigger otomatis GAS.'),
+      error: String((res.data && res.data.error) || res.error || 'Gagal menyinkronkan jadwal pengiriman otomatis.'),
     };
   },
 };

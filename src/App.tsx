@@ -3,6 +3,10 @@ import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { AppShell, ROLE_LABELS, SIDEBAR_NAV_ITEMS } from './components/AppShell';
 import { LoginModal } from './components/LoginModal';
+import {
+  MaintenanceBanner,
+  MaintenanceFullScreenGate,
+} from './components/MaintenanceNotice';
 import { OfflineIndicator } from './components/PWAInstallControl';
 import { PublicLandingPage } from './components/PublicLandingPage';
 import { SmartLoader } from './components/SmartLoader';
@@ -143,6 +147,11 @@ export default function App() {
   const [uiExperienceConfig, setUiExperienceConfig] = useState<UiExperienceConfig>(() =>
     apiService.getCachedUiExperienceConfig()
   );
+  const [maintenanceConfig, setMaintenanceConfig] = useState(() =>
+    apiService.getCachedMaintenanceConfig()
+  );
+  const [checkingMaintenance, setCheckingMaintenance] = useState(false);
+  const [openMaintenanceTabNonce, setOpenMaintenanceTabNonce] = useState(0);
   const {
     theme,
     paletteId,
@@ -281,10 +290,11 @@ export default function App() {
       setIsBootstrapping(false);
     });
 
-    // Fast ~1s public hydration so brand-new browsers immediately get latest logo, branding, docs & contacts
+    // Fast ~1s public hydration so brand-new browsers immediately get latest logo, branding, docs, contacts & maintenance
     void apiService.fetchPublicBootstrap().then((pub) => {
       if (cancelled || liveArrived || !pub) return;
       if (pub.branding) setBranding(pub.branding);
+      if (pub.maintenanceConfig) setMaintenanceConfig(pub.maintenanceConfig);
       setSnapshot((prev) => ({
         ...prev,
         documents: pub.documents ?? prev.documents,
@@ -292,6 +302,13 @@ export default function App() {
         units: pub.units ?? prev.units,
         branding: pub.branding ?? prev.branding,
       }));
+    });
+
+    // Pastikan status Mode Pemeliharaan selalu segar di semua perangkat
+    void apiService.getMaintenanceConfig().then((mRes) => {
+      if (!cancelled && mRes.config) {
+        setMaintenanceConfig(mRes.config);
+      }
     });
 
     // Load live Laporan Kinerja schedule, reports & verification status for Dashboard & Kinerja module
@@ -353,6 +370,9 @@ export default function App() {
         }
         if (res.data.branding) {
           setBranding(res.data.branding);
+        }
+        if (res.data.maintenanceConfig) {
+          setMaintenanceConfig(res.data.maintenanceConfig);
         }
         if (res.notice) showToast(res.notice);
         setIsBootstrapping(false);
@@ -1111,6 +1131,61 @@ export default function App() {
     (session.role === 'dai' || session.role === 'daiyah') &&
     String(currentUser.statusKeaktifan || '').trim().toLowerCase() !== 'aktif';
 
+  const isSuperAdminSession =
+    session.role === 'super_admin' ||
+    currentUser.id.trim().toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
+  const isMaintenanceBlockLoginForUser = Boolean(
+    maintenanceConfig.enabled &&
+      maintenanceConfig.mode === 'block_login' &&
+      !isSuperAdminSession
+  );
+  const isMaintenanceReadOnlyForUser = Boolean(
+    maintenanceConfig.enabled &&
+      maintenanceConfig.mode === 'read_only' &&
+      !isSuperAdminSession
+  );
+  const isWriteLockedNonSuper = isInactiveDaiAccount || isMaintenanceReadOnlyForUser;
+
+  const handleRefreshMaintenanceStatus = useCallback(async () => {
+    setCheckingMaintenance(true);
+    try {
+      const res = await apiService.getMaintenanceConfig();
+      if (res.config) {
+        setMaintenanceConfig(res.config);
+        if (!res.config.enabled) {
+          showToast('Pemeliharaan telah selesai. Aplikasi kini beroperasi normal kembali.');
+        } else {
+          showToast('Mode pemeliharaan masih berlangsung. Silakan periksa kembali beberapa saat lagi.');
+        }
+      }
+    } finally {
+      setCheckingMaintenance(false);
+    }
+  }, [showToast]);
+
+  const handleSaveMaintenanceConfig = useCallback(
+    async (nextCfg: typeof maintenanceConfig) => {
+      const res = await apiService.saveMaintenanceConfig(nextCfg, {
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+      });
+      setMaintenanceConfig(res.config);
+      if (res.ok) {
+        showToast(
+          res.config.enabled
+            ? res.config.mode === 'block_login'
+              ? 'Mode Pemeliharaan aktif: akses masuk ditutup sementara untuk pengguna.'
+              : 'Mode Pemeliharaan aktif: pengguna masuk dalam mode baca saja.'
+            : 'Mode Pemeliharaan dimatikan. Aplikasi kembali beroperasi normal.'
+        );
+        return true;
+      }
+      showToast(res.error || 'Gagal menyimpan pengaturan Mode Pemeliharaan.');
+      return false;
+    },
+    [currentUser.id, currentUser.namaLengkap, showToast]
+  );
+
   const renderActiveStandardModule = () => {
     if (session.role === 'public') return null;
 
@@ -1121,6 +1196,10 @@ export default function App() {
             role={session.role}
             currentUser={currentUser}
             isInactiveAccount={isInactiveDaiAccount}
+            maintenanceConfig={maintenanceConfig}
+            isMaintenanceReadOnly={isMaintenanceReadOnlyForUser}
+            onRefreshMaintenance={handleRefreshMaintenanceStatus}
+            checkingMaintenance={checkingMaintenance}
             scopedUsers={scopedUsers}
             scopedReports={scopedReports}
             scopedKafalah={scopedKafalah}
@@ -1179,6 +1258,7 @@ export default function App() {
         ) : session.role === 'dai' || session.role === 'daiyah' ? (
           <AccountManagementView
             currentUser={currentUser}
+            isMaintenanceReadOnly={isMaintenanceReadOnlyForUser}
             gateway={suite.gateway}
             onSnapshotUpdated={(nextSnap) => setSnapshot(nextSnap)}
             onNotificationLogged={handleAppendNotificationLog}
@@ -1191,6 +1271,7 @@ export default function App() {
           <ProfileModule
             role={session.role}
             currentUser={currentUser}
+            isMaintenanceReadOnly={isMaintenanceReadOnlyForUser}
             scopedUsers={scopedUsers}
             kelompokList={kelompokList}
             activeKelompokFilter={activeKelompokFilter}
@@ -1215,7 +1296,7 @@ export default function App() {
             mode="laporan"
             role={session.role}
             currentUser={currentUser}
-            isInactiveAccount={isInactiveDaiAccount}
+            isInactiveAccount={isWriteLockedNonSuper}
             allUsers={snapshot.users}
             scopedUsers={scopedUsers}
             admins={snapshot.admins || []}
@@ -1570,7 +1651,7 @@ export default function App() {
           <PerizinanModule
             role={session.role}
             currentUser={currentUser}
-            isInactiveAccount={isInactiveDaiAccount}
+            isInactiveAccount={isWriteLockedNonSuper}
             scopedUsers={scopedUsers}
             leaves={scopedLeaves}
             leaveConfig={leaveConfig}
@@ -1696,6 +1777,9 @@ export default function App() {
               }
               return true;
             }}
+            maintenanceConfig={maintenanceConfig}
+            onSaveMaintenanceConfig={handleSaveMaintenanceConfig}
+            openMaintenanceTabNonce={openMaintenanceTabNonce}
             onPreviewTheme={(tId, palId) => {
               setTheme(tId, palId);
             }}
@@ -1717,7 +1801,7 @@ export default function App() {
                 }
                 if (res.backendNeedsRedeploy) {
                   showToast(
-                    'Tersimpan di perangkat ini. Perbarui deploy Code.gs (New Version) agar tersimpan ke Sheet 17_Pengaturan_Sistem.'
+                    'Pengaturan tersimpan di perangkat ini. Silakan perbarui layanan pusat agar tersinkron ke seluruh perangkat.'
                   );
                   return false;
                 }
@@ -1759,6 +1843,9 @@ export default function App() {
               documents={snapshot.documents}
               contacts={snapshot.contacts}
               branding={branding}
+              maintenanceConfig={maintenanceConfig}
+              onRefreshMaintenance={handleRefreshMaintenanceStatus}
+              checkingMaintenance={checkingMaintenance}
               onOpenLogin={() => setLoginModalOpen(true)}
               theme={theme}
               paletteId={paletteId}
@@ -1771,6 +1858,23 @@ export default function App() {
               toggleMode={toggleMode}
               uiConfig={uiExperienceConfig}
               activeToggleStyle={activeToggleStyle}
+            />
+          </motion.div>
+        ) : isMaintenanceBlockLoginForUser ? (
+          <motion.div
+            key="portal-maintenance-lock"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.24, ease: SMOOTH_EASE }}
+          >
+            <MaintenanceFullScreenGate
+              config={maintenanceConfig}
+              branding={branding}
+              userName={currentUser.namaLengkap}
+              onRefreshStatus={handleRefreshMaintenanceStatus}
+              onLogout={() => handleSelectSession('public')}
+              checkingStatus={checkingMaintenance}
             />
           </motion.div>
         ) : (
@@ -1815,6 +1919,30 @@ export default function App() {
                   pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}
                   direction={slideDir}
                 >
+                  {maintenanceConfig.enabled && isSuperAdminSession && (
+                    <div className="mb-4">
+                      <MaintenanceBanner
+                        config={maintenanceConfig}
+                        variant="super_admin_notice"
+                        onManageClick={() => {
+                          setOpenMaintenanceTabNonce((n) => n + 1);
+                          handleSelectMenu('konfigurasi_gas');
+                        }}
+                      />
+                    </div>
+                  )}
+
+                  {isMaintenanceReadOnlyForUser && activeMenu !== 'dashboard' && (
+                    <div className="mb-4">
+                      <MaintenanceBanner
+                        config={maintenanceConfig}
+                        variant="compact"
+                        onRefreshStatus={handleRefreshMaintenanceStatus}
+                        checkingStatus={checkingMaintenance}
+                      />
+                    </div>
+                  )}
+
                   {isInactiveDaiAccount &&
                     activeMenu !== 'dashboard' &&
                     activeMenu !== 'profil' &&
@@ -1875,7 +2003,19 @@ export default function App() {
                         </div>
                       </div>
                     )}
-                  {renderActiveStandardModule()}
+                  <div
+                    onSubmitCapture={(e) => {
+                      if (isMaintenanceReadOnlyForUser) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        showToast(
+                          'Aplikasi sedang dalam pemeliharaan. Pengisian dan perubahan data sementara tidak dapat dilakukan.'
+                        );
+                      }
+                    }}
+                  >
+                    {renderActiveStandardModule()}
+                  </div>
                 </SmoothPageSlide>
               </AppShell>
             </KelompokFilterProvider>
@@ -1911,6 +2051,10 @@ export default function App() {
         users={snapshot.users}
         currentRole={session.role}
         branding={branding}
+        maintenanceConfig={maintenanceConfig}
+        onMaintenanceConfigSynced={setMaintenanceConfig}
+        onRefreshMaintenance={handleRefreshMaintenanceStatus}
+        checkingMaintenance={checkingMaintenance}
         gateway={suite.gateway}
         onNotificationLogged={handleAppendNotificationLog}
         onSnapshotUpdated={(nextSnap) => setSnapshot(nextSnap)}

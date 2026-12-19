@@ -199,7 +199,7 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
       if (res.ok) {
         setPreviews(res.previews);
         setPreviewBulanLabel(res.bulanLabel || '');
-        onToast(`Preview rekap periode ${res.bulanLabel || ''} berhasil dimuat dari Google Sheets.`);
+        onToast(`Pratinjau rekap periode ${res.bulanLabel || ''} berhasil dimuat.`);
       } else {
         onToast(res.error || 'Gagal memuat preview rekap reminder.');
       }
@@ -267,8 +267,8 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
                 {syncingTriggers
                   ? 'Menyinkronkan...'
                   : triggersStatus?.reminderTriggerActive
-                    ? 'Trigger GAS Aktif'
-                    : 'Aktifkan Trigger GAS'}
+                    ? 'Jadwal Otomatis Aktif'
+                    : 'Aktifkan Jadwal Otomatis'}
               </span>
             </button>
             <button
@@ -741,7 +741,7 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
               <span>4. Preview Rekap Aktual &amp; Kirim Manual</span>
             </h3>
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Tarik data nyata dari Google Sheets (<span className="font-mono-code">01_SDM</span>, <span className="font-mono-code">05_Laporan_Kinerja</span>, &amp; <span className="font-mono-code">16_Verifikasi_Kinerja</span>) untuk melihat isi pesan persis seperti yang akan diterima grup.
+              Tarik data terbaru dari SDM, Laporan Kinerja, dan Verifikasi untuk melihat isi pesan persis seperti yang akan diterima grup.
             </p>
           </div>
 
@@ -777,7 +777,7 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
 
         {loadingPreview ? (
           <div className="py-8 flex justify-center">
-            <SmartLoader label="Menghitung rekap laporan Dai dari Google Sheets..." />
+            <SmartLoader label="Menghitung rekap laporan Dai terbaru..." />
           </div>
         ) : previews.length > 0 ? (
           <div className="space-y-4">
@@ -853,7 +853,7 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
             className="rounded-xl border border-dashed p-5 text-center text-[11px]"
             style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
           >
-            Klik <strong>Muat Preview Rekap</strong> untuk melihat statistik &amp; isi pesan aktual dari data Google Sheets.
+            Klik <strong>Muat Preview Rekap</strong> untuk melihat statistik &amp; isi pesan aktual dari data terbaru.
           </div>
         )}
       </div>

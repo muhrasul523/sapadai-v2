@@ -34,14 +34,14 @@ export const PWAInstallControl: React.FC<PWAInstallControlProps> = ({
         <button
           type="button"
           onClick={handleClick}
-          title="Install Aplikasi SAPADAI"
+          title="Pasang Aplikasi SAPADAI"
           className={`w-full flex items-center gap-2.5 rounded-xl px-3 py-2.5 text-xs font-semibold transition-colors whitespace-nowrap cursor-pointer border border-white/15 hover:bg-white/10 ${
             collapsed ? 'justify-center px-2' : ''
           }`}
           style={{ color: 'var(--text-sidebar)' }}
         >
           <Download className="h-4 w-4 shrink-0 text-[#ebba06]" />
-          {!collapsed && <span className="truncate">Install Aplikasi</span>}
+          {!collapsed && <span className="truncate">Pasang Aplikasi</span>}
         </button>
       ) : variant === 'hero' ? (
         <button
@@ -55,7 +55,7 @@ export const PWAInstallControl: React.FC<PWAInstallControlProps> = ({
           }}
         >
           <Download className="h-4 w-4" />
-          <span>Install Aplikasi (PWA)</span>
+          <span>Pasang Aplikasi</span>
         </button>
       ) : (
         <button
@@ -78,8 +78,8 @@ export const PWAInstallControl: React.FC<PWAInstallControlProps> = ({
           title="Pasang SAPADAI ke layar utama perangkat"
         >
           <Download className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-          <span className="sm:hidden">Install</span>
-          <span className="hidden sm:inline">Install Aplikasi</span>
+          <span className="sm:hidden">Pasang</span>
+          <span className="hidden sm:inline">Pasang Aplikasi</span>
         </button>
       )}
 
@@ -120,10 +120,10 @@ const PWAInstallGuideModal: React.FC<PWAInstallGuideModalProps> = ({
           <BrandMark size={44} />
           <div>
             <h3 id="pwa-guide-title" className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
-              Install Aplikasi SAPADAI
+              Pasang Aplikasi SAPADAI
             </h3>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-              Akses lebih cepat seperti aplikasi asli di HP Android, iPhone, &amp; Laptop
+              Akses lebih cepat langsung dari layar utama HP Android, iPhone, &amp; Laptop
             </p>
           </div>
         </div>
@@ -132,7 +132,7 @@ const PWAInstallGuideModal: React.FC<PWAInstallGuideModalProps> = ({
           onClick={onClose}
           className="p-2 rounded-lg hover:opacity-75 cursor-pointer"
           style={{ color: 'var(--text-muted)' }}
-          aria-label="Tutup panduan instalasi"
+          aria-label="Tutup panduan pemasangan"
         >
           <X className="h-4 w-4" />
         </button>
@@ -165,7 +165,7 @@ const PWAInstallGuideModal: React.FC<PWAInstallGuideModalProps> = ({
           <ol className="mt-2 list-decimal pl-5 space-y-1 leading-relaxed">
             <li>Buka situs SAPADAI di Google Chrome.</li>
             <li>Ketuk ikon menu titik tiga (⋮) di pojok kanan atas layar.</li>
-            <li>Pilih <strong>Tambahkan ke layar utama</strong> atau <strong>Install Aplikasi</strong>.</li>
+            <li>Pilih <strong>Tambahkan ke layar utama</strong> atau <strong>Pasang Aplikasi</strong>.</li>
           </ol>
         </div>
 
@@ -175,7 +175,7 @@ const PWAInstallGuideModal: React.FC<PWAInstallGuideModalProps> = ({
             <span>iPhone / iPad (Safari){isIOS ? ' — Perangkat Anda' : ''}</span>
           </div>
           <ol className="mt-2 list-decimal pl-5 space-y-1 leading-relaxed">
-            <li>Pastikan situs SAPADAI dibuka menggunakan browser <strong>Safari</strong>.</li>
+            <li>Pastikan situs SAPADAI dibuka menggunakan <strong>Safari</strong>.</li>
             <li>Ketuk tombol <strong>Bagikan (Share)</strong> di bilah bawah Safari.</li>
             <li>Gulir ke bawah lalu pilih <strong>Tambahkan ke Layar Utama (Add to Home Screen)</strong>.</li>
           </ol>
@@ -187,8 +187,8 @@ const PWAInstallGuideModal: React.FC<PWAInstallGuideModalProps> = ({
             <span>Laptop / Komputer (Chrome / Edge)</span>
           </div>
           <ol className="mt-2 list-decimal pl-5 space-y-1 leading-relaxed">
-            <li>Klik ikon <strong>Install</strong> di sisi kanan bilah alamat browser.</li>
-            <li>Konfirmasi dengan klik <strong>Install</strong> agar SAPADAI tampil seperti aplikasi mandiri.</li>
+            <li>Klik ikon <strong>Pasang / Install</strong> di sisi kanan bilah alamat atas.</li>
+            <li>Konfirmasi pemasangan agar SAPADAI dapat dibuka langsung dari layar komputer.</li>
           </ol>
         </div>
       </div>
@@ -271,7 +271,7 @@ export const MobileInstallBanner: React.FC = () => {
             onClick={handleInstallAction}
             className="btn-primary !min-h-0 h-8 px-3 text-[11px] font-bold rounded-lg whitespace-nowrap cursor-pointer"
           >
-            {isIOS ? 'Cara Pasang' : 'Install'}
+            {isIOS ? 'Cara Pasang' : 'Pasang'}
           </button>
           <button
             type="button"
@@ -311,7 +311,7 @@ export const OfflineIndicator: React.FC = () => {
       }}
     >
       <WifiOff className="h-4 w-4 shrink-0" />
-      <span>Koneksi terputus — Aplikasi sedang dalam mode offline</span>
+      <span>Koneksi internet terputus — Menampilkan data terakhir di perangkat</span>
     </div>
   );
 };

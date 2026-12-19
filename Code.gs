@@ -1477,6 +1477,21 @@ function syncAllSettingsToSheet_(actorName) {
     });
   }
 
+  // 3b2. Pengaturan Mode Pemeliharaan (Maintenance Mode)
+  var mRes = getMaintenanceConfig_();
+  var mc = (mRes && mRes.config) ? mRes.config : null;
+  if (mc) {
+    rows.push({
+      kode: 'MAINTENANCE_CONFIG',
+      menu: 'Pengaturan',
+      nama_pengaturan: 'Mode Pemeliharaan Aplikasi (Maintenance Mode)',
+      ringkasan_nilai: buildMaintenanceSummary_(mc),
+      nilai_json: JSON.stringify(mc),
+      diperbarui_pada: mc.updatedAt || nowStr,
+      diperbarui_oleh: mc.updatedBy || actor
+    });
+  }
+
   // 3c. Ringkasan Kelompok Dai (PJ Dai)
   var klpRes = listKelompokDai_();
   var klpList = (klpRes && Array.isArray(klpRes.items)) ? klpRes.items : [];
@@ -2988,9 +3003,15 @@ function processLogin_(payload) {
       if (aEmail && aEmail === normInput) matchAdmin = true;
     }
     if (matchAdmin) {
+      var maintAdminCfg = getMaintenanceConfig_().config;
+      if (maintAdminCfg && maintAdminCfg.enabled && maintAdminCfg.mode === 'block_login') {
+        var maintAdminMsg = buildMaintenanceBlockError_(maintAdminCfg);
+        logLoginAttempt_(loginType, userInput, 'GAGAL', 'Ditolak karena Mode Pemeliharaan (Tutup Akses Login)');
+        return { ok: false, maintenanceBlocked: true, maintenanceConfig: maintAdminCfg, error: maintAdminMsg };
+      }
       var aStatus = String(ar.status || 'Aktif').trim();
       if (aStatus.toLowerCase() !== 'aktif') {
-        var adminInactiveMsg = 'Akun Admin Anda berstatus "' + aStatus + '". Hubungi Super Admin.';
+        var adminInactiveMsg = 'Akun Admin Anda berstatus "' + aStatus + '". Silakan hubungi Super Admin.';
         logLoginAttempt_(loginType, userInput, 'GAGAL', adminInactiveMsg);
         return { ok: false, error: adminInactiveMsg };
       }
@@ -3073,8 +3094,8 @@ function processLogin_(payload) {
 
   if (!matched) {
     var notFoundMsg = loginType === 'wa'
-      ? 'Nomor WhatsApp tidak ditemukan di Sheet Akun.'
-      : 'Alamat Email tidak ditemukan di Sheet Akun.';
+      ? 'Nomor WhatsApp belum terdaftar.'
+      : 'Alamat Email belum terdaftar.';
     logLoginAttempt_(loginType, userInput, 'GAGAL', notFoundMsg);
     return { ok: false, error: notFoundMsg };
   }
@@ -3098,6 +3119,16 @@ function processLogin_(payload) {
     : (validRoles.indexOf(rawRole) !== -1
         ? rawRole
         : (fullUser && fullUser.role ? fullUser.role : (gender === 'P' ? 'daiyah' : 'dai')));
+
+  // Cek Mode Pemeliharaan (Tutup Akses Login): Super Admin tetap bisa masuk
+  if (!isPrimarySuperAdmin && resolvedRole !== 'super_admin') {
+    var maintCfgLogin = getMaintenanceConfig_().config;
+    if (maintCfgLogin && maintCfgLogin.enabled && maintCfgLogin.mode === 'block_login') {
+      var maintBlockMsg = buildMaintenanceBlockError_(maintCfgLogin);
+      logLoginAttempt_(loginType, userInput, 'GAGAL', 'Login ditolak saat Mode Pemeliharaan (Tutup Akses Login)');
+      return { ok: false, maintenanceBlocked: true, maintenanceConfig: maintCfgLogin, error: maintBlockMsg };
+    }
+  }
 
   // Status keaktifan Dai/Daiyah: akun tidak aktif tetap diizinkan login (mode baca saja kecuali Profil & Akun)
   var activeCheck = isDaiActiveForAuth_(matchedId, matched.Status || matched.status || '', resolvedRole, fullUser);
@@ -7327,7 +7358,8 @@ function doGet(e) {
         branding: pubFast.branding,
         documents: pubFast.documents,
         contacts: pubFast.contacts,
-        units: pubFast.units
+        units: pubFast.units,
+        maintenanceConfig: getMaintenanceConfig_().config
       },
       timestamp: nowWita_()
     });
@@ -7350,7 +7382,8 @@ function doGet(e) {
         documents: pub.documents,
         documentCategories: pub.documentCategories,
         contacts: pub.contacts,
-        branding: pub.branding
+        branding: pub.branding,
+        maintenanceConfig: getMaintenanceConfig_().config
       },
       timestamp: nowWita_()
     });
@@ -7414,10 +7447,13 @@ function doGet(e) {
   if (action === 'getUiExperienceConfig') {
     return jsonOut_(getUiExperienceConfig_());
   }
+  if (action === 'getMaintenanceConfig') {
+    return jsonOut_(getMaintenanceConfig_());
+  }
   if (action === 'listAccountEditHistory') {
     return jsonOut_(listAccountEditHistory_(e && e.parameter ? e.parameter : {}));
   }
-  return jsonOut_({ ok: false, error: 'Action GET tidak dikenal: ' + action });
+  return jsonOut_({ ok: false, error: 'Layanan yang diminta tidak tersedia. Silakan muat ulang aplikasi.' });
 }
 
 /* ============================================================================
@@ -9005,6 +9041,152 @@ function saveUiExperienceConfig_(payload) {
     return { ok: true, config: toSave, savedToSheet: '17_Pengaturan_Sistem', timestamp: nowStr };
   } catch (err) {
     return { ok: false, error: 'Gagal menyimpan pengaturan UI: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+/* ============================================================================
+   PENGATURAN MODE PEMELIHARAAN (MAINTENANCE MODE — KHUSUS SUPER ADMIN)
+   ============================================================================ */
+
+function getDefaultMaintenanceConfig_() {
+  return {
+    enabled: false,
+    mode: 'read_only',
+    title: 'Aplikasi Sedang dalam Pemeliharaan',
+    message: 'Mohon maaf atas ketidaknyamanannya. Saat ini sedang dilakukan peningkatan layanan agar aplikasi semakin nyaman digunakan.',
+    estimatedEndAt: '',
+    updatedAt: '',
+    updatedBy: ''
+  };
+}
+
+function normalizeMaintenanceConfig_(raw) {
+  var def = getDefaultMaintenanceConfig_();
+  var src = (raw && typeof raw === 'object') ? raw : {};
+  var mode = String(src.mode || def.mode).trim().toLowerCase() === 'block_login' ? 'block_login' : 'read_only';
+  var title = String(src.title !== undefined && src.title !== null ? src.title : def.title).trim();
+  var message = String(src.message !== undefined && src.message !== null ? src.message : def.message).trim();
+  var estimatedEndAt = String(src.estimatedEndAt || '').trim();
+  if (estimatedEndAt && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(estimatedEndAt)) {
+    estimatedEndAt = '';
+  }
+  return {
+    enabled: Boolean(src.enabled),
+    mode: mode,
+    title: title || def.title,
+    message: message || def.message,
+    estimatedEndAt: estimatedEndAt,
+    updatedAt: String(src.updatedAt || ''),
+    updatedBy: String(src.updatedBy || '')
+  };
+}
+
+function buildMaintenanceSummary_(cfg) {
+  var c = normalizeMaintenanceConfig_(cfg);
+  if (!c.enabled) return 'Nonaktif (Aplikasi beroperasi normal)';
+  var modeLabel = c.mode === 'block_login'
+    ? 'Tutup Akses Login (Pengguna tidak dapat masuk)'
+    : 'Mode Baca Saja (Boleh masuk, tidak dapat mengisi/mengubah data)';
+  var estLabel = c.estimatedEndAt ? (' | Estimasi selesai: ' + c.estimatedEndAt.replace('T', ' ') + ' WITA') : ' | Tanpa estimasi waktu';
+  return 'AKTIF — ' + modeLabel + estLabel;
+}
+
+function buildMaintenanceBlockError_(cfg) {
+  var c = normalizeMaintenanceConfig_(cfg);
+  var base = (c.title ? c.title + '. ' : '') + (c.message || 'Aplikasi sedang dalam pemeliharaan sementara.');
+  if (c.estimatedEndAt) {
+    base += ' Perkiraan selesai: ' + c.estimatedEndAt.replace('T', ' ') + ' WITA.';
+  }
+  return base;
+}
+
+function getMaintenanceConfig_() {
+  try {
+    var parsed = null;
+    try {
+      var propRaw = PropertiesService.getScriptProperties().getProperty('SAPADAI_MAINTENANCE_CONFIG_JSON');
+      if (propRaw) parsed = JSON.parse(propRaw);
+    } catch (eProp) {}
+    if (!parsed || typeof parsed !== 'object') {
+      parsed = readSettingJsonFromSheet_('MAINTENANCE_CONFIG');
+      if (parsed && typeof parsed === 'object') {
+        try {
+          PropertiesService.getScriptProperties().setProperty('SAPADAI_MAINTENANCE_CONFIG_JSON', JSON.stringify(parsed));
+        } catch (eSyncProp) {}
+      }
+    }
+    return {
+      ok: true,
+      config: normalizeMaintenanceConfig_(parsed),
+      savedToSheet: '13_Pengaturan',
+      timestamp: nowWita_()
+    };
+  } catch (e) {
+    return { ok: true, config: getDefaultMaintenanceConfig_(), timestamp: nowWita_() };
+  }
+}
+
+function isSuperAdminRequest_(body, pObj) {
+  var b = (body && typeof body === 'object') ? body : {};
+  var p = (pObj && typeof pObj === 'object') ? pObj : {};
+  var roles = [
+    b._actorRole, b.actorRole, b.role,
+    p._actorRole, p.actorRole, p.role, p.verifikatorRole, p.operatorRole
+  ];
+  for (var i = 0; i < roles.length; i++) {
+    if (String(roles[i] || '').trim().toLowerCase() === 'super_admin') return true;
+  }
+  var ids = [
+    b._actorId, b.actorId, b.userId,
+    p._actorId, p.actorId, p.userId, p.adminId, p.operatorId, p.daiId, p.dai_id
+  ];
+  for (var j = 0; j < ids.length; j++) {
+    if (String(ids[j] || '').trim().toUpperCase() === SUPER_ADMIN_PRIMARY_ID) return true;
+  }
+  return false;
+}
+
+function saveMaintenanceConfig_(payload, body) {
+  if (!isSuperAdminRequest_(body, payload)) {
+    return { ok: false, error: 'Pengaturan Mode Pemeliharaan hanya dapat diubah oleh Super Admin.' };
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var incoming = (payload && payload.config) ? payload.config : payload;
+    var nowStr = nowWita_();
+    var actorStr = String((payload && payload.actorName) || 'Super Admin');
+    var toSave = normalizeMaintenanceConfig_(Object.assign({}, incoming, {
+      updatedAt: nowStr,
+      updatedBy: actorStr
+    }));
+    upsertSettingRowsToSheet_([{
+      kode: 'MAINTENANCE_CONFIG',
+      menu: 'Pengaturan',
+      nama_pengaturan: 'Mode Pemeliharaan Aplikasi (Maintenance Mode)',
+      ringkasan_nilai: buildMaintenanceSummary_(toSave),
+      nilai_json: JSON.stringify(toSave),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorStr
+    }]);
+    try {
+      PropertiesService.getScriptProperties().setProperty('SAPADAI_MAINTENANCE_CONFIG_JSON', JSON.stringify(toSave));
+    } catch (ePropSave) {}
+    logActivity_({
+      actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
+      actorName: actorStr,
+      actorRole: 'super_admin',
+      module: 'Pengaturan',
+      action: 'EDIT',
+      targetId: 'MAINTENANCE_CONFIG',
+      summary: 'Memperbarui Mode Pemeliharaan: ' + buildMaintenanceSummary_(toSave),
+      status: 'BERHASIL'
+    });
+    return { ok: true, config: toSave, savedToSheet: '13_Pengaturan', timestamp: nowStr };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan pengaturan pemeliharaan. Silakan coba lagi.' };
   } finally {
     lock.releaseLock();
   }
@@ -12527,7 +12709,7 @@ function doPost(e) {
   var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
   var body = {};
   try { body = JSON.parse(rawBody); } catch (err) {
-    return jsonOut_({ ok: false, error: 'JSON payload tidak valid' });
+    return jsonOut_({ ok: false, error: 'Permintaan tidak dapat diproses. Silakan muat ulang aplikasi.' });
   }
 
   // Deteksi otomatis Webhook masuk dari Wapisender (tidak memiliki field internal `action`)
@@ -12546,6 +12728,55 @@ function doPost(e) {
     }
     return jsonOut_(res);
   };
+
+  if (action === 'getMaintenanceConfig') return jsonOut_(getMaintenanceConfig_());
+  if (action === 'saveMaintenanceConfig') return jsonOut_(saveMaintenanceConfig_(pObj, body));
+
+  // Penjaga global Mode Pemeliharaan: non-Super Admin tidak dapat mengisi atau mengubah data apa pun saat pemeliharaan aktif
+  var MAINTENANCE_READ_EXEMPT = {
+    processLogin: true,
+    getMaintenanceConfig: true,
+    saveMaintenanceConfig: true,
+    getUiExperienceConfig: true,
+    getLeaveConfig: true,
+    getKinerjaInit: true,
+    checkKinerjaBulan: true,
+    listKinerjaReports: true,
+    listKinerjaVerifikasi: true,
+    getVerifikatorAssignments: true,
+    getKinerjaScoringConfig: true,
+    listKafalahTanggungan: true,
+    listPenyaluranKafalah: true,
+    getKafalahTanggunganConfig: true,
+    getDriveFolders: true,
+    listAdmins: true,
+    listKelompokDai: true,
+    getAccountsList: true,
+    listAccountEditHistory: true,
+    getActivityLogs: true,
+    waGetStatus: true,
+    waListGroups: true,
+    waGetGroupDetail: true,
+    getWaAuditConfig: true,
+    waGetLiveChats: true,
+    waGetGroupActivityStats: true,
+    getWaNotifConfig: true,
+    getWaNotifQueue: true,
+    previewKinerjaReminder: true,
+    accountCheckWaForPassword: true,
+    accountSendInfo: true
+  };
+  if (!MAINTENANCE_READ_EXEMPT[action] && !isSuperAdminRequest_(body, pObj)) {
+    var activeMaint = getMaintenanceConfig_().config;
+    if (activeMaint && activeMaint.enabled) {
+      return jsonOut_({
+        ok: false,
+        maintenanceBlocked: true,
+        maintenanceConfig: activeMaint,
+        error: 'Mohon maaf, aplikasi sedang dalam pemeliharaan. Pengisian dan perubahan data sementara tidak dapat dilakukan.'
+      });
+    }
+  }
 
   if (action === 'setupSheets') return jsonOut_(setupSheets());
   if (action === 'cleanupUnusedSheets') return jsonOut_(cleanupUnusedSheets());
@@ -12782,5 +13013,5 @@ function doPost(e) {
     if (action === 'syncWaAutomationTriggers') return jsonOut_(syncWaAutomationTriggers_(pObj));
   }
 
-  return jsonOut_({ ok: false, error: 'Action POST tidak dikenal: ' + action });
+  return jsonOut_({ ok: false, error: 'Layanan yang diminta tidak tersedia. Silakan muat ulang aplikasi.' });
 }

@@ -2401,7 +2401,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
               {importFileName ? `File dipilih: ${importFileName}` : 'Klik untuk memilih file Excel (.xlsx / .xls) atau CSV'}
             </div>
             <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Pratinjau &amp; validasi Rekening Berkah ditampilkan sebelum data disimpan ke Google Sheets.
+              Pratinjau &amp; validasi Rekening Berkah ditampilkan sebelum data disimpan.
             </div>
           </div>
 

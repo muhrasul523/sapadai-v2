@@ -428,6 +428,7 @@ const ProfilePhotoBox: React.FC<ProfilePhotoBoxProps> = ({
 interface ProfileEditorFormProps {
   user: UserAccount;
   isSuperAdminEditor: boolean;
+  readOnlyLocked?: boolean;
   editorEmail: string;
   wilayahMaster: WilayahMaster | null;
   onSaveProfile: (
@@ -442,6 +443,7 @@ interface ProfileEditorFormProps {
 const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
   user,
   isSuperAdminEditor: _isSuperAdminEditor,
+  readOnlyLocked = false,
   editorEmail,
   wilayahMaster,
   onSaveProfile,
@@ -740,6 +742,12 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
 
   const handleRequestSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (readOnlyLocked) {
+      onToast(
+        'Aplikasi sedang dalam pemeliharaan. Perubahan data profil sementara tidak dapat disimpan.'
+      );
+      return;
+    }
     const res = validateAll();
     if (!res.valid) {
       if (res.firstTab) setActiveTab(res.firstTab);
@@ -1864,13 +1872,20 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
               <ChevronRight className="h-3.5 w-3.5" />
             </button>
           )}
-          <SaveButton
-            type="submit"
-            state={saveState}
-            label="Simpan Profil"
-            savingLabel="Menyimpan & Mengunggah..."
-            savedLabel="Profil Tersimpan!"
-          />
+          {readOnlyLocked ? (
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-bold text-amber-900">
+              <Lock className="h-3.5 w-3.5 shrink-0" />
+              <span>Mode Baca Saja (Pemeliharaan)</span>
+            </span>
+          ) : (
+            <SaveButton
+              type="submit"
+              state={saveState}
+              label="Simpan Profil"
+              savingLabel="Menyimpan & Mengunggah..."
+              savedLabel="Profil Tersimpan!"
+            />
+          )}
         </div>
       </div>
 
@@ -2157,6 +2172,7 @@ const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({
 export interface ProfileModuleProps {
   role: AuthRole;
   currentUser: UserAccount;
+  isMaintenanceReadOnly?: boolean;
   scopedUsers: UserAccount[];
   kelompokList?: KelompokDai[];
   activeKelompokFilter?: string;
@@ -2188,6 +2204,7 @@ export interface ProfileModuleProps {
 export const ProfileModule: React.FC<ProfileModuleProps> = ({
   role,
   currentUser,
+  isMaintenanceReadOnly = false,
   scopedUsers,
   kelompokList = [],
   activeKelompokFilter = KELOMPOK_FILTER_ALL,
@@ -2523,6 +2540,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
         <ProfileEditorForm
           user={currentUser}
           isSuperAdminEditor={false}
+          readOnlyLocked={isMaintenanceReadOnly}
           editorEmail={currentUser.email || currentUser.id}
           wilayahMaster={wilayahMaster}
           onSaveProfile={onSaveDetailedProfile}

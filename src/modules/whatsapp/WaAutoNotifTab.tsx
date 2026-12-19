@@ -676,10 +676,10 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
               <Zap className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
               <div>
                 <h3 className="text-xs font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                  Mesin Trigger Otomatis Server GAS
+                  Mesin Pengiriman Otomatis Terjadwal
                 </h3>
                 <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Mengirim antrean notifikasi tiap 1 menit &amp; mengecek jadwal reminder tiap 15 menit.
+                  Mengirim antrean notifikasi tiap 1 menit &amp; mengecek jadwal pengingat tiap 15 menit.
                 </p>
               </div>
             </div>
@@ -721,7 +721,7 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
             className="btn-secondary w-full inline-flex items-center justify-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer disabled:opacity-60"
           >
             <Zap className={`h-3.5 w-3.5 ${syncingTriggers ? 'animate-pulse' : ''}`} />
-            <span>{syncingTriggers ? 'Menyinkronkan Trigger...' : 'Aktifkan / Sinkronkan Trigger GAS'}</span>
+            <span>{syncingTriggers ? 'Menyinkronkan Jadwal...' : 'Aktifkan / Sinkronkan Jadwal Otomatis'}</span>
           </button>
         </div>
       </div>

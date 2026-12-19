@@ -25,6 +25,7 @@ import {
 import type {
   AppBrandingSettings,
   LoginHistoryEntry,
+  MaintenanceConfig,
   NotificationLogEntry,
   SapadaiStateSnapshot,
   UserAccount,
@@ -33,6 +34,7 @@ import type {
 } from '../types/sapadai';
 import { normalizeWhatsApp, roleLabel } from '../utils/formatters';
 import { AppModal } from './AppModal';
+import { MaintenanceBanner } from './MaintenanceNotice';
 import { SmartLoader } from './SmartLoader';
 import { BrandMark, SyariAvatar } from './BrandMark';
 import { SelfServiceAccountPortal } from './SelfServiceAccountPortal';
@@ -44,6 +46,10 @@ interface LoginModalProps {
   users: UserAccount[];
   currentRole: UserRole;
   branding?: AppBrandingSettings;
+  maintenanceConfig?: MaintenanceConfig;
+  onMaintenanceConfigSynced?: (next: MaintenanceConfig) => void;
+  onRefreshMaintenance?: () => void;
+  checkingMaintenance?: boolean;
   gateway?: Partial<WaGatewaySettings>;
   onNotificationLogged?: (entry: NotificationLogEntry) => void;
   onSnapshotUpdated?: (snapshot: SapadaiStateSnapshot) => void;
@@ -56,6 +62,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   onClose,
   users,
   branding = DEFAULT_BRANDING,
+  maintenanceConfig,
+  onMaintenanceConfigSynced,
+  onRefreshMaintenance,
+  checkingMaintenance = false,
   gateway,
   onNotificationLogged,
   onSnapshotUpdated,
@@ -158,6 +168,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     setAuthenticating(true);
     try {
       const res = await apiService.loginWithCredentials(loginMethod, rawId, rawPass);
+      if (res.maintenanceConfig && onMaintenanceConfigSynced) {
+        onMaintenanceConfigSynced(res.maintenanceConfig);
+      }
       if (!res.ok || !res.user) {
         setErrorMsg(
           res.error || 'Gagal masuk. Periksa kembali nomor WhatsApp, email, atau kata sandi Anda.'
@@ -173,9 +186,30 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
   };
 
+  const isMaintenanceBlockLogin = Boolean(
+    maintenanceConfig?.enabled && maintenanceConfig.mode === 'block_login'
+  );
+  const isMaintenanceAny = Boolean(maintenanceConfig?.enabled);
+
+  const visibleLoginHistory = isMaintenanceBlockLogin
+    ? loginHistory.filter(
+        (entry) =>
+          entry.userId.toUpperCase() === SUPER_ADMIN_PRIMARY_ID ||
+          entry.role === 'super_admin'
+      )
+    : loginHistory;
+
   const handleQuickHistoryLogin = (entry: LoginHistoryEntry) => {
     const existing = users.find((u) => u.id.toUpperCase() === entry.userId.toUpperCase());
-    const isPrimarySuper = entry.userId.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
+    const isPrimarySuper =
+      entry.userId.toUpperCase() === SUPER_ADMIN_PRIMARY_ID ||
+      entry.role === 'super_admin';
+    if (isMaintenanceBlockLogin && !isPrimarySuper) {
+      setErrorMsg(
+        'Mohon maaf, akses masuk sedang ditutup sementara selama pemeliharaan aplikasi.'
+      );
+      return;
+    }
     if (isPrimarySuper) {
       onSelectSession('super_admin', SUPER_ADMIN_PRIMARY_ID, buildPrimarySuperAdminUser());
     } else {
@@ -205,6 +239,17 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       }
     >
       <div>
+        {maintenanceConfig?.enabled && (
+          <div className="mb-4">
+            <MaintenanceBanner
+              config={maintenanceConfig}
+              variant="login"
+              onRefreshStatus={onRefreshMaintenance}
+              checkingStatus={checkingMaintenance}
+            />
+          </div>
+        )}
+
         {/* Segmented Control */}
         <div
           className="flex items-center gap-1 p-1 rounded-xl border"
@@ -225,7 +270,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
             }}
           >
             <Lock className="h-3.5 w-3.5" />
-            <span>Login Akun</span>
+            <span>Masuk Akun</span>
           </button>
           <button
             type="button"
@@ -247,7 +292,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           {tab === 'credentials' && (
             <div className="space-y-4">
               {/* Persistent 1-Click Login History */}
-              {loginHistory.length > 0 && (
+              {visibleLoginHistory.length > 0 && (
                 <div className="surface-muted p-3.5 space-y-2.5">
                   <div className="flex items-center justify-between gap-2">
                     <span
@@ -259,7 +304,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     </span>
                   </div>
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {loginHistory.map((item) => (
+                    {visibleLoginHistory.map((item) => (
                       <div
                         key={item.userId}
                         className="flex items-center justify-between gap-2 rounded-xl border px-3 py-2 transition-colors hover:border-teal-600/50"
@@ -309,10 +354,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 <div className="space-y-1.5">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                      Metode Login (Hanya Dai/Daiyah Aktif)
+                      {isMaintenanceBlockLogin
+                        ? 'Masuk Pengelola (Super Admin)'
+                        : 'Metode Masuk Akun'}
                     </span>
                     <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      Portal Resmi Aktif
+                      {isMaintenanceBlockLogin ? 'Pemeliharaan Aktif' : 'Portal Resmi Aktif'}
                     </span>
                   </div>
                   <div
@@ -440,7 +487,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     className="rounded border-slate-300 accent-teal-700"
                   />
                   <CheckCircle2 className="h-3.5 w-3.5" style={{ color: 'var(--status-success)' }} />
-                  <span>Tetap masuk di perangkat ini (tidak perlu login ulang di HP/PWA)</span>
+                  <span>Tetap masuk di perangkat ini (tidak perlu masuk ulang di HP atau komputer)</span>
                 </label>
 
                 {errorMsg && (
@@ -492,16 +539,37 @@ export const LoginModal: React.FC<LoginModalProps> = ({
           )}
 
           {tab === 'forgot' && (
-            <SelfServiceAccountPortal
-              allUsers={users}
-              initialTab="ganti_sandi"
-              compact
-              gateway={gateway}
-              onSnapshotUpdated={onSnapshotUpdated}
-              onNotificationLogged={onNotificationLogged}
-              onToast={onToast}
-              onBackToLogin={() => setTab('credentials')}
-            />
+            isMaintenanceAny ? (
+              <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-5 text-center space-y-2.5">
+                <div className="w-10 h-10 rounded-xl bg-amber-100 text-amber-800 flex items-center justify-center mx-auto">
+                  <Lock className="w-5 h-5" />
+                </div>
+                <p className="text-sm font-extrabold text-amber-950">
+                  Layanan Perubahan Akun Ditutup Sementara
+                </p>
+                <p className="text-xs text-amber-900/90 leading-relaxed max-w-md mx-auto">
+                  Penggantian nomor WhatsApp maupun kata sandi sementara tidak dapat dilakukan selama aplikasi dalam masa pemeliharaan. Silakan coba kembali setelah pemeliharaan selesai.
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setTab('credentials')}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white border border-amber-300 text-amber-900 text-xs font-bold cursor-pointer hover:bg-amber-100/60"
+                >
+                  Kembali ke Halaman Masuk
+                </button>
+              </div>
+            ) : (
+              <SelfServiceAccountPortal
+                allUsers={users}
+                initialTab="ganti_sandi"
+                compact
+                gateway={gateway}
+                onSnapshotUpdated={onSnapshotUpdated}
+                onNotificationLogged={onNotificationLogged}
+                onToast={onToast}
+                onBackToLogin={() => setTab('credentials')}
+              />
+            )
           )}
         </SmoothTabPanel>
       </div>

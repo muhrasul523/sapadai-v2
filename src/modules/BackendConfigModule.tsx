@@ -31,9 +31,15 @@ import {
   Upload,
   Wallet,
   Wifi,
+  Wrench,
   XCircle,
 } from 'lucide-react';
 import { BrandMark } from '../components/BrandMark';
+import {
+  DEFAULT_MAINTENANCE_CONFIG,
+  MaintenanceBanner,
+  normalizeMaintenanceConfig,
+} from '../components/MaintenanceNotice';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
 import { SmoothTabPanel } from '../components/SmoothTransition';
@@ -65,6 +71,7 @@ import type {
   KafalahTanggunganConfig,
   KinerjaScoringConfig,
   LeaveConfig,
+  MaintenanceConfig,
   MenuKey,
   NotificationLogEntry,
   SuperAdminSuiteState,
@@ -85,6 +92,9 @@ interface BackendConfigModuleProps {
   ) => Promise<{ branding: AppBrandingSettings; synced: boolean; message: string }>;
   uiExperienceConfig?: UiExperienceConfig;
   onSaveUiExperienceConfig?: (next: UiExperienceConfig) => Promise<boolean>;
+  maintenanceConfig?: MaintenanceConfig;
+  onSaveMaintenanceConfig?: (next: MaintenanceConfig) => Promise<boolean>;
+  openMaintenanceTabNonce?: number;
   onPreviewTheme?: (themeId: ThemeId, paletteId?: string) => void;
   scoringConfig?: KinerjaScoringConfig;
   onSaveScoringConfig?: (next: KinerjaScoringConfig) => Promise<boolean>;
@@ -106,6 +116,9 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   onSaveBranding,
   uiExperienceConfig = DEFAULT_UI_EXPERIENCE_CONFIG,
   onSaveUiExperienceConfig,
+  maintenanceConfig = DEFAULT_MAINTENANCE_CONFIG,
+  onSaveMaintenanceConfig,
+  openMaintenanceTabNonce = 0,
   onPreviewTheme,
   scoringConfig,
   onSaveScoringConfig,
@@ -161,8 +174,65 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   }));
 
   const [activeTab, setActiveTab] = useState<
-    'kinerja_kafalah' | 'ui_experience' | 'branding' | 'drive' | 'backend' | 'notifications' | 'codegs'
+    | 'kinerja_kafalah'
+    | 'maintenance'
+    | 'ui_experience'
+    | 'branding'
+    | 'drive'
+    | 'backend'
+    | 'notifications'
+    | 'codegs'
   >('kinerja_kafalah');
+
+  // Super Admin: Pengaturan Mode Pemeliharaan (Maintenance Mode)
+  const [draftMaintenance, setDraftMaintenance] = useState<MaintenanceConfig>(() =>
+    normalizeMaintenanceConfig(maintenanceConfig)
+  );
+  const [maintenanceSaveState, setMaintenanceSaveState] = useState<SaveVisualState>('idle');
+
+  useEffect(() => {
+    setDraftMaintenance(normalizeMaintenanceConfig(maintenanceConfig));
+  }, [maintenanceConfig]);
+
+  useEffect(() => {
+    if (openMaintenanceTabNonce > 0) {
+      setActiveTab('maintenance');
+    }
+  }, [openMaintenanceTabNonce]);
+
+  const applyQuickMaintenanceEstimate = (addMinutes: number | 'tomorrow_08') => {
+    const nowWitaMs = Date.now() + 8 * 60 * 60 * 1000;
+    const base = new Date(nowWitaMs);
+    let target: Date;
+    if (addMinutes === 'tomorrow_08') {
+      target = new Date(
+        Date.UTC(base.getUTCFullYear(), base.getUTCMonth(), base.getUTCDate() + 1, 8, 0, 0)
+      );
+    } else {
+      target = new Date(nowWitaMs + addMinutes * 60 * 1000);
+    }
+    const y = target.getUTCFullYear();
+    const m = String(target.getUTCMonth() + 1).padStart(2, '0');
+    const d = String(target.getUTCDate()).padStart(2, '0');
+    const hh = String(target.getUTCHours()).padStart(2, '0');
+    const mm = String(target.getUTCMinutes()).padStart(2, '0');
+    setDraftMaintenance((prev) => ({
+      ...prev,
+      estimatedEndAt: `${y}-${m}-${d}T${hh}:${mm}`,
+    }));
+  };
+
+  const handleSaveMaintenance = async () => {
+    if (!onSaveMaintenanceConfig) return;
+    setMaintenanceSaveState('saving');
+    const ok = await onSaveMaintenanceConfig(normalizeMaintenanceConfig(draftMaintenance));
+    if (ok) {
+      setMaintenanceSaveState('saved');
+      window.setTimeout(() => setMaintenanceSaveState('idle'), 2000);
+    } else {
+      setMaintenanceSaveState('idle');
+    }
+  };
 
   // Super Admin: Kelola Folder Penyimpanan Google Drive
   const [driveFolders, setDriveFolders] = useState<DriveFolderEntry[]>(() =>
@@ -703,10 +773,11 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       >
         {[
           { id: 'kinerja_kafalah' as const, label: 'Kinerja & Kafalah', icon: Wallet },
+          { id: 'maintenance' as const, label: 'Mode Pemeliharaan', icon: Wrench, badge: maintenanceConfig.enabled ? 'AKTIF' : undefined },
           { id: 'ui_experience' as const, label: 'Tema, Sidebar & Efek UI', icon: Sparkles },
-          { id: 'branding' as const, label: 'Branding & PWA', icon: Palette },
+          { id: 'branding' as const, label: 'Identitas & Logo', icon: Palette },
           { id: 'drive' as const, label: 'Folder Drive', icon: FolderOpen },
-          { id: 'backend' as const, label: 'Backend GAS', icon: Database },
+          { id: 'backend' as const, label: 'Koneksi Layanan', icon: Database },
           { id: 'notifications' as const, label: 'WA & Email', icon: Mail },
           { id: 'codegs' as const, label: 'Skrip Code.gs', icon: Code2 },
         ].map((t) => {
@@ -725,12 +796,316 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
             >
               <Icon className="h-3.5 w-3.5 shrink-0" />
               <span>{t.label}</span>
+              {'badge' in t && t.badge && (
+                <span className="ml-1 px-1.5 py-0.5 rounded-full text-[10px] font-extrabold bg-amber-500 text-white leading-none">
+                  {t.badge}
+                </span>
+              )}
             </button>
           );
         })}
       </div>
 
       <SmoothTabPanel tabKey={activeTab}>
+        {/* ================================================================
+            TAB MODE PEMELIHARAAN (MAINTENANCE MODE — KHUSUS SUPER ADMIN)
+            ================================================================ */}
+        {activeTab === 'maintenance' && (
+          <div className="space-y-5">
+            <div
+              className="rounded-2xl border p-4 sm:p-6 shadow-xs space-y-5"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: draftMaintenance.enabled ? '#f59e0b' : 'var(--border-subtle)',
+              }}
+            >
+              {/* Status & Saklar Utama */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-4 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="flex items-start gap-3">
+                  <div
+                    className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                      draftMaintenance.enabled
+                        ? 'bg-amber-500 text-white'
+                        : 'bg-slate-100 text-slate-600'
+                    }`}
+                  >
+                    <Wrench className="w-5 h-5" />
+                  </div>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-base sm:text-lg font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                        Pengaturan Mode Pemeliharaan
+                      </h2>
+                      <span
+                        className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
+                          draftMaintenance.enabled
+                            ? 'bg-amber-100 text-amber-900 border-amber-300'
+                            : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+                        }`}
+                      >
+                        <span
+                          className={`w-1.5 h-1.5 rounded-full ${
+                            draftMaintenance.enabled ? 'bg-amber-600' : 'bg-emerald-600'
+                          }`}
+                        />
+                        {draftMaintenance.enabled ? 'Pemeliharaan Aktif' : 'Aplikasi Berjalan Normal'}
+                      </span>
+                    </div>
+                    <p className="text-xs mt-1 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                      Aktifkan saat sedang melakukan perbaikan atau pembaruan aplikasi. Akun <strong>Super Admin</strong> tetap dapat masuk dan mengelola aplikasi secara penuh.
+                    </p>
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setDraftMaintenance((prev) => ({ ...prev, enabled: !prev.enabled }))
+                  }
+                  className={`inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-bold border transition-all cursor-pointer shrink-0 ${
+                    draftMaintenance.enabled
+                      ? 'bg-amber-600 hover:bg-amber-700 text-white border-amber-700'
+                      : 'bg-slate-100 hover:bg-slate-200 text-slate-800 border-slate-300'
+                  }`}
+                >
+                  {draftMaintenance.enabled ? (
+                    <>
+                      <Unlock className="w-4 h-4" />
+                      <span>Matikan Pemeliharaan</span>
+                    </>
+                  ) : (
+                    <>
+                      <Lock className="w-4 h-4" />
+                      <span>Aktifkan Pemeliharaan</span>
+                    </>
+                  )}
+                </button>
+              </div>
+
+              {/* Pilihan 2 Jenis Mode Pemeliharaan */}
+              <div className="space-y-2.5">
+                <label className="block text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                  Pilih Jenis Pembatasan
+                </label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraftMaintenance((prev) => ({ ...prev, mode: 'block_login' }))
+                    }
+                    className={`text-left rounded-2xl border-2 p-4 transition-all cursor-pointer ${
+                      draftMaintenance.mode === 'block_login'
+                        ? 'border-rose-500 bg-rose-50/70 shadow-xs'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          draftMaintenance.mode === 'block_login'
+                            ? 'bg-rose-600 text-white'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        <Lock className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-extrabold text-slate-900">
+                            1. Tutup Akses Login
+                          </span>
+                          {draftMaintenance.mode === 'block_login' && (
+                            <CheckCircle2 className="w-4 h-4 text-rose-600 shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                          Seluruh pengguna selain Super Admin <strong>tidak bisa masuk sama sekali</strong>. Pengguna yang sedang membuka aplikasi langsung melihat layar pemberitahuan pemeliharaan.
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDraftMaintenance((prev) => ({ ...prev, mode: 'read_only' }))
+                    }
+                    className={`text-left rounded-2xl border-2 p-4 transition-all cursor-pointer ${
+                      draftMaintenance.mode === 'read_only'
+                        ? 'border-amber-500 bg-amber-50/70 shadow-xs'
+                        : 'border-slate-200 hover:border-slate-300 bg-white'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <div
+                        className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                          draftMaintenance.mode === 'read_only'
+                            ? 'bg-amber-500 text-white'
+                            : 'bg-slate-100 text-slate-600'
+                        }`}
+                      >
+                        <Eye className="w-5 h-5" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="text-sm font-extrabold text-slate-900">
+                            2. Boleh Masuk — Mode Baca Saja
+                          </span>
+                          {draftMaintenance.mode === 'read_only' && (
+                            <CheckCircle2 className="w-4 h-4 text-amber-600 shrink-0" />
+                          )}
+                        </div>
+                        <p className="text-xs text-slate-600 mt-1 leading-relaxed">
+                          Pengguna tetap dapat masuk dan melihat data, namun <strong>tidak bisa mengedit atau mengisi data apa pun</strong> di seluruh menu, disertai pemberitahuan jelas di Beranda.
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+                </div>
+              </div>
+
+              {/* Judul, Pesan & Estimasi Waktu Selesai */}
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="space-y-3">
+                  <div>
+                    <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                      Judul Pemberitahuan
+                    </label>
+                    <input
+                      type="text"
+                      value={draftMaintenance.title}
+                      onChange={(e) =>
+                        setDraftMaintenance((prev) => ({ ...prev, title: e.target.value }))
+                      }
+                      placeholder="Contoh: Aplikasi Sedang dalam Pemeliharaan"
+                      className="w-full rounded-xl border px-3.5 py-2.5 text-sm"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                      Pesan untuk Pengguna
+                    </label>
+                    <textarea
+                      rows={4}
+                      value={draftMaintenance.message}
+                      onChange={(e) =>
+                        setDraftMaintenance((prev) => ({ ...prev, message: e.target.value }))
+                      }
+                      placeholder="Sampaikan informasi pemeliharaan dengan bahasa yang ramah dan mudah dipahami..."
+                      className="w-full rounded-xl border px-3.5 py-2.5 text-sm leading-relaxed"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <div>
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <label className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                        Estimasi Waktu Selesai — WITA (Opsional)
+                      </label>
+                      {draftMaintenance.estimatedEndAt && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftMaintenance((prev) => ({ ...prev, estimatedEndAt: '' }))
+                          }
+                          className="text-[11px] font-bold text-rose-600 hover:text-rose-700 cursor-pointer"
+                        >
+                          Kosongkan Estimasi
+                        </button>
+                      )}
+                    </div>
+                    <input
+                      type="datetime-local"
+                      value={draftMaintenance.estimatedEndAt}
+                      onChange={(e) =>
+                        setDraftMaintenance((prev) => ({
+                          ...prev,
+                          estimatedEndAt: e.target.value,
+                        }))
+                      }
+                      className="w-full rounded-xl border px-3.5 py-2.5 text-sm tabular-nums"
+                      style={{
+                        backgroundColor: 'var(--bg-surface)',
+                        borderColor: 'var(--border-subtle)',
+                        color: 'var(--text-primary)',
+                      }}
+                    />
+                    <p className="text-[11px] mt-1.5 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                      Jika diisi, pengguna akan melihat <strong>hitung mundur (countdown)</strong> otomatis baik di HP maupun laptop. Biarkan kosong jika waktu selesai belum dapat dipastikan.
+                    </p>
+                  </div>
+
+                  <div>
+                    <div className="text-[11px] font-bold mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+                      Pilih Cepat Estimasi (WITA):
+                    </div>
+                    <div className="flex flex-wrap gap-1.5">
+                      {[
+                        { label: '+30 Menit', val: 30 as const },
+                        { label: '+1 Jam', val: 60 as const },
+                        { label: '+2 Jam', val: 120 as const },
+                        { label: '+4 Jam', val: 240 as const },
+                        { label: 'Besok 08:00', val: 'tomorrow_08' as const },
+                      ].map((p) => (
+                        <button
+                          key={p.label}
+                          type="button"
+                          onClick={() => applyQuickMaintenanceEstimate(p.val)}
+                          className="px-2.5 py-1.5 rounded-lg border text-xs font-semibold hover:bg-slate-100 transition-colors cursor-pointer"
+                          style={{
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          {p.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Pratinjau Langsung Tampilan Pengguna */}
+              <div className="space-y-2 pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-secondary)' }}>
+                  Pratinjau Pemberitahuan yang Dilihat Pengguna (HP &amp; Laptop)
+                </div>
+                <MaintenanceBanner
+                  config={{ ...draftMaintenance, enabled: true }}
+                  variant="beranda"
+                />
+              </div>
+
+              {/* Tombol Simpan */}
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                  {maintenanceConfig.updatedAt
+                    ? `Terakhir diperbarui: ${maintenanceConfig.updatedAt} oleh ${maintenanceConfig.updatedBy || 'Super Admin'}`
+                    : 'Perubahan akan langsung berlaku untuk semua perangkat setelah disimpan.'}
+                </div>
+                <SaveButton
+                  state={maintenanceSaveState}
+                  onClick={handleSaveMaintenance}
+                  label="Simpan Pengaturan Pemeliharaan"
+                  savingLabel="Menyimpan..."
+                  savedLabel="Tersimpan!"
+                />
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* ================================================================
             TAB UI EXPERIENCE: TEMA MULTI-GAYA, SIDEBAR, LOADING, TOMBOL & TOGGLE
             ================================================================ */}

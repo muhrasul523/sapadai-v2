@@ -14,12 +14,14 @@ import type {
   ColorMode,
   ContactPerson,
   DocumentItem,
+  MaintenanceConfig,
   ThemeId,
   ToggleStyleId,
   UiExperienceConfig,
 } from '../types/sapadai';
 import { formatDateId, formatWhatsAppDisplay, getWhatsAppUrl } from '../utils/formatters';
 import { BrandMark } from './BrandMark';
+import { MaintenanceBanner } from './MaintenanceNotice';
 import { PWAInstallControl } from './PWAInstallControl';
 import { ThemeControls } from './ThemeControls';
 
@@ -29,6 +31,9 @@ interface PublicLandingPageProps {
   documents: DocumentItem[];
   contacts: ContactPerson[];
   branding?: AppBrandingSettings;
+  maintenanceConfig?: MaintenanceConfig;
+  onRefreshMaintenance?: () => void;
+  checkingMaintenance?: boolean;
   onOpenLogin: () => void;
   theme: ThemeId;
   paletteId?: string;
@@ -47,6 +52,9 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
   documents,
   contacts,
   branding = DEFAULT_BRANDING,
+  maintenanceConfig,
+  onRefreshMaintenance,
+  checkingMaintenance = false,
   onOpenLogin,
   theme,
   paletteId,
@@ -122,6 +130,17 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       </header>
 
       <main id="beranda" className="flex-1">
+        {maintenanceConfig?.enabled && (
+          <div className="mx-auto max-w-6xl px-5 sm:px-8 pt-6">
+            <MaintenanceBanner
+              config={maintenanceConfig}
+              variant="landing"
+              onRefreshStatus={onRefreshMaintenance}
+              checkingStatus={checkingMaintenance}
+            />
+          </div>
+        )}
+
         {/* Hero Split Section */}
         <section className="mx-auto max-w-6xl px-5 sm:px-8 pt-10 pb-12 lg:pt-14 lg:pb-16">
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-10 items-stretch">
@@ -270,7 +289,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                 {
                   num: '04',
                   title: 'SK Penempatan, Cuti & Arsip Dokumen',
-                  desc: 'Manajemen SK penempatan, status keaktifan, pengajuan izin/cuti daring, serta pusat unduhan SOP dan panduan dakwah yang dapat diakses bahkan saat sinyal terbatas (PWA).',
+                  desc: 'Manajemen SK penempatan, status keaktifan, pengajuan izin/cuti daring, serta pusat unduhan SOP dan panduan dakwah yang tetap nyaman diakses meski sinyal kurang stabil.',
                 },
               ].map((pillar) => (
                 <div key={pillar.num} className="surface-card p-6">

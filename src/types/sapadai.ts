@@ -230,10 +230,24 @@ export interface ProfileSaveExtras {
   editorEmail?: string;
 }
 
+export type MaintenanceModeType = 'block_login' | 'read_only';
+
+export interface MaintenanceConfig {
+  enabled: boolean;
+  mode: MaintenanceModeType;
+  title: string;
+  message: string;
+  estimatedEndAt: string; // Format YYYY-MM-DDTHH:mm (WITA) atau kosong ''
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
 export interface LoginAuthResponse {
   ok: boolean;
   user?: UserAccount;
   error?: string;
+  maintenanceBlocked?: boolean;
+  maintenanceConfig?: MaintenanceConfig;
   source: 'gas';
 }
 
@@ -891,6 +905,7 @@ export interface SapadaiStateSnapshot {
   documentCategories?: DocumentCategoryItem[];
   contacts: ContactPerson[];
   branding?: AppBrandingSettings;
+  maintenanceConfig?: MaintenanceConfig;
   activityLogs?: ActivityLogItem[];
 }
 

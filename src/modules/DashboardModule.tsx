@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { SortableHeader, type SortDirection } from '../components/DataTableControls';
 import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
+import { MaintenanceBanner } from '../components/MaintenanceNotice';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { SmartLoader } from '../components/SmartLoader';
 import type {
@@ -33,6 +34,7 @@ import type {
   KinerjaReportRecord,
   KinerjaVerifikasiRecord,
   LeaveRequest,
+  MaintenanceConfig,
   MenuKey,
   MonthlyReport,
   UserAccount,
@@ -51,6 +53,10 @@ interface DashboardModuleProps {
   role: Exclude<UserRole, 'public'>;
   currentUser: UserAccount;
   isInactiveAccount?: boolean;
+  maintenanceConfig?: MaintenanceConfig;
+  isMaintenanceReadOnly?: boolean;
+  onRefreshMaintenance?: () => void;
+  checkingMaintenance?: boolean;
   scopedUsers: UserAccount[];
   scopedReports: MonthlyReport[];
   scopedKafalah: KafalahRecord[];
@@ -67,6 +73,10 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   role,
   currentUser,
   isInactiveAccount = false,
+  maintenanceConfig,
+  isMaintenanceReadOnly = false,
+  onRefreshMaintenance,
+  checkingMaintenance = false,
   scopedUsers,
   scopedReports,
   scopedKafalah,
@@ -287,7 +297,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 <PhoneCall className="h-4 w-4 shrink-0" />
                 <span>Hubungi Lajnah Dai</span>
               </button>
-            ) : (
+            ) : !isMaintenanceReadOnly ? (
               <button
                 type="button"
                 onClick={() => onNavigate('laporan')}
@@ -300,8 +310,8 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                     : 'Kirim Laporan Bulanan'}
                 </span>
               </button>
-            )
-          ) : (
+            ) : null
+          ) : !isMaintenanceReadOnly ? (
             <button
               type="button"
               onClick={() => onNavigate('verifikasi_laporan')}
@@ -312,9 +322,19 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
                 Verifikasi Laporan ({livePendingKinerjaCount ?? pendingReports.length})
               </span>
             </button>
-          )}
+          ) : null}
         </div>
       </div>
+
+      {/* Notifikasi Mode Pemeliharaan (Baca Saja + Countdown) di Beranda */}
+      {maintenanceConfig?.enabled && role !== 'super_admin' && (
+        <MaintenanceBanner
+          config={maintenanceConfig}
+          variant="beranda"
+          onRefreshStatus={onRefreshMaintenance}
+          checkingStatus={checkingMaintenance}
+        />
+      )}
 
       {/* Notifikasi Penting untuk Akun Dai / Daiyah Tidak Aktif */}
       {isInactivePersonal && (

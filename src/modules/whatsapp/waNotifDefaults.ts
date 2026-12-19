@@ -251,7 +251,7 @@ export const WA_NOTIF_PLACEHOLDERS: WaNotifPlaceholderMeta[] = [
   { token: '{pelaku_role}', label: 'Peran Pelaku', category: 'Aktivitas & Pelaku', description: 'Super Admin / Admin / Admin Muslimah / Dai / Daiyah', sample: 'Dai' },
   { token: '{menu}', label: 'Nama Menu / Modul', category: 'Aktivitas & Pelaku', description: 'Nama menu tempat penginputan terjadi', sample: 'Laporan Kinerja' },
   { token: '{aksi}', label: 'Jenis Aksi', category: 'Aktivitas & Pelaku', description: 'Label tindakan (Input, Edit, Verifikasi, Mutasi, dll)', sample: 'INPUT' },
-  { token: '{ringkasan}', label: 'Ringkasan Perubahan', category: 'Aktivitas & Pelaku', description: 'Ringkasan otomatis detail data yang diinput/diubah', sample: 'Pengiriman data berhasil disimpan ke Google Sheets' },
+  { token: '{ringkasan}', label: 'Ringkasan Perubahan', category: 'Aktivitas & Pelaku', description: 'Ringkasan otomatis detail data yang diinput/diubah', sample: 'Pengiriman data berhasil disimpan' },
 
   // Laporan, Izin & Kafalah
   { token: '{bulan}', label: 'Periode / Bulan', category: 'Laporan, Izin & Kafalah', description: 'Periode bulan laporan/kafalah (mis. November 2026)', sample: 'November 2026' },
