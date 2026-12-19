@@ -677,7 +677,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
             Akun Dai &amp; Daiyah
           </h1>
           <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-            Kelola nomor WhatsApp, kata sandi, dan impor akun. Hanya akun berstatus <strong>Aktif</strong> yang dapat login.
+            Kelola nomor WhatsApp, kata sandi, dan impor akun. Akun <strong>Tidak Aktif</strong> tetap dapat login dalam mode baca saja (hanya dapat mengedit Profil &amp; Akun).
           </p>
         </div>
 
@@ -989,7 +989,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
             value: stats.nonAktif,
             icon: ShieldAlert,
             accent: 'var(--status-danger)',
-            sub: 'Login otomatis ditolak',
+            sub: 'Mode baca saja (Profil & Akun aktif)',
           },
           {
             label: 'Sandi Default / Kosong',

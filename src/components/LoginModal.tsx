@@ -176,17 +176,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({
   const handleQuickHistoryLogin = (entry: LoginHistoryEntry) => {
     const existing = users.find((u) => u.id.toUpperCase() === entry.userId.toUpperCase());
     const isPrimarySuper = entry.userId.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
-    const isSuper =
-      isPrimarySuper ||
-      existing?.role === 'super_admin' ||
-      existing?.roles?.includes('super_admin') ||
-      entry.role === 'super_admin';
-    if (existing && !isSuper && existing.statusKeaktifan !== 'Aktif') {
-      setErrorMsg(
-        `Akun ${existing.namaLengkap} berstatus "${existing.statusKeaktifan}". Hanya Dai/Daiyah aktif yang dapat login.`
-      );
-      return;
-    }
     if (isPrimarySuper) {
       onSelectSession('super_admin', SUPER_ADMIN_PRIMARY_ID, buildPrimarySuperAdminUser());
     } else {

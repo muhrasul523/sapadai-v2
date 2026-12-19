@@ -232,8 +232,6 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
     const q = waNamaQuery.trim().toLowerCase();
     return allUsers
       .filter((u) => {
-        const isSuper = u.role === 'super_admin' || u.roles?.includes('super_admin');
-        if (!isSuper && u.statusKeaktifan !== 'Aktif') return false;
         if (!q) return true;
         return (
           u.namaLengkap.toLowerCase().includes(q) ||

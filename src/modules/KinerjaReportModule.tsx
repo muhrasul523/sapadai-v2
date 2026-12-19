@@ -13,6 +13,7 @@ import {
   ExternalLink,
   History,
   KeyRound,
+  Lock,
   MessageCircle,
   Pencil,
   Plus,
@@ -75,6 +76,7 @@ interface KinerjaReportModuleProps {
   mode?: 'laporan' | 'verifikasi';
   role: AuthRole;
   currentUser: UserAccount;
+  isInactiveAccount?: boolean;
   allUsers: UserAccount[];
   scopedUsers: UserAccount[];
   admins?: AdminAccount[];
@@ -155,6 +157,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
   mode = 'laporan',
   role,
   currentUser,
+  isInactiveAccount = false,
   allUsers,
   scopedUsers,
   admins = [],
@@ -995,6 +998,10 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
   // VIEW B: DAI & DAIYAH (BANNER COUNTDOWN + INPUT LAPORAN + RIWAYAT SAYA)
   // ============================================================================
   if (isDaiRole) {
+    const isInactiveDaiLocked =
+      Boolean(isInactiveAccount) || !isActiveDaiStatus(currentUser.statusKeaktifan);
+    const effectiveDaiTab: DaiTab = isInactiveDaiLocked ? 'riwayat' : daiTab;
+
     // Tentukan bulan fokus & status verifikasi terbaru untuk kartu progres / peringatan revisi
     const myActiveMonth = activeMonthPrimary || scopedKinerjaReports[0]?.bulan_laporan || '';
     const myReportsForActiveMonth = scopedKinerjaReports
@@ -1027,16 +1034,18 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             latestVerif={myActiveVerif.latestVerif}
             previousVerif={myActiveVerif.previousVerif}
             onActionClick={
-              myActiveVerif.status === 'Ditolak' || myActiveVerif.status === 'Belum Masuk'
+              !isInactiveDaiLocked && (myActiveVerif.status === 'Ditolak' || myActiveVerif.status === 'Belum Masuk')
                 ? () => setDaiTab('input')
                 : () => setDaiTab('riwayat')
             }
             actionLabel={
-              myActiveVerif.status === 'Ditolak'
-                ? 'Perbaiki Laporan Sekarang'
-                : myActiveVerif.status === 'Belum Masuk'
-                  ? 'Isi Laporan Sekarang'
-                  : 'Lihat Riwayat Saya'
+              isInactiveDaiLocked
+                ? 'Lihat Riwayat Saya'
+                : myActiveVerif.status === 'Ditolak'
+                  ? 'Perbaiki Laporan Sekarang'
+                  : myActiveVerif.status === 'Belum Masuk'
+                    ? 'Isi Laporan Sekarang'
+                    : 'Lihat Riwayat Saya'
             }
           />
         )}
@@ -1052,10 +1061,24 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           >
             <button
               type="button"
-              onClick={() => setDaiTab('input')}
-              className="px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 cursor-pointer"
+              disabled={isInactiveDaiLocked}
+              title={
+                isInactiveDaiLocked
+                  ? `Pengisian laporan dinonaktifkan karena status akun tidak aktif (${currentUser.statusKeaktifan || 'Tidak Aktif'}).`
+                  : undefined
+              }
+              onClick={() => {
+                if (isInactiveDaiLocked) {
+                  onToast('Status akun Anda tidak aktif. Pengisian Laporan Kinerja dinonaktifkan. Silakan hubungi Lajnah Dai.');
+                  return;
+                }
+                setDaiTab('input');
+              }}
+              className={`px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 ${
+                isInactiveDaiLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+              }`}
               style={
-                daiTab === 'input'
+                effectiveDaiTab === 'input'
                   ? {
                       backgroundColor: 'var(--accent-primary)',
                       color: 'var(--accent-on-primary)',
@@ -1063,7 +1086,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   : { color: 'var(--text-secondary)' }
               }
             >
-              <ClipboardEdit className="w-4 h-4" />
+              {isInactiveDaiLocked ? <Lock className="w-4 h-4" /> : <ClipboardEdit className="w-4 h-4" />}
               Input Laporan Kinerja
             </button>
             <button
@@ -1071,7 +1094,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
               onClick={() => setDaiTab('riwayat')}
               className="px-4 py-2 rounded-lg text-xs font-bold transition-all flex items-center gap-2 cursor-pointer"
               style={
-                daiTab === 'riwayat'
+                effectiveDaiTab === 'riwayat'
                   ? {
                       backgroundColor: 'var(--accent-primary)',
                       color: 'var(--accent-on-primary)',
@@ -1098,7 +1121,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           </button>
         </div>
 
-        {daiTab === 'input' ? (
+        {effectiveDaiTab === 'input' && !isInactiveDaiLocked ? (
           <KinerjaFormSection
             role={role}
             currentUser={currentUser}

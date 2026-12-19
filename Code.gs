@@ -67,27 +67,27 @@ var SAPADAI_SHEET_ORDER = [
 var SAPADAI_SHEET_CONFIG = {
   SDM:                { name: '01_SDM',                  aliases: ['01_SDM', 'SDM'] },
   Penempatan:         { name: '02_Penempatan',           aliases: ['02_Penempatan', 'Penempatan'] },
-  Riwayat:            { name: '02_Penempatan_Riwayat',   aliases: ['03_Riwayat_Penempatan', 'Riwayat', 'Riwayat_Penempatan'] },
-  Akun:               { name: '03_Akun',                 aliases: ['04_Akun_Dai', 'Akun', 'Akun_Dai'] },
-  Riwayat_Akun:       { name: '03_Akun_Riwayat',         aliases: ['04_Riwayat_Akun_Dai', 'Riwayat_Akun', 'Akun_Riwayat'] },
-  Update_Profil:      { name: '04_Profil',               aliases: ['05_Profil_Dai', 'Update_Profil', 'Profil_Dai'] },
-  Riwayat_Edit:       { name: '04_Profil_Riwayat',       aliases: ['06_Riwayat_Edit_Profil', 'Riwayat_Edit', 'Riwayat_Edit_Profil'] },
-  Laporan:            { name: '05_Laporan',              aliases: ['07_Laporan_Kinerja', 'Laporan', 'Laporan_Kinerja'] },
-  Riwayat_Laporan:    { name: '05_Laporan_Riwayat',      aliases: ['08_Riwayat_Laporan', 'Riwayat_Laporan'] },
-  Riwayat_Verifikasi: { name: '05_Verifikasi_Riwayat',   aliases: ['09_Riwayat_Verifikasi', 'Riwayat_Verifikasi'] },
+  Riwayat:            { name: '02_Penempatan_Riwayat',   aliases: ['03_Riwayat_Penempatan', '02_Riwayat_Penempatan', 'Riwayat', 'Riwayat_Penempatan', 'Penempatan_Riwayat'] },
+  Akun:               { name: '03_Akun',                 aliases: ['04_Akun_Dai', '04_Akun', 'Akun', 'Akun_Dai'] },
+  Riwayat_Akun:       { name: '03_Akun_Riwayat',         aliases: ['04_Riwayat_Akun_Dai', '04_Riwayat_Akun_Daia', '04_Akun_Riwayat', '03_Riwayat_Akun', 'Riwayat_Akun', 'Akun_Riwayat'] },
+  Update_Profil:      { name: '04_Profil',               aliases: ['05_Profil_Dai', '05_Profil', 'Update_Profil', 'Profil_Dai', 'Profil'] },
+  Riwayat_Edit:       { name: '04_Profil_Riwayat',       aliases: ['06_Riwayat_Edit_Profil', '05_Profil_Riwayat', '04_Riwayat_Profil', '04_Riwayat_Edit_Profil', 'Riwayat_Edit', 'Riwayat_Edit_Profil'] },
+  Laporan:            { name: '05_Laporan',              aliases: ['07_Laporan_Kinerja', '07_Laporan', 'Laporan', 'Laporan_Kinerja'] },
+  Riwayat_Laporan:    { name: '05_Laporan_Riwayat',      aliases: ['08_Riwayat_Laporan', '05_Riwayat_Laporan', 'Riwayat_Laporan'] },
+  Riwayat_Verifikasi: { name: '05_Verifikasi_Riwayat',   aliases: ['09_Riwayat_Verifikasi', '05_Riwayat_Verifikasi', 'Riwayat_Verifikasi'] },
   Kafalah:            { name: '06_Kafalah',              aliases: ['10_Kafalah', 'Kafalah'] },
-  TanggunganKafalah:  { name: '06_Kafalah_Tanggungan',   aliases: ['16_Tanggungan_Kafalah', 'TanggunganKafalah', 'Tanggungan_Kafalah'] },
-  PenyaluranKafalah:  { name: '06_Kafalah_Penyaluran',   aliases: ['22_Penyaluran_Kafalah', 'PenyaluranKafalah', 'Penyaluran_Kafalah'] },
+  TanggunganKafalah:  { name: '06_Kafalah_Tanggungan',   aliases: ['16_Tanggungan_Kafalah', '06_Tanggungan_Kafalah', 'TanggunganKafalah', 'Tanggungan_Kafalah'] },
+  PenyaluranKafalah:  { name: '06_Kafalah_Penyaluran',   aliases: ['22_Penyaluran_Kafalah', '06_Penyaluran_Kafalah', 'PenyaluranKafalah', 'Penyaluran_Kafalah'] },
   Perizinan:          { name: '07_Perizinan',            aliases: ['11_Perizinan', 'Perizinan'] },
-  KelompokDai:        { name: '08_Kelompok',             aliases: ['18_Kelompok_Dai', 'KelompokDai', 'Kelompok_Dai'] },
-  InformasiPublik:    { name: '09_Informasi_Publik',     aliases: ['12_Informasi_Publik', 'InformasiPublik'] },
-  WAGrupAturan:       { name: '10_WA_Grup',              aliases: ['19_WA_Grup_Aturan', 'WAGrupAturan', 'WA_Grup_Aturan'] },
-  WAChatLog:          { name: '10_WA_Chat',              aliases: ['20_WA_Chat_Log', 'WAChatLog', 'WA_Chat_Log'] },
-  WANotifQueue:       { name: '10_WA_Notif',             aliases: ['21_WA_Notif_Queue', 'WANotifQueue', 'WA_Notif_Queue'] },
+  KelompokDai:        { name: '08_Kelompok',             aliases: ['18_Kelompok_Dai', '08_Kelompok_Dai', 'KelompokDai', 'Kelompok_Dai', 'Kelompok'] },
+  InformasiPublik:    { name: '09_Informasi_Publik',     aliases: ['12_Informasi_Publik', 'InformasiPublik', 'Informasi_Publik'] },
+  WAGrupAturan:       { name: '10_WA_Grup',              aliases: ['19_WA_Grup_Aturan', '10_WA_Grup_Aturan', 'WAGrupAturan', 'WA_Grup_Aturan', 'WA_Grup'] },
+  WAChatLog:          { name: '10_WA_Chat',              aliases: ['20_WA_Chat_Log', '10_WA_Chat_Log', 'WAChatLog', 'WA_Chat_Log', 'WA_Chat'] },
+  WANotifQueue:       { name: '10_WA_Notif',             aliases: ['21_WA_Notif_Queue', '10_WA_Notif_Queue', 'WANotifQueue', 'WA_Notif_Queue', 'WA_Notif'] },
   Admin:              { name: '11_Admin',                aliases: ['13_Admin', 'Admin', 'Admin_Muslimah'] },
-  Aktivitas:          { name: '12_Aktivitas',            aliases: ['14_Riwayat_Aktivitas', 'Aktivitas', 'Riwayat_Aktivitas'] },
-  Riwayat_Login:      { name: '12_Login_Riwayat',        aliases: ['15_Riwayat_Login', 'Riwayat_Login'] },
-  PengaturanSistem:   { name: '13_Pengaturan',           aliases: ['17_Pengaturan_Sistem', 'PengaturanSistem', 'Pengaturan_Sistem'] }
+  Aktivitas:          { name: '12_Aktivitas',            aliases: ['14_Riwayat_Aktivitas', '12_Riwayat_Aktivitas', 'Aktivitas', 'Riwayat_Aktivitas'] },
+  Riwayat_Login:      { name: '12_Login_Riwayat',        aliases: ['15_Riwayat_Login', '12_Riwayat_Login', 'Riwayat_Login', 'Login_Riwayat'] },
+  PengaturanSistem:   { name: '13_Pengaturan',           aliases: ['17_Pengaturan_Sistem', '13_Pengaturan_Sistem', 'PengaturanSistem', 'Pengaturan_Sistem'] }
 };
 
 var SAPADAI_SHEETS = {
@@ -674,44 +674,223 @@ function ensureAdminTextColumns_(sheet, hm) {
   });
 }
 
+var SAPADAI_SHEET_PRIMARY_KEY = {
+  SDM: 'id',
+  Penempatan: 'ID_Dai',
+  Riwayat: 'ID_Riwayat',
+  Akun: 'ID',
+  Update_Profil: 'dai_id',
+  Laporan: 'kode_laporan',
+  Riwayat_Laporan: 'id_laporan',
+  Kafalah: 'id',
+  TanggunganKafalah: 'id',
+  PenyaluranKafalah: 'id',
+  Perizinan: 'id',
+  KelompokDai: 'id',
+  InformasiPublik: 'id',
+  WAGrupAturan: 'id',
+  WAChatLog: 'id',
+  WANotifQueue: 'id',
+  Admin: 'id',
+  Aktivitas: 'id',
+  PengaturanSistem: 'kode'
+};
+
 /**
- * Jalankan SEKALI di editor Apps Script.
- * - Mengubah nama sheet lama ke format bernomor (01_SDM s.d. 15_Riwayat_Login) secara aman tanpa menghapus data
- * - Membuat sheet baru yang belum ada (termasuk 09_Riwayat_Verifikasi & 13_Admin)
- * - Mengurutkan tab sheet 1 s.d. 15 sesuai urutan menu Super Admin
+ * Menggabungkan seluruh baris dari sheet duplikat/lama ke sheet kanonik tujuan
+ * secara aman berdasarkan NAMA HEADER KOLOM (bukan indeks posisi),
+ * menghindari duplikasi baris, lalu menghapus sheet lama tersebut.
+ */
+function mergeAliasSheetIntoTarget_(ss, targetSheet, aliasSheet, logicalKey) {
+  if (!ss || !targetSheet || !aliasSheet) return { mergedRows: 0, deleted: false };
+  if (targetSheet.getSheetId() === aliasSheet.getSheetId()) return { mergedRows: 0, deleted: false };
+
+  var aliasLastRow = aliasSheet.getLastRow();
+  var aliasLastCol = aliasSheet.getLastColumn();
+  var mergedCount = 0;
+
+  if (aliasLastRow >= 2 && aliasLastCol >= 1) {
+    var hmAlias = getHeaderMap_(aliasSheet);
+    var hmTarget = getHeaderMap_(targetSheet);
+
+    // Pastikan kolom baru dari sheet alias (jika ada & valid) ditambahkan ke header target agar tidak ada data hilang
+    var missingOnTarget = [];
+    for (var h = 0; h < hmAlias.headers.length; h++) {
+      var ah = String(hmAlias.headers[h] || '').trim();
+      if (!ah) continue;
+      if (colIdx_(hmTarget, ah) === -1) {
+        missingOnTarget.push(ah);
+      }
+    }
+    if (missingOnTarget.length > 0) {
+      var curLastCol = Math.max(1, targetSheet.getLastColumn());
+      targetSheet.getRange(1, curLastCol + 1, 1, missingOnTarget.length).setValues([missingOnTarget]);
+      hmTarget = getHeaderMap_(targetSheet);
+    }
+
+    var primaryKeyCol = SAPADAI_SHEET_PRIMARY_KEY[logicalKey] || '';
+    var targetPkIdx = primaryKeyCol ? colIdx_(hmTarget, primaryKeyCol) : -1;
+    var aliasPkIdx = primaryKeyCol ? colIdx_(hmAlias, primaryKeyCol) : -1;
+
+    var existingKeys = {};
+    var existingRowSigs = {};
+    var targetLastRow = targetSheet.getLastRow();
+    if (targetLastRow >= 2) {
+      var targetVals = targetSheet.getRange(2, 1, targetLastRow - 1, hmTarget.headers.length).getDisplayValues();
+      for (var t = 0; t < targetVals.length; t++) {
+        if (targetPkIdx >= 0) {
+          var tpk = cleanSheetText_(targetVals[t][targetPkIdx]).toUpperCase();
+          if (tpk) existingKeys[tpk] = true;
+        }
+        var tSig = targetVals[t].map(function(v) { return cleanSheetText_(v); }).join('||');
+        if (tSig.replace(/\|/g, '').trim()) existingRowSigs[tSig] = true;
+      }
+    }
+
+    var aliasLowerKey = String(logicalKey || '').toLowerCase();
+    var useDisplay =
+      aliasLowerKey === 'akun' ||
+      aliasLowerKey === 'riwayat_akun' ||
+      aliasLowerKey === 'admin' ||
+      aliasLowerKey === 'kelompokdai' ||
+      aliasLowerKey === 'penyalurankafalah' ||
+      aliasLowerKey === 'tanggungankafalah';
+    var aliasRange = aliasSheet.getRange(2, 1, aliasLastRow - 1, hmAlias.headers.length);
+    var aliasRows = useDisplay ? aliasRange.getDisplayValues() : aliasRange.getValues();
+    var aliasDisplayRows = useDisplay ? aliasRows : aliasRange.getDisplayValues();
+
+    var textGuardCols = {
+      id: true, wa: true, whatsapp: true, password: true, kode_akses: true,
+      kode_verifikator: true, id_dai: true, dai_id: true, daiid: true,
+      rekeningberkah: true, rekening_berkah_mobile: true, nomor_rekening: true,
+      nik: true, wa_murabbi: true, wa_pimpinan: true, kode: true, groupjid: true,
+      chatjid: true, senderphone: true, messageid: true
+    };
+
+    var rowsToAppend = [];
+    for (var r = 0; r < aliasRows.length; r++) {
+      var hasContent = false;
+      for (var c = 0; c < aliasDisplayRows[r].length; c++) {
+        if (cleanSheetText_(aliasDisplayRows[r][c]) !== '') {
+          hasContent = true;
+          break;
+        }
+      }
+      if (!hasContent) continue;
+
+      var pkVal = '';
+      if (aliasPkIdx >= 0) {
+        pkVal = cleanSheetText_(aliasDisplayRows[r][aliasPkIdx]).toUpperCase();
+        if (pkVal && existingKeys[pkVal]) continue;
+      }
+
+      var mappedRow = [];
+      var mappedDisplayParts = [];
+      for (var tc = 0; tc < hmTarget.headers.length; tc++) {
+        var tHeader = String(hmTarget.headers[tc] || '').trim();
+        var srcIdx = tHeader ? colIdx_(hmAlias, tHeader) : -1;
+        if (srcIdx >= 0) {
+          var rawVal = aliasRows[r][srcIdx];
+          var dispVal = cleanSheetText_(aliasDisplayRows[r][srcIdx]);
+          mappedDisplayParts.push(dispVal);
+          var tLower = tHeader.toLowerCase();
+          if (textGuardCols[tLower] && dispVal !== '') {
+            mappedRow.push("'" + dispVal);
+          } else {
+            mappedRow.push(rawVal === undefined || rawVal === null ? '' : rawVal);
+          }
+        } else {
+          mappedDisplayParts.push('');
+          mappedRow.push('');
+        }
+      }
+
+      var sig = mappedDisplayParts.join('||');
+      if (existingRowSigs[sig]) continue;
+
+      rowsToAppend.push(mappedRow);
+      if (pkVal) existingKeys[pkVal] = true;
+      existingRowSigs[sig] = true;
+    }
+
+    if (rowsToAppend.length > 0) {
+      var appendStart = Math.max(2, targetSheet.getLastRow() + 1);
+      targetSheet.getRange(appendStart, 1, rowsToAppend.length, hmTarget.headers.length).setValues(rowsToAppend);
+      mergedCount = rowsToAppend.length;
+    }
+  }
+
+  var deleted = false;
+  if (ss.getSheets().length > 1) {
+    ss.deleteSheet(aliasSheet);
+    deleted = true;
+  }
+  return { mergedRows: mergedCount, deleted: deleted };
+}
+
+/**
+ * Jalankan SEKALI di editor Apps Script setiap kali memperbarui struktur sheet.
+ * - Menggabungkan seluruh data dari sheet duplikat/lama berdasarkan NAMA HEADER KOLOM lalu menghapus sheet duplikatnya
+ * - Menamai ulang sheet lama ke format bernomor ringkas (01_SDM s.d. 13_Pengaturan) secara aman tanpa kehilangan data
+ * - Membuat sheet baru yang belum ada (termasuk 03_Akun_Riwayat & 06_Kafalah_Penyaluran)
+ * - Membersihkan sheet usang & mengurutkan seluruh 23 tab sheet 1 s.d. 23 secara berurutan pasti
  * - Memicu izin Drive + Gmail + UrlFetch
  */
 function setupSheets() {
   var ss = getSpreadsheet_();
   var renamed = [];
+  var mergedAndDeleted = [];
   var orderedSheets = [];
+
+  var canonicalNameSet = {};
+  SAPADAI_SHEET_ORDER.forEach(function(k) {
+    var c = SAPADAI_SHEET_CONFIG[k];
+    if (c && c.name) canonicalNameSet[c.name] = true;
+  });
 
   SAPADAI_SHEET_ORDER.forEach(function(key) {
     var cfg = SAPADAI_SHEET_CONFIG[key];
     var targetName = cfg ? cfg.name : key;
     var sh = ss.getSheetByName(targetName);
-    if (!sh && cfg && cfg.aliases) {
+
+    // Kumpulkan semua sheet alias/lama yang eksis (dan bukan nama kanonik sheet lain)
+    var aliasMatches = [];
+    if (cfg && Array.isArray(cfg.aliases)) {
+      var seenAliasNames = {};
       for (var i = 0; i < cfg.aliases.length; i++) {
-        var oldSh = ss.getSheetByName(cfg.aliases[i]);
-        if (oldSh) {
-          oldSh.setName(targetName);
-          sh = oldSh;
-          renamed.push(cfg.aliases[i] + ' -> ' + targetName);
-          break;
-        }
+        var aName = cfg.aliases[i];
+        if (!aName || aName === targetName || canonicalNameSet[aName] || seenAliasNames[aName]) continue;
+        seenAliasNames[aName] = true;
+        var foundAlias = ss.getSheetByName(aName);
+        if (foundAlias) aliasMatches.push({ name: aName, sheet: foundAlias });
       }
     }
+
+    // Jika target belum ada namun ada alias: rename alias dengan baris terbanyak menjadi target
+    if (!sh && aliasMatches.length > 0) {
+      aliasMatches.sort(function(a, b) { return b.sheet.getLastRow() - a.sheet.getLastRow(); });
+      var primaryAlias = aliasMatches.shift();
+      primaryAlias.sheet.setName(targetName);
+      sh = primaryAlias.sheet;
+      renamed.push(primaryAlias.name + ' -> ' + targetName);
+    }
+
+    // Pastikan sheet target ada dan memiliki seluruh header standar
     sh = ensureSheetWithHeaders_(ss, key, SAPADAI_SHEETS[key] || ['id']);
+
+    // Jika masih ada sheet alias/duplikat yang tersisa, gabungkan datanya berdasarkan nama header lalu hapus duplikatnya
+    for (var m = 0; m < aliasMatches.length; m++) {
+      var dupInfo = aliasMatches[m];
+      try {
+        var mergeRes = mergeAliasSheetIntoTarget_(ss, sh, dupInfo.sheet, key);
+        mergedAndDeleted.push(dupInfo.name + ' -> ' + targetName + ' (+' + mergeRes.mergedRows + ' baris, dihapus)');
+      } catch (eMerge) {
+        Logger.log('mergeAliasSheetIntoTarget_ error (' + dupInfo.name + '): ' + eMerge);
+      }
+    }
+
     orderedSheets.push({ key: key, name: targetName, sheet: sh });
   });
-
-  // Urutkan posisi tab di Spreadsheet 1..15 sesuai SAPADAI_SHEET_ORDER
-  for (var pos = 0; pos < orderedSheets.length; pos++) {
-    try {
-      ss.setActiveSheet(orderedSheets[pos].sheet);
-      ss.moveActiveSheet(pos + 1);
-    } catch (eMove) {}
-  }
 
   // Format kolom teks pada 03_Akun, 03_Akun_Riwayat, dan 11_Admin agar nol di depan tidak hilang
   var akunSheet = resolveSheet_(ss, 'Akun');
@@ -778,7 +957,7 @@ function setupSheets() {
     }
   }
 
-  // Migrasi aman dari sheet lama Dokumen / Narahubung / Unit ke 12_Informasi_Publik sebelum pembersihan
+  // Migrasi aman dari sheet lama Dokumen / Narahubung / Unit ke 09_Informasi_Publik sebelum pembersihan
   try {
     var curPub = readInformasiPublikForApp_(false);
     if (curPub.documents.length > 0 && readSheetObjects_('InformasiPublik').filter(function(r) { return String(r.tipe || '').toUpperCase() === 'DOKUMEN'; }).length === 0) {
@@ -792,21 +971,40 @@ function setupSheets() {
     }
   } catch (eMigPub) {}
 
-  // Sinkronkan seluruh pengaturan semua menu ke Sheet 17_Pengaturan_Sistem
+  // Sinkronkan seluruh pengaturan semua menu ke Sheet 13_Pengaturan
   var syncedSettingsCount = 0;
   try {
     syncedSettingsCount = syncAllSettingsToSheet_('Sistem (setupSheets)');
   } catch (eSyncSet) {}
 
-  // Hapus otomatis seluruh sheet lama / tidak terpakai (tanpa nomor) agar Spreadsheet bersih 01_.. s.d. 18_..
+  // Hapus otomatis seluruh sheet lama / duplikat / tidak terpakai agar Spreadsheet bersih 01_SDM s.d. 13_Pengaturan
   var cleanupRes = cleanupUnusedSheets();
+  SpreadsheetApp.flush();
+
+  // Urutkan ulang seluruh tab sheet 1..23 SECARA PASTI setelah semua pembersihan & flush selesai
+  var finalOrderNames = [];
+  for (var pos = 0; pos < orderedSheets.length; pos++) {
+    try {
+      var targetTab = ss.getSheetByName(orderedSheets[pos].name);
+      if (targetTab) {
+        ss.setActiveSheet(targetTab);
+        ss.moveActiveSheet(pos + 1);
+        finalOrderNames.push(orderedSheets[pos].name);
+      }
+    } catch (eMove) {
+      Logger.log('moveActiveSheet error (' + orderedSheets[pos].name + '): ' + eMove);
+    }
+  }
+  SpreadsheetApp.flush();
 
   return {
     ok: true,
     sheets: SAPADAI_SHEET_ORDER.length,
+    sheetOrder: finalOrderNames,
     renamed: renamed,
+    mergedAndDeleted: mergedAndDeleted,
     removedUnusedSheets: cleanupRes.removed || [],
-    remainingSheets: cleanupRes.remainingSheets || ss.getSheets().length,
+    remainingSheets: ss.getSheets().length,
     syncedSettingsRows: syncedSettingsCount,
     gmailAliases: gmailAliases,
     driveReady: driveReady,
@@ -817,15 +1015,25 @@ function setupSheets() {
 }
 
 /**
- * Menghapus semua sheet lama/tidak terpakai agar Spreadsheet hanya menyisakan
- * 18 sheet bernomor aktif (01_SDM s.d. 18_Kelompok_Dai).
+ * Menghapus semua sheet lama/duplikat/tidak terpakai agar Spreadsheet hanya menyisakan
+ * 23 sheet bernomor aktif (01_SDM s.d. 13_Pengaturan) secara bersih dan berurutan.
  */
 function cleanupUnusedSheets() {
   var ss = getSpreadsheet_();
   var activeNames = {};
+  var aliasToLogicalKey = {};
   SAPADAI_SHEET_ORDER.forEach(function(key) {
     var cfg = SAPADAI_SHEET_CONFIG[key];
-    if (cfg && cfg.name) activeNames[cfg.name] = true;
+    if (cfg && cfg.name) {
+      activeNames[cfg.name] = true;
+      if (Array.isArray(cfg.aliases)) {
+        cfg.aliases.forEach(function(aName) {
+          if (aName && aName !== cfg.name && !aliasToLogicalKey[aName]) {
+            aliasToLogicalKey[aName] = key;
+          }
+        });
+      }
+    }
   });
 
   var unused = [
@@ -844,13 +1052,22 @@ function cleanupUnusedSheets() {
     }
   });
 
-  // Hapus juga sheet lain tanpa nomor yang benar-benar kosong (<= 1 baris)
+  // Periksa seluruh sheet yang ada: gabungkan & hapus alias duplikat, atau hapus sheet tak terpakai yang kosong
   var allSheets = ss.getSheets();
   for (var i = allSheets.length - 1; i >= 0; i--) {
     var s = allSheets[i];
     var sName = s.getName();
     if (activeNames[sName]) continue;
-    if (!/^\d{2}_/.test(sName) && s.getLastRow() <= 1 && ss.getSheets().length > 1) {
+    if (aliasToLogicalKey[sName]) {
+      var targetKey = aliasToLogicalKey[sName];
+      var targetSh = ensureSheetWithHeaders_(ss, targetKey, SAPADAI_SHEETS[targetKey] || ['id']);
+      if (targetSh && targetSh.getSheetId() !== s.getSheetId()) {
+        mergeAliasSheetIntoTarget_(ss, targetSh, s, targetKey);
+        removed.push(sName);
+      }
+      continue;
+    }
+    if (s.getLastRow() <= 1 && ss.getSheets().length > 1) {
       ss.deleteSheet(s);
       removed.push(sName);
     }
@@ -860,13 +1077,41 @@ function cleanupUnusedSheets() {
 }
 
 function getHeaderMap_(sheet) {
-  var headers = sheet.getRange(1, 1, 1, Math.max(1, sheet.getLastColumn())).getValues()[0];
+  var lastCol = Math.max(1, sheet.getLastColumn());
+  var headers = sheet.getRange(1, 1, 1, lastCol).getValues()[0];
   var map = {};
+  var lowerMap = {};
   for (var i = 0; i < headers.length; i++) {
     var key = String(headers[i] || '').trim();
-    if (key) map[key] = i;
+    if (key) {
+      if (map[key] === undefined) map[key] = i;
+      var lk = key.toLowerCase();
+      if (lowerMap[lk] === undefined) lowerMap[lk] = i;
+    }
   }
-  return { headers: headers, map: map };
+  return { headers: headers, map: map, lowerMap: lowerMap };
+}
+
+/**
+ * Mencari indeks kolom (0-based) murni berdasarkan NAMA HEADER KOLOM (exact lalu case-insensitive).
+ * Mengembalikan -1 jika header tidak ditemukan — TIDAK PERNAH mengembalikan indeks posisi statis.
+ */
+function colIdx_(hm, colName, altNames) {
+  if (!hm) return -1;
+  var candidates = [colName];
+  if (Array.isArray(altNames)) {
+    for (var a = 0; a < altNames.length; a++) {
+      candidates.push(altNames[a]);
+    }
+  }
+  for (var i = 0; i < candidates.length; i++) {
+    var c = String(candidates[i] || '').trim();
+    if (!c) continue;
+    if (hm.map && hm.map[c] !== undefined) return hm.map[c];
+    var lc = c.toLowerCase();
+    if (hm.lowerMap && hm.lowerMap[lc] !== undefined) return hm.lowerMap[lc];
+  }
+  return -1;
 }
 
 function readSheetObjects_(sheetName, createIfMissing, skipHeavyJson) {
@@ -879,7 +1124,12 @@ function readSheetObjects_(sheetName, createIfMissing, skipHeavyJson) {
   if (lastRow < 2) return [];
   var hm = getHeaderMap_(sheet);
   var lowerName = String(sheetName || '').trim().toLowerCase();
-  var isPlainTextSheet = lowerName === 'akun' || lowerName === 'admin' || lowerName === '04_akun_dai' || lowerName === '13_admin' || lowerName === 'kelompokdai' || lowerName === '18_kelompok_dai';
+  var isPlainTextSheet =
+    lowerName === 'akun' || lowerName === '03_akun' || lowerName === '04_akun_dai' ||
+    lowerName === 'riwayat_akun' || lowerName === '03_akun_riwayat' || lowerName === '04_riwayat_akun_dai' ||
+    lowerName === 'admin' || lowerName === '11_admin' || lowerName === '13_admin' ||
+    lowerName === 'kelompokdai' || lowerName === '08_kelompok' || lowerName === '18_kelompok_dai' ||
+    lowerName === 'penyalurankafalah' || lowerName === '06_kafalah_penyaluran' || lowerName === '22_penyaluran_kafalah';
   var range = sheet.getRange(2, 1, lastRow - 1, hm.headers.length);
   var values = isPlainTextSheet ? range.getDisplayValues() : range.getValues();
   return values.map(function(row) {
@@ -891,7 +1141,7 @@ function readSheetObjects_(sheetName, createIfMissing, skipHeavyJson) {
         return;
       }
       var val = row[idx];
-      if (isPlainTextSheet && (key === 'Password' || key === 'password' || key === 'kode_akses' || key === 'ID' || key === 'id' || key === 'kode_verifikator')) {
+      if (isPlainTextSheet && (key === 'Password' || key === 'password' || key === 'kode_akses' || key === 'ID' || key === 'id' || key === 'kode_verifikator' || key === 'rekeningBerkah' || key === 'daiId' || key === 'dai_id')) {
         val = cleanSheetText_(val);
       }
       if (key === 'whatsapp' || (isPlainTextSheet && (key === 'WA' || key === 'wa'))) {
@@ -916,9 +1166,16 @@ function readSheetObjects_(sheetName, createIfMissing, skipHeavyJson) {
 }
 
 function writeRowByHeaderMap_(sheet, hm, rowNumber, dataObj) {
+  var lowerData = {};
+  if (dataObj && typeof dataObj === 'object') {
+    Object.keys(dataObj).forEach(function(dk) {
+      lowerData[String(dk).trim().toLowerCase()] = dataObj[dk];
+    });
+  }
   var rowValues = hm.headers.map(function(h) {
     var k = String(h || '').trim();
-    var v = dataObj[k];
+    if (!k) return '';
+    var v = dataObj && dataObj[k] !== undefined ? dataObj[k] : lowerData[k.toLowerCase()];
     return v === undefined || v === null ? '' : v;
   });
   if (rowNumber > 0) {
@@ -1000,25 +1257,26 @@ function readAllSettingsSheetMap_() {
     var hm = getHeaderMap_(sheet);
     var lastRow = sheet.getLastRow();
     var rows = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getDisplayValues();
-    var idxKode = hm.map['kode'] !== undefined ? hm.map['kode'] : 0;
-    var idxMenu = hm.map['menu'] !== undefined ? hm.map['menu'] : 1;
-    var idxNama = hm.map['nama_pengaturan'] !== undefined ? hm.map['nama_pengaturan'] : 2;
-    var idxRingkasan = hm.map['ringkasan_nilai'] !== undefined ? hm.map['ringkasan_nilai'] : 3;
-    var idxJson = hm.map['nilai_json'] !== undefined ? hm.map['nilai_json'] : 4;
-    var idxUpdAt = hm.map['diperbarui_pada'] !== undefined ? hm.map['diperbarui_pada'] : 5;
-    var idxUpdBy = hm.map['diperbarui_oleh'] !== undefined ? hm.map['diperbarui_oleh'] : 6;
+    var idxKode = colIdx_(hm, 'kode');
+    var idxMenu = colIdx_(hm, 'menu');
+    var idxNama = colIdx_(hm, 'nama_pengaturan');
+    var idxRingkasan = colIdx_(hm, 'ringkasan_nilai');
+    var idxJson = colIdx_(hm, 'nilai_json');
+    var idxUpdAt = colIdx_(hm, 'diperbarui_pada');
+    var idxUpdBy = colIdx_(hm, 'diperbarui_oleh');
+    if (idxKode < 0) return result;
     for (var i = 0; i < rows.length; i++) {
       var kode = cleanSheetText_(rows[i][idxKode]).toUpperCase();
       if (!kode) continue;
       result[kode] = {
         rowNum: i + 2,
         kode: kode,
-        menu: cleanSheetText_(rows[i][idxMenu]),
-        nama_pengaturan: cleanSheetText_(rows[i][idxNama]),
-        ringkasan_nilai: cleanSheetText_(rows[i][idxRingkasan]),
-        nilai_json: cleanSheetText_(rows[i][idxJson]),
-        diperbarui_pada: cleanSheetText_(rows[i][idxUpdAt]),
-        diperbarui_oleh: cleanSheetText_(rows[i][idxUpdBy])
+        menu: idxMenu >= 0 ? cleanSheetText_(rows[i][idxMenu]) : '',
+        nama_pengaturan: idxNama >= 0 ? cleanSheetText_(rows[i][idxNama]) : '',
+        ringkasan_nilai: idxRingkasan >= 0 ? cleanSheetText_(rows[i][idxRingkasan]) : '',
+        nilai_json: idxJson >= 0 ? cleanSheetText_(rows[i][idxJson]) : '',
+        diperbarui_pada: idxUpdAt >= 0 ? cleanSheetText_(rows[i][idxUpdAt]) : '',
+        diperbarui_oleh: idxUpdBy >= 0 ? cleanSheetText_(rows[i][idxUpdBy]) : ''
       };
     }
   } catch (e) {}
@@ -1043,7 +1301,8 @@ function upsertSettingRowsToSheet_(entries) {
   var ss = getSpreadsheet_();
   var sheet = ensureSheetWithHeaders_(ss, 'PengaturanSistem', SAPADAI_SHEETS.PengaturanSistem);
   var hm = getHeaderMap_(sheet);
-  var idxKode = hm.map['kode'] !== undefined ? hm.map['kode'] : 0;
+  var idxKode = colIdx_(hm, 'kode');
+  if (idxKode < 0) return 0;
   var existingRowByKode = {};
   var lastRow = sheet.getLastRow();
   if (lastRow >= 2) {
@@ -2840,25 +3099,8 @@ function processLogin_(payload) {
         ? rawRole
         : (fullUser && fullUser.role ? fullUser.role : (gender === 'P' ? 'daiyah' : 'dai')));
 
-  // Aturan Ketat: Hanya Dai/Daiyah Aktif (berdasarkan Penempatan / Akun) yang boleh login
+  // Status keaktifan Dai/Daiyah: akun tidak aktif tetap diizinkan login (mode baca saja kecuali Profil & Akun)
   var activeCheck = isDaiActiveForAuth_(matchedId, matched.Status || matched.status || '', resolvedRole, fullUser);
-  if (!activeCheck.active) {
-    var inactiveMsg = 'Akun Anda berstatus "' + activeCheck.status + '". Hanya Dai/Daiyah aktif yang dapat login. Hubungi Admin Lajnah Dai.';
-    logLoginAttempt_(loginType, userInput, 'GAGAL', inactiveMsg);
-    logActivity_({
-      actorId: matchedId,
-      actorName: String(matched.Nama || (fullUser ? fullUser.namaLengkap : matchedId)),
-      actorRole: resolvedRole,
-      module: 'Login',
-      action: 'LOGIN',
-      targetId: matchedId,
-      summary: 'Login ditolak (' + loginType.toUpperCase() + '): status "' + activeCheck.status + '"',
-      status: 'GAGAL',
-      waInfo: loginType === 'wa' ? normInput : '',
-      emailInfo: loginType === 'email' ? normInput : ''
-    });
-    return { ok: false, error: inactiveMsg };
-  }
 
   var rawStoredPass = matched.Password !== undefined ? matched.Password : matched.password;
   var storedPass = cleanSheetText_(rawStoredPass);
@@ -2888,7 +3130,7 @@ function processLogin_(payload) {
       gender: gender,
       whatsapp: normalizeWhatsApp_(matched.WA || ''),
       email: String(matched.Email || '').trim(),
-      statusKeaktifan: 'Aktif',
+      statusKeaktifan: activeCheck.status || 'Aktif',
       akunTerverifikasi: true,
       passwordUpdatedAt: todayWita_(),
       nomorSK: '',
@@ -2906,6 +3148,9 @@ function processLogin_(payload) {
     };
   } else {
     fullUser.role = resolvedRole;
+    if (activeCheck.status) {
+      fullUser.statusKeaktifan = activeCheck.status;
+    }
     if (isPrimarySuperAdmin) {
       fullUser.roles = SUPER_ADMIN_ALL_ROLES.slice();
     } else if (!Array.isArray(fullUser.roles) || fullUser.roles.indexOf(resolvedRole) === -1) {
@@ -2915,7 +3160,7 @@ function processLogin_(payload) {
     if (!fullUser.email && matched.Email) fullUser.email = String(matched.Email).trim();
   }
 
-  logLoginAttempt_(loginType, userInput, 'BERHASIL', 'Login sukses ID ' + matchedId);
+  logLoginAttempt_(loginType, userInput, 'BERHASIL', 'Login sukses ID ' + matchedId + (activeCheck.active ? '' : ' (Status: ' + activeCheck.status + ')'));
   logActivity_({
     actorId: matchedId,
     actorName: fullUser.namaLengkap,
@@ -2923,12 +3168,12 @@ function processLogin_(payload) {
     module: 'Login',
     action: 'LOGIN',
     targetId: matchedId,
-    summary: 'Login berhasil via ' + (loginType === 'wa' ? 'WhatsApp' : 'Email'),
+    summary: 'Login berhasil via ' + (loginType === 'wa' ? 'WhatsApp' : 'Email') + (activeCheck.active ? '' : ' [Status: ' + activeCheck.status + ']'),
     status: 'BERHASIL',
     waInfo: fullUser.whatsapp || '',
     emailInfo: fullUser.email || ''
   });
-  return { ok: true, user: fullUser, timestamp: nowWita_() };
+  return { ok: true, user: fullUser, isActive: activeCheck.active, statusKeaktifan: fullUser.statusKeaktifan, timestamp: nowWita_() };
 }
 
 function extractDriveFileId_(url) {
@@ -5181,15 +5426,15 @@ function saveWaGroupRule_(payload) {
     var existingIdx = -1;
     var lastRow = sheet.getLastRow();
     if (lastRow >= 2) {
-      var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
-      var jidCol = hm.map['groupJid'] !== undefined ? hm.map['groupJid'] : 2;
-      var tipeCol = hm.map['tipe'] !== undefined ? hm.map['tipe'] : 1;
+      var idCol = colIdx_(hm, 'id');
+      var jidCol = colIdx_(hm, 'groupJid');
+      var tipeCol = colIdx_(hm, 'tipe');
       var vals = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getDisplayValues();
       for (var i = 0; i < vals.length; i++) {
-        var rId = cleanSheetText_(vals[i][idCol]);
-        var rTipe = String(vals[i][tipeCol] || '').trim().toUpperCase();
-        var rJid = cleanSheetText_(vals[i][jidCol]);
-        if (rId === targetId || (rTipe === 'GROUP_RULE' && rJid === groupJid)) {
+        var rId = idCol >= 0 ? cleanSheetText_(vals[i][idCol]) : '';
+        var rTipe = tipeCol >= 0 ? String(vals[i][tipeCol] || '').trim().toUpperCase() : '';
+        var rJid = jidCol >= 0 ? cleanSheetText_(vals[i][jidCol]) : '';
+        if ((rId && rId === targetId) || (rTipe === 'GROUP_RULE' && rJid === groupJid)) {
           existingIdx = i + 2;
           targetId = rId || targetId;
           break;
@@ -5248,11 +5493,13 @@ function deleteWaGroupRule_(payload) {
     var sheet = resolveSheet_(ss, 'WAGrupAturan');
     if (sheet && sheet.getLastRow() >= 2) {
       var hm = getHeaderMap_(sheet);
-      var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
-      var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
-      for (var i = vals.length - 1; i >= 0; i--) {
-        if (cleanSheetText_(vals[i][idCol]) === targetId) {
-          sheet.deleteRow(i + 2);
+      var idCol = colIdx_(hm, 'id');
+      if (idCol >= 0) {
+        var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
+        for (var i = vals.length - 1; i >= 0; i--) {
+          if (cleanSheetText_(vals[i][idCol]) === targetId) {
+            sheet.deleteRow(i + 2);
+          }
         }
       }
     }
@@ -5284,12 +5531,14 @@ function saveWaSpecialContact_(payload) {
     var existingIdx = -1;
     var lastRow = sheet.getLastRow();
     if (lastRow >= 2) {
-      var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
-      var vals = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getDisplayValues();
-      for (var i = 0; i < vals.length; i++) {
-        if (cleanSheetText_(vals[i][idCol]) === targetId) {
-          existingIdx = i + 2;
-          break;
+      var idCol = colIdx_(hm, 'id');
+      if (idCol >= 0) {
+        var vals = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getDisplayValues();
+        for (var i = 0; i < vals.length; i++) {
+          if (cleanSheetText_(vals[i][idCol]) === targetId) {
+            existingIdx = i + 2;
+            break;
+          }
         }
       }
     }
@@ -5336,11 +5585,13 @@ function deleteWaSpecialContact_(payload) {
     var sheet = resolveSheet_(ss, 'WAGrupAturan');
     if (sheet && sheet.getLastRow() >= 2) {
       var hm = getHeaderMap_(sheet);
-      var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
-      var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
-      for (var i = vals.length - 1; i >= 0; i--) {
-        if (cleanSheetText_(vals[i][idCol]) === targetId) {
-          sheet.deleteRow(i + 2);
+      var idCol = colIdx_(hm, 'id');
+      if (idCol >= 0) {
+        var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
+        for (var i = vals.length - 1; i >= 0; i--) {
+          if (cleanSheetText_(vals[i][idCol]) === targetId) {
+            sheet.deleteRow(i + 2);
+          }
         }
       }
     }
@@ -5354,7 +5605,7 @@ function deleteWaSpecialContact_(payload) {
 }
 
 /* ============================================================================
-   WEBHOOK WAPISENDER, LIVE CHAT LOG & ANALITIK KEAKTIFAN GRUP (20_WA_Chat_Log)
+   WEBHOOK WAPISENDER, LIVE CHAT LOG & ANALITIK KEAKTIFAN GRUP (10_WA_Chat)
    ============================================================================ */
 
 function appendWaChatLogEntry_(entry) {
@@ -5370,10 +5621,12 @@ function appendWaChatLogEntry_(entry) {
     if (msgId && sheet.getLastRow() >= 2) {
       var checkRows = Math.min(80, sheet.getLastRow() - 1);
       var startRow = Math.max(2, sheet.getLastRow() - checkRows + 1);
-      var msgIdCol = hm.map['messageId'] !== undefined ? hm.map['messageId'] + 1 : 13;
-      var recentIds = sheet.getRange(startRow, msgIdCol, checkRows, 1).getDisplayValues();
-      for (var i = 0; i < recentIds.length; i++) {
-        if (cleanSheetText_(recentIds[i][0]) === msgId) return { ok: true, duplicate: true };
+      var msgIdIdx = colIdx_(hm, 'messageId');
+      if (msgIdIdx >= 0) {
+        var recentIds = sheet.getRange(startRow, msgIdIdx + 1, checkRows, 1).getDisplayValues();
+        for (var i = 0; i < recentIds.length; i++) {
+          if (cleanSheetText_(recentIds[i][0]) === msgId) return { ok: true, duplicate: true };
+        }
       }
     }
 
@@ -6223,10 +6476,6 @@ function accountRequestOtpWa_(payload) {
   var targetEmail = String(found.obj.Email || '').trim();
   var targetWa = normalizeWhatsApp_(found.obj.WA || '');
 
-  var activeCheck = isDaiActiveForAuth_(targetId, found.obj.Status || '', found.obj.Role || '');
-  if (!activeCheck.active) {
-    return { ok: false, error: 'Akun Anda berstatus "' + activeCheck.status + '". Hubungi Admin Lajnah Dai.' };
-  }
   if (targetWa !== waLama) {
     return { ok: false, error: 'Nomor WA Lama tidak cocok dengan data yang terdaftar.' };
   }
@@ -6452,10 +6701,6 @@ function accountCheckWaForPassword_(payload) {
   }
 
   var id = String(found.obj.ID || '').trim().toUpperCase();
-  var activeCheck = isDaiActiveForAuth_(id, found.obj.Status || '', found.obj.Role || '');
-  if (!activeCheck.active) {
-    return { ok: false, error: 'Akun berstatus "' + activeCheck.status + '". Hanya Dai/Daiyah aktif yang dapat menggunakan layanan ini.' };
-  }
 
   return {
     ok: true,
@@ -6480,10 +6725,6 @@ function accountRequestOtpPassword_(payload) {
   var targetId = String(found.obj.ID || '').trim().toUpperCase();
   var targetNama = String(found.obj.Nama || targetId).trim();
   var targetEmail = String(found.obj.Email || '').trim();
-  var activeCheck = isDaiActiveForAuth_(targetId, found.obj.Status || '', found.obj.Role || '');
-  if (!activeCheck.active) {
-    return { ok: false, error: 'Akun berstatus "' + activeCheck.status + '". Hubungi Admin Lajnah Dai.' };
-  }
 
   var rlPass = checkOtpRateLimit_('otp_pass', targetId + '_' + wa);
   if (!rlPass.allowed) {
@@ -6647,11 +6888,6 @@ function accountSendInfo_(payload) {
   var nama = String(found.obj.Nama || id).trim();
   var email = String(found.obj.Email || '').trim();
   var pass = cleanSheetText_(found.obj.Password !== undefined ? found.obj.Password : found.obj.password);
-
-  var activeCheck = isDaiActiveForAuth_(id, found.obj.Status || '', found.obj.Role || '');
-  if (!activeCheck.active) {
-    return { ok: false, error: 'Akun berstatus "' + activeCheck.status + '". Hubungi Admin Lajnah Dai.' };
-  }
 
   var msg =
     '*[SAPADAI — INFORMASI AKUN ANDA]*\n\n' +
@@ -7457,12 +7693,14 @@ function getKinerjaInitData_() {
         if (sheetBulan && sheetBulan.getLastRow() >= 2) {
           var hmB = getHeaderMap_(sheetBulan);
           var rowsB = sheetBulan.getRange(2, 1, sheetBulan.getLastRow() - 1, hmB.headers.length).getDisplayValues();
-          var idxNama = hmB.map['nama_bulan'] !== undefined ? hmB.map['nama_bulan'] : 0;
-          var idxStatus = hmB.map['status'] !== undefined ? hmB.map['status'] : 1;
-          for (var i = 0; i < rowsB.length; i++) {
-            var nb = String(rowsB[i][idxNama] || '').trim();
-            var st = String(rowsB[i][idxStatus] || '').trim();
-            if (nb) allBulan.push({ nama_bulan: nb, status: st || 'Tidak Aktif' });
+          var idxNama = colIdx_(hmB, 'nama_bulan');
+          var idxStatus = colIdx_(hmB, 'status');
+          if (idxNama >= 0) {
+            for (var i = 0; i < rowsB.length; i++) {
+              var nb = String(rowsB[i][idxNama] || '').trim();
+              var st = idxStatus >= 0 ? String(rowsB[i][idxStatus] || '').trim() : 'Tidak Aktif';
+              if (nb) allBulan.push({ nama_bulan: nb, status: st || 'Tidak Aktif' });
+            }
           }
         }
       }
@@ -7476,7 +7714,7 @@ function getKinerjaInitData_() {
       }
     });
 
-    // 2. Baca Daftar Amanah dari Sheet 17_Pengaturan_Sistem -> fallback ScriptProperties -> fallback Sheet Amanah
+    // 2. Baca Daftar Amanah dari Sheet 13_Pengaturan -> fallback ScriptProperties -> fallback Sheet Amanah
     var sheetAmanahJson = readSettingJsonFromSheet_('KINERJA_AMANAH', settingsSheetMap);
     if (Array.isArray(sheetAmanahJson) && sheetAmanahJson.length > 0) {
       amanahList = sheetAmanahJson;
@@ -7492,10 +7730,12 @@ function getKinerjaInitData_() {
         if (sheetAmanah && sheetAmanah.getLastRow() >= 2) {
           var hmA = getHeaderMap_(sheetAmanah);
           var rowsA = sheetAmanah.getRange(2, 1, sheetAmanah.getLastRow() - 1, hmA.headers.length).getDisplayValues();
-          var idxAm = hmA.map['nama_amanah'] !== undefined ? hmA.map['nama_amanah'] : 0;
-          for (var a = 0; a < rowsA.length; a++) {
-            var am = String(rowsA[a][idxAm] || '').trim();
-            if (am) amanahList.push(am);
+          var idxAm = colIdx_(hmA, 'nama_amanah');
+          if (idxAm >= 0) {
+            for (var a = 0; a < rowsA.length; a++) {
+              var am = String(rowsA[a][idxAm] || '').trim();
+              if (am) amanahList.push(am);
+            }
           }
         }
       }
@@ -7504,7 +7744,7 @@ function getKinerjaInitData_() {
       amanahList = ['Pengurus DPW / DPD', 'Pengurus MWC / MWRa', 'Guru / Pengajar', 'Lainnya'];
     }
 
-    // 3. Baca Pengaturan Jadwal 1 & 2 dari Sheet 17_Pengaturan_Sistem -> fallback ScriptProperties
+    // 3. Baca Pengaturan Jadwal 1 & 2 dari Sheet 13_Pengaturan -> fallback ScriptProperties
     var sheetCfgJson = readSettingJsonFromSheet_('KINERJA_JADWAL_CONFIG', settingsSheetMap);
     var sheetInsIdsJson = readSettingJsonFromSheet_('KINERJA_INSIDENTIL_IDS', settingsSheetMap);
     if (sheetCfgJson && typeof sheetCfgJson === 'object') {
@@ -7529,26 +7769,28 @@ function getKinerjaInitData_() {
       if (sheetPengaturan && sheetPengaturan.getLastRow() >= 2) {
         var hmP = getHeaderMap_(sheetPengaturan);
         var rowsP = sheetPengaturan.getRange(2, 1, sheetPengaturan.getLastRow() - 1, hmP.headers.length).getDisplayValues();
-        var idxKey = hmP.map['nama_pengaturan'] !== undefined ? hmP.map['nama_pengaturan'] : 0;
-        var idxVal = hmP.map['nilai'] !== undefined ? hmP.map['nilai'] : 1;
+        var idxKey = colIdx_(hmP, 'nama_pengaturan');
+        var idxVal = colIdx_(hmP, 'nilai');
         var tempJadwal = {};
-        for (var p = 0; p < rowsP.length; p++) {
-          var key = String(rowsP[p][idxKey] || '').trim();
-          var val = String(rowsP[p][idxVal] || '').trim();
-          if (!key) continue;
-          if (key === 'nama_tombol_sukses') config.nama_tombol_sukses = val;
-          else if (key === 'link_tombol_sukses') config.link_tombol_sukses = val;
-          else if (key === 'durasi_redirect') config.durasi_redirect = parseInt(val, 10) || 0;
-          else if (key === 'akses_1') config.akses_1 = val;
-          else if (key === 'akses_2') config.akses_2 = val;
-          else if (key.indexOf('jadwal_buka_') === 0) {
-            var idB = key.split('_')[2];
-            if (!tempJadwal[idB]) tempJadwal[idB] = {};
-            tempJadwal[idB].buka = val;
-          } else if (key.indexOf('jadwal_tutup_') === 0) {
-            var idT = key.split('_')[2];
-            if (!tempJadwal[idT]) tempJadwal[idT] = {};
-            tempJadwal[idT].tutup = val;
+        if (idxKey >= 0 && idxVal >= 0) {
+          for (var p = 0; p < rowsP.length; p++) {
+            var key = String(rowsP[p][idxKey] || '').trim();
+            var val = String(rowsP[p][idxVal] || '').trim();
+            if (!key) continue;
+            if (key === 'nama_tombol_sukses') config.nama_tombol_sukses = val;
+            else if (key === 'link_tombol_sukses') config.link_tombol_sukses = val;
+            else if (key === 'durasi_redirect') config.durasi_redirect = parseInt(val, 10) || 0;
+            else if (key === 'akses_1') config.akses_1 = val;
+            else if (key === 'akses_2') config.akses_2 = val;
+            else if (key.indexOf('jadwal_buka_') === 0) {
+              var idB = key.split('_')[2];
+              if (!tempJadwal[idB]) tempJadwal[idB] = {};
+              tempJadwal[idB].buka = val;
+            } else if (key.indexOf('jadwal_tutup_') === 0) {
+              var idT = key.split('_')[2];
+              if (!tempJadwal[idT]) tempJadwal[idT] = {};
+              tempJadwal[idT].tutup = val;
+            }
           }
         }
         Object.keys(tempJadwal).forEach(function(jid) {
@@ -7569,7 +7811,7 @@ function getKinerjaInitData_() {
       }
     }
 
-    // 4. Baca Pengaturan Kategori Tantangan, Kategori Kisah & Batas Karakter Uraian dari Sheet 17_Pengaturan_Sistem
+    // 4. Baca Pengaturan Kategori Tantangan, Kategori Kisah & Batas Karakter Uraian dari Sheet 13_Pengaturan
     var sheetKisahJson = readSettingJsonFromSheet_('KINERJA_KISAH_CONFIG', settingsSheetMap);
     var kisahObj = sheetKisahJson && typeof sheetKisahJson === 'object' ? sheetKisahJson : null;
     if (!kisahObj) {
@@ -7631,8 +7873,11 @@ function checkKinerjaBulan_(daiId, bulan) {
     }
     var hm = getHeaderMap_(sheet);
     var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
-    var idxDai = hm.map['id_pengguna'] !== undefined ? hm.map['id_pengguna'] : 4;
-    var idxBulan = hm.map['bulan_laporan'] !== undefined ? hm.map['bulan_laporan'] : 3;
+    var idxDai = colIdx_(hm, 'id_pengguna');
+    var idxBulan = colIdx_(hm, 'bulan_laporan');
+    if (idxDai < 0 || idxBulan < 0) {
+      return { ok: true, found: false, data: null, latest_karya: null, latest_karya_bulan: '' };
+    }
 
     var cleanDaiId = String(daiId || '').trim().toUpperCase();
     var cleanBulan = String(bulan || '').trim().toLowerCase();
@@ -7815,27 +8060,37 @@ function saveKinerjaLaporan_(payload) {
       return { ok: false, error: 'ID Pengguna dan Bulan Laporan wajib diisi.' };
     }
 
-    // Validasi server-side: hanya Dai/Daiyah berstatus Aktif yang boleh mengirim laporan (kecuali Super Admin)
+    // Validasi server-side: hanya Dai/Daiyah berstatus Aktif yang boleh mengirim/mengedit laporan (kecuali Super Admin/Admin)
     var daiIdUpper = daiId.toUpperCase();
-    if (daiIdUpper !== 'SDI140420260100') {
+    var actorRoleLap = String((payload && payload.actorRole) || '').trim().toLowerCase();
+    var isManagerLap =
+      daiIdUpper === SUPER_ADMIN_PRIMARY_ID ||
+      actorRoleLap === 'super_admin' ||
+      actorRoleLap === 'admin' ||
+      actorRoleLap === 'admin_muslimah';
+    if (!isManagerLap) {
+      var akunStatusVal = '';
       var akunSheetCheck = resolveSheet_(ss, 'Akun');
       if (akunSheetCheck && akunSheetCheck.getLastRow() >= 2) {
         var hmAkCheck = getHeaderMap_(akunSheetCheck);
-        var idxIdAk = hmAkCheck.map['ID'] !== undefined ? hmAkCheck.map['ID'] : 0;
-        var idxStAk = hmAkCheck.map['Status'] !== undefined ? hmAkCheck.map['Status'] : 6;
-        var rowsAkCheck = akunSheetCheck.getRange(2, 1, akunSheetCheck.getLastRow() - 1, hmAkCheck.headers.length).getDisplayValues();
-        for (var ak = 0; ak < rowsAkCheck.length; ak++) {
-          if (String(rowsAkCheck[ak][idxIdAk] || '').trim().toUpperCase() === daiIdUpper) {
-            var stAk = String(rowsAkCheck[ak][idxStAk] || '').trim();
-            if (stAk && stAk.toLowerCase() !== 'aktif') {
-              return {
-                ok: false,
-                error: 'Pengisian Laporan Kinerja hanya dibuka bagi Dai/Daiyah berstatus Aktif (status Anda: ' + stAk + ').'
-              };
+        var idxIdAk = colIdx_(hmAkCheck, 'ID');
+        var idxStAk = colIdx_(hmAkCheck, 'Status');
+        if (idxIdAk >= 0 && idxStAk >= 0) {
+          var rowsAkCheck = akunSheetCheck.getRange(2, 1, akunSheetCheck.getLastRow() - 1, hmAkCheck.headers.length).getDisplayValues();
+          for (var ak = 0; ak < rowsAkCheck.length; ak++) {
+            if (cleanSheetText_(rowsAkCheck[ak][idxIdAk]).toUpperCase() === daiIdUpper) {
+              akunStatusVal = String(rowsAkCheck[ak][idxStAk] || '').trim();
+              break;
             }
-            break;
           }
         }
+      }
+      var lapActiveCheck = isDaiActiveForAuth_(daiIdUpper, akunStatusVal, actorRoleLap);
+      if (!lapActiveCheck.active) {
+        return {
+          ok: false,
+          error: 'Status akun Anda saat ini tidak aktif (' + lapActiveCheck.status + '). Pengisian/edit Laporan Kinerja dinonaktifkan. Silakan hubungi Lajnah Dai.'
+        };
       }
     }
 
@@ -7911,11 +8166,13 @@ function saveKinerjaLaporan_(payload) {
     var yyyymm = getBulanFormatYYYYMM_(bulanLaporan);
     var counterRiwayat = 0;
     if (sheetRiwayat.getLastRow() >= 2) {
-      var idxKodeR = hmRiwayat.map['kode_laporan'] !== undefined ? hmRiwayat.map['kode_laporan'] : 1;
-      var dataRiwayat = sheetRiwayat.getRange(2, 1, sheetRiwayat.getLastRow() - 1, hmRiwayat.headers.length).getDisplayValues();
-      for (var r = 0; r < dataRiwayat.length; r++) {
-        if (String(dataRiwayat[r][idxKodeR] || '').trim().toLowerCase() === kodeLaporanLower) {
-          counterRiwayat++;
+      var idxKodeR = colIdx_(hmRiwayat, 'kode_laporan');
+      if (idxKodeR >= 0) {
+        var dataRiwayat = sheetRiwayat.getRange(2, 1, sheetRiwayat.getLastRow() - 1, hmRiwayat.headers.length).getDisplayValues();
+        for (var r = 0; r < dataRiwayat.length; r++) {
+          if (String(dataRiwayat[r][idxKodeR] || '').trim().toLowerCase() === kodeLaporanLower) {
+            counterRiwayat++;
+          }
         }
       }
     }
@@ -7990,19 +8247,21 @@ function saveKinerjaLaporan_(payload) {
     // 2. Upsert bebas duplikat ke Sheet Laporan (jaga formula kolom tambahan jika ada)
     var isUpdate = false;
     if (sheetLaporan.getLastRow() >= 2) {
-      var idxKodeL = hmLaporan.map['kode_laporan'] !== undefined ? hmLaporan.map['kode_laporan'] : 1;
-      var rangeLaporan = sheetLaporan.getRange(2, 1, sheetLaporan.getLastRow() - 1, hmLaporan.headers.length);
-      var dataLaporan = rangeLaporan.getValues();
-      var formulasLaporan = rangeLaporan.getFormulas();
+      var idxKodeL = colIdx_(hmLaporan, 'kode_laporan');
+      if (idxKodeL >= 0) {
+        var rangeLaporan = sheetLaporan.getRange(2, 1, sheetLaporan.getLastRow() - 1, hmLaporan.headers.length);
+        var dataLaporan = rangeLaporan.getValues();
+        var formulasLaporan = rangeLaporan.getFormulas();
 
-      for (var i = 0; i < dataLaporan.length; i++) {
-        if (String(dataLaporan[i][idxKodeL] || '').trim().toLowerCase() === kodeLaporanLower) {
-          var rowDataLaporan = buildRowByHeadersPreserveFormulas_(
-            hmLaporan.headers, rowMap, dataLaporan[i], formulasLaporan[i]
-          );
-          sheetLaporan.getRange(i + 2, 1, 1, rowDataLaporan.length).setValues([rowDataLaporan]);
-          isUpdate = true;
-          break;
+        for (var i = 0; i < dataLaporan.length; i++) {
+          if (String(dataLaporan[i][idxKodeL] || '').trim().toLowerCase() === kodeLaporanLower) {
+            var rowDataLaporan = buildRowByHeadersPreserveFormulas_(
+              hmLaporan.headers, rowMap, dataLaporan[i], formulasLaporan[i]
+            );
+            sheetLaporan.getRange(i + 2, 1, 1, rowDataLaporan.length).setValues([rowDataLaporan]);
+            isUpdate = true;
+            break;
+          }
         }
       }
     }
@@ -9136,27 +9395,34 @@ function upsertKafalahTanggungan_(payload) {
 
     ensureTanggunganTextColumns_(sheet, hm, rawItems.length + 10);
 
-    var idColZero = hm.map.id !== undefined ? hm.map.id : 0;
+    var idColZero = colIdx_(hm, 'id');
     var dedupeByKey = Boolean(payload && payload.dedupeByKey);
     var lastRow = sheet.getLastRow();
     var existingMap = {};
     var existingCompositeMap = {};
 
-    if (lastRow >= 2) {
+    if (lastRow >= 2 && idColZero >= 0) {
       var allExisting = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getValues();
       for (var i = 0; i < allExisting.length; i++) {
         var rArr = allExisting[i];
         var keyId = String(rArr[idColZero] || '').replace(/^'+/, '').trim();
         if (keyId) existingMap[keyId] = i + 2;
         if (dedupeByKey) {
+          var cDaiId = colIdx_(hm, 'daiId');
+          var cKat = colIdx_(hm, 'kategori');
+          var cBm = colIdx_(hm, 'bulanMulai');
+          var cBs = colIdx_(hm, 'bulanSelesai');
+          var cPihak = colIdx_(hm, 'pihakPenanggung');
+          var cPkode = colIdx_(hm, 'persaudaraanKodeWilayah');
+          var cPnama = colIdx_(hm, 'persaudaraanNamaWilayah');
           var compKey = makeTanggunganDedupeKey_({
-            daiId: hm.map.daiId !== undefined ? String(rArr[hm.map.daiId] || '').replace(/^'+/, '').trim() : '',
-            kategori: hm.map.kategori !== undefined ? String(rArr[hm.map.kategori] || '').trim() : '',
-            bulanMulai: hm.map.bulanMulai !== undefined ? rArr[hm.map.bulanMulai] : '',
-            bulanSelesai: hm.map.bulanSelesai !== undefined ? rArr[hm.map.bulanSelesai] : '',
-            pihakPenanggung: hm.map.pihakPenanggung !== undefined ? String(rArr[hm.map.pihakPenanggung] || '').trim() : '',
-            persaudaraanKodeWilayah: hm.map.persaudaraanKodeWilayah !== undefined ? String(rArr[hm.map.persaudaraanKodeWilayah] || '').replace(/^'+/, '').trim() : '',
-            persaudaraanNamaWilayah: hm.map.persaudaraanNamaWilayah !== undefined ? String(rArr[hm.map.persaudaraanNamaWilayah] || '').trim() : ''
+            daiId: cDaiId >= 0 ? String(rArr[cDaiId] || '').replace(/^'+/, '').trim() : '',
+            kategori: cKat >= 0 ? String(rArr[cKat] || '').trim() : '',
+            bulanMulai: cBm >= 0 ? rArr[cBm] : '',
+            bulanSelesai: cBs >= 0 ? rArr[cBs] : '',
+            pihakPenanggung: cPihak >= 0 ? String(rArr[cPihak] || '').trim() : '',
+            persaudaraanKodeWilayah: cPkode >= 0 ? String(rArr[cPkode] || '').replace(/^'+/, '').trim() : '',
+            persaudaraanNamaWilayah: cPnama >= 0 ? String(rArr[cPnama] || '').trim() : ''
           });
           if (compKey && compKey.indexOf('|') > 0 && !existingCompositeMap[compKey]) {
             existingCompositeMap[compKey] = { rowNum: i + 2, id: keyId };
@@ -9313,14 +9579,16 @@ function deleteKafalahTanggungan_(payload) {
       return { ok: true, items: [], timestamp: nowWita_() };
     }
     var hm = getHeaderMap_(sheet);
-    var idCol = hm.map.id !== undefined ? hm.map.id + 1 : 1;
-    var vals = sheet.getRange(2, idCol, sheet.getLastRow() - 1, 1).getValues();
+    var idColIdx = colIdx_(hm, 'id');
     var deleted = false;
-    for (var i = vals.length - 1; i >= 0; i--) {
-      if (String(vals[i][0] || '').replace(/^'+/, '').trim() === targetId) {
-        sheet.deleteRow(i + 2);
-        deleted = true;
-        break;
+    if (idColIdx >= 0) {
+      var vals = sheet.getRange(2, idColIdx + 1, sheet.getLastRow() - 1, 1).getValues();
+      for (var i = vals.length - 1; i >= 0; i--) {
+        if (String(vals[i][0] || '').replace(/^'+/, '').trim() === targetId) {
+          sheet.deleteRow(i + 2);
+          deleted = true;
+          break;
+        }
       }
     }
 
@@ -9592,10 +9860,10 @@ function upsertPenyaluranKafalah_(payload) {
 
     var lookup = buildRekeningBerkahLookupMap_(ss);
 
-    var idColZero = hm.map.id !== undefined ? hm.map.id : 0;
+    var idColZero = colIdx_(hm, 'id');
     var lastRow = sheet.getLastRow();
     var existingMap = {};
-    if (lastRow >= 2) {
+    if (lastRow >= 2 && idColZero >= 0) {
       var allExisting = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getValues();
       for (var i = 0; i < allExisting.length; i++) {
         var keyId = String(allExisting[i][idColZero] || '').replace(/^'+/, '').trim();
@@ -9756,25 +10024,27 @@ function deletePenyaluranKafalah_(payload) {
       return { ok: true, items: [], timestamp: nowWita_() };
     }
     var hm = getHeaderMap_(sheet);
-    var idCol = hm.map.id !== undefined ? hm.map.id : 0;
-    var genderCol = hm.map.gender !== undefined ? hm.map.gender : -1;
-    var daiIdCol = hm.map.daiId !== undefined ? hm.map.daiId : -1;
-    var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+    var idCol = colIdx_(hm, 'id');
+    var genderCol = colIdx_(hm, 'gender');
+    var daiIdCol = colIdx_(hm, 'daiId');
     var deleted = false;
-    for (var i = vals.length - 1; i >= 0; i--) {
-      if (String(vals[i][idCol] || '').replace(/^'+/, '').trim() === targetId) {
-        var rowGenderRaw = genderCol >= 0 ? String(vals[i][genderCol] || '').trim().toUpperCase() : '';
-        var rowDaiId = daiIdCol >= 0 ? String(vals[i][daiIdCol] || '').replace(/^'+/, '').trim() : '';
-        var rowGender = rowGenderRaw === 'P' ? 'P' : (rowGenderRaw === 'L' ? 'L' : (/^SDA/i.test(rowDaiId) ? 'P' : 'L'));
-        if (actorRole === 'admin' && rowGender !== 'L') {
-          return { ok: false, error: 'Akses ditolak: Admin hanya dapat menghapus penyaluran kafalah Dai Ikhwan.' };
+    if (idCol >= 0) {
+      var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+      for (var i = vals.length - 1; i >= 0; i--) {
+        if (String(vals[i][idCol] || '').replace(/^'+/, '').trim() === targetId) {
+          var rowGenderRaw = genderCol >= 0 ? String(vals[i][genderCol] || '').trim().toUpperCase() : '';
+          var rowDaiId = daiIdCol >= 0 ? String(vals[i][daiIdCol] || '').replace(/^'+/, '').trim() : '';
+          var rowGender = rowGenderRaw === 'P' ? 'P' : (rowGenderRaw === 'L' ? 'L' : (/^SDA/i.test(rowDaiId) ? 'P' : 'L'));
+          if (actorRole === 'admin' && rowGender !== 'L') {
+            return { ok: false, error: 'Akses ditolak: Admin hanya dapat menghapus penyaluran kafalah Dai Ikhwan.' };
+          }
+          if (actorRole === 'admin_muslimah' && rowGender !== 'P') {
+            return { ok: false, error: 'Akses ditolak: Admin Muslimah hanya dapat menghapus penyaluran kafalah Daiyah.' };
+          }
+          sheet.deleteRow(i + 2);
+          deleted = true;
+          break;
         }
-        if (actorRole === 'admin_muslimah' && rowGender !== 'P') {
-          return { ok: false, error: 'Akses ditolak: Admin Muslimah hanya dapat menghapus penyaluran kafalah Daiyah.' };
-        }
-        sheet.deleteRow(i + 2);
-        deleted = true;
-        break;
       }
     }
 
@@ -9810,6 +10080,23 @@ function saveLeaveWithFiles_(payload) {
     var leave = (payload && payload.leave) ? Object.assign({}, payload.leave) : Object.assign({}, payload || {});
     var files = Array.isArray(payload && payload.files) ? payload.files : [];
     delete leave.files;
+
+    // Validasi server-side: Dai/Daiyah tidak aktif tidak dapat mengajukan/mengedit perizinan (kecuali Admin/Super Admin)
+    var actorRoleLeave = String((payload && payload.actorRole) || '').trim().toLowerCase();
+    var isManagerLeave =
+      actorRoleLeave === 'super_admin' ||
+      actorRoleLeave === 'admin' ||
+      actorRoleLeave === 'admin_muslimah';
+    var leaveUserId = String(leave.userId || (payload && payload.actorId) || '').trim().toUpperCase();
+    if (!isManagerLeave && leaveUserId && leaveUserId !== SUPER_ADMIN_PRIMARY_ID) {
+      var leaveActiveCheck = isDaiActiveForAuth_(leaveUserId, '', actorRoleLeave);
+      if (!leaveActiveCheck.active) {
+        return {
+          ok: false,
+          error: 'Status akun Anda saat ini tidak aktif (' + leaveActiveCheck.status + '). Pengajuan atau perubahan perizinan dinonaktifkan. Silakan hubungi Lajnah Dai.'
+        };
+      }
+    }
 
     if (!leave.id) {
       leave.id = 'IZN-' + Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMdd-HHmmss');
@@ -10292,15 +10579,16 @@ function deleteAdmin_(payload) {
       return { ok: false, error: 'Data Admin tidak ditemukan.' };
     }
     var hm = getHeaderMap_(sheet);
-    var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
-    var namaCol = hm.map['nama'] !== undefined ? hm.map['nama'] : 1;
+    var idCol = colIdx_(hm, 'id');
+    var namaCol = colIdx_(hm, 'nama');
+    if (idCol < 0) return { ok: false, error: 'Kolom header "id" tidak ditemukan di Sheet Admin.' };
     var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
     var deletedName = targetId;
     var foundRow = -1;
     for (var i = 0; i < vals.length; i++) {
       if (cleanSheetText_(vals[i][idCol]).toUpperCase() === targetId) {
         foundRow = i + 2;
-        deletedName = String(vals[i][namaCol] || targetId).trim();
+        deletedName = namaCol >= 0 ? String(vals[i][namaCol] || targetId).trim() : targetId;
         break;
       }
     }
@@ -10541,15 +10829,16 @@ function deleteKelompokDai_(payload) {
       return { ok: true, items: [], timestamp: nowWita_() };
     }
     var hm = getHeaderMap_(sheet);
-    var idCol = hm.map['id'] !== undefined ? hm.map['id'] : 0;
-    var namaCol = hm.map['namaKelompok'] !== undefined ? hm.map['namaKelompok'] : 1;
+    var idCol = colIdx_(hm, 'id');
+    var namaCol = colIdx_(hm, 'namaKelompok');
+    if (idCol < 0) return { ok: true, items: listKelompokDai_().items, timestamp: nowWita_() };
     var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
     var deletedName = targetId;
     var foundRow = -1;
     for (var i = 0; i < vals.length; i++) {
       if (cleanSheetText_(vals[i][idCol]).toUpperCase() === targetId) {
         foundRow = i + 2;
-        deletedName = String(vals[i][namaCol] || targetId).trim();
+        deletedName = namaCol >= 0 ? String(vals[i][namaCol] || targetId).trim() : targetId;
         break;
       }
     }

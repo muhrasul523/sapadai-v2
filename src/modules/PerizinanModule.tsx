@@ -14,6 +14,7 @@ import {
   Eye,
   FileCheck2,
   Image as ImageIcon,
+  Lock,
   Maximize2,
   MessageCircle,
   Plus,
@@ -60,6 +61,7 @@ import {
 interface PerizinanModuleProps {
   role: AuthRole;
   currentUser: UserAccount;
+  isInactiveAccount?: boolean;
   scopedUsers: UserAccount[];
   leaves: LeaveRequest[];
   leaveConfig: LeaveConfig;
@@ -210,6 +212,7 @@ function renderLeaveStatusBadge(status: LeaveRequest['status']) {
 export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
   role,
   currentUser,
+  isInactiveAccount = false,
   scopedUsers,
   leaves,
   leaveConfig,
@@ -220,6 +223,8 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
   onToast,
 }) => {
   const isDaiRole = role === 'dai' || role === 'daiyah';
+  const isInactiveDaiLocked =
+    isDaiRole && (Boolean(isInactiveAccount) || !isActiveDaiStatus(currentUser.statusKeaktifan));
   const isSuperAdmin = role === 'super_admin';
   const isReviewer = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
   const isFemaleScope = role === 'admin_muslimah' || role === 'daiyah';
@@ -624,6 +629,12 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
 
   const handleSubmitLeave = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isInactiveDaiLocked) {
+      onToast(
+        `Status akun Anda saat ini tidak aktif (${currentUser.statusKeaktifan || 'Tidak Aktif'}). Pengajuan perizinan dinonaktifkan. Silakan hubungi Lajnah Dai.`
+      );
+      return;
+    }
     if (!tanggalMulai || !tanggalSelesai) {
       onToast('Tanggal mulai dan tanggal akhir izin wajib diisi.');
       return;
@@ -847,15 +858,29 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
               </button>
               <button
                 type="button"
-                onClick={() => setDaiTab('ajukan')}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap cursor-pointer"
+                disabled={isInactiveDaiLocked}
+                title={
+                  isInactiveDaiLocked
+                    ? `Pengajuan perizinan dinonaktifkan karena status akun tidak aktif (${currentUser.statusKeaktifan || 'Tidak Aktif'}).`
+                    : undefined
+                }
+                onClick={() => {
+                  if (isInactiveDaiLocked) {
+                    onToast('Status akun Anda tidak aktif. Pengajuan perizinan dinonaktifkan. Silakan hubungi Lajnah Dai.');
+                    return;
+                  }
+                  setDaiTab('ajukan');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-bold transition whitespace-nowrap ${
+                  isInactiveDaiLocked ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'
+                }`}
                 style={
-                  daiTab === 'ajukan'
+                  !isInactiveDaiLocked && daiTab === 'ajukan'
                     ? { backgroundColor: 'var(--accent-primary)', color: 'var(--accent-on-primary)' }
                     : { color: 'var(--text-secondary)' }
                 }
               >
-                <Plus className="h-3.5 w-3.5 shrink-0" />
+                {isInactiveDaiLocked ? <Lock className="h-3.5 w-3.5 shrink-0" /> : <Plus className="h-3.5 w-3.5 shrink-0" />}
                 Ajukan Izin
               </button>
             </div>
@@ -1022,7 +1047,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
             </div>
           </div>
 
-          {daiTab === 'ajukan' ? (
+          {!isInactiveDaiLocked && daiTab === 'ajukan' ? (
             <form onSubmit={handleSubmitLeave} className="surface-card p-4 sm:p-5 space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
                 <div>

@@ -1107,6 +1107,10 @@ export default function App() {
     snapshot.documents.length > 0;
   const isDataLoading = isBootstrapping && !hasAnyCachedRows;
 
+  const isInactiveDaiAccount =
+    (session.role === 'dai' || session.role === 'daiyah') &&
+    String(currentUser.statusKeaktifan || '').trim().toLowerCase() !== 'aktif';
+
   const renderActiveStandardModule = () => {
     if (session.role === 'public') return null;
 
@@ -1116,6 +1120,7 @@ export default function App() {
           <DashboardModule
             role={session.role}
             currentUser={currentUser}
+            isInactiveAccount={isInactiveDaiAccount}
             scopedUsers={scopedUsers}
             scopedReports={scopedReports}
             scopedKafalah={scopedKafalah}
@@ -1210,6 +1215,7 @@ export default function App() {
             mode="laporan"
             role={session.role}
             currentUser={currentUser}
+            isInactiveAccount={isInactiveDaiAccount}
             allUsers={snapshot.users}
             scopedUsers={scopedUsers}
             admins={snapshot.admins || []}
@@ -1564,6 +1570,7 @@ export default function App() {
           <PerizinanModule
             role={session.role}
             currentUser={currentUser}
+            isInactiveAccount={isInactiveDaiAccount}
             scopedUsers={scopedUsers}
             leaves={scopedLeaves}
             leaveConfig={leaveConfig}
@@ -1808,6 +1815,66 @@ export default function App() {
                   pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}
                   direction={slideDir}
                 >
+                  {isInactiveDaiAccount &&
+                    activeMenu !== 'dashboard' &&
+                    activeMenu !== 'profil' &&
+                    activeMenu !== 'akun' && (
+                      <div
+                        className="mb-4 rounded-2xl border-2 px-4 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                        style={{
+                          backgroundColor: 'var(--status-warning-bg)',
+                          borderColor: 'var(--status-warning-border)',
+                          color: 'var(--status-warning-text)',
+                        }}
+                      >
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-extrabold">
+                            Mode Baca Saja · Status Akun Anda Tidak Aktif ({currentUser.statusKeaktifan || 'Tidak Aktif'})
+                          </div>
+                          <p className="text-xs mt-0.5 opacity-95">
+                            Pengisian formulir dan perubahan data dinonaktifkan pada menu ini. Silakan hubungi Lajnah Dai. Anda tetap dapat mengedit data di menu <strong>Profil</strong> dan menu <strong>Akun</strong>.
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center gap-2 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => handleSelectMenu('narahubung')}
+                            className="px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor: 'var(--status-warning-border)',
+                              color: 'var(--status-warning-text)',
+                            }}
+                          >
+                            Hubungi Lajnah Dai
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectMenu('profil')}
+                            className="px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-primary)',
+                            }}
+                          >
+                            Profil
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleSelectMenu('akun')}
+                            className="px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer"
+                            style={{
+                              backgroundColor: 'var(--bg-surface)',
+                              borderColor: 'var(--border-subtle)',
+                              color: 'var(--text-primary)',
+                            }}
+                          >
+                            Akun
+                          </button>
+                        </div>
+                      </div>
+                    )}
                   {renderActiveStandardModule()}
                 </SmoothPageSlide>
               </AppShell>

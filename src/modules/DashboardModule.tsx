@@ -11,11 +11,15 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  AlertTriangle,
   ArrowUpRight,
   CalendarClock,
   CheckCircle2,
   ClipboardCheck,
   FilePlus2,
+  KeyRound,
+  PhoneCall,
+  UserCheck,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -46,6 +50,7 @@ import { DaiVerificationStatusCard } from './KinerjaVerifikasiModule';
 interface DashboardModuleProps {
   role: Exclude<UserRole, 'public'>;
   currentUser: UserAccount;
+  isInactiveAccount?: boolean;
   scopedUsers: UserAccount[];
   scopedReports: MonthlyReport[];
   scopedKafalah: KafalahRecord[];
@@ -61,6 +66,7 @@ interface DashboardModuleProps {
 export const DashboardModule: React.FC<DashboardModuleProps> = ({
   role,
   currentUser,
+  isInactiveAccount = false,
   scopedUsers,
   scopedReports,
   scopedKafalah,
@@ -73,6 +79,9 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   onNavigate,
 }) => {
   const isPersonal = role === 'dai' || role === 'daiyah';
+  const isInactivePersonal =
+    isPersonal &&
+    (isInactiveAccount || String(currentUser.statusKeaktifan || '').trim().toLowerCase() !== 'aktif');
   const canonicalName = getCanonicalDaiName(currentUser);
   const daiList = scopedUsers.filter((u) => u.role === 'dai' || u.role === 'daiyah');
 
@@ -264,18 +273,34 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
 
         <div className="flex items-center gap-2.5 shrink-0">
           {isPersonal ? (
-            <button
-              type="button"
-              onClick={() => onNavigate('laporan')}
-              className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
-            >
-              <FilePlus2 className="h-4 w-4" />
-              <span>
-                {personalKinerjaVerif.status === 'Ditolak'
-                  ? 'Perbaiki Laporan Bulanan'
-                  : 'Kirim Laporan Bulanan'}
-              </span>
-            </button>
+            isInactivePersonal ? (
+              <button
+                type="button"
+                onClick={() => onNavigate('narahubung')}
+                className="inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold whitespace-nowrap cursor-pointer border-2"
+                style={{
+                  backgroundColor: 'var(--status-warning-bg)',
+                  borderColor: 'var(--status-warning-border)',
+                  color: 'var(--status-warning-text)',
+                }}
+              >
+                <PhoneCall className="h-4 w-4 shrink-0" />
+                <span>Hubungi Lajnah Dai</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => onNavigate('laporan')}
+                className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-semibold whitespace-nowrap cursor-pointer"
+              >
+                <FilePlus2 className="h-4 w-4" />
+                <span>
+                  {personalKinerjaVerif.status === 'Ditolak'
+                    ? 'Perbaiki Laporan Bulanan'
+                    : 'Kirim Laporan Bulanan'}
+                </span>
+              </button>
+            )
           ) : (
             <button
               type="button"
@@ -290,6 +315,94 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           )}
         </div>
       </div>
+
+      {/* Notifikasi Penting untuk Akun Dai / Daiyah Tidak Aktif */}
+      {isInactivePersonal && (
+        <div
+          className="rounded-2xl border-2 p-4 sm:p-5 shadow-sm"
+          style={{
+            backgroundColor: 'var(--status-warning-bg)',
+            borderColor: 'var(--status-warning-border)',
+            color: 'var(--status-warning-text)',
+          }}
+        >
+          <div className="flex flex-col sm:flex-row sm:items-start gap-3.5">
+            <div
+              className="h-11 w-11 rounded-2xl flex items-center justify-center shrink-0 border"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--status-warning-border)',
+                color: 'var(--status-warning)',
+              }}
+            >
+              <AlertTriangle className="h-5 w-5" />
+            </div>
+            <div className="flex-1 min-w-0 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="text-sm sm:text-base font-extrabold tracking-tight">
+                  Status Akun Anda Saat Ini: Tidak Aktif
+                </h2>
+                <span
+                  className="inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-bold border"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--status-warning-border)',
+                    color: 'var(--status-warning-text)',
+                  }}
+                >
+                  {currentUser.statusKeaktifan || 'Tidak Aktif'}
+                </span>
+              </div>
+              <p className="text-xs sm:text-sm leading-relaxed opacity-95">
+                Akun Anda saat ini berstatus <strong>{currentUser.statusKeaktifan || 'Tidak Aktif'}</strong>.{' '}
+                <strong>Silakan hubungi Lajnah Dai</strong> untuk konfirmasi atau pengaktifan kembali status penugasan Anda.
+                Selama status tidak aktif, seluruh menu bersifat <strong>baca saja</strong> (tidak dapat mengisi formulir atau mengubah data), kecuali menu <strong>Profil</strong> dan menu <strong>Akun</strong>.
+              </p>
+              <div className="pt-1 flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => onNavigate('narahubung')}
+                  className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border cursor-pointer transition hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--status-warning)',
+                    borderColor: 'var(--status-warning)',
+                    color: '#ffffff',
+                  }}
+                >
+                  <PhoneCall className="h-3.5 w-3.5 shrink-0" />
+                  <span>Hubungi Lajnah Dai</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('profil')}
+                  className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border cursor-pointer transition hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--status-warning-border)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                  <span>Buka Menu Profil</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onNavigate('akun')}
+                  className="inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-bold border cursor-pointer transition hover:opacity-90"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--status-warning-border)',
+                    color: 'var(--text-primary)',
+                  }}
+                >
+                  <KeyRound className="h-3.5 w-3.5 shrink-0" />
+                  <span>Buka Menu Akun</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Filter Kelompok Dai Terpadu (khusus Admin / Super Admin) */}
       {!isPersonal && (
@@ -308,7 +421,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         userId={currentUser.id}
         statusKeaktifan={currentUser.statusKeaktifan}
         variant="dashboard"
-        onActionClick={() => onNavigate('laporan')}
+        onActionClick={isInactivePersonal ? undefined : () => onNavigate('laporan')}
       />
 
       {/* Status & Progres Laporan Kinerja + Catatan Penting Revisi di Beranda Dai/Daiyah */}
