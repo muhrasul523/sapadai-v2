@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertCircle,
+  ArrowRight,
   CheckCircle2,
   Clock,
   Download,
@@ -9,6 +10,7 @@ import {
   Eye,
   EyeOff,
   FileSpreadsheet,
+  History,
   KeyRound,
   RefreshCw,
   ShieldAlert,
@@ -23,21 +25,24 @@ import {
   TablePagination,
   TableSkeletonRows,
   useDataTable,
+  type PageSizeOption,
 } from '../components/DataTableControls';
 import { SaveButton } from '../components/SaveButton';
+import { SmartLoader } from '../components/SmartLoader';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { useKelompokFilter } from '../contexts/KelompokFilterContext';
 import { AccountManagementView } from './AccountProfileModule';
 import { apiService } from '../services/apiService';
 import type {
   AccountCredentialRow,
+  AccountEditHistoryItem,
   MenuKey,
   NotificationLogEntry,
   SapadaiStateSnapshot,
   UserAccount,
   WaGatewaySettings,
 } from '../types/sapadai';
-import { normalizeWhatsApp } from '../utils/formatters';
+import { normalizeWhatsApp, roleLabel } from '../utils/formatters';
 
 interface AccountAdminModuleProps {
   allUsers: UserAccount[];
@@ -136,7 +141,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   onToast,
 }) => {
   const { isKelompokFiltered } = useKelompokFilter();
-  const [viewMode, setViewMode] = useState<'directory' | 'mine'>('directory');
+  const [viewMode, setViewMode] = useState<'directory' | 'history' | 'mine'>('directory');
   const [accountRows, setAccountRows] = useState<AccountCredentialRow[]>(() =>
     apiService.loadCachedAccounts()
   );
@@ -144,6 +149,19 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   const [backgroundSyncing, setBackgroundSyncing] = useState(false);
   const [showAllPasswords, setShowAllPasswords] = useState(false);
   const [revealedIds, setRevealedIds] = useState<Record<string, boolean>>({});
+
+  // Account Edit History state (03_Akun_Riwayat)
+  const [historyItems, setHistoryItems] = useState<AccountEditHistoryItem[]>(() =>
+    apiService.loadCachedAccountEditHistory()
+  );
+  const [historyLoading, setHistoryLoading] = useState(false);
+  const [historySearch, setHistorySearch] = useState('');
+  const [historyFieldFilter, setHistoryFieldFilter] = useState<string>('ALL');
+  const [historyPage, setHistoryPage] = useState(1);
+  const [historyPageSize, setHistoryPageSize] = useState<PageSizeOption>(20);
+  const [historyModalRow, setHistoryModalRow] = useState<MergedAccountRow | null>(null);
+  const [historyModalItems, setHistoryModalItems] = useState<AccountEditHistoryItem[]>([]);
+  const [historyModalLoading, setHistoryModalLoading] = useState(false);
 
   // Filters
   const [search, setSearch] = useState('');
@@ -226,6 +244,110 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   useEffect(() => {
     loadAccounts(false);
   }, [loadAccounts]);
+
+  const loadAccountHistory = useCallback(
+    async (silent = false) => {
+      setHistoryLoading(true);
+      try {
+        const res = await apiService.listAccountEditHistory({
+          limit: 800,
+          actor: currentUser
+            ? { id: currentUser.id, name: currentUser.namaLengkap, role: currentUser.role }
+            : undefined,
+        });
+        if (res.ok) {
+          setHistoryItems(res.items);
+        } else if (!silent && res.error) {
+          onToast(res.error);
+        }
+      } finally {
+        setHistoryLoading(false);
+      }
+    },
+    [currentUser, onToast]
+  );
+
+  useEffect(() => {
+    loadAccountHistory(true);
+  }, [loadAccountHistory]);
+
+  const openDaiHistoryModal = useCallback(
+    async (row: MergedAccountRow) => {
+      setHistoryModalRow(row);
+      const localMatches = historyItems.filter(
+        (it) => String(it.daiId || '').toUpperCase() === row.id.toUpperCase()
+      );
+      setHistoryModalItems(localMatches);
+      setHistoryModalLoading(true);
+      try {
+        const res = await apiService.listAccountEditHistory({
+          daiId: row.id,
+          limit: 200,
+          actor: currentUser
+            ? { id: currentUser.id, name: currentUser.namaLengkap, role: currentUser.role }
+            : undefined,
+        });
+        if (res.ok) {
+          setHistoryModalItems(res.items);
+        }
+      } finally {
+        setHistoryModalLoading(false);
+      }
+    },
+    [currentUser, historyItems]
+  );
+
+  const filteredHistoryItems = useMemo(() => {
+    const q = historySearch.trim().toLowerCase();
+    const visibleUserIds = new Set(allUsers.map((u) => u.id.trim().toUpperCase()));
+    return historyItems.filter((item) => {
+      if (isKelompokFiltered && !visibleUserIds.has(String(item.daiId || '').toUpperCase())) {
+        return false;
+      }
+      if (historyFieldFilter !== 'ALL') {
+        const label = String(item.perubahanData || '').toLowerCase();
+        if (historyFieldFilter === 'WA' && !label.includes('wa')) return false;
+        if (historyFieldFilter === 'SANDI' && !label.includes('sandi') && !label.includes('password')) return false;
+        if (historyFieldFilter === 'EMAIL' && !label.includes('email')) return false;
+        if (historyFieldFilter === 'NAMA' && !label.includes('nama')) return false;
+        if (historyFieldFilter === 'STATUS' && !label.includes('status') && !label.includes('role') && !label.includes('peran')) return false;
+        if (historyFieldFilter === 'BARU' && !label.includes('baru')) return false;
+      }
+      if (!q) return true;
+      const hay = [
+        item.timestamp,
+        item.daiId,
+        item.namaDai,
+        item.actorId,
+        item.actorName,
+        item.actorRole,
+        item.sumber,
+        item.perubahanData,
+        item.dataAwal,
+        item.dataPerubahan,
+      ]
+        .join(' ')
+        .toLowerCase();
+      return hay.includes(q);
+    });
+  }, [allUsers, historyFieldFilter, historyItems, historySearch, isKelompokFiltered]);
+
+  const numericHistoryPageSize =
+    historyPageSize === 'ALL' ? Math.max(1, filteredHistoryItems.length) : historyPageSize;
+  const historyTotalPages = Math.max(
+    1,
+    Math.ceil(filteredHistoryItems.length / numericHistoryPageSize)
+  );
+  const safeHistoryPage = Math.min(historyPage, historyTotalPages);
+  const historyStartIdx = (safeHistoryPage - 1) * numericHistoryPageSize;
+  const paginatedHistoryItems =
+    historyPageSize === 'ALL'
+      ? filteredHistoryItems
+      : filteredHistoryItems.slice(historyStartIdx, historyStartIdx + numericHistoryPageSize);
+
+  useEffect(() => {
+    setHistoryPage(1);
+  }, [historySearch, historyFieldFilter, historyPageSize]);
 
   // Merge Account rows from Sheet Akun with allUsers (for active status, gender, synced email)
   const mergedRows = useMemo<MergedAccountRow[]>(() => {
@@ -385,6 +507,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
       setSaveState('saved');
       onSnapshotUpdated(res.snapshot);
       await loadAccounts(true);
+      void loadAccountHistory(true);
       onToast(res.message);
       window.setTimeout(() => {
         setEditingRow(null);
@@ -522,6 +645,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
       });
       onSnapshotUpdated(res.snapshot);
       await loadAccounts(true);
+      void loadAccountHistory(true);
       onToast(
         res.synced
           ? `Impor massal selesai: ${res.added} akun baru, ${res.updated} akun diperbarui.`
@@ -558,25 +682,40 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          {canShowSelfTab && (
-            <div
-              className="inline-flex items-center rounded-xl border p-0.5 text-xs font-semibold"
+          <div
+            className="inline-flex items-center rounded-xl border p-0.5 text-xs font-semibold"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-muted)',
+            }}
+          >
+            <button
+              type="button"
+              onClick={() => setViewMode('directory')}
+              className="rounded-lg px-3 py-1.5 cursor-pointer transition-all"
               style={{
-                borderColor: 'var(--border-subtle)',
-                backgroundColor: 'var(--bg-surface-muted)',
+                backgroundColor: viewMode === 'directory' ? 'var(--bg-surface)' : 'transparent',
+                color: viewMode === 'directory' ? 'var(--accent-primary)' : 'var(--text-secondary)',
               }}
             >
-              <button
-                type="button"
-                onClick={() => setViewMode('directory')}
-                className="rounded-lg px-3 py-1.5 cursor-pointer transition-all"
-                style={{
-                  backgroundColor: viewMode === 'directory' ? 'var(--bg-surface)' : 'transparent',
-                  color: viewMode === 'directory' ? 'var(--accent-primary)' : 'var(--text-secondary)',
-                }}
-              >
-                Direktori ({stats.total})
-              </button>
+              Direktori ({stats.total})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setViewMode('history');
+                void loadAccountHistory(false);
+              }}
+              className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 cursor-pointer transition-all"
+              style={{
+                backgroundColor: viewMode === 'history' ? 'var(--bg-surface)' : 'transparent',
+                color: viewMode === 'history' ? 'var(--accent-primary)' : 'var(--text-secondary)',
+              }}
+            >
+              <History className="h-3.5 w-3.5" />
+              <span>Riwayat Edit ({historyItems.length})</span>
+            </button>
+            {canShowSelfTab && (
               <button
                 type="button"
                 onClick={() => setViewMode('mine')}
@@ -588,7 +727,25 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
               >
                 Akun Saya
               </button>
-            </div>
+            )}
+          </div>
+
+          {viewMode === 'history' && (
+            <button
+              type="button"
+              onClick={() => loadAccountHistory(false)}
+              disabled={historyLoading}
+              className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
+            >
+              {historyLoading ? (
+                <SmartLoader size="xs" inline tone="accent" context="reload-account-history" label="Memuat..." />
+              ) : (
+                <>
+                  <RefreshCw className="h-3.5 w-3.5" />
+                  <span>Muat Ulang Riwayat</span>
+                </>
+              )}
+            </button>
           )}
 
           {viewMode === 'directory' && (
@@ -599,8 +756,14 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                 disabled={fetching || backgroundSyncing}
                 className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-semibold cursor-pointer disabled:opacity-60"
               >
-                <RefreshCw className={`h-3.5 w-3.5 ${fetching || backgroundSyncing ? 'animate-spin' : ''}`} />
-                <span>{backgroundSyncing ? 'Memuat...' : 'Muat Ulang'}</span>
+                {fetching || backgroundSyncing ? (
+                  <SmartLoader size="xs" inline tone="accent" context="reload-accounts" label="Memuat..." />
+                ) : (
+                  <>
+                    <RefreshCw className="h-3.5 w-3.5" />
+                    <span>Muat Ulang</span>
+                  </>
+                )}
               </button>
               <button
                 type="button"
@@ -645,6 +808,162 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
           onNavigate={onNavigate}
           onToast={onToast}
         />
+      ) : viewMode === 'history' ? (
+        <div className="space-y-4">
+          <UnifiedFilterBar
+            searchValue={historySearch}
+            onSearchChange={setHistorySearch}
+            searchPlaceholder="Cari ID Dai, Nama, Pelaku, WA, Email, atau Sumber perubahan..."
+            enableKelompokFilter
+            fields={[
+              {
+                type: 'select',
+                id: 'acc-hist-field',
+                label: 'Jenis Perubahan',
+                value: historyFieldFilter,
+                defaultValue: 'ALL',
+                placement: 'inline',
+                options: [
+                  { value: 'ALL', label: 'Semua Perubahan' },
+                  { value: 'WA', label: 'Nomor WA' },
+                  { value: 'SANDI', label: 'Kata Sandi' },
+                  { value: 'EMAIL', label: 'Email' },
+                  { value: 'NAMA', label: 'Nama' },
+                  { value: 'STATUS', label: 'Status / Role' },
+                  { value: 'BARU', label: 'Akun Baru' },
+                ],
+                onChange: setHistoryFieldFilter,
+              },
+            ]}
+            resultCount={filteredHistoryItems.length}
+            totalCount={historyItems.length}
+            resultLabel="riwayat"
+            onResetAll={() => {
+              setHistorySearch('');
+              setHistoryFieldFilter('ALL');
+            }}
+            resetKelompokOnReset
+          />
+
+          <div className="surface-card overflow-hidden">
+            {historyLoading && historyItems.length === 0 ? (
+              <div className="p-10 flex justify-center">
+                <SmartLoader size="md" context="admin-account-history" label="Memuat riwayat edit akun..." />
+              </div>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead>
+                      <tr
+                        className="border-b text-left"
+                        style={{
+                          borderColor: 'var(--border-subtle)',
+                          backgroundColor: 'var(--bg-surface-muted)',
+                          color: 'var(--text-secondary)',
+                        }}
+                      >
+                        <th className="py-3 px-3 w-11 text-center font-semibold">No.</th>
+                        <th className="py-3 px-4 font-semibold whitespace-nowrap">Waktu</th>
+                        <th className="py-3 px-4 font-semibold whitespace-nowrap">Akun Dai / Daiyah</th>
+                        <th className="py-3 px-4 font-semibold whitespace-nowrap">Perubahan &amp; Sumber</th>
+                        <th className="py-3 px-4 font-semibold">Data Awal → Perubahan</th>
+                        <th className="py-3 px-4 font-semibold whitespace-nowrap">Pelaku</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {paginatedHistoryItems.length === 0 ? (
+                        <tr>
+                          <td colSpan={6} className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                            Belum ada riwayat perubahan akun yang sesuai dengan filter.
+                          </td>
+                        </tr>
+                      ) : (
+                        paginatedHistoryItems.map((item, idx) => (
+                          <tr
+                            key={item.id}
+                            className="border-b last:border-b-0"
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <td className="py-3 px-3 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
+                              {historyStartIdx + idx + 1}
+                            </td>
+                            <td className="py-3 px-4 font-mono-code text-[11px] tabular-nums whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                              <span className="inline-flex items-center gap-1">
+                                <Clock className="h-3 w-3 opacity-65 shrink-0" />
+                                <span>{item.timestamp || '-'}</span>
+                              </span>
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                                {item.namaDai || item.daiId}
+                              </div>
+                              <div className="font-mono-code text-[11px] font-bold" style={{ color: 'var(--accent-primary)' }}>
+                                {item.daiId}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                                {item.perubahanData || '-'}
+                              </div>
+                              <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                {item.sumber || '-'}
+                              </div>
+                            </td>
+                            <td className="py-3 px-4">
+                              <div className="flex flex-wrap items-center gap-1.5 font-mono-code text-[11px]">
+                                <span
+                                  className="rounded-md px-2 py-0.5 line-through opacity-75"
+                                  style={{
+                                    backgroundColor: 'var(--bg-surface-muted)',
+                                    color: 'var(--text-secondary)',
+                                  }}
+                                >
+                                  {item.dataAwal || '-'}
+                                </span>
+                                <ArrowRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                                <span
+                                  className="rounded-md px-2 py-0.5 font-bold"
+                                  style={{
+                                    backgroundColor: 'var(--semantic-success-bg)',
+                                    color: 'var(--semantic-success-text)',
+                                  }}
+                                >
+                                  {item.dataPerubahan || '-'}
+                                </span>
+                              </div>
+                            </td>
+                            <td className="py-3 px-4 whitespace-nowrap">
+                              <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                {item.actorName || 'Sistem'}
+                              </div>
+                              <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                {item.actorId ? `${item.actorId} · ` : ''}
+                                {item.actorRole ? roleLabel(item.actorRole as never) || item.actorRole : '-'}
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
+                    </tbody>
+                  </table>
+                </div>
+
+                <TablePagination
+                  page={safeHistoryPage}
+                  totalPages={historyTotalPages}
+                  pageSize={historyPageSize}
+                  totalItems={filteredHistoryItems.length}
+                  startIndex={historyStartIdx}
+                  endIndex={Math.min(historyStartIdx + numericHistoryPageSize, filteredHistoryItems.length)}
+                  onPageChange={setHistoryPage}
+                  onPageSizeChange={setHistoryPageSize}
+                  itemLabel="riwayat"
+                />
+              </>
+            )}
+          </div>
+        </div>
       ) : (
         <>
 
@@ -969,14 +1288,25 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <button
-                          type="button"
-                          onClick={() => openEditModal(row)}
-                          className="btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
-                        >
-                          <Edit3 className="h-3 w-3" />
-                          <span>Edit Akun</span>
-                        </button>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => void openDaiHistoryModal(row)}
+                            className="btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                            title="Lihat riwayat edit akun ini"
+                          >
+                            <History className="h-3 w-3" />
+                            <span>Riwayat</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(row)}
+                            className="btn-secondary inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
+                          >
+                            <Edit3 className="h-3 w-3" />
+                            <span>Edit Akun</span>
+                          </button>
+                        </div>
                       </td>
                     </tr>
                   );
@@ -1245,15 +1575,100 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
               onClick={handleConfirmImport}
               className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold cursor-pointer disabled:opacity-60"
             >
-              <Upload className="h-3.5 w-3.5" />
-              <span>
-                {importing
-                  ? 'Mengimpor...'
-                  : `Impor ${parsedImportRows.length.toLocaleString('id-ID')} Akun Sekarang`}
-              </span>
+              {importing ? (
+                <SmartLoader size="xs" inline tone="inherit" context="import-accounts" label="Mengimpor..." />
+              ) : (
+                <>
+                  <Upload className="h-3.5 w-3.5" />
+                  <span>
+                    Impor {parsedImportRows.length.toLocaleString('id-ID')} Akun Sekarang
+                  </span>
+                </>
+              )}
             </button>
           </div>
         </div>
+      </AppModal>
+
+      {/* Modal Riwayat Edit Akun Per Dai / Daiyah */}
+      <AppModal
+        open={Boolean(historyModalRow)}
+        onClose={() => setHistoryModalRow(null)}
+        title={historyModalRow ? `Riwayat Edit Akun — ${historyModalRow.nama}` : 'Riwayat Edit Akun'}
+        subtitle={historyModalRow ? `ID: ${historyModalRow.id} · Log perubahan WA, kata sandi (termasking), email, nama & status` : ''}
+        maxWidthClass="max-w-3xl"
+      >
+        {historyModalLoading && historyModalItems.length === 0 ? (
+          <div className="py-10 flex justify-center">
+            <SmartLoader size="md" context="modal-account-history" label="Memuat riwayat akun..." />
+          </div>
+        ) : historyModalItems.length === 0 ? (
+          <div className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+            Belum ada catatan perubahan akun untuk {historyModalRow?.nama || 'akun ini'}.
+          </div>
+        ) : (
+          <div className="max-h-[60vh] overflow-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
+            <table className="w-full text-xs">
+              <thead>
+                <tr
+                  className="border-b text-left"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Waktu</th>
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Perubahan</th>
+                  <th className="py-2.5 px-3 font-semibold">Awal → Perubahan</th>
+                  <th className="py-2.5 px-3 font-semibold whitespace-nowrap">Pelaku</th>
+                </tr>
+              </thead>
+              <tbody>
+                {historyModalItems.map((it) => (
+                  <tr key={it.id} className="border-b last:border-b-0" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <td className="py-2.5 px-3 font-mono-code text-[11px] tabular-nums whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                      {it.timestamp || '-'}
+                    </td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                        {it.perubahanData || '-'}
+                      </div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        {it.sumber || '-'}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono-code text-[11px]">
+                        <span
+                          className="rounded-md px-2 py-0.5 line-through opacity-75"
+                          style={{ backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-secondary)' }}
+                        >
+                          {it.dataAwal || '-'}
+                        </span>
+                        <ArrowRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                        <span
+                          className="rounded-md px-2 py-0.5 font-bold"
+                          style={{ backgroundColor: 'var(--semantic-success-bg)', color: 'var(--semantic-success-text)' }}
+                        >
+                          {it.dataPerubahan || '-'}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 whitespace-nowrap">
+                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {it.actorName || 'Sistem'}
+                      </div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        {it.actorRole ? roleLabel(it.actorRole as never) || it.actorRole : '-'}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </AppModal>
     </div>
   );

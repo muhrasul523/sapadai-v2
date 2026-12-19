@@ -29,6 +29,7 @@ import type {
 } from '../types/sapadai';
 import { normalizeWhatsApp } from '../utils/formatters';
 import { SmoothTabPanel } from './SmoothTransition';
+import { SmartLoader } from './SmartLoader';
 
 export type SelfServiceTab = 'ganti_wa' | 'ganti_sandi' | 'cek_akun';
 
@@ -655,49 +656,98 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
         </div>
       </div>
 
-      {/* Alert Banner */}
+      {/* Alert Banner (Theme-Independent Semantic Colors) */}
       {alert && !successScreen && (
         <div
-          className="rounded-xl border px-3.5 py-2.5 text-xs font-medium flex items-start gap-2"
+          className="rounded-xl border px-3.5 py-2.5 text-xs font-medium flex items-start gap-2.5"
           style={{
             borderColor:
               alert.type === 'error'
-                ? 'var(--status-danger)'
+                ? 'var(--semantic-error-border)'
                 : alert.type === 'success'
-                  ? 'var(--status-success)'
-                  : 'var(--accent-primary)',
-            backgroundColor: 'var(--bg-surface-muted)',
+                  ? 'var(--semantic-success-border)'
+                  : 'var(--semantic-info-border)',
+            backgroundColor:
+              alert.type === 'error'
+                ? 'var(--semantic-error-bg)'
+                : alert.type === 'success'
+                  ? 'var(--semantic-success-bg)'
+                  : 'var(--semantic-info-bg)',
             color:
               alert.type === 'error'
-                ? 'var(--status-danger)'
+                ? 'var(--semantic-error-text)'
                 : alert.type === 'success'
-                  ? 'var(--status-success)'
-                  : 'var(--text-primary)',
+                  ? 'var(--semantic-success-text)'
+                  : 'var(--semantic-info-text)',
           }}
         >
-          {alert.type === 'error' ? (
-            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
-          ) : (
-            <CheckCircle2 className="h-4 w-4 shrink-0 mt-0.5" />
-          )}
-          <span>{alert.text}</span>
+          <span
+            className="inline-flex h-5 w-5 items-center justify-center rounded-full shrink-0 mt-0.5"
+            style={{
+              backgroundColor:
+                alert.type === 'error'
+                  ? 'var(--semantic-error-badge-bg)'
+                  : alert.type === 'success'
+                    ? 'var(--semantic-success-badge-bg)'
+                    : 'var(--semantic-info-badge-bg)',
+              color:
+                alert.type === 'error'
+                  ? 'var(--semantic-error-solid)'
+                  : alert.type === 'success'
+                    ? 'var(--semantic-success-solid)'
+                    : 'var(--semantic-info-solid)',
+            }}
+          >
+            {alert.type === 'error' ? (
+              <AlertCircle className="h-3.5 w-3.5" />
+            ) : alert.type === 'success' ? (
+              <CheckCircle2 className="h-3.5 w-3.5" />
+            ) : (
+              <Info className="h-3.5 w-3.5" />
+            )}
+          </span>
+          <div className="min-w-0">
+            <span className="font-extrabold mr-1">
+              {alert.type === 'error'
+                ? 'Gagal:'
+                : alert.type === 'success'
+                  ? 'Berhasil:'
+                  : 'Info:'}
+            </span>
+            <span>{alert.text}</span>
+          </div>
         </div>
       )}
 
-      {/* Success Screen */}
+      {/* Success Screen (Always Semantic Emerald — Never Red/Orange on Warm Themes) */}
       {successScreen ? (
         <div
-          className="rounded-2xl border p-6 text-center space-y-3"
+          className="rounded-2xl border-2 p-6 text-center space-y-3 shadow-sm"
           style={{
-            borderColor: 'var(--status-success)',
+            borderColor: 'var(--semantic-success-border)',
             backgroundColor: 'var(--bg-surface)',
+            backgroundImage: 'linear-gradient(180deg, var(--semantic-success-bg) 0%, transparent 48%)',
           }}
         >
           <div
-            className="mx-auto flex h-12 w-12 items-center justify-center rounded-full"
-            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--status-success)' }}
+            className="mx-auto flex h-14 w-14 items-center justify-center rounded-full border shadow-xs"
+            style={{
+              backgroundColor: 'var(--semantic-success-badge-bg)',
+              borderColor: 'var(--semantic-success-border)',
+              color: 'var(--semantic-success-solid)',
+            }}
           >
-            <CheckCircle2 className="h-7 w-7" />
+            <CheckCircle2 className="h-7 w-7 stroke-[2.4]" />
+          </div>
+          <div
+            className="inline-flex items-center gap-1.5 rounded-md px-2.5 py-0.5 text-[10px] font-extrabold uppercase tracking-wider"
+            style={{
+              backgroundColor: 'var(--semantic-success-badge-bg)',
+              color: 'var(--semantic-success-text)',
+            }}
+          >
+            <CheckCircle2 className="h-3 w-3" />
+            <span>Proses Berhasil</span>
           </div>
           <h3 className="text-base font-extrabold" style={{ color: 'var(--text-primary)' }}>
             {successScreen.title}
@@ -710,7 +760,11 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
               <button
                 type="button"
                 onClick={onBackToLogin}
-                className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer shadow-sm transition-opacity hover:opacity-95"
+                style={{
+                  backgroundColor: 'var(--semantic-success-solid)',
+                  color: '#ffffff',
+                }}
               >
                 <ArrowLeft className="h-3.5 w-3.5" />
                 <span>Kembali ke Halaman Login</span>
@@ -883,7 +937,9 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                     disabled={waLoading || waResendCooldown > 0}
                     className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                   >
-                    {waResendCooldown > 0 ? (
+                    {waLoading ? (
+                      <SmartLoader size="xs" inline tone="inherit" context="wa-request-otp" label="Mengirim Kode..." />
+                    ) : waResendCooldown > 0 ? (
                       <>
                         <Clock className="h-3.5 w-3.5" />
                         <span className="tabular-nums">
@@ -893,7 +949,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                     ) : (
                       <>
                         <Send className="h-3.5 w-3.5" />
-                        <span>{waLoading ? 'Mengirim Kode...' : 'Kirim Kode Verifikasi ke WA Baru & Email'}</span>
+                        <span>Kirim Kode Verifikasi ke WA Baru &amp; Email</span>
                       </>
                     )}
                   </button>
@@ -959,20 +1015,32 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                       onClick={triggerRequestOtpWa}
                       className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      <span className="tabular-nums">
-                        {waResendCooldown > 0
-                          ? `Kirim Ulang (${formatCountdown(waResendCooldown)})`
-                          : 'Kirim Ulang Kode'}
-                      </span>
+                      {waLoading ? (
+                        <SmartLoader size="xs" inline tone="accent" context="wa-resend-otp" label="Mengirim..." />
+                      ) : (
+                        <>
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span className="tabular-nums">
+                            {waResendCooldown > 0
+                              ? `Kirim Ulang (${formatCountdown(waResendCooldown)})`
+                              : 'Kirim Ulang Kode'}
+                          </span>
+                        </>
+                      )}
                     </button>
                     <button
                       type="submit"
                       disabled={waLoading || waToken.length !== 6}
                       className="btn-primary flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                     >
-                      <ShieldCheck className="h-4 w-4" />
-                      <span>{waLoading ? 'Memverifikasi...' : 'Verifikasi Kode'}</span>
+                      {waLoading ? (
+                        <SmartLoader size="xs" inline tone="inherit" context="wa-verify-otp" label="Memverifikasi..." />
+                      ) : (
+                        <>
+                          <ShieldCheck className="h-4 w-4" />
+                          <span>Verifikasi Kode</span>
+                        </>
+                      )}
                     </button>
                   </div>
                 </form>
@@ -1033,8 +1101,14 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                     disabled={waLoading}
                     className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                   >
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span>{waLoading ? 'Menyimpan Perubahan...' : 'Simpan Nomor WA & Kata Sandi Baru'}</span>
+                    {waLoading ? (
+                      <SmartLoader size="xs" inline tone="inherit" context="wa-save" label="Menyimpan Perubahan..." />
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>Simpan Nomor WA &amp; Kata Sandi Baru</span>
+                      </>
+                    )}
                   </button>
                 </form>
               )}
@@ -1106,8 +1180,14 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                           disabled={passLoading}
                           className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer shrink-0 disabled:opacity-60"
                         >
-                          <Search className="h-3.5 w-3.5" />
-                          <span>{passLoading ? 'Mengecek...' : 'Cek WA'}</span>
+                          {passLoading ? (
+                            <SmartLoader size="xs" inline tone="accent" context="pass-check-wa" label="Mengecek..." />
+                          ) : (
+                            <>
+                              <Search className="h-3.5 w-3.5" />
+                              <span>Cek WA</span>
+                            </>
+                          )}
                         </button>
                       </div>
                     </div>
@@ -1182,7 +1262,9 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                         onClick={handleRequestOtpPass}
                         className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                       >
-                        {passResendCooldown > 0 ? (
+                        {passLoading ? (
+                          <SmartLoader size="xs" inline tone="inherit" context="pass-request-otp" label="Mengirim Kode..." />
+                        ) : passResendCooldown > 0 ? (
                           <>
                             <Clock className="h-3.5 w-3.5" />
                             <span className="tabular-nums">
@@ -1192,7 +1274,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                         ) : (
                           <>
                             <Send className="h-3.5 w-3.5" />
-                            <span>{passLoading ? 'Mengirim Kode...' : 'Kirim Kode Verifikasi (5 Menit) ke WA & Email'}</span>
+                            <span>Kirim Kode Verifikasi (5 Menit) ke WA &amp; Email</span>
                           </>
                         )}
                       </button>
@@ -1262,20 +1344,32 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                       onClick={handleRequestOtpPass}
                       className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
                     >
-                      <RefreshCw className="h-3.5 w-3.5" />
-                      <span className="tabular-nums">
-                        {passResendCooldown > 0
-                          ? `Kirim Ulang (${formatCountdown(passResendCooldown)})`
-                          : 'Kirim Ulang Kode'}
-                      </span>
+                      {passLoading ? (
+                        <SmartLoader size="xs" inline tone="accent" context="pass-resend-otp" label="Mengirim..." />
+                      ) : (
+                        <>
+                          <RefreshCw className="h-3.5 w-3.5" />
+                          <span className="tabular-nums">
+                            {passResendCooldown > 0
+                              ? `Kirim Ulang (${formatCountdown(passResendCooldown)})`
+                              : 'Kirim Ulang Kode'}
+                          </span>
+                        </>
+                      )}
                     </button>
                     <button
                       type="submit"
                       disabled={passLoading || passToken.length !== 6}
                       className="btn-primary flex-1 inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                     >
-                      <ShieldCheck className="h-4 w-4" />
-                      <span>{passLoading ? 'Memverifikasi...' : 'Verifikasi Kode'}</span>
+                      {passLoading ? (
+                        <SmartLoader size="xs" inline tone="inherit" context="pass-verify-otp" label="Memverifikasi..." />
+                      ) : (
+                        <>
+                          <ShieldCheck className="h-4 w-4" />
+                          <span>Verifikasi Kode</span>
+                        </>
+                      )}
                     </button>
                   </div>
                 </form>
@@ -1336,8 +1430,14 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                     disabled={passLoading}
                     className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                   >
-                    <CheckCircle2 className="h-4 w-4" />
-                    <span>{passLoading ? 'Menyimpan Kata Sandi...' : 'Simpan Kata Sandi Baru'}</span>
+                    {passLoading ? (
+                      <SmartLoader size="xs" inline tone="inherit" context="pass-save" label="Menyimpan Kata Sandi..." />
+                    ) : (
+                      <>
+                        <CheckCircle2 className="h-4 w-4" />
+                        <span>Simpan Kata Sandi Baru</span>
+                      </>
+                    )}
                   </button>
                 </form>
               )}
@@ -1386,8 +1486,14 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                     disabled={cekLoading}
                     className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer shrink-0 disabled:opacity-60"
                   >
-                    <Search className="h-3.5 w-3.5" />
-                    <span>{cekLoading ? 'Mencari...' : 'Cari Akun'}</span>
+                    {cekLoading ? (
+                      <SmartLoader size="xs" inline tone="accent" context="cek-search" label="Mencari..." />
+                    ) : (
+                      <>
+                        <Search className="h-3.5 w-3.5" />
+                        <span>Cari Akun</span>
+                      </>
+                    )}
                   </button>
                 </div>
               </form>
@@ -1433,8 +1539,14 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                     onClick={handleSendAccountInfo}
                     className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-60"
                   >
-                    <Send className="h-3.5 w-3.5" />
-                    <span>{cekLoading ? 'Mengirim Rincian...' : 'Kirim Rincian Akun ke WA & Email Saya'}</span>
+                    {cekLoading ? (
+                      <SmartLoader size="xs" inline tone="inherit" context="cek-send-info" label="Mengirim Rincian..." />
+                    ) : (
+                      <>
+                        <Send className="h-3.5 w-3.5" />
+                        <span>Kirim Rincian Akun ke WA &amp; Email Saya</span>
+                      </>
+                    )}
                   </button>
                 </div>
               )}

@@ -1,22 +1,29 @@
-import React from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import {
+  ArrowRight,
   CheckCircle2,
+  Clock,
   ExternalLink,
+  History,
   Mail,
   MessageCircle,
+  RefreshCw,
   ShieldAlert,
   UserPen,
 } from 'lucide-react';
 import { SyariAvatar } from '../components/BrandMark';
 import { SelfServiceAccountPortal } from '../components/SelfServiceAccountPortal';
+import { SmartLoader } from '../components/SmartLoader';
+import { apiService } from '../services/apiService';
 import type {
+  AccountEditHistoryItem,
   MenuKey,
   NotificationLogEntry,
   SapadaiStateSnapshot,
   UserAccount,
   WaGatewaySettings,
 } from '../types/sapadai';
-import { formatDateId, normalizeWhatsApp } from '../utils/formatters';
+import { formatDateId, normalizeWhatsApp, roleLabel } from '../utils/formatters';
 
 interface AccountManagementProps {
   currentUser: UserAccount;
@@ -29,8 +36,8 @@ interface AccountManagementProps {
 
 /**
  * Menu Akun Dai — Khusus Dai & Daiyah (Layanan Mandiri Akun Sendiri).
- * Mendukung 3 layanan inti: Ganti WA (+ Sandi), Ganti / Lupa Kata Sandi, dan Cek Akun.
- * Pengubahan Email diarahkan ke menu Profil Dai.
+ * Mendukung 3 layanan inti: Ganti WA (+ Sandi), Ganti / Lupa Kata Sandi, Cek Akun,
+ * serta menampilkan Riwayat Perubahan Akun milik sendiri dari Sheet 03_Akun_Riwayat.
  */
 export const AccountManagementView: React.FC<AccountManagementProps> = ({
   currentUser,
@@ -45,6 +52,43 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
     currentUser.role === 'super_admin' ||
     currentUser.roles?.includes('super_admin');
 
+  const [historyItems, setHistoryItems] = useState<AccountEditHistoryItem[]>(() =>
+    apiService.loadCachedAccountEditHistory(currentUser.id)
+  );
+  const [historyLoading, setHistoryLoading] = useState(false);
+
+  const loadMyHistory = useCallback(async () => {
+    setHistoryLoading(true);
+    try {
+      const res = await apiService.listAccountEditHistory({
+        daiId: currentUser.id,
+        limit: 100,
+        actor: {
+          id: currentUser.id,
+          name: currentUser.namaLengkap,
+          role: currentUser.role,
+        },
+      });
+      if (res.ok) {
+        setHistoryItems(res.items);
+      }
+    } finally {
+      setHistoryLoading(false);
+    }
+  }, [currentUser.id, currentUser.namaLengkap, currentUser.role]);
+
+  useEffect(() => {
+    loadMyHistory();
+  }, [loadMyHistory]);
+
+  const handleWrappedSnapshotUpdated = useCallback(
+    (snap: SapadaiStateSnapshot) => {
+      onSnapshotUpdated?.(snap);
+      void loadMyHistory();
+    },
+    [onSnapshotUpdated, loadMyHistory]
+  );
+
   return (
     <div className="space-y-5">
       <div>
@@ -56,7 +100,7 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
           <span className="font-mono-code font-semibold">
             {gateway?.emailSenderAlias || 'Email Resmi Lembaga'}
           </span>
-          , serta cek status akun Anda.
+          , serta pantau riwayat perubahan akun Anda.
         </p>
       </div>
 
@@ -95,7 +139,7 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
             >
               <span
                 className="inline-flex items-center gap-1 font-semibold"
-                style={{ color: isActive ? 'var(--status-success)' : 'var(--status-danger)' }}
+                style={{ color: isActive ? 'var(--semantic-success-text)' : 'var(--semantic-error-text)' }}
               >
                 {isActive ? <CheckCircle2 className="h-3.5 w-3.5" /> : <ShieldAlert className="h-3.5 w-3.5" />}
                 Status Keaktifan: {currentUser.statusKeaktifan || 'Aktif'}
@@ -125,10 +169,143 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
         lockedUser={currentUser}
         initialTab="ganti_sandi"
         gateway={gateway}
-        onSnapshotUpdated={onSnapshotUpdated}
+        onSnapshotUpdated={handleWrappedSnapshotUpdated}
         onNotificationLogged={onNotificationLogged}
         onToast={onToast}
       />
+
+      {/* Riwayat Edit & Perubahan Akun Milik Sendiri (03_Akun_Riwayat) */}
+      <div className="surface-card overflow-hidden">
+        <div
+          className="px-5 py-4 border-b flex flex-wrap items-center justify-between gap-2"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="min-w-0">
+            <h2
+              className="text-sm font-extrabold flex items-center gap-2"
+              style={{ color: 'var(--text-primary)' }}
+            >
+              <History className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+              <span>Riwayat Perubahan Akun Saya</span>
+              <span
+                className="rounded-md px-2 py-0.5 text-[11px] font-bold tabular-nums"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  color: 'var(--text-secondary)',
+                }}
+              >
+                {historyItems.length}
+              </span>
+            </h2>
+            <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Catatan audit setiap perubahan nomor WA, kata sandi (terlindungi), email, maupun status akun Anda.
+            </p>
+          </div>
+          <button
+            type="button"
+            disabled={historyLoading}
+            onClick={loadMyHistory}
+            className="btn-secondary inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
+          >
+            {historyLoading ? (
+              <SmartLoader size="xs" inline tone="accent" context="my-account-history" label="Memuat..." />
+            ) : (
+              <>
+                <RefreshCw className="h-3.5 w-3.5" />
+                <span>Muat Ulang</span>
+              </>
+            )}
+          </button>
+        </div>
+
+        {historyLoading && historyItems.length === 0 ? (
+          <div className="p-8 flex justify-center">
+            <SmartLoader size="md" context="my-account-history-init" label="Memuat riwayat perubahan akun..." />
+          </div>
+        ) : historyItems.length === 0 ? (
+          <div className="p-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+            Belum ada catatan perubahan akun yang terekam pada akun Anda.
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-xs">
+              <thead>
+                <tr
+                  className="border-b text-left"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    color: 'var(--text-secondary)',
+                  }}
+                >
+                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Waktu</th>
+                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Jenis Perubahan</th>
+                  <th className="py-2.5 px-4 font-semibold">Data Awal → Perubahan</th>
+                  <th className="py-2.5 px-4 font-semibold whitespace-nowrap">Diperbarui Oleh</th>
+                </tr>
+              </thead>
+              <tbody>
+                {historyItems.slice(0, 30).map((item) => (
+                  <tr
+                    key={item.id}
+                    className="border-b last:border-b-0"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <td
+                      className="py-2.5 px-4 font-mono-code text-[11px] tabular-nums whitespace-nowrap"
+                      style={{ color: 'var(--text-secondary)' }}
+                    >
+                      <span className="inline-flex items-center gap-1">
+                        <Clock className="h-3 w-3 opacity-65 shrink-0" />
+                        <span>{item.timestamp || '-'}</span>
+                      </span>
+                    </td>
+                    <td className="py-2.5 px-4 whitespace-nowrap">
+                      <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                        {item.perubahanData || '-'}
+                      </div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        {item.sumber || '-'}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-4">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono-code text-[11px]">
+                        <span
+                          className="rounded-md px-2 py-0.5 line-through opacity-75"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-muted)',
+                            color: 'var(--text-secondary)',
+                          }}
+                        >
+                          {item.dataAwal || '-'}
+                        </span>
+                        <ArrowRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                        <span
+                          className="rounded-md px-2 py-0.5 font-bold"
+                          style={{
+                            backgroundColor: 'var(--semantic-success-bg)',
+                            color: 'var(--semantic-success-text)',
+                          }}
+                        >
+                          {item.dataPerubahan || '-'}
+                        </span>
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-4 whitespace-nowrap">
+                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {item.actorName || 'Sistem'}
+                      </div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        {item.actorRole ? roleLabel(item.actorRole as never) || item.actorRole : '-'}
+                      </div>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
     </div>
   );
 };

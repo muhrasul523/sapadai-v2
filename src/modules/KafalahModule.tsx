@@ -31,7 +31,6 @@ import {
   EyeOff,
   HeartHandshake,
   Info,
-  Loader2,
   MapPin,
   MinusCircle,
   PlusCircle,
@@ -933,7 +932,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
               className="btn-primary text-xs"
             >
               {savingCap ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <SmartLoader size="xs" inline tone="inherit" context="kafalah-save" />
               ) : (
                 <Save className="h-3.5 w-3.5" />
               )}

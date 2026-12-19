@@ -10,7 +10,6 @@ import {
   EyeOff,
   HeartHandshake,
   Layers,
-  Loader2,
   MapPin,
   RefreshCw,
   RotateCcw,
@@ -741,7 +740,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
             disabled={isSaving}
             className="btn-primary text-xs whitespace-nowrap"
           >
-            {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+            {isSaving ? <SmartLoader size="xs" inline tone="inherit" context="bobot-save" /> : <Save className="h-3.5 w-3.5" />}
             {isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
           </button>
         </div>
@@ -1814,7 +1813,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   className="btn-primary !min-h-0 h-9 w-full justify-center text-xs whitespace-nowrap"
                   title="Simpan nominal Tunjangan Amanah ke Sheet 17_Pengaturan_Sistem"
                 >
-                  {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" /> : <Save className="h-3.5 w-3.5 shrink-0" />}
+                  {isSaving ? <SmartLoader size="xs" inline tone="inherit" context="bobot-amanah" /> : <Save className="h-3.5 w-3.5 shrink-0" />}
                   <span className="truncate">{isSaving ? 'Menyimpan...' : 'Simpan Amanah'}</span>
                 </button>
               </div>
@@ -1978,7 +1977,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   className="btn-primary !min-h-0 h-9 w-full justify-center text-xs whitespace-nowrap"
                   title="Simpan nominal Tunjangan Wilayah ke Sheet 17_Pengaturan_Sistem"
                 >
-                  {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin shrink-0" /> : <Save className="h-3.5 w-3.5 shrink-0" />}
+                  {isSaving ? <SmartLoader size="xs" inline tone="inherit" context="bobot-wilayah" /> : <Save className="h-3.5 w-3.5 shrink-0" />}
                   <span className="truncate">{isSaving ? 'Menyimpan...' : 'Simpan Wilayah'}</span>
                 </button>
               </div>
@@ -2125,7 +2124,7 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
           disabled={isSaving}
           className="btn-primary text-xs"
         >
-          {isSaving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+          {isSaving ? <SmartLoader size="xs" inline tone="inherit" context="bobot-save-bottom" /> : <Save className="h-3.5 w-3.5" />}
           {isSaving ? 'Menyimpan...' : 'Simpan Pengaturan'}
         </button>
       </div>

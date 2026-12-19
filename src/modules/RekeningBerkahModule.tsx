@@ -6,7 +6,6 @@ import {
   Download,
   Edit3,
   FileSpreadsheet,
-  Loader2,
   Lock,
   ShieldCheck,
   Upload,
@@ -22,6 +21,7 @@ import {
   useDataTable,
 } from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { SmartLoader } from '../components/SmartLoader';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import type { UserAccount } from '../types/sapadai';
 import { normalizeDigitsOnly } from '../utils/profileHelpers';
@@ -749,7 +749,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
               className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
               {importing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <SmartLoader size="xs" inline tone="inherit" context="rekening-import" />
               ) : (
                 <ShieldCheck className="h-3.5 w-3.5" />
               )}

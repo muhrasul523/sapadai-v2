@@ -250,6 +250,20 @@ export interface AccountCredentialRow {
   hasDefaultPassword?: boolean;
 }
 
+export interface AccountEditHistoryItem {
+  id: string;
+  timestamp: string;
+  daiId: string;
+  namaDai: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  sumber: string;
+  perubahanData: string;
+  dataAwal: string;
+  dataPerubahan: string;
+}
+
 export type ActivityLogAction =
   | 'LOGIN'
   | 'OTP'

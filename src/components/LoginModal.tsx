@@ -1,11 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
+  AlertCircle,
   CheckCircle2,
   Eye,
   EyeOff,
   History,
   KeyRound,
-  Loader2,
   Lock,
   Mail,
   MessageCircle,
@@ -33,6 +33,7 @@ import type {
 } from '../types/sapadai';
 import { normalizeWhatsApp, roleLabel } from '../utils/formatters';
 import { AppModal } from './AppModal';
+import { SmartLoader } from './SmartLoader';
 import { BrandMark, SyariAvatar } from './BrandMark';
 import { SelfServiceAccountPortal } from './SelfServiceAccountPortal';
 import { SmoothTabPanel } from './SmoothTransition';
@@ -454,7 +455,17 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                 </label>
 
                 {errorMsg && (
-                  <p className="text-xs font-medium text-red-600 dark:text-red-400">{errorMsg}</p>
+                  <div
+                    className="rounded-xl border px-3 py-2.5 text-xs font-semibold flex items-start gap-2"
+                    style={{
+                      backgroundColor: 'var(--semantic-error-bg)',
+                      borderColor: 'var(--semantic-error-border)',
+                      color: 'var(--semantic-error-text)',
+                    }}
+                  >
+                    <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+                    <span>{errorMsg}</span>
+                  </div>
                 )}
 
                 <div className="flex items-center justify-between pt-1">
@@ -472,10 +483,13 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                     className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-xs font-semibold cursor-pointer disabled:opacity-60"
                   >
                     {authenticating ? (
-                      <>
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        <span>Memverifikasi...</span>
-                      </>
+                      <SmartLoader
+                        size="xs"
+                        inline
+                        tone="inherit"
+                        context="login-submit"
+                        label="Memverifikasi..."
+                      />
                     ) : (
                       <>
                         <UserCheck className="h-4 w-4" />

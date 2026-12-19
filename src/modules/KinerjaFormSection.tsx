@@ -16,7 +16,6 @@ import {
   Handshake,
   Image as ImageIcon,
   ListChecks,
-  Loader2,
   Lock,
   Megaphone,
   MessageCircle,
@@ -1653,10 +1652,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
             className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold cursor-pointer disabled:opacity-50"
           >
             {checkingHistory ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Memuat Data Bulan Ini...</span>
-              </>
+              <SmartLoader size="xs" inline tone="inherit" context="kinerja-check-history" label="Memuat Data Bulan Ini..." />
             ) : (
               <>
                 <span>
@@ -1914,10 +1910,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-50"
               >
                 {readingPhotos ? (
-                  <>
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    <span>Membaca Foto Asli...</span>
-                  </>
+                  <SmartLoader size="xs" inline tone="inherit" context="kinerja-read-photos" label="Membaca Foto Asli..." />
                 ) : (
                   <>
                     <Camera className="h-3.5 w-3.5" />
@@ -3522,10 +3515,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
               className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2 text-xs font-bold cursor-pointer disabled:opacity-60"
             >
               {saving ? (
-                <>
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                  <span>Menyimpan Laporan...</span>
-                </>
+                <SmartLoader size="xs" inline tone="inherit" context="kinerja-submit" label="Menyimpan Laporan..." />
               ) : (
                 <>
                   <Send className="h-3.5 w-3.5" />

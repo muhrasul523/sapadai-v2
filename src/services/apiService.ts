@@ -7,6 +7,7 @@ import {
 import { OFFICIAL_UNITS } from './wilayahService';
 import type {
   AccountCredentialRow,
+  AccountEditHistoryItem,
   ActivityLogItem,
   AdminAccount,
   AppBrandingSettings,
@@ -2707,6 +2708,68 @@ export const apiService = {
 
     const cached = this.loadCachedAccounts();
     return { ok: true, rows: cached, total: cached.length, offset: 0, source: 'gas' };
+  },
+
+  loadCachedAccountEditHistory(daiId?: string): AccountEditHistoryItem[] {
+    try {
+      const raw = localStorage.getItem('sapadai_account_edit_history_cache_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) return [];
+      const items = parsed as AccountEditHistoryItem[];
+      if (daiId && daiId.trim()) {
+        const key = daiId.trim().toUpperCase();
+        return items.filter((it) => String(it.daiId || '').toUpperCase() === key);
+      }
+      return items;
+    } catch {
+      return [];
+    }
+  },
+
+  async listAccountEditHistory(opts?: {
+    daiId?: string;
+    limit?: number;
+    actor?: { id?: string; name?: string; role?: string };
+  }): Promise<{
+    ok: boolean;
+    items: AccountEditHistoryItem[];
+    total: number;
+    error?: string;
+  }> {
+    const fallbackActor = readCurrentActorMeta(this.loadLocalSnapshot());
+    const resolvedActorId = opts?.actor?.id || fallbackActor.actorId || '';
+    const resolvedActorName = opts?.actor?.name || fallbackActor.actorName || '';
+    const resolvedActorRole = opts?.actor?.role || fallbackActor.actorRole || '';
+    const cached = this.loadCachedAccountEditHistory(opts?.daiId);
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, items: cached, total: cached.length };
+    }
+    const res = await this.postToGasIfEnabled('listAccountEditHistory', {
+      daiId: opts?.daiId || '',
+      limit: opts?.limit || 600,
+      actor: { id: resolvedActorId, name: resolvedActorName, role: resolvedActorRole },
+      actorId: resolvedActorId,
+      actorRole: resolvedActorRole,
+    });
+    if (res.ok && res.data && Array.isArray(res.data.items)) {
+      const items = res.data.items as AccountEditHistoryItem[];
+      if (!opts?.daiId) {
+        try {
+          localStorage.setItem('sapadai_account_edit_history_cache_v1', JSON.stringify(items));
+        } catch {
+          // ignore
+        }
+      }
+      return { ok: true, items, total: Number(res.data.total ?? items.length) };
+    }
+    return {
+      ok: false,
+      items: cached,
+      total: cached.length,
+      error: res.error || 'Gagal memuat riwayat edit akun.',
+    };
   },
 
   async adminUpdateAccount(params: {

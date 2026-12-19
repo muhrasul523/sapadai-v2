@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
+import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { AppShell, ROLE_LABELS, SIDEBAR_NAV_ITEMS } from './components/AppShell';
 import { LoginModal } from './components/LoginModal';
 import { OfflineIndicator } from './components/PWAInstallControl';
@@ -1853,24 +1854,86 @@ export default function App() {
       <OfflineIndicator />
 
       <AnimatePresence>
-        {toast && (
-          <motion.div
-            key={toast}
-            role="status"
-            initial={{ opacity: 0, y: 18, scale: 0.96 }}
-            animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 12, scale: 0.96 }}
-            transition={{ duration: 0.24, ease: SMOOTH_EASE }}
-            className="fixed bottom-16 lg:bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-xl px-4 py-2.5 text-xs font-semibold shadow-xl border max-w-[92vw] text-center"
-            style={{
-              backgroundColor: 'var(--accent-primary)',
-              color: 'var(--accent-on-primary)',
-              borderColor: 'rgba(255,255,255,0.18)',
-            }}
-          >
-            {toast}
-          </motion.div>
-        )}
+        {toast && (() => {
+          const lower = toast.toLowerCase();
+          const isError =
+            /\b(gagal|error|ditolak|tidak valid|tidak ditemukan|tidak sesuai|kedaluwarsa|kadaluwarsa|salah|belum terdaftar|duplikat|penuh|dibatalkan)\b/.test(
+              lower
+            );
+          const isWarning =
+            !isError &&
+            /\b(peringatan|sementara|tunggu|jeda|belum tersimpan|belum sinkron|belum lengkap|belum ada|wajib|mohon|periksa)\b/.test(
+              lower
+            );
+          const isSuccess =
+            !isError &&
+            !isWarning &&
+            /\b(berhasil|tersimpan|disimpan|diperbarui|terkirim|dikirim|disalurkan|selesai|aktif|diaktifkan|disinkronkan|sinkron|ditambahkan|dihapus|diterima|disetujui|siap|diunduh|disalin)\b/.test(
+              lower
+            );
+          const tone: 'error' | 'warning' | 'success' | 'info' = isError
+            ? 'error'
+            : isWarning
+              ? 'warning'
+              : isSuccess
+                ? 'success'
+                : 'info';
+          const ToneIcon =
+            tone === 'error'
+              ? AlertCircle
+              : tone === 'warning'
+                ? AlertTriangle
+                : tone === 'success'
+                  ? CheckCircle2
+                  : Info;
+          const toneLabel =
+            tone === 'error'
+              ? 'Gagal'
+              : tone === 'warning'
+                ? 'Perhatian'
+                : tone === 'success'
+                  ? 'Berhasil'
+                  : 'Info';
+          const borderVar = `var(--semantic-${tone}-border)`;
+          const solidVar = `var(--semantic-${tone}-solid)`;
+          const badgeBgVar = `var(--semantic-${tone}-badge-bg)`;
+          const textVar = `var(--semantic-${tone}-text)`;
+
+          return (
+            <motion.div
+              key={toast}
+              role="status"
+              initial={{ opacity: 0, y: 18, scale: 0.96 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: 12, scale: 0.96 }}
+              transition={{ duration: 0.24, ease: SMOOTH_EASE }}
+              className="fixed bottom-16 lg:bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-xl pl-3 pr-4 py-2.5 text-xs font-semibold shadow-2xl border max-w-[92vw] sm:max-w-lg flex items-center gap-2.5 text-left"
+              style={{
+                backgroundColor: 'var(--bg-popover)',
+                color: 'var(--text-primary)',
+                borderColor: borderVar,
+                borderLeftWidth: '4px',
+                borderLeftColor: solidVar,
+              }}
+            >
+              <span
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full shrink-0"
+                style={{ backgroundColor: badgeBgVar, color: solidVar }}
+              >
+                <ToneIcon className="h-3.5 w-3.5 stroke-[2.4]" />
+              </span>
+              <div className="min-w-0 leading-snug">
+                <span
+                  className="text-[10px] font-extrabold uppercase tracking-wider mr-1.5"
+                  style={{ color: textVar }}
+                >
+                  {toneLabel}
+                </span>
+                <span>{toast}</span>
+              </div>
+            </motion.div>
+          );
+        })()}
       </AnimatePresence>
     </>
   );

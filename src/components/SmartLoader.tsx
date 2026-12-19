@@ -29,7 +29,8 @@ interface SmartLoaderProps {
   inline?: boolean;
   label?: string;
   sublabel?: string;
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
+  tone?: 'accent' | 'inherit';
   className?: string;
 }
 
@@ -61,6 +62,7 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
   label,
   sublabel,
   size = 'md',
+  tone = 'accent',
   className = '',
 }) => {
   const [uiRev, setUiRev] = useState(0);
@@ -112,26 +114,35 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
     return () => window.clearInterval(id);
   }, [resolved]);
 
-  const dim = size === 'sm' ? 24 : size === 'lg' ? 44 : 34;
+  const isXs = size === 'xs';
+  const dim = isXs ? 16 : size === 'sm' ? 24 : size === 'lg' ? 44 : 34;
+
+  // Color tokens: when tone="inherit" (e.g. inside colored primary buttons), use currentColor so it stays crisp & visible
+  const primaryColor = tone === 'inherit' ? 'currentColor' : 'var(--accent-primary)';
+  const secondaryColor = tone === 'inherit' ? 'currentColor' : 'var(--accent-secondary)';
+  const goldColor = tone === 'inherit' ? 'currentColor' : 'var(--accent-gold, #d9a404)';
+  const mutedBg = tone === 'inherit' ? 'rgba(255,255,255,0.22)' : 'var(--bg-surface-muted)';
+  const borderSubtle = tone === 'inherit' ? 'rgba(255,255,255,0.32)' : 'var(--border-subtle)';
+  const borderStrong = tone === 'inherit' ? 'rgba(255,255,255,0.52)' : 'var(--border-strong)';
+  const softBg = tone === 'inherit' ? 'rgba(255,255,255,0.16)' : 'var(--accent-soft)';
 
   const renderGraphic = () => {
     switch (resolved) {
       case 'block_hp': {
-        const blocks = 8;
+        const blocks = isXs ? 5 : 8;
         const filled = Math.max(1, Math.round((displayPct / 100) * blocks));
         return (
-          <div className="flex items-center gap-1" aria-hidden="true">
+          <div className="flex items-center gap-0.5" aria-hidden="true">
             {Array.from({ length: blocks }).map((_, idx) => (
               <span
                 key={idx}
                 className="rounded-xs transition-all duration-200"
                 style={{
-                  width: size === 'sm' ? 6 : 8,
-                  height: size === 'sm' ? 14 : 18,
-                  backgroundColor:
-                    idx < filled ? 'var(--accent-primary)' : 'var(--bg-surface-muted)',
-                  border: '1px solid var(--border-subtle)',
-                  opacity: idx < filled ? 1 : 0.45,
+                  width: isXs ? 4 : size === 'sm' ? 6 : 8,
+                  height: isXs ? 10 : size === 'sm' ? 14 : 18,
+                  backgroundColor: idx < filled ? primaryColor : mutedBg,
+                  border: `1px solid ${borderSubtle}`,
+                  opacity: idx < filled ? 1 : 0.4,
                 }}
               />
             ))}
@@ -145,30 +156,36 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
             width={dim}
             height={dim}
             viewBox="0 0 36 36"
-            className="loader-sand-flip"
+            className="loader-sand-flip shrink-0"
             aria-hidden="true"
           >
             <path
               d="M9 5h18M9 31h18M11 5c0 7 7 9.5 7 13s-7 6-7 13M25 5c0 7-7 9.5-7 13s7 6 7 13"
               fill="none"
-              stroke="var(--accent-primary)"
-              strokeWidth="2.4"
+              stroke={primaryColor}
+              strokeWidth={isXs ? '3' : '2.4'}
               strokeLinecap="round"
               strokeLinejoin="round"
             />
-            <polygon points="14,9 22,9 18,15" fill="var(--accent-gold, #d9a404)" opacity="0.85" />
-            <polygon points="13,29 23,29 18,22" fill="var(--accent-secondary)" opacity="0.85" />
+            <polygon points="14,9 22,9 18,15" fill={goldColor} opacity="0.85" />
+            <polygon points="13,29 23,29 18,22" fill={secondaryColor} opacity="0.7" />
           </svg>
         );
 
       case 'paper_line':
         return (
-          <svg width={dim * 2.1} height={dim} viewBox="0 0 84 36" aria-hidden="true">
+          <svg
+            width={isXs ? 28 : dim * 2.1}
+            height={dim}
+            viewBox="0 0 84 36"
+            className="shrink-0"
+            aria-hidden="true"
+          >
             <path
               d="M4 22 C 14 6, 24 6, 32 18 S 50 30, 58 14 S 72 8, 80 20"
               fill="none"
-              stroke="var(--accent-primary)"
-              strokeWidth="2.6"
+              stroke={primaryColor}
+              strokeWidth={isXs ? '4.5' : '2.6'}
               strokeLinecap="round"
               className="loader-paper-path"
             />
@@ -178,22 +195,23 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
       case 'sliding_puzzle':
         return (
           <div
-            className="relative"
+            className="relative shrink-0"
             style={{ width: dim, height: dim }}
             aria-hidden="true"
           >
             {[
-              { x: [0, 52, 52, 0, 0], y: [0, 0, 52, 52, 0], color: 'var(--accent-primary)' },
-              { x: [52, 52, 0, 0, 52], y: [0, 52, 52, 0, 0], color: 'var(--accent-secondary)' },
-              { x: [0, 0, 52, 52, 0], y: [52, 0, 0, 52, 52], color: 'var(--accent-gold, #d9a404)' },
+              { x: [0, 52, 52, 0, 0], y: [0, 0, 52, 52, 0], color: primaryColor, op: 1 },
+              { x: [52, 52, 0, 0, 52], y: [0, 52, 52, 0, 0], color: secondaryColor, op: 0.78 },
+              { x: [0, 0, 52, 52, 0], y: [52, 0, 0, 52, 52], color: goldColor, op: 0.56 },
             ].map((tile, idx) => (
               <motion.span
                 key={idx}
-                className="absolute rounded-[4px]"
+                className="absolute rounded-[3px]"
                 style={{
                   width: '44%',
                   height: '44%',
                   backgroundColor: tile.color,
+                  opacity: tone === 'inherit' ? tile.op : 1,
                   left: 0,
                   top: 0,
                 }}
@@ -209,12 +227,18 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
 
       case 'heartbeat':
         return (
-          <svg width={dim * 2.2} height={dim} viewBox="0 0 92 36" aria-hidden="true">
+          <svg
+            width={isXs ? 30 : dim * 2.2}
+            height={dim}
+            viewBox="0 0 92 36"
+            className="shrink-0"
+            aria-hidden="true"
+          >
             <polyline
               points="2,20 20,20 28,20 35,6 44,31 52,13 59,20 90,20"
               fill="none"
-              stroke="var(--accent-primary)"
-              strokeWidth="2.6"
+              stroke={primaryColor}
+              strokeWidth={isXs ? '4.5' : '2.6'}
               strokeLinecap="round"
               strokeLinejoin="round"
               className="loader-heartbeat-path"
@@ -224,33 +248,40 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
 
       case 'striped_progress':
         return (
-          <div className="flex items-center gap-2.5" aria-hidden="true">
+          <div className="flex items-center gap-1.5 shrink-0" aria-hidden="true">
             <div
               className="relative overflow-hidden rounded-full border"
               style={{
-                width: size === 'sm' ? 92 : size === 'lg' ? 168 : 132,
-                height: size === 'sm' ? 8 : 11,
-                backgroundColor: 'var(--bg-surface-muted)',
-                borderColor: 'var(--border-subtle)',
+                width: isXs ? 34 : size === 'sm' ? 92 : size === 'lg' ? 168 : 132,
+                height: isXs ? 6 : size === 'sm' ? 8 : 11,
+                backgroundColor: mutedBg,
+                borderColor: borderSubtle,
               }}
             >
               <div
-                className="h-full rounded-full loader-striped-bar transition-all duration-300"
-                style={{ width: `${displayPct}%` }}
+                className={`h-full rounded-full transition-all duration-300 ${
+                  tone === 'inherit' ? '' : 'loader-striped-bar'
+                }`}
+                style={{
+                  width: `${displayPct}%`,
+                  backgroundColor: tone === 'inherit' ? 'currentColor' : undefined,
+                }}
               />
             </div>
-            <span
-              className="text-[11px] font-bold tabular-nums"
-              style={{ color: 'var(--accent-primary)' }}
-            >
-              {displayPct}%
-            </span>
+            {!isXs && (
+              <span
+                className="text-[11px] font-bold tabular-nums"
+                style={{ color: primaryColor }}
+              >
+                {displayPct}%
+              </span>
+            )}
           </div>
         );
 
       case 'newton_cradle':
         return (
-          <div className="flex items-start justify-center gap-0.5 pt-1" aria-hidden="true">
+          <div className="flex items-start justify-center gap-0.5 pt-0.5 shrink-0" aria-hidden="true">
             {[0, 1, 2, 3].map((i) => (
               <div
                 key={i}
@@ -261,16 +292,17 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
                 <span
                   className="block w-[1.5px]"
                   style={{
-                    height: size === 'sm' ? 10 : 14,
-                    backgroundColor: 'var(--border-strong)',
+                    height: isXs ? 6 : size === 'sm' ? 10 : 14,
+                    backgroundColor: borderStrong,
                   }}
                 />
                 <span
                   className="block rounded-full"
                   style={{
-                    width: size === 'sm' ? 7 : 9,
-                    height: size === 'sm' ? 7 : 9,
-                    backgroundColor: i === 0 || i === 3 ? 'var(--accent-primary)' : 'var(--accent-secondary)',
+                    width: isXs ? 4.5 : size === 'sm' ? 7 : 9,
+                    height: isXs ? 4.5 : size === 'sm' ? 7 : 9,
+                    backgroundColor: i === 0 || i === 3 ? primaryColor : secondaryColor,
+                    opacity: tone === 'inherit' && !(i === 0 || i === 3) ? 0.72 : 1,
                   }}
                 />
               </div>
@@ -279,8 +311,23 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
         );
 
       case 'ellipsis_text':
+        if (isXs) {
+          return (
+            <div className="inline-flex items-center gap-1 shrink-0" aria-hidden="true">
+              {[0, 1, 2].map((i) => (
+                <motion.span
+                  key={i}
+                  className="inline-block rounded-full"
+                  style={{ width: 4.5, height: 4.5, backgroundColor: primaryColor }}
+                  animate={{ y: [0, -3.5, 0], opacity: [0.35, 1, 0.35] }}
+                  transition={{ duration: 0.85, repeat: Infinity, delay: i * 0.16 }}
+                />
+              ))}
+            </div>
+          );
+        }
         return (
-          <div className="inline-flex items-baseline gap-1 font-bold text-xs" style={{ color: 'var(--accent-primary)' }}>
+          <div className="inline-flex items-baseline gap-1 font-bold text-xs" style={{ color: primaryColor }}>
             <span>Memproses</span>
             {[0, 1, 2].map((i) => (
               <motion.span
@@ -303,33 +350,36 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
             initial={{ scale: 0.72, opacity: 0.3, rotate: -18 }}
             animate={{ scale: 1, opacity: 1, rotate: 0 }}
             transition={{ duration: 0.28 }}
-            className="inline-flex items-center justify-center rounded-xl border"
+            className={`inline-flex items-center justify-center shrink-0 ${
+              isXs ? 'rounded-md' : 'rounded-xl border'
+            }`}
             style={{
               width: dim,
               height: dim,
-              backgroundColor: 'var(--accent-soft)',
-              borderColor: 'var(--border-subtle)',
-              color: 'var(--accent-primary)',
+              backgroundColor: isXs ? 'transparent' : softBg,
+              borderColor: borderSubtle,
+              color: primaryColor,
             }}
           >
-            <ActiveIcon className={size === 'sm' ? 'h-3.5 w-3.5' : 'h-5 w-5'} />
+            <ActiveIcon className={isXs ? 'h-3.5 w-3.5' : size === 'sm' ? 'h-3.5 w-3.5' : 'h-5 w-5'} />
           </motion.div>
         );
       }
 
       case 'dots_wave':
         return (
-          <div className="flex items-center gap-1.5" aria-hidden="true">
-            {[0, 1, 2, 3].map((i) => (
+          <div className="flex items-center gap-1 shrink-0" aria-hidden="true">
+            {[0, 1, 2, ...(isXs ? [] : [3])].map((i) => (
               <motion.span
                 key={i}
                 className="rounded-full"
                 style={{
-                  width: size === 'sm' ? 6 : 8,
-                  height: size === 'sm' ? 6 : 8,
-                  backgroundColor: i % 2 === 0 ? 'var(--accent-primary)' : 'var(--accent-secondary)',
+                  width: isXs ? 4.5 : size === 'sm' ? 6 : 8,
+                  height: isXs ? 4.5 : size === 'sm' ? 6 : 8,
+                  backgroundColor: i % 2 === 0 ? primaryColor : secondaryColor,
+                  opacity: tone === 'inherit' && i % 2 !== 0 ? 0.78 : 1,
                 }}
-                animate={{ y: [0, -7, 0], opacity: [0.5, 1, 0.5] }}
+                animate={{ y: [0, isXs ? -4 : -7, 0], opacity: [0.45, 1, 0.45] }}
                 transition={{ duration: 0.85, repeat: Infinity, delay: i * 0.12, ease: 'easeInOut' }}
               />
             ))}
@@ -339,7 +389,7 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
       case 'dots_orbit':
         return (
           <motion.div
-            className="relative"
+            className="relative shrink-0"
             style={{ width: dim, height: dim }}
             animate={{ rotate: 360 }}
             transition={{ duration: 1.3, repeat: Infinity, ease: 'linear' }}
@@ -350,9 +400,9 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
                 key={deg}
                 className="absolute left-1/2 top-1/2 rounded-full"
                 style={{
-                  width: size === 'sm' ? 5 : 7,
-                  height: size === 'sm' ? 5 : 7,
-                  backgroundColor: idx % 2 === 0 ? 'var(--accent-primary)' : 'var(--accent-secondary)',
+                  width: isXs ? 3.5 : size === 'sm' ? 5 : 7,
+                  height: isXs ? 3.5 : size === 'sm' ? 5 : 7,
+                  backgroundColor: idx % 2 === 0 ? primaryColor : secondaryColor,
                   transform: `translate(-50%, -50%) rotate(${deg}deg) translateY(-${dim * 0.34}px)`,
                   opacity: 1 - idx * 0.18,
                 }}
@@ -363,15 +413,15 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
 
       case 'dots_pulse':
         return (
-          <div className="flex items-center gap-2" aria-hidden="true">
+          <div className="flex items-center gap-1 shrink-0" aria-hidden="true">
             {[0, 1, 2].map((i) => (
               <motion.span
                 key={i}
                 className="rounded-full"
                 style={{
-                  width: size === 'sm' ? 7 : 9,
-                  height: size === 'sm' ? 7 : 9,
-                  backgroundColor: 'var(--accent-primary)',
+                  width: isXs ? 4.5 : size === 'sm' ? 7 : 9,
+                  height: isXs ? 4.5 : size === 'sm' ? 7 : 9,
+                  backgroundColor: primaryColor,
                 }}
                 animate={{ scale: [0.55, 1.2, 0.55], opacity: [0.35, 1, 0.35] }}
                 transition={{ duration: 1.0, repeat: Infinity, delay: i * 0.18 }}
@@ -382,15 +432,16 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
 
       case 'dots_elastic':
         return (
-          <div className="flex items-center gap-1.5" aria-hidden="true">
-            {[0, 1, 2, 3, 4].map((i) => (
+          <div className="flex items-center gap-1 shrink-0" aria-hidden="true">
+            {[0, 1, 2, 3, ...(isXs ? [] : [4])].map((i) => (
               <span
                 key={i}
                 className="rounded-full loader-dots-elastic"
                 style={{
-                  width: size === 'sm' ? 4 : 5,
-                  height: size === 'sm' ? 12 : 16,
-                  backgroundColor: i % 2 === 0 ? 'var(--accent-primary)' : 'var(--accent-secondary)',
+                  width: isXs ? 2.5 : size === 'sm' ? 4 : 5,
+                  height: isXs ? 9 : size === 'sm' ? 12 : 16,
+                  backgroundColor: i % 2 === 0 ? primaryColor : secondaryColor,
+                  opacity: tone === 'inherit' && i % 2 !== 0 ? 0.78 : 1,
                   animationDelay: `${i * 0.11}s`,
                 }}
               />
@@ -401,21 +452,49 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
       case 'skeleton':
         return (
           <div
-            className="flex flex-col gap-1.5"
-            style={{ width: size === 'sm' ? 96 : 156 }}
+            className="flex flex-col gap-1 shrink-0"
+            style={{ width: isXs ? 22 : size === 'sm' ? 96 : 156 }}
             aria-hidden="true"
           >
-            <div className="h-2.5 w-3/4 rounded-full animate-pulse" style={{ backgroundColor: 'var(--border-strong)' }} />
-            <div className="h-2 w-full rounded-full animate-pulse" style={{ backgroundColor: 'var(--border-subtle)' }} />
-            <div className="h-2 w-2/3 rounded-full animate-pulse" style={{ backgroundColor: 'var(--border-subtle)' }} />
+            <div
+              className={`${isXs ? 'h-1' : 'h-2.5'} w-3/4 rounded-full animate-pulse`}
+              style={{ backgroundColor: borderStrong }}
+            />
+            <div
+              className={`${isXs ? 'h-1' : 'h-2'} w-full rounded-full animate-pulse`}
+              style={{ backgroundColor: borderSubtle }}
+            />
+            {!isXs && (
+              <div
+                className="h-2 w-2/3 rounded-full animate-pulse"
+                style={{ backgroundColor: borderSubtle }}
+              />
+            )}
           </div>
         );
 
       case 'text_shimmer':
+        if (isXs) {
+          return (
+            <motion.span
+              className="inline-flex items-center justify-center shrink-0"
+              animate={{ rotate: [0, 15, -15, 0], scale: [0.9, 1.15, 0.9] }}
+              transition={{ duration: 1.1, repeat: Infinity, ease: 'easeInOut' }}
+              aria-hidden="true"
+            >
+              <Sparkles className="h-3.5 w-3.5" style={{ color: primaryColor }} />
+            </motion.span>
+          );
+        }
         return (
           <div className="inline-flex items-center gap-1.5">
-            <Sparkles className="h-4 w-4 animate-pulse" style={{ color: 'var(--accent-primary)' }} />
-            <span className="text-xs sm:text-sm font-extrabold tracking-wide loader-text-shimmer">
+            <Sparkles className="h-4 w-4 animate-pulse" style={{ color: primaryColor }} />
+            <span
+              className={`text-xs sm:text-sm font-extrabold tracking-wide ${
+                tone === 'inherit' ? 'animate-pulse' : 'loader-text-shimmer'
+              }`}
+              style={tone === 'inherit' ? { color: 'currentColor' } : undefined}
+            >
               {label || 'Menyiapkan data SAPADAI...'}
             </span>
           </div>
@@ -424,18 +503,22 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
       case 'bar':
         return (
           <div
-            className="relative overflow-hidden rounded-full"
+            className="relative overflow-hidden rounded-full shrink-0"
             style={{
-              width: size === 'sm' ? 88 : size === 'lg' ? 168 : 132,
-              height: size === 'sm' ? 5 : 7,
-              backgroundColor: 'var(--bg-surface-muted)',
+              width: isXs ? 34 : size === 'sm' ? 88 : size === 'lg' ? 168 : 132,
+              height: isXs ? 4 : size === 'sm' ? 5 : 7,
+              backgroundColor: mutedBg,
             }}
+            aria-hidden="true"
           >
             <motion.div
               className="absolute inset-y-0 rounded-full"
               style={{
                 width: '45%',
-                background: 'linear-gradient(90deg, var(--accent-primary), var(--accent-secondary))',
+                background:
+                  tone === 'inherit'
+                    ? 'currentColor'
+                    : 'linear-gradient(90deg, var(--accent-primary), var(--accent-secondary))',
               }}
               animate={{ x: ['-100%', '240%'] }}
               transition={{ duration: 1.15, repeat: Infinity, ease: 'easeInOut' }}
@@ -445,15 +528,15 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
 
       case 'time':
         return (
-          <svg width={dim} height={dim} viewBox="0 0 36 36" aria-hidden="true">
-            <circle cx="18" cy="18" r="14" fill="none" stroke="var(--border-strong)" strokeWidth="2.4" />
+          <svg width={dim} height={dim} viewBox="0 0 36 36" className="shrink-0" aria-hidden="true">
+            <circle cx="18" cy="18" r="14" fill="none" stroke={borderStrong} strokeWidth={isXs ? '3' : '2.4'} />
             <motion.line
               x1="18"
               y1="18"
               x2="18"
               y2="9"
-              stroke="var(--accent-primary)"
-              strokeWidth="2.4"
+              stroke={primaryColor}
+              strokeWidth={isXs ? '3' : '2.4'}
               strokeLinecap="round"
               style={{ transformOrigin: '18px 18px' }}
               animate={{ rotate: 360 }}
@@ -464,8 +547,8 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
               y1="18"
               x2="24"
               y2="18"
-              stroke="var(--accent-secondary)"
-              strokeWidth="2"
+              stroke={secondaryColor}
+              strokeWidth={isXs ? '2.5' : '2'}
               strokeLinecap="round"
               style={{ transformOrigin: '18px 18px' }}
               animate={{ rotate: 360 }}
@@ -476,7 +559,7 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
 
       case 'wifi':
         return (
-          <svg width={dim} height={dim} viewBox="0 0 36 36" aria-hidden="true">
+          <svg width={dim} height={dim} viewBox="0 0 36 36" className="shrink-0" aria-hidden="true">
             {[
               { d: 'M15 24.5a4.5 4.5 0 0 1 6 0', delay: 0 },
               { d: 'M11 20.5a10 10 0 0 1 14 0', delay: 0.2 },
@@ -486,27 +569,37 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
                 key={i}
                 d={arc.d}
                 fill="none"
-                stroke="var(--accent-primary)"
-                strokeWidth="2.4"
+                stroke={primaryColor}
+                strokeWidth={isXs ? '3' : '2.4'}
                 strokeLinecap="round"
                 animate={{ opacity: [0.22, 1, 0.22] }}
                 transition={{ duration: 1.1, repeat: Infinity, delay: arc.delay }}
               />
             ))}
-            <circle cx="18" cy="28" r="2.2" fill="var(--accent-secondary)" />
+            <circle cx="18" cy="28" r="2.4" fill={secondaryColor} />
           </svg>
         );
 
       case 'pulse_grid':
         return (
-          <div className="grid grid-cols-3 gap-1" style={{ width: dim * 0.88, height: dim * 0.88 }} aria-hidden="true">
+          <div
+            className="grid grid-cols-3 gap-0.5 shrink-0"
+            style={{ width: dim * 0.9, height: dim * 0.9 }}
+            aria-hidden="true"
+          >
             {Array.from({ length: 9 }).map((_, idx) => (
               <motion.span
                 key={idx}
-                className="rounded-xs"
-                style={{ backgroundColor: idx % 2 === 0 ? 'var(--accent-primary)' : 'var(--accent-secondary)' }}
+                className="rounded-[2px]"
+                style={{
+                  backgroundColor: idx % 2 === 0 ? primaryColor : secondaryColor,
+                }}
                 animate={{ opacity: [0.25, 1, 0.25], scale: [0.78, 1, 0.78] }}
-                transition={{ duration: 1.1, repeat: Infinity, delay: (idx % 3) * 0.14 + Math.floor(idx / 3) * 0.1 }}
+                transition={{
+                  duration: 1.1,
+                  repeat: Infinity,
+                  delay: (idx % 3) * 0.14 + Math.floor(idx / 3) * 0.1,
+                }}
               />
             ))}
           </div>
@@ -515,13 +608,13 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
       case 'circle':
       default:
         return (
-          <div className="relative" style={{ width: dim, height: dim }} aria-hidden="true">
+          <div className="relative shrink-0" style={{ width: dim, height: dim }} aria-hidden="true">
             <motion.span
-              className="absolute inset-0 rounded-full border-[3px]"
+              className={`absolute inset-0 rounded-full ${isXs ? 'border-2' : 'border-[3px]'}`}
               style={{
-                borderColor: 'var(--border-subtle)',
-                borderTopColor: 'var(--accent-primary)',
-                borderRightColor: 'var(--accent-secondary)',
+                borderColor: borderSubtle,
+                borderTopColor: primaryColor,
+                borderRightColor: tone === 'inherit' ? 'currentColor' : secondaryColor,
               }}
               animate={{ rotate: 360 }}
               transition={{ duration: 0.9, repeat: Infinity, ease: 'linear' }}
@@ -533,20 +626,26 @@ export const SmartLoader: React.FC<SmartLoaderProps> = ({
 
   return (
     <div
-      className={`inline-flex items-center justify-center gap-2 ${
-        inline ? 'flex-row text-left' : 'flex-col text-center'
-      } ${className}`}
+      className={`inline-flex items-center justify-center ${
+        isXs ? 'gap-1.5' : 'gap-2'
+      } ${inline ? 'flex-row text-left' : 'flex-col text-center'} ${className}`}
       role="status"
       aria-live="polite"
     >
       {renderGraphic()}
-      {label && resolved !== 'text_shimmer' && (
-        <div className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+      {label && (isXs || resolved !== 'text_shimmer') && (
+        <span
+          className={isXs ? 'font-semibold leading-none' : 'text-xs font-semibold'}
+          style={{ color: tone === 'inherit' ? 'currentColor' : 'var(--text-primary)' }}
+        >
           {label}
-        </div>
+        </span>
       )}
       {sublabel && (
-        <div className="text-[11px] max-w-xs" style={{ color: 'var(--text-muted)' }}>
+        <div
+          className="text-[11px] max-w-xs"
+          style={{ color: tone === 'inherit' ? 'currentColor' : 'var(--text-muted)' }}
+        >
           {sublabel}
         </div>
       )}

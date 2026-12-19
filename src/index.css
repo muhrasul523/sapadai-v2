@@ -1574,6 +1574,61 @@ table tbody tr {
   border-radius: 999px;
 }
 
+/* ============================================================================
+   SEMANTIC FEEDBACK TOKENS (THEME-INDEPENDENT — ALWAYS DISTINGUISH SUCCESS VS ERROR)
+   ============================================================================ */
+:root {
+  --semantic-success-bg: #ecfdf5;
+  --semantic-success-badge-bg: #d1fae5;
+  --semantic-success-border: #10b981;
+  --semantic-success-text: #065f46;
+  --semantic-success-solid: #059669;
+
+  --semantic-error-bg: #fff1f2;
+  --semantic-error-badge-bg: #ffe4e6;
+  --semantic-error-border: #e11d48;
+  --semantic-error-text: #9f1239;
+  --semantic-error-solid: #dc2626;
+
+  --semantic-warning-bg: #fffbeb;
+  --semantic-warning-badge-bg: #fef3c7;
+  --semantic-warning-border: #d97706;
+  --semantic-warning-text: #92400e;
+  --semantic-warning-solid: #d97706;
+
+  --semantic-info-bg: #eff6ff;
+  --semantic-info-badge-bg: #dbeafe;
+  --semantic-info-border: #2563eb;
+  --semantic-info-text: #1e40af;
+  --semantic-info-solid: #2563eb;
+}
+
+html.dark {
+  --semantic-success-bg: rgba(16, 185, 129, 0.14);
+  --semantic-success-badge-bg: rgba(16, 185, 129, 0.24);
+  --semantic-success-border: rgba(52, 211, 153, 0.52);
+  --semantic-success-text: #6ee7b7;
+  --semantic-success-solid: #10b981;
+
+  --semantic-error-bg: rgba(244, 63, 94, 0.14);
+  --semantic-error-badge-bg: rgba(244, 63, 94, 0.24);
+  --semantic-error-border: rgba(251, 113, 133, 0.54);
+  --semantic-error-text: #fda4af;
+  --semantic-error-solid: #f43f5e;
+
+  --semantic-warning-bg: rgba(245, 158, 11, 0.14);
+  --semantic-warning-badge-bg: rgba(245, 158, 11, 0.24);
+  --semantic-warning-border: rgba(251, 191, 36, 0.5);
+  --semantic-warning-text: #fcd34d;
+  --semantic-warning-solid: #f59e0b;
+
+  --semantic-info-bg: rgba(59, 130, 246, 0.14);
+  --semantic-info-badge-bg: rgba(59, 130, 246, 0.24);
+  --semantic-info-border: rgba(96, 165, 250, 0.5);
+  --semantic-info-text: #93c5fd;
+  --semantic-info-solid: #3b82f6;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;

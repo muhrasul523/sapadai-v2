@@ -14,7 +14,6 @@ import {
   Eye,
   FileCheck2,
   Image as ImageIcon,
-  Loader2,
   Maximize2,
   MessageCircle,
   Plus,
@@ -922,7 +921,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
               className="btn-secondary text-xs whitespace-nowrap"
             >
               {refreshing || isLoading ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <SmartLoader size="xs" inline tone="accent" context="perizinan-refresh" />
               ) : (
                 <RefreshCw className="h-3.5 w-3.5" />
               )}
@@ -1248,10 +1247,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                   className="btn-primary text-xs"
                 >
                   {submitting ? (
-                    <>
-                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                      Mengirim Pengajuan...
-                    </>
+                    <SmartLoader size="xs" inline tone="inherit" context="perizinan-submit" label="Mengirim Pengajuan..." />
                   ) : (
                     <>
                       <Send className="h-3.5 w-3.5" />
@@ -1849,7 +1845,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
               disabled={savingConfig}
               className="btn-primary text-xs"
             >
-              {savingConfig ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+              {savingConfig ? <SmartLoader size="xs" inline tone="inherit" context="perizinan-config" /> : <Save className="h-3.5 w-3.5" />}
               Simpan Pengaturan
             </button>
           </div>
@@ -2176,7 +2172,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                     onClick={handleSaveDecision}
                     className="btn-primary text-xs"
                   >
-                    {savingReview ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+                    {savingReview ? <SmartLoader size="xs" inline tone="inherit" context="perizinan-review" /> : <Save className="h-3.5 w-3.5" />}
                     Simpan Keputusan
                   </button>
                 </div>

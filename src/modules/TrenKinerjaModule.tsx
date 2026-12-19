@@ -25,7 +25,6 @@ import {
   CheckCircle2,
   Eye,
   Filter,
-  Loader2,
   Minus,
   RefreshCw,
   RotateCcw,
@@ -47,6 +46,7 @@ import {
   useTablePagination,
   type SortDirection,
 } from '../components/DataTableControls';
+import { SmartLoader } from '../components/SmartLoader';
 import { SearchableSelectDropdown, UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import type {
   AuthRole,
@@ -1055,7 +1055,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
             className="btn-primary text-xs"
           >
             {refreshing || isLoading ? (
-              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              <SmartLoader size="xs" inline tone="inherit" context="tren-refresh" />
             ) : (
               <RefreshCw className="h-3.5 w-3.5" />
             )}

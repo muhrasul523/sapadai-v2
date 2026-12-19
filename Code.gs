@@ -1,36 +1,39 @@
 /**
  * ============================================================================
  * SAPADAI — Sistem Administrasi, Pelayanan, dan Informasi Dai Utusan
- * Wahdah Islamiyah | Google Apps Script Backend API (15 Sheet Bernomor Terurut)
+ * Wahdah Islamiyah | Google Apps Script Backend API (Sheet Terkelompok 01 s.d. 13)
  * ============================================================================
- * Urutan Sheet Bernomor (Menyesuaikan Urutan Menu Super Admin):
- * 01_SDM                  : Data SDM Dai & Daiyah (terpisah dari Admin)
- * 02_Penempatan           : Master Penempatan Aktif Dai & Daiyah (DPP–DPR / MWP–MWR, Wilayah, SK)
- * 03_Riwayat_Penempatan   : Arsip Riwayat SK & Mutasi Penempatan
- * 04_Akun_Dai             : Kredensial Login WA & Email Dai/Daiyah
- * 05_Profil_Dai           : Database Lengkap 69 Kolom Profil Dai/Daiyah
- * 06_Riwayat_Edit_Profil  : Log Audit Perubahan Data Profil
- * 07_Laporan_Kinerja      : Rekap Bebas Duplikat Laporan Kinerja Bulanan Dai/Daiyah
- * 08_Riwayat_Laporan      : Arsip Permanen Seluruh Pengiriman & Revisi Laporan Kinerja
- * 09_Riwayat_Verifikasi   : Riwayat Keputusan Verifikasi Laporan (Diterima/Ditolak & Catatan)
- * 10_Kafalah              : Rekap Kinerja & Penyaluran Kafalah
- * 11_Perizinan            : Pengajuan Izin & Cuti
- * 12_Informasi_Publik     : Terpadu untuk Dokumen, Narahubung, Master Unit, & Identitas/Logo Aplikasi
- * 13_Admin                : Data Akun Admin (Ikhwan) & Admin Muslimah (Akhwat) — TERPISAH dari SDM
- * 14_Riwayat_Aktivitas    : Log Audit Lintas Modul
- * 15_Riwayat_Login        : Log Aktivitas Login Portal (tanpa menyimpan sandi polos)
- * 16_Tanggungan_Kafalah   : Pengaturan Termin, Penambah, Pengurang, Khusus, Tanggungan & Persaudaraan
- * 17_Pengaturan_Sistem    : Pusat Penyimpanan Seluruh Pengaturan Semua Menu (Bobot, Level, Bonus KUD, Tarif Kafalah, Amanah, Wilayah, Tanggungan, Perizinan, Laporan, Verifikator, Drive & Gateway)
- * 18_Kelompok_Dai         : Daftar Kelompok Dai & Penanggung Jawab (PJ Dai)
+ * Urutan Sheet Bernomor (1 Domain = 1 Nomor, Ringkas & Tanpa Redundansi):
+ * 01_SDM                  : Data Master SDM (terpisah dari Admin)
+ * 02_Penempatan           : Master Penempatan Aktif (DPP–DPR / MWP–MWR, Wilayah, SK)
+ * 02_Penempatan_Riwayat   : Arsip Riwayat SK & Mutasi Penempatan
+ * 03_Akun                 : Kredensial Login WA & Email
+ * 03_Akun_Riwayat         : Riwayat Edit & Perubahan Akun (WA, Sandi termasking, Email, Nama, Status)
+ * 04_Profil               : Database Lengkap 69 Kolom Profil
+ * 04_Profil_Riwayat       : Log Audit Perubahan Data Profil
+ * 05_Laporan              : Rekap Bebas Duplikat Laporan Kinerja Bulanan
+ * 05_Laporan_Riwayat      : Arsip Permanen Seluruh Pengiriman & Revisi Laporan Kinerja
+ * 05_Verifikasi_Riwayat   : Riwayat Keputusan Verifikasi Laporan (Diterima/Ditolak & Catatan)
+ * 06_Kafalah              : Rekap Kinerja & Kafalah
+ * 06_Kafalah_Tanggungan   : Pengaturan Termin, Penambah, Pengurang, Khusus, Tanggungan & Persaudaraan
+ * 06_Kafalah_Penyaluran   : Realisasi & Riwayat Penyaluran Kafalah Bulanan
+ * 07_Perizinan            : Pengajuan Izin & Cuti
+ * 08_Kelompok             : Daftar Kelompok & Penanggung Jawab (PJ)
+ * 09_Informasi_Publik     : Terpadu untuk Dokumen, Narahubung, Master Unit, & Identitas/Logo Aplikasi
+ * 10_WA_Grup              : Aturan Audit Grup WA & Orang Khusus
+ * 10_WA_Chat              : Log Pesan & Analitik Keaktifan Grup WA (Webhook Wapisender)
+ * 10_WA_Notif             : Antrean Notifikasi WA Otomatis Latar Belakang
+ * 11_Admin                : Data Akun Admin (Ikhwan) & Admin Muslimah (Akhwat) — TERPISAH dari SDM
+ * 12_Aktivitas            : Log Audit Lintas Modul
+ * 12_Login_Riwayat        : Log Aktivitas Login Portal (tanpa menyimpan sandi polos)
+ * 13_Pengaturan           : Pusat Penyimpanan Seluruh Pengaturan Semua Menu
  *
  * Cara Deploy / Pembaruan:
  * 1. Buka Google Spreadsheet SAPADAI -> Extensions -> Apps Script.
  * 2. Tempel seluruh isi Code.gs ini lalu klik Save.
  * 3. Pilih fungsi `setupSheets` lalu klik Run (otomatis menamai ulang & mengurutkan
- *    seluruh 18 sheet bernomor 01_.. s.d. 18_.., memigrasikan data lama dengan aman,
- *    serta menghapus semua sheet lama/tidak terpakai seperti Sheet1, LaporanKinerja,
- *    Users, Dokumen, Narahubung, Settings, Documents, Chunks, ChatLogs, RateLimits,
- *    QuotaUsage, ApiKeys, dan Unit).
+ *    seluruh 23 sheet terkelompok 01_.. s.d. 13_.. tanpa kehilangan data lama, membuat
+ *    03_Akun_Riwayat, serta menghapus sheet usang tidak terpakai).
  * 4. Deploy -> Manage deployments -> Edit -> New version -> Deploy (Execute as: Me,
  *    Who has access: Anyone).
  */
@@ -40,49 +43,51 @@ var SAPADAI_SHEET_ORDER = [
   'Penempatan',
   'Riwayat',
   'Akun',
+  'Riwayat_Akun',
   'Update_Profil',
   'Riwayat_Edit',
   'Laporan',
   'Riwayat_Laporan',
   'Riwayat_Verifikasi',
   'Kafalah',
-  'Perizinan',
-  'InformasiPublik',
-  'Admin',
-  'Aktivitas',
-  'Riwayat_Login',
   'TanggunganKafalah',
-  'PengaturanSistem',
+  'PenyaluranKafalah',
+  'Perizinan',
   'KelompokDai',
+  'InformasiPublik',
   'WAGrupAturan',
   'WAChatLog',
   'WANotifQueue',
-  'PenyaluranKafalah'
+  'Admin',
+  'Aktivitas',
+  'Riwayat_Login',
+  'PengaturanSistem'
 ];
 
 var SAPADAI_SHEET_CONFIG = {
-  SDM:                { name: '01_SDM',                 aliases: ['SDM'] },
-  Penempatan:         { name: '02_Penempatan',          aliases: ['Penempatan'] },
-  Riwayat:            { name: '03_Riwayat_Penempatan',  aliases: ['Riwayat'] },
-  Akun:               { name: '04_Akun_Dai',            aliases: ['Akun'] },
-  Update_Profil:      { name: '05_Profil_Dai',          aliases: ['Update_Profil'] },
-  Riwayat_Edit:       { name: '06_Riwayat_Edit_Profil', aliases: ['Riwayat_Edit'] },
-  Laporan:            { name: '07_Laporan_Kinerja',     aliases: ['Laporan'] },
-  Riwayat_Laporan:    { name: '08_Riwayat_Laporan',     aliases: ['Riwayat_Laporan'] },
-  Riwayat_Verifikasi: { name: '09_Riwayat_Verifikasi',  aliases: ['Riwayat_Verifikasi'] },
-  Kafalah:            { name: '10_Kafalah',             aliases: ['Kafalah'] },
-  Perizinan:          { name: '11_Perizinan',           aliases: ['Perizinan'] },
-  InformasiPublik:    { name: '12_Informasi_Publik',    aliases: ['InformasiPublik'] },
-  Admin:              { name: '13_Admin',               aliases: ['Admin', 'Admin_Muslimah'] },
-  Aktivitas:          { name: '14_Riwayat_Aktivitas',   aliases: ['Aktivitas'] },
-  Riwayat_Login:      { name: '15_Riwayat_Login',       aliases: ['Riwayat_Login'] },
-  TanggunganKafalah:  { name: '16_Tanggungan_Kafalah',  aliases: ['TanggunganKafalah', 'Tanggungan_Kafalah'] },
-  PengaturanSistem:   { name: '17_Pengaturan_Sistem',   aliases: ['PengaturanSistem', 'Pengaturan_Sistem'] },
-  KelompokDai:        { name: '18_Kelompok_Dai',        aliases: ['KelompokDai', 'Kelompok_Dai'] },
-  WAGrupAturan:       { name: '19_WA_Grup_Aturan',      aliases: ['WAGrupAturan', 'WA_Grup_Aturan'] },
-  WAChatLog:          { name: '20_WA_Chat_Log',         aliases: ['WAChatLog', 'WA_Chat_Log'] },
-  WANotifQueue:       { name: '21_WA_Notif_Queue',      aliases: ['WANotifQueue', 'WA_Notif_Queue'] },
-  PenyaluranKafalah:  { name: '22_Penyaluran_Kafalah',  aliases: ['PenyaluranKafalah', 'Penyaluran_Kafalah'] }
+  SDM:                { name: '01_SDM',                  aliases: ['01_SDM', 'SDM'] },
+  Penempatan:         { name: '02_Penempatan',           aliases: ['02_Penempatan', 'Penempatan'] },
+  Riwayat:            { name: '02_Penempatan_Riwayat',   aliases: ['03_Riwayat_Penempatan', 'Riwayat', 'Riwayat_Penempatan'] },
+  Akun:               { name: '03_Akun',                 aliases: ['04_Akun_Dai', 'Akun', 'Akun_Dai'] },
+  Riwayat_Akun:       { name: '03_Akun_Riwayat',         aliases: ['04_Riwayat_Akun_Dai', 'Riwayat_Akun', 'Akun_Riwayat'] },
+  Update_Profil:      { name: '04_Profil',               aliases: ['05_Profil_Dai', 'Update_Profil', 'Profil_Dai'] },
+  Riwayat_Edit:       { name: '04_Profil_Riwayat',       aliases: ['06_Riwayat_Edit_Profil', 'Riwayat_Edit', 'Riwayat_Edit_Profil'] },
+  Laporan:            { name: '05_Laporan',              aliases: ['07_Laporan_Kinerja', 'Laporan', 'Laporan_Kinerja'] },
+  Riwayat_Laporan:    { name: '05_Laporan_Riwayat',      aliases: ['08_Riwayat_Laporan', 'Riwayat_Laporan'] },
+  Riwayat_Verifikasi: { name: '05_Verifikasi_Riwayat',   aliases: ['09_Riwayat_Verifikasi', 'Riwayat_Verifikasi'] },
+  Kafalah:            { name: '06_Kafalah',              aliases: ['10_Kafalah', 'Kafalah'] },
+  TanggunganKafalah:  { name: '06_Kafalah_Tanggungan',   aliases: ['16_Tanggungan_Kafalah', 'TanggunganKafalah', 'Tanggungan_Kafalah'] },
+  PenyaluranKafalah:  { name: '06_Kafalah_Penyaluran',   aliases: ['22_Penyaluran_Kafalah', 'PenyaluranKafalah', 'Penyaluran_Kafalah'] },
+  Perizinan:          { name: '07_Perizinan',            aliases: ['11_Perizinan', 'Perizinan'] },
+  KelompokDai:        { name: '08_Kelompok',             aliases: ['18_Kelompok_Dai', 'KelompokDai', 'Kelompok_Dai'] },
+  InformasiPublik:    { name: '09_Informasi_Publik',     aliases: ['12_Informasi_Publik', 'InformasiPublik'] },
+  WAGrupAturan:       { name: '10_WA_Grup',              aliases: ['19_WA_Grup_Aturan', 'WAGrupAturan', 'WA_Grup_Aturan'] },
+  WAChatLog:          { name: '10_WA_Chat',              aliases: ['20_WA_Chat_Log', 'WAChatLog', 'WA_Chat_Log'] },
+  WANotifQueue:       { name: '10_WA_Notif',             aliases: ['21_WA_Notif_Queue', 'WANotifQueue', 'WA_Notif_Queue'] },
+  Admin:              { name: '11_Admin',                aliases: ['13_Admin', 'Admin', 'Admin_Muslimah'] },
+  Aktivitas:          { name: '12_Aktivitas',            aliases: ['14_Riwayat_Aktivitas', 'Aktivitas', 'Riwayat_Aktivitas'] },
+  Riwayat_Login:      { name: '12_Login_Riwayat',        aliases: ['15_Riwayat_Login', 'Riwayat_Login'] },
+  PengaturanSistem:   { name: '13_Pengaturan',           aliases: ['17_Pengaturan_Sistem', 'PengaturanSistem', 'Pengaturan_Sistem'] }
 };
 
 var SAPADAI_SHEETS = {
@@ -93,6 +98,10 @@ var SAPADAI_SHEETS = {
   ],
   Akun: [
     'ID', 'WA', 'Email', 'Password', 'Jenis_Kelamin', 'Nama', 'Status', 'Role', 'Last_Update'
+  ],
+  Riwayat_Akun: [
+    'timestamp', 'dai_id', 'nama_dai', 'actor_id', 'actor_name', 'actor_role',
+    'sumber', 'perubahan_data', 'data_awal', 'data_perubahan'
   ],
   Penempatan: [
     'ID_Dai', 'Nama', 'Gender', 'Status', 'ID_Penempatan', 'Unit', 'ID_Wilayah',
@@ -704,10 +713,14 @@ function setupSheets() {
     } catch (eMove) {}
   }
 
-  // Format kolom teks pada 04_Akun_Dai dan 13_Admin agar nol di depan tidak hilang
+  // Format kolom teks pada 03_Akun, 03_Akun_Riwayat, dan 11_Admin agar nol di depan tidak hilang
   var akunSheet = resolveSheet_(ss, 'Akun');
   if (akunSheet) {
     ensureAkunTextColumns_(akunSheet, getHeaderMap_(akunSheet));
+  }
+  var akunHistSheet = resolveSheet_(ss, 'Riwayat_Akun');
+  if (akunHistSheet) {
+    ensureAkunHistoryTextColumns_(akunHistSheet, getHeaderMap_(akunHistSheet));
   }
   var adminSheet = resolveSheet_(ss, 'Admin');
   if (adminSheet) {
@@ -5912,31 +5925,222 @@ function syncAkunRow_(ss, daiId, patch) {
       }
     }
     if (foundRow === -1) return;
+    var existingRow = sh.getRange(foundRow, 1, 1, hm.headers.length).getDisplayValues()[0];
+    var readOldVal = function(colName) {
+      return hm.map[colName] !== undefined ? cleanSheetText_(existingRow[hm.map[colName]]) : '';
+    };
+    var oldId = readOldVal('ID').toUpperCase();
+    var oldNama = readOldVal('Nama');
+    var oldWa = normalizeWhatsApp_(readOldVal('WA'));
+    var oldEmail = readOldVal('Email');
+    var oldGender = readOldVal('Jenis_Kelamin');
+    var oldStatus = readOldVal('Status');
+    var oldRole = readOldVal('Role');
+    var histEntries = [];
+    var targetNama = String(patch.nama || oldNama || cleanId).trim();
+
     if (prevId !== cleanId) {
       sh.getRange(foundRow, hm.map.ID + 1).setValue(cleanId);
+      if (oldId && oldId !== cleanId) {
+        histEntries.push({
+          dai_id: cleanId, nama_dai: targetNama, sumber: 'Sinkronisasi Data',
+          perubahan_data: 'ID Akun', data_awal: oldId, data_perubahan: cleanId
+        });
+      }
     }
     if (patch.nama && hm.map.Nama !== undefined) {
-      sh.getRange(foundRow, hm.map.Nama + 1).setValue(String(patch.nama).trim());
+      var newNama = String(patch.nama).trim();
+      sh.getRange(foundRow, hm.map.Nama + 1).setValue(newNama);
+      if (oldNama !== newNama) {
+        histEntries.push({
+          dai_id: cleanId, nama_dai: targetNama, sumber: 'Sinkronisasi Data',
+          perubahan_data: 'Nama', data_awal: oldNama || '-', data_perubahan: newNama
+        });
+      }
     }
     if (patch.wa && hm.map.WA !== undefined) {
+      var newWa = normalizeWhatsApp_(patch.wa);
       sh.getRange(foundRow, hm.map.WA + 1).setValue(asSheetTextPhone_(patch.wa));
+      if (newWa && oldWa !== newWa) {
+        histEntries.push({
+          dai_id: cleanId, nama_dai: targetNama, sumber: 'Sinkronisasi Data',
+          perubahan_data: 'Nomor WA', data_awal: oldWa || '-', data_perubahan: newWa
+        });
+      }
     }
     if (patch.email !== undefined && patch.email !== '' && hm.map.Email !== undefined) {
-      sh.getRange(foundRow, hm.map.Email + 1).setValue(String(patch.email).trim());
+      var newEmail = String(patch.email).trim();
+      sh.getRange(foundRow, hm.map.Email + 1).setValue(newEmail);
+      if (oldEmail !== newEmail) {
+        histEntries.push({
+          dai_id: cleanId, nama_dai: targetNama, sumber: 'Sinkronisasi Profil / SDM',
+          perubahan_data: 'Email', data_awal: oldEmail || '-', data_perubahan: newEmail
+        });
+      }
     }
     if (patch.gender && hm.map.Jenis_Kelamin !== undefined) {
-      sh.getRange(foundRow, hm.map.Jenis_Kelamin + 1).setValue(patch.gender === 'P' ? 'Perempuan' : 'Laki-laki');
+      var newGender = patch.gender === 'P' ? 'Perempuan' : 'Laki-laki';
+      sh.getRange(foundRow, hm.map.Jenis_Kelamin + 1).setValue(newGender);
+      if (oldGender !== newGender) {
+        histEntries.push({
+          dai_id: cleanId, nama_dai: targetNama, sumber: 'Sinkronisasi Data',
+          perubahan_data: 'Jenis Kelamin', data_awal: oldGender || '-', data_perubahan: newGender
+        });
+      }
     }
     if (patch.status && hm.map.Status !== undefined) {
-      sh.getRange(foundRow, hm.map.Status + 1).setValue(String(patch.status).trim());
+      var newStatus = String(patch.status).trim();
+      sh.getRange(foundRow, hm.map.Status + 1).setValue(newStatus);
+      if (oldStatus !== newStatus) {
+        histEntries.push({
+          dai_id: cleanId, nama_dai: targetNama, sumber: 'Sinkronisasi Penempatan',
+          perubahan_data: 'Status Akun', data_awal: oldStatus || '-', data_perubahan: newStatus
+        });
+      }
     }
     if (patch.role && hm.map.Role !== undefined) {
-      sh.getRange(foundRow, hm.map.Role + 1).setValue(String(patch.role).trim());
+      var newRole = String(patch.role).trim();
+      sh.getRange(foundRow, hm.map.Role + 1).setValue(newRole);
+      if (oldRole !== newRole) {
+        histEntries.push({
+          dai_id: cleanId, nama_dai: targetNama, sumber: 'Sinkronisasi Data',
+          perubahan_data: 'Peran / Role', data_awal: oldRole || '-', data_perubahan: newRole
+        });
+      }
     }
     if (hm.map.Last_Update !== undefined) {
       sh.getRange(foundRow, hm.map.Last_Update + 1).setValue(nowWita_());
     }
+    if (histEntries.length > 0) {
+      logAccountEditHistory_(ss, histEntries, patch.actor || null);
+    }
   } catch (e) {}
+}
+
+function ensureAkunHistoryTextColumns_(sheet, hm) {
+  if (!sheet || !hm || !hm.map) return;
+  var maxRows = Math.max(2, sheet.getMaxRows());
+  ['dai_id', 'actor_id', 'data_awal', 'data_perubahan'].forEach(function(colKey) {
+    if (hm.map[colKey] !== undefined) {
+      sheet.getRange(2, hm.map[colKey] + 1, maxRows - 1, 1).setNumberFormat('@');
+    }
+  });
+}
+
+function logAccountEditHistory_(ss, entries, actorObj) {
+  try {
+    if (!entries || !entries.length) return;
+    var sp = ss || getSpreadsheet_();
+    var sh = ensureSheetWithHeaders_(sp, 'Riwayat_Akun', SAPADAI_SHEETS.Riwayat_Akun);
+    var hm = getHeaderMap_(sh);
+    ensureAkunHistoryTextColumns_(sh, hm);
+    var ts = nowWita_();
+    var actor = actorObj || {};
+    var rowsToWrite = [];
+    for (var i = 0; i < entries.length; i++) {
+      var item = entries[i] || {};
+      var fieldLabel = String(item.perubahan_data || 'Perubahan Akun').trim();
+      var isPasswordField = /sandi|password/i.test(fieldLabel);
+      var rawBefore = isPasswordField
+        ? (item.data_awal ? String(item.data_awal) : '••••••••')
+        : String(item.data_awal !== undefined && item.data_awal !== null ? item.data_awal : '-');
+      var rawAfter = isPasswordField
+        ? (item.data_perubahan ? String(item.data_perubahan) : 'Kata sandi diperbarui')
+        : String(item.data_perubahan !== undefined && item.data_perubahan !== null ? item.data_perubahan : '-');
+      var rowObj = {
+        timestamp: item.timestamp || ts,
+        dai_id: cleanSheetText_(item.dai_id || '').toUpperCase(),
+        nama_dai: String(item.nama_dai || '').trim(),
+        actor_id: cleanSheetText_(item.actor_id || actor.id || actor.actorId || 'SISTEM').toUpperCase(),
+        actor_name: String(item.actor_name || actor.nama || actor.name || actor.actorName || 'Sistem').trim(),
+        actor_role: String(item.actor_role || actor.role || actor.actorRole || 'sistem').trim(),
+        sumber: String(item.sumber || 'Kelola Akun').trim(),
+        perubahan_data: fieldLabel,
+        data_awal: rawBefore,
+        data_perubahan: rawAfter
+      };
+      rowsToWrite.push(hm.headers.map(function(h) {
+        var k = String(h || '').trim();
+        var v = rowObj[k];
+        return v === undefined || v === null ? '' : String(v);
+      }));
+    }
+    if (rowsToWrite.length > 0) {
+      var startRow = sh.getLastRow() + 1;
+      sh.getRange(startRow, 1, rowsToWrite.length, hm.headers.length).setValues(rowsToWrite);
+      ensureAkunHistoryTextColumns_(sh, hm);
+    }
+  } catch (eHist) {}
+}
+
+function listAccountEditHistory_(payload) {
+  var p = payload || {};
+  var actor = p.actor || {};
+  var actorRole = String(p.actorRole || actor.role || '').trim().toLowerCase();
+  var actorId = cleanSheetText_(p.actorId || actor.id || '').toUpperCase();
+  var filterDaiId = cleanSheetText_(p.daiId || p.dai_id || '').toUpperCase();
+  var limit = Math.min(2000, Math.max(50, Number(p.limit || 600) || 600));
+
+  var allowedRoles = ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'];
+  if (!actorRole || allowedRoles.indexOf(actorRole) === -1) {
+    return { ok: false, error: 'Akses ditolak: peran pengguna tidak valid.', items: [] };
+  }
+  if ((actorRole === 'dai' || actorRole === 'daiyah') && !actorId) {
+    return { ok: false, error: 'Akses ditolak: identitas akun Dai/Daiyah tidak ditemukan.', items: [] };
+  }
+
+  var ss = getSpreadsheet_();
+  var sh = ensureSheetWithHeaders_(ss, 'Riwayat_Akun', SAPADAI_SHEETS.Riwayat_Akun);
+  var rawRows = readSheetObjects_('Riwayat_Akun', false);
+
+  // Petakan gender per ID dari Sheet Akun & SDM untuk penegakan RBAC Admin (L) / Admin Muslimah (P)
+  var genderById = {};
+  if (actorRole === 'admin' || actorRole === 'admin_muslimah') {
+    readSheetObjects_('Akun', false).forEach(function(a) {
+      var k = cleanSheetText_(a.ID || a.id).toUpperCase();
+      if (k) genderById[k] = inferGenderFromId_(k, a.Jenis_Kelamin || '');
+    });
+    readSheetObjects_('SDM', false).forEach(function(s) {
+      var k = cleanSheetText_(s.id || s.ID).toUpperCase();
+      if (k && !genderById[k]) genderById[k] = inferGenderFromId_(k, s.gender || '');
+    });
+  }
+
+  var items = [];
+  for (var i = rawRows.length - 1; i >= 0; i--) {
+    var r = rawRows[i];
+    var dId = cleanSheetText_(r.dai_id || r.ID).toUpperCase();
+    if (!dId) continue;
+
+    if (actorRole === 'dai' || actorRole === 'daiyah') {
+      if (dId !== actorId) continue;
+    } else if (actorRole === 'admin') {
+      var gAdmin = genderById[dId] || inferGenderFromId_(dId, '');
+      if (gAdmin === 'P') continue;
+    } else if (actorRole === 'admin_muslimah') {
+      var gMus = genderById[dId] || inferGenderFromId_(dId, '');
+      if (gMus !== 'P') continue;
+    }
+
+    if (filterDaiId && dId !== filterDaiId) continue;
+
+    items.push({
+      id: 'ACC-H-' + (i + 1),
+      timestamp: String(r.timestamp || '').trim(),
+      daiId: dId,
+      namaDai: String(r.nama_dai || dId).trim(),
+      actorId: cleanSheetText_(r.actor_id || '').toUpperCase(),
+      actorName: String(r.actor_name || 'Sistem').trim(),
+      actorRole: String(r.actor_role || 'sistem').trim(),
+      sumber: String(r.sumber || 'Kelola Akun').trim(),
+      perubahanData: String(r.perubahan_data || '').trim(),
+      dataAwal: cleanSheetText_(r.data_awal || '-'),
+      dataPerubahan: cleanSheetText_(r.data_perubahan || '-')
+    });
+    if (items.length >= limit) break;
+  }
+
+  return { ok: true, items: items, total: items.length, sheetName: sh.getName(), timestamp: nowWita_() };
 }
 
 function syncBatchPenempatanStatusToAkun_(ss, penRows) {
@@ -6186,6 +6390,31 @@ function accountExecuteChangeWa_(payload) {
       sendSapadaiEmail_(cached.email, '[SAPADAI] Peringatan Keamanan: Perubahan Nomor WA & Sandi', alertMsg, '', payload.emailAlias, payload.senderName);
     }
 
+    logAccountEditHistory_(ss, [
+      {
+        dai_id: cached.daiId,
+        nama_dai: cached.nama,
+        actor_id: cached.daiId,
+        actor_name: cached.nama,
+        actor_role: String(found.obj.Role || 'dai'),
+        sumber: 'Layanan Mandiri (Ganti WA & Sandi OTP)',
+        perubahan_data: 'Nomor WA',
+        data_awal: cached.waLama || '-',
+        data_perubahan: waBaru
+      },
+      {
+        dai_id: cached.daiId,
+        nama_dai: cached.nama,
+        actor_id: cached.daiId,
+        actor_name: cached.nama,
+        actor_role: String(found.obj.Role || 'dai'),
+        sumber: 'Layanan Mandiri (Ganti WA & Sandi OTP)',
+        perubahan_data: 'Kata Sandi',
+        data_awal: '••••••••',
+        data_perubahan: 'Diperbarui bersamaan dengan ganti WA'
+      }
+    ]);
+
     logActivity_({
       actorId: cached.daiId,
       actorName: cached.nama,
@@ -6369,6 +6598,20 @@ function accountExecuteChangePassword_(payload) {
 
     cache.remove(cacheKey);
 
+    logAccountEditHistory_(ss, [
+      {
+        dai_id: cached.daiId,
+        nama_dai: cached.nama,
+        actor_id: cached.daiId,
+        actor_name: cached.nama,
+        actor_role: String(found.obj.Role || 'dai'),
+        sumber: 'Layanan Mandiri (Ganti / Lupa Sandi OTP)',
+        perubahan_data: 'Kata Sandi',
+        data_awal: '••••••••',
+        data_perubahan: 'Kata sandi diperbarui via OTP'
+      }
+    ]);
+
     logActivity_({
       actorId: cached.daiId,
       actorName: cached.nama,
@@ -6523,13 +6766,53 @@ function adminUpdateAccount_(payload) {
     });
 
     var prevWa = found ? normalizeWhatsApp_(found.obj.WA || '') : '';
-    var prevPassExists = found ? cleanSheetText_(found.obj.Password) !== '' : false;
+    var prevNama = found ? String(found.obj.Nama || '').trim() : '';
+    var prevPassVal = found ? cleanSheetText_(found.obj.Password) : '';
+    var prevPassExists = prevPassVal !== '';
     var tsNow = nowWita_();
+    var targetDisplayName = nama || prevNama || id;
+    var adminHistEntries = [];
 
     if (found) {
-      if (wa && hm.map.WA !== undefined) sh.getRange(found.rowIdx, hm.map.WA + 1).setNumberFormat('@').setValue(wa);
-      if (password !== '' && hm.map.Password !== undefined) sh.getRange(found.rowIdx, hm.map.Password + 1).setNumberFormat('@').setValue(password);
-      if (nama && hm.map.Nama !== undefined) sh.getRange(found.rowIdx, hm.map.Nama + 1).setValue(nama);
+      if (wa && hm.map.WA !== undefined) {
+        sh.getRange(found.rowIdx, hm.map.WA + 1).setNumberFormat('@').setValue(wa);
+        if (prevWa !== wa) {
+          adminHistEntries.push({
+            dai_id: id,
+            nama_dai: targetDisplayName,
+            sumber: 'Edit Admin',
+            perubahan_data: 'Nomor WA',
+            data_awal: prevWa || '-',
+            data_perubahan: wa
+          });
+        }
+      }
+      if (password !== '' && hm.map.Password !== undefined) {
+        sh.getRange(found.rowIdx, hm.map.Password + 1).setNumberFormat('@').setValue(password);
+        if (prevPassVal !== password) {
+          adminHistEntries.push({
+            dai_id: id,
+            nama_dai: targetDisplayName,
+            sumber: 'Edit Admin',
+            perubahan_data: 'Kata Sandi',
+            data_awal: prevPassExists ? '••••••••' : 'Kosong / Default',
+            data_perubahan: 'Kata sandi diperbarui oleh Admin'
+          });
+        }
+      }
+      if (nama && hm.map.Nama !== undefined) {
+        sh.getRange(found.rowIdx, hm.map.Nama + 1).setValue(nama);
+        if (prevNama && prevNama !== nama) {
+          adminHistEntries.push({
+            dai_id: id,
+            nama_dai: targetDisplayName,
+            sumber: 'Edit Admin',
+            perubahan_data: 'Nama',
+            data_awal: prevNama,
+            data_perubahan: nama
+          });
+        }
+      }
       if (hm.map.Last_Update !== undefined) sh.getRange(found.rowIdx, hm.map.Last_Update + 1).setValue(tsNow);
     } else {
       var isPrimarySuper = id === SUPER_ADMIN_PRIMARY_ID;
@@ -6546,6 +6829,14 @@ function adminUpdateAccount_(payload) {
         Last_Update: tsNow
       });
       ensureAkunTextColumns_(sh, hm);
+      adminHistEntries.push({
+        dai_id: id,
+        nama_dai: targetDisplayName,
+        sumber: 'Edit Admin',
+        perubahan_data: 'Akun Baru',
+        data_awal: '-',
+        data_perubahan: 'WA: ' + (wa || '-') + (password !== '' ? ' | Sandi diatur' : '')
+      });
     }
 
     // Sinkronkan nomor WA ke Sheet SDM
@@ -6562,6 +6853,10 @@ function adminUpdateAccount_(payload) {
           }
         }
       }
+    }
+
+    if (adminHistEntries.length > 0) {
+      logAccountEditHistory_(ss, adminHistEntries, payload.actor || null);
     }
 
     logActivity_({
@@ -6616,6 +6911,7 @@ function batchImportAccounts_(payload) {
     var updated = 0;
     var toAppend = [];
     var gridDirty = false;
+    var batchHistEntries = [];
 
     rows.forEach(function(r) {
       var uid = cleanSheetText_(r.id !== undefined ? r.id : r.ID).toUpperCase();
@@ -6639,14 +6935,53 @@ function batchImportAccounts_(payload) {
         var v = rowObj[key];
         return v === undefined || v === null ? '' : String(v);
       });
-      if (existingIdxById[uid] !== undefined) {
+      if (existingIdxById[uid] !== undefined && existingIdxById[uid] >= 0) {
+        var oldArr = existingGrid[existingIdxById[uid]] || [];
+        var getOld = function(colName) {
+          return hm.map[colName] !== undefined ? cleanSheetText_(oldArr[hm.map[colName]]) : '';
+        };
+        var oWa = normalizeWhatsApp_(getOld('WA'));
+        var oEmail = getOld('Email');
+        var oNama = getOld('Nama');
+        var oPass = getOld('Password');
+        if (oWa !== rowObj.WA) {
+          batchHistEntries.push({
+            dai_id: uid, nama_dai: rowObj.Nama, sumber: 'Impor Massal Akun',
+            perubahan_data: 'Nomor WA', data_awal: oWa || '-', data_perubahan: rowObj.WA || '-'
+          });
+        }
+        if (oEmail !== rowObj.Email) {
+          batchHistEntries.push({
+            dai_id: uid, nama_dai: rowObj.Nama, sumber: 'Impor Massal Akun',
+            perubahan_data: 'Email', data_awal: oEmail || '-', data_perubahan: rowObj.Email || '-'
+          });
+        }
+        if (oNama !== rowObj.Nama) {
+          batchHistEntries.push({
+            dai_id: uid, nama_dai: rowObj.Nama, sumber: 'Impor Massal Akun',
+            perubahan_data: 'Nama', data_awal: oNama || '-', data_perubahan: rowObj.Nama
+          });
+        }
+        if (oPass !== rowObj.Password && rowObj.Password !== '') {
+          batchHistEntries.push({
+            dai_id: uid, nama_dai: rowObj.Nama, sumber: 'Impor Massal Akun',
+            perubahan_data: 'Kata Sandi',
+            data_awal: oPass ? '••••••••' : 'Kosong / Default',
+            data_perubahan: 'Kata sandi diperbarui via Impor'
+          });
+        }
         existingGrid[existingIdxById[uid]] = rowArr;
         gridDirty = true;
         updated++;
-      } else {
+      } else if (existingIdxById[uid] === undefined) {
         toAppend.push(rowArr);
         existingIdxById[uid] = -1; // mark seen
         added++;
+        batchHistEntries.push({
+          dai_id: uid, nama_dai: rowObj.Nama, sumber: 'Impor Massal Akun',
+          perubahan_data: 'Akun Baru', data_awal: '-',
+          data_perubahan: 'WA: ' + (rowObj.WA || '-') + (rowObj.Email ? ' | Email: ' + rowObj.Email : '')
+        });
       }
     });
 
@@ -6660,6 +6995,10 @@ function batchImportAccounts_(payload) {
       var appendRange = sh.getRange(appendStart, 1, toAppend.length, hm.headers.length);
       ensureAkunTextColumns_(sh, hm);
       appendRange.setValues(toAppend);
+    }
+
+    if (batchHistEntries.length > 0) {
+      logAccountEditHistory_(ss, batchHistEntries, payload.actor || null);
     }
 
     logActivity_({
@@ -6838,6 +7177,9 @@ function doGet(e) {
   }
   if (action === 'getUiExperienceConfig') {
     return jsonOut_(getUiExperienceConfig_());
+  }
+  if (action === 'listAccountEditHistory') {
+    return jsonOut_(listAccountEditHistory_(e && e.parameter ? e.parameter : {}));
   }
   return jsonOut_({ ok: false, error: 'Action GET tidak dikenal: ' + action });
 }
@@ -12017,8 +12359,9 @@ function doPost(e) {
   if (action === 'accountExecuteChangePassword') return finishWrite_(accountExecuteChangePassword_(pObj));
   if (action === 'accountSendInfo') return jsonOut_(accountSendInfo_(pObj));
 
-  // Super Admin: Kelola Akun & Riwayat Aktivitas
+  // Super Admin: Kelola Akun, Riwayat Edit Akun & Riwayat Aktivitas
   if (action === 'getAccountsList') return jsonOut_(getAccountsList_(pObj));
+  if (action === 'listAccountEditHistory') return jsonOut_(listAccountEditHistory_(pObj));
   if (action === 'adminUpdateAccount') return finishWrite_(adminUpdateAccount_(pObj));
   if (action === 'batchImportAccounts') return jsonOut_(batchImportAccounts_(pObj));
   if (action === 'getActivityLogs') {

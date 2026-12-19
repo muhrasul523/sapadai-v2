@@ -9,7 +9,6 @@ import {
   Edit3,
   FileSpreadsheet,
   History,
-  Loader2,
   MapPin,
   Plus,
   Printer,
@@ -27,6 +26,7 @@ import {
   useDataTable,
 } from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { SmartLoader } from '../components/SmartLoader';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { SearchableSelect, WilayahPicker } from '../components/WilayahPicker';
 import {
@@ -2483,10 +2483,11 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
             >
               {importParsing ? (
                 <div className="flex flex-col items-center gap-2 py-1">
-                  <Loader2 className="h-6 w-6 animate-spin" style={{ color: 'var(--accent-primary)' }} />
-                  <div className="font-semibold text-xs" style={{ color: 'var(--text-primary)' }}>
-                    {importParseStatus || 'Memproses file Excel...'}
-                  </div>
+                  <SmartLoader
+                    size="sm"
+                    context="placement-import"
+                    label={importParseStatus || 'Memproses file Excel...'}
+                  />
                 </div>
               ) : (
                 <>

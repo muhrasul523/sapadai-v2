@@ -17,7 +17,6 @@ import {
   Filter,
   Heart,
   Image as ImageIcon,
-  Loader2,
   Lock,
   MapPin,
   Plus,
@@ -42,6 +41,7 @@ import {
 } from '../components/DataTableControls';
 import { ImageCropperModal } from '../components/ImageCropperModal';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { SmartLoader } from '../components/SmartLoader';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { WilayahPicker } from '../components/WilayahPicker';
 import {
@@ -3148,7 +3148,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
               className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
             >
               {importing ? (
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                <SmartLoader size="xs" inline tone="inherit" context="profile-import-btn" />
               ) : (
                 <ShieldCheck className="h-3.5 w-3.5" />
               )}
@@ -3192,7 +3192,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
             >
               <div className="flex items-center justify-between text-xs font-bold" style={{ color: 'var(--accent-primary)' }}>
                 <span className="inline-flex items-center gap-1.5">
-                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <SmartLoader size="xs" inline tone="accent" context="profile-import-progress" />
                   <span>Memproses data &amp; merapikan arsip foto...</span>
                 </span>
                 <span className="tabular-nums">
