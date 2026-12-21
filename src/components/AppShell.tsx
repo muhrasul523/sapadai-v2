@@ -210,7 +210,7 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     key: 'penyaluran_kafalah',
     label: 'Penyaluran Kafalah',
     icon: Banknote,
-    roles: ['super_admin', 'admin', 'admin_muslimah'],
+    roles: ['super_admin', 'admin', 'admin_muslimah', 'pj_transfer'],
     groupId: 'kinerja_layanan',
   },
   {
@@ -278,6 +278,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   super_admin: 'Super Admin',
   admin: 'Admin (Ikhwan)',
   admin_muslimah: 'Admin Muslimah',
+  pj_transfer: 'PJ Transfer Kafalah',
   dai: 'Dai Utusan',
   daiyah: 'Daiyah Utusan',
 };
@@ -452,9 +453,11 @@ export const AppShell: React.FC<AppShellProps> = ({
   const mobileQuickKeys: MenuKey[] =
     role === 'super_admin'
       ? ['dashboard', 'sdm', 'verifikasi_laporan', 'konfigurasi_gas']
-      : role === 'dai' || role === 'daiyah'
-        ? ['dashboard', 'laporan', 'kinerja_kafalah', 'perizinan']
-        : ['dashboard', 'sdm', 'laporan', 'verifikasi_laporan'];
+      : role === 'pj_transfer'
+        ? ['penyaluran_kafalah']
+        : role === 'dai' || role === 'daiyah'
+          ? ['dashboard', 'laporan', 'kinerja_kafalah', 'perizinan']
+          : ['dashboard', 'sdm', 'laporan', 'verifikasi_laporan'];
 
   const renderSidebarBody = (isMobile = false) => {
     const isMini = collapsed && !isMobile;

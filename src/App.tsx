@@ -9,6 +9,7 @@ import {
 } from './components/MaintenanceNotice';
 import { BackgroundSyncIndicator } from './components/BackgroundSyncIndicator';
 import { OfflineIndicator } from './components/PWAInstallControl';
+import { PjTransferPortalGate } from './components/PjTransferPortalGate';
 import { PublicLandingPage } from './components/PublicLandingPage';
 import { SmartLoader } from './components/SmartLoader';
 import {
@@ -147,8 +148,23 @@ function getDefaultUserIdForRole(role: UserRole, users: UserAccount[]): string {
   return multiMatch?.id || users[0]?.id || SUPER_ADMIN_PRIMARY_ID;
 }
 
+function readIsPjTransferPortalFromUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    return params.get('portal') === 'pj-transfer';
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
-  const [activeMenu, setActiveMenu] = useState<MenuKey>('dashboard');
+  const [isPjTransferPortal, setIsPjTransferPortal] = useState<boolean>(() =>
+    readIsPjTransferPortalFromUrl()
+  );
+  const [activeMenu, setActiveMenu] = useState<MenuKey>(() =>
+    readIsPjTransferPortalFromUrl() ? 'penyaluran_kafalah' : 'dashboard'
+  );
   const [uiExperienceConfig, setUiExperienceConfig] = useState<UiExperienceConfig>(() =>
     apiService.getCachedUiExperienceConfig()
   );
@@ -266,6 +282,23 @@ export default function App() {
   useEffect(() => {
     applyBrandingToDom(branding);
   }, [branding]);
+
+  useEffect(() => {
+    const onPopState = () => setIsPjTransferPortal(readIsPjTransferPortalFromUrl());
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const handleExitPjTransferPortal = useCallback(() => {
+    setIsPjTransferPortal(false);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.delete('portal');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    } catch {
+      // ignore
+    }
+  }, []);
 
   // Sinkronisasi diam-diam saat proses simpan latar belakang selesai (URL foto/berkas/data terbaru dari pusat)
   useEffect(() => {
@@ -514,7 +547,12 @@ export default function App() {
       (a) => a.id.trim().toUpperCase() === sessionUidUpper
     );
     if (matchedAdmin) {
-      const aRole: AuthRole = matchedAdmin.gender === 'P' ? 'admin_muslimah' : 'admin';
+      const aRole: AuthRole =
+        matchedAdmin.role === 'pj_transfer'
+          ? 'pj_transfer'
+          : matchedAdmin.gender === 'P'
+            ? 'admin_muslimah'
+            : 'admin';
       return {
         ...FALLBACK_LIVE_SESSION_USER,
         id: matchedAdmin.id,
@@ -575,7 +613,7 @@ export default function App() {
       item.roles.includes(session.role as AuthRole)
     ).map((i) => i.key);
     if (!allowed.includes(activeMenu)) {
-      setActiveMenu('dashboard');
+      setActiveMenu(allowed[0] || 'dashboard');
     }
   }, [session.role, activeMenu]);
 
@@ -751,7 +789,9 @@ export default function App() {
   }, []);
 
   const handleSaveAdmin = useCallback(
-    async (payload: Omit<AdminAccount, 'id' | 'role'> & { id?: string }) => {
+    async (
+      payload: Omit<AdminAccount, 'id' | 'role'> & { id?: string; role?: AdminAccount['role'] }
+    ) => {
       const res = await apiService.saveAdmin(payload, {
         actorId: currentUser.id,
         actorName: currentUser.namaLengkap,
@@ -819,18 +859,26 @@ export default function App() {
     if (syncedUser) {
       const isSeparatedAdmin =
         /^ADM-/i.test(syncedUser.id) &&
-        (syncedUser.role === 'admin' || syncedUser.role === 'admin_muslimah');
+        (syncedUser.role === 'admin' ||
+          syncedUser.role === 'admin_muslimah' ||
+          syncedUser.role === 'pj_transfer');
       if (isSeparatedAdmin) {
         setSnapshot((prev) => {
           const list = Array.isArray(prev.admins) ? [...prev.admins] : [];
           const idx = list.findIndex((a) => a.id.toUpperCase() === syncedUser.id.toUpperCase());
+          const resolvedAdminRole: AdminAccount['role'] =
+            syncedUser.role === 'pj_transfer'
+              ? 'pj_transfer'
+              : syncedUser.gender === 'P'
+                ? 'admin_muslimah'
+                : 'admin';
           const entry: AdminAccount = {
             id: syncedUser.id,
             nama: syncedUser.namaLengkap,
             whatsapp: syncedUser.whatsapp,
             kodeAkses: list[idx]?.kodeAkses || '',
             gender: syncedUser.gender,
-            role: syncedUser.gender === 'P' ? 'admin_muslimah' : 'admin',
+            role: resolvedAdminRole,
             email: syncedUser.email,
             status: 'Aktif',
             kodeVerifikator: syncedUser.nomorSK || list[idx]?.kodeVerifikator || '',
@@ -859,7 +907,11 @@ export default function App() {
       380
     );
     setSession({ role, userId: resolvedId });
-    setActiveMenu('dashboard');
+    const shouldLandOnPenyaluran =
+      role === 'pj_transfer' ||
+      (isPjTransferPortal &&
+        (role === 'super_admin' || role === 'admin' || role === 'admin_muslimah'));
+    setActiveMenu(shouldLandOnPenyaluran ? 'penyaluran_kafalah' : 'dashboard');
     showToast(
       role === 'public'
         ? 'Anda telah keluar (Log Out) dari akun SAPADAI.'
@@ -1715,7 +1767,8 @@ export default function App() {
       case 'penyaluran_kafalah':
         return session.role === 'super_admin' ||
           session.role === 'admin' ||
-          session.role === 'admin_muslimah' ? (
+          session.role === 'admin_muslimah' ||
+          session.role === 'pj_transfer' ? (
           <PenyaluranKafalahModule
             role={session.role}
             currentUser={currentUser}
@@ -1734,6 +1787,9 @@ export default function App() {
             isLoading={isDataLoading}
             onSaveDisbursements={handleSavePenyaluranKafalah}
             onDeleteDisbursement={handleDeletePenyaluranKafalah}
+            onNavigateToAdmin={
+              session.role === 'super_admin' ? () => handleSelectMenu('manajemen_admin') : undefined
+            }
             onRefresh={async () => {
               const [repRes, verRes, cfgRes, tangRes, penyaluranRes, leaveCfgRes, detailsSnap] =
                 await Promise.all([
@@ -1989,7 +2045,25 @@ export default function App() {
       <TopTransitionBar active={navTransitioning || syncingOverlay.active || isBootstrapping} />
 
       <AnimatePresence mode="wait" initial={false}>
-        {session.role === 'public' ? (
+        {session.role === 'public' && isPjTransferPortal ? (
+          <motion.div
+            key="portal-pj-transfer"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.28, ease: SMOOTH_EASE }}
+          >
+            <PjTransferPortalGate
+              branding={branding}
+              maintenanceConfig={maintenanceConfig}
+              onMaintenanceConfigSynced={setMaintenanceConfig}
+              onRefreshMaintenance={handleRefreshMaintenanceStatus}
+              checkingMaintenance={checkingMaintenance}
+              onSelectSession={handleSelectSession}
+              onExitToMainPortal={handleExitPjTransferPortal}
+            />
+          </motion.div>
+        ) : session.role === 'public' ? (
           <motion.div
             key="portal-public"
             initial={{ opacity: 0, y: 10 }}

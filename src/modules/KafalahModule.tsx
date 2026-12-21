@@ -1286,31 +1286,47 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                       <div className="text-[10px] font-bold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
                         Riwayat Penyaluran ({detailRow.disbursementItems.length})
                       </div>
-                      {detailRow.disbursementItems.map((tx) => (
-                        <div
-                          key={tx.id}
-                          className="rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
-                          style={{
-                            borderColor: 'var(--border-subtle)',
-                            backgroundColor: 'var(--bg-surface-muted)',
-                          }}
-                        >
-                          <div className="min-w-0">
-                            <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                              {formatDateId(tx.tanggalPenyaluran)}
-                              {tx.rekeningBerkah ? ` · Rek ${tx.rekeningBerkah}` : ''}
-                            </div>
-                            {tx.keterangan && (
-                              <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
-                                {tx.keterangan}
+                      {detailRow.disbursementItems.map((tx) => {
+                        const isNeg = tx.nominal < 0;
+                        return (
+                          <div
+                            key={tx.id}
+                            className="rounded-lg border px-2.5 py-1.5 flex items-center justify-between gap-2 text-[11px]"
+                            style={{
+                              borderColor: isNeg ? 'rgba(244,63,94,0.4)' : 'var(--border-subtle)',
+                              backgroundColor: isNeg ? 'rgba(244,63,94,0.06)' : 'var(--bg-surface-muted)',
+                            }}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-semibold flex items-center gap-1.5 flex-wrap" style={{ color: 'var(--text-primary)' }}>
+                                <span>
+                                  {formatDateId(tx.tanggalPenyaluran)}
+                                  {tx.rekeningBerkah ? ` · Rek ${tx.rekeningBerkah}` : ''}
+                                </span>
+                                {isNeg && (
+                                  <span className="rounded px-1.5 py-0.5 text-[9px] font-bold bg-rose-500/15 text-rose-700 dark:text-rose-300">
+                                    Koreksi / Pengembalian
+                                  </span>
+                                )}
                               </div>
-                            )}
+                              {tx.keterangan && (
+                                <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                                  {tx.keterangan}
+                                </div>
+                              )}
+                            </div>
+                            <span
+                              className={`font-extrabold tabular-nums shrink-0 ${
+                                isNeg
+                                  ? 'text-rose-700 dark:text-rose-300'
+                                  : 'text-emerald-700 dark:text-emerald-300'
+                              }`}
+                            >
+                              {formatRupiah(tx.nominal)}
+                            </span>
                           </div>
-                          <span className="font-extrabold tabular-nums text-emerald-700 dark:text-emerald-300 shrink-0">
-                            {formatRupiah(tx.nominal)}
-                          </span>
-                        </div>
-                      ))}
+                        );
+                      })}
                     </div>
                   )}
                 </div>
@@ -2332,7 +2348,9 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                             {row.nilaiTersembunyiBelumVerifikasi ? '—' : formatRupiah(row.tanggunganDpp)}
                           </td>
                           <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-emerald-700 dark:text-emerald-400">
-                            {row.kafalahDisalurkan > 0 ? formatRupiah(row.kafalahDisalurkan) : '—'}
+                            {row.disbursementItems.length > 0 || row.kafalahDisalurkan !== 0
+                              ? formatRupiah(row.kafalahDisalurkan)
+                              : '—'}
                           </td>
                           <td className="py-2.5 px-3 text-right tabular-nums font-semibold text-amber-700 dark:text-amber-300">
                             {row.kafalahBelumTersalurkan > 0 ? formatRupiah(row.kafalahBelumTersalurkan) : '—'}
@@ -2514,50 +2532,64 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {disbursementDetailRow.disbursementItems.map((tx, idx) => (
-                      <div
-                        key={tx.id}
-                        className="rounded-xl border p-3.5 space-y-1.5"
-                        style={{
-                          borderColor: 'var(--border-subtle)',
-                          backgroundColor: 'var(--bg-surface)',
-                        }}
-                      >
-                        <div className="flex items-center justify-between gap-2 flex-wrap">
-                          <div className="flex items-center gap-2">
+                    {disbursementDetailRow.disbursementItems.map((tx, idx) => {
+                      const isNeg = tx.nominal < 0;
+                      return (
+                        <div
+                          key={tx.id}
+                          className="rounded-xl border p-3.5 space-y-1.5"
+                          style={{
+                            borderColor: isNeg ? 'rgba(244,63,94,0.45)' : 'var(--border-subtle)',
+                            backgroundColor: isNeg ? 'rgba(244,63,94,0.05)' : 'var(--bg-surface)',
+                          }}
+                        >
+                          <div className="flex items-center justify-between gap-2 flex-wrap">
+                            <div className="flex items-center gap-2 flex-wrap">
+                              <span
+                                className="inline-flex h-5 w-5 items-center justify-center rounded-md text-[10px] font-bold tabular-nums"
+                                style={{
+                                  backgroundColor: isNeg ? 'rgba(244,63,94,0.14)' : 'var(--accent-soft)',
+                                  color: isNeg ? '#be123c' : 'var(--accent-primary)',
+                                }}
+                              >
+                                {idx + 1}
+                              </span>
+                              <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                                {formatDateId(tx.tanggalPenyaluran)}
+                              </span>
+                              {isNeg && (
+                                <span className="inline-flex items-center rounded-full bg-rose-500/15 px-2 py-0.5 text-[10px] font-bold text-rose-700 dark:text-rose-300">
+                                  Koreksi / Pengembalian
+                                </span>
+                              )}
+                            </div>
                             <span
-                              className="inline-flex h-5 w-5 items-center justify-center rounded-md text-[10px] font-bold tabular-nums"
-                              style={{
-                                backgroundColor: 'var(--accent-soft)',
-                                color: 'var(--accent-primary)',
-                              }}
+                              className={`text-sm font-black tabular-nums ${
+                                isNeg
+                                  ? 'text-rose-700 dark:text-rose-300'
+                                  : 'text-emerald-700 dark:text-emerald-300'
+                              }`}
                             >
-                              {idx + 1}
-                            </span>
-                            <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                              {formatDateId(tx.tanggalPenyaluran)}
+                              {formatRupiah(tx.nominal)}
                             </span>
                           </div>
-                          <span className="text-sm font-black tabular-nums text-emerald-700 dark:text-emerald-300">
-                            {formatRupiah(tx.nominal)}
-                          </span>
+                          {tx.rekeningBerkah && (
+                            <div
+                              className="inline-flex items-center gap-1.5 text-[11px] font-mono-code"
+                              style={{ color: 'var(--text-secondary)' }}
+                            >
+                              <CreditCard className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                              <span>Rek. Berkah: {tx.rekeningBerkah}</span>
+                            </div>
+                          )}
+                          {tx.keterangan && (
+                            <div className="text-[11px]" style={{ color: 'var(--text-primary)' }}>
+                              {tx.keterangan}
+                            </div>
+                          )}
                         </div>
-                        {tx.rekeningBerkah && (
-                          <div
-                            className="inline-flex items-center gap-1.5 text-[11px] font-mono-code"
-                            style={{ color: 'var(--text-secondary)' }}
-                          >
-                            <CreditCard className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
-                            <span>Rek. Berkah: {tx.rekeningBerkah}</span>
-                          </div>
-                        )}
-                        {tx.keterangan && (
-                          <div className="text-[11px]" style={{ color: 'var(--text-primary)' }}>
-                            {tx.keterangan}
-                          </div>
-                        )}
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>

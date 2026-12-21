@@ -2014,7 +2014,7 @@ export const apiService = {
               rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
               bulan: String(x.bulan || '').trim(),
               tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
-              nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+              nominal: Math.round(Number(x.nominal) || 0),
               keterangan: String(x.keterangan || '').trim(),
               sumber: x.sumber === 'import' ? 'import' : 'manual',
               createdAt: String(x.createdAt || ''),
@@ -2069,7 +2069,7 @@ export const apiService = {
               rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
               bulan: String(x.bulan || '').trim(),
               tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
-              nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+              nominal: Math.round(Number(x.nominal) || 0),
               keterangan: String(x.keterangan || '').trim(),
               sumber: x.sumber === 'import' ? 'import' : 'manual',
               createdAt: String(x.createdAt || ''),
@@ -2112,7 +2112,7 @@ export const apiService = {
         rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
         bulan: String(x.bulan || '').trim(),
         tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
-        nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+        nominal: Math.round(Number(x.nominal) || 0),
         keterangan: String(x.keterangan || '').trim(),
         sumber: x.sumber === 'import' ? 'import' : 'manual',
         createdAt: x.createdAt || '',
@@ -2161,7 +2161,7 @@ export const apiService = {
                   rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
                   bulan: String(x.bulan || '').trim(),
                   tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
-                  nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+                  nominal: Math.round(Number(x.nominal) || 0),
                   keterangan: String(x.keterangan || '').trim(),
                   sumber: x.sumber === 'import' ? 'import' : 'manual',
                   createdAt: String(x.createdAt || ''),
@@ -2208,7 +2208,7 @@ export const apiService = {
           rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
           bulan: String(x.bulan || '').trim(),
           tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
-          nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+          nominal: Math.round(Number(x.nominal) || 0),
           keterangan: String(x.keterangan || '').trim(),
           sumber: x.sumber === 'import' ? 'import' : 'manual',
           createdAt: String(x.createdAt || ''),
@@ -2273,7 +2273,7 @@ export const apiService = {
                 rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
                 bulan: String(x.bulan || '').trim(),
                 tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
-                nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+                nominal: Math.round(Number(x.nominal) || 0),
                 keterangan: String(x.keterangan || '').trim(),
                 sumber: x.sumber === 'import' ? 'import' : 'manual',
                 createdAt: String(x.createdAt || ''),
@@ -4687,7 +4687,7 @@ export const apiService = {
   },
 
   async saveAdmin(
-    payload: Omit<AdminAccount, 'id' | 'role'> & { id?: string },
+    payload: Omit<AdminAccount, 'id' | 'role'> & { id?: string; role?: AdminAccount['role'] },
     actor?: { actorId?: string; actorName?: string }
   ): Promise<{ ok: boolean; admin?: AdminAccount; admins: AdminAccount[]; error?: string }> {
     const guard = this.checkMaintenanceWriteBlocked('saveAdmin');
@@ -4697,10 +4697,16 @@ export const apiService = {
 
     const existingList = loadCachedAdminsSafe();
     const optimisticId = payload.id || `ADM-${String(existingList.length + 1).padStart(3, '0')}`;
+    const resolvedRole: AdminAccount['role'] =
+      payload.role === 'pj_transfer'
+        ? 'pj_transfer'
+        : payload.gender === 'P'
+          ? 'admin_muslimah'
+          : 'admin';
     const optimisticAdmin: AdminAccount = {
       ...payload,
       id: optimisticId,
-      role: payload.gender === 'P' ? 'admin_muslimah' : 'admin',
+      role: resolvedRole,
       updatedAt: nowTimestampWita(),
     };
     const nextList = [...existingList];
@@ -4720,6 +4726,7 @@ export const apiService = {
       'saveAdmin',
       {
         ...payload,
+        role: resolvedRole,
         actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
         actorName: actor?.actorName || 'Super Admin',
       },
@@ -5997,6 +6004,11 @@ export function filterUsersByRole(
   currentUserId: string
 ): UserAccount[] {
   if (role === 'super_admin') return users;
+  if (role === 'pj_transfer') {
+    return users.filter(
+      (u) => u.role === 'dai' || u.role === 'daiyah' || u.roles?.includes('dai') || u.roles?.includes('daiyah')
+    );
+  }
   if (role === 'admin') {
     return users.filter(
       (u) => u.gender === 'L' && (u.role === 'dai' || u.roles?.includes('dai'))
@@ -6018,7 +6030,7 @@ export function filterRecordsByRole<T extends { userId: string; gender: 'L' | 'P
   role: UserRole,
   currentUserId: string
 ): T[] {
-  if (role === 'super_admin') return records;
+  if (role === 'super_admin' || role === 'pj_transfer') return records;
   if (role === 'admin') return records.filter((r) => r.gender === 'L');
   if (role === 'admin_muslimah') return records.filter((r) => r.gender === 'P');
   if (role === 'dai' || role === 'daiyah') return records.filter((r) => r.userId === currentUserId);

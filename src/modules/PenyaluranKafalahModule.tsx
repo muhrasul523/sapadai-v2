@@ -1,17 +1,22 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
   Banknote,
   Calendar,
+  Check,
   CheckCircle2,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Copy,
   CreditCard,
   Download,
   Edit3,
+  ExternalLink,
   FileSpreadsheet,
   Info,
+  Link2,
   ListChecks,
   Plus,
   RefreshCw,
@@ -20,6 +25,7 @@ import {
   Trash2,
   Upload,
   Wallet,
+  X,
   XCircle,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
@@ -51,7 +57,8 @@ import {
   formatDateId,
   formatNumericInputDisplay,
   formatRupiah,
-  parseNumericInputValue,
+  formatSignedNumericInputDisplay,
+  parseSignedNumericInputValue,
 } from '../utils/formatters';
 import {
   buildLatestReportMaps,
@@ -87,6 +94,7 @@ interface PenyaluranKafalahModuleProps {
   ) => Promise<{ ok: boolean; savedCount?: number; error?: string }>;
   onDeleteDisbursement: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onRefresh: () => void;
+  onNavigateToAdmin?: () => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
@@ -107,7 +115,10 @@ type StatusFilterKey =
   | 'SUDAH_DISALURKAN'
   | 'BELUM_LUNAS'
   | 'DITANGGUNG_DAERAH'
-  | 'BELUM_ADA_TAGIHAN';
+  | 'BELUM_ADA_TAGIHAN'
+  | 'KEJANGGALAN'
+  | 'LEBIH_BAYAR'
+  | 'KOREKSI_MINUS';
 
 interface ImportPreviewRow {
   rowNum: number;
@@ -128,6 +139,7 @@ interface ImportPreviewRow {
   sudahDisalurkanSebelum: number;
   sisaSebelum: number;
   status: 'valid' | 'warning' | 'error';
+  warningKind?: 'negative' | 'overpayment' | 'zero_bill';
   message: string;
 }
 
@@ -276,17 +288,21 @@ function parseFlexibleMonthYm(raw: unknown, fallbackYm: string): string {
 
 function parseFlexibleNominal(raw: unknown): number {
   if (typeof raw === 'number' && Number.isFinite(raw)) {
-    return Math.max(0, Math.round(raw));
+    return Math.round(raw);
   }
   const s = String(raw ?? '').trim();
   if (!s) return 0;
-  // Remove Rp, spaces, and handle Indonesian thousand separators (1.500.000 or 1,500,000)
+  // Deteksi tanda minus: "-200.000", "-Rp 200.000", "Rp -200.000", atau format akuntansi "(200.000)"
+  const isAccountingNeg = /^\(.*\)$/.test(s);
   const stripped = s.replace(/rp\.?/gi, '').replace(/\s+/g, '');
+  const hasLeadingMinus = stripped.startsWith('-') || isAccountingNeg;
   // If ends with ,00 or .00 decimal cents, trim cents
-  const noCents = stripped.replace(/[,.]00$/, '');
+  const noCents = stripped.replace(/[,.]00\)?$/, '');
   const digits = noCents.replace(/\D/g, '');
+  if (!digits) return 0;
   const num = Number(digits);
-  return Number.isFinite(num) ? Math.max(0, Math.round(num)) : 0;
+  if (!Number.isFinite(num)) return 0;
+  return hasLeadingMinus ? -Math.round(num) : Math.round(num);
 }
 
 function normalizeHeaderKey(raw: string): string {
@@ -370,9 +386,16 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
   onSaveDisbursements,
   onDeleteDisbursement,
   onRefresh,
+  onNavigateToAdmin,
   onToast,
 }) => {
   const isAllowedRole =
+    role === 'super_admin' ||
+    role === 'admin' ||
+    role === 'admin_muslimah' ||
+    role === 'pj_transfer';
+  const canFilterBothGenders = role === 'super_admin' || role === 'pj_transfer';
+  const canSharePjTransferLink =
     role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
 
   const daiUsers = useMemo(
@@ -416,10 +439,15 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
   const [formOpen, setFormOpen] = useState(false);
   const [editingItem, setEditingItem] = useState<KafalahPenyaluranItem | null>(null);
   const [formDaiId, setFormDaiId] = useState('');
+  const [daiSearchQuery, setDaiSearchQuery] = useState('');
+  const [daiDropdownOpen, setDaiDropdownOpen] = useState(false);
+  const [daiHighlightIdx, setDaiHighlightIdx] = useState(0);
+  const daiComboboxRef = useRef<HTMLDivElement | null>(null);
   const [formBulan, setFormBulan] = useState(selectedMonth);
   const [formTanggal, setFormTanggal] = useState(getTodayYmd());
   const [formNominalDisplay, setFormNominalDisplay] = useState('');
   const [formKeterangan, setFormKeterangan] = useState('');
+  const [formAnomalyConfirmed, setFormAnomalyConfirmed] = useState(false);
   const [formSaveState, setFormSaveState] = useState<SaveVisualState>('idle');
 
   // Rincian Penyaluran Modal state
@@ -430,9 +458,32 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
   const [importOpen, setImportOpen] = useState(false);
   const [importFileName, setImportFileName] = useState('');
   const [importRows, setImportRows] = useState<ImportPreviewRow[]>([]);
-  const [importFilterTab, setImportFilterTab] = useState<'all' | 'valid' | 'error'>('all');
+  const [importFilterTab, setImportFilterTab] = useState<'all' | 'valid' | 'warning' | 'error'>('all');
+  const [importConfirmOpen, setImportConfirmOpen] = useState(false);
   const [importSaving, setImportSaving] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Link Khusus PJ Transfer Modal state
+  const [pjLinkModalOpen, setPjLinkModalOpen] = useState(false);
+  const [pjLinkCopied, setPjLinkCopied] = useState(false);
+
+  const pjTransferPortalUrl = useMemo(() => {
+    if (typeof window === 'undefined') return '?portal=pj-transfer';
+    const base = `${window.location.origin}${window.location.pathname}`;
+    return `${base}?portal=pj-transfer`;
+  }, []);
+
+  // Close searchable Dai dropdown on outside click
+  useEffect(() => {
+    if (!daiDropdownOpen) return;
+    const handleOutside = (ev: MouseEvent) => {
+      if (daiComboboxRef.current && !daiComboboxRef.current.contains(ev.target as Node)) {
+        setDaiDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, [daiDropdownOpen]);
 
   const reportMaps = useMemo(() => buildLatestReportMaps(reports), [reports]);
 
@@ -513,7 +564,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
       if (keaktifanFilter === 'AKTIF' && !isAktif) return false;
       if (keaktifanFilter === 'NONAKTIF' && isAktif) return false;
 
-      if (role === 'super_admin' && genderFilter !== 'ALL' && row.gender !== genderFilter) {
+      if (canFilterBothGenders && genderFilter !== 'ALL' && row.gender !== genderFilter) {
         return false;
       }
       if (provinsiFilter !== 'ALL' && row.provinsiPenempatan !== provinsiFilter) {
@@ -556,6 +607,15 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
       if (statusFilter === 'BELUM_ADA_TAGIHAN' && row.statusPenyaluran !== 'Belum Ada Tagihan') {
         return false;
       }
+      if (statusFilter === 'KEJANGGALAN' && !row.hasAnomaly) {
+        return false;
+      }
+      if (statusFilter === 'LEBIH_BAYAR' && !row.hasOverDisbursement) {
+        return false;
+      }
+      if (statusFilter === 'KOREKSI_MINUS' && !row.hasNegativeDisbursement) {
+        return false;
+      }
 
       if (q) {
         const hay = [
@@ -566,6 +626,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
           row.kabupatenPenempatan,
           row.unitPenempatan,
           ...(kelompokByDaiId.get(row.daiId.toUpperCase()) || []),
+          ...row.anomalyReasons,
           ...row.disbursementItems.map((d) => `${d.keterangan || ''} ${d.tanggalPenyaluran || ''}`),
         ]
           .join(' ')
@@ -580,7 +641,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
   }, [
     calculatedRows,
     keaktifanFilter,
-    role,
+    canFilterBothGenders,
     genderFilter,
     provinsiFilter,
     kelompokFilter,
@@ -645,27 +706,37 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
     }
   };
 
-  // KPI metrics (based on filteredRows so admin sees live filtered totals)
+  // KPI metrics (based on filteredRows + total anomalies across current month)
   const kpi = useMemo(() => {
     let totalKafalah = 0;
     let totalTagihanLajnah = 0;
     let totalDisalurkan = 0;
     let totalSisa = 0;
+    let totalLebihBayar = 0;
     let countLunas = 0;
     let countSebagian = 0;
     let countBelum = 0;
     let countDaerah = 0;
+    let countAnomaly = 0;
+    let countLebihBayar = 0;
+    let countKoreksiMinus = 0;
 
     filteredRows.forEach((r) => {
       totalKafalah += r.totalKafalah;
       totalTagihanLajnah += r.tanggunganDpp;
       totalDisalurkan += r.kafalahDisalurkan;
       totalSisa += r.kafalahBelumTersalurkan;
+      totalLebihBayar += r.kafalahLebihDisalurkan;
       if (r.statusPenyaluran === 'Lunas') countLunas++;
       else if (r.statusPenyaluran === 'Sebagian') countSebagian++;
       else if (r.statusPenyaluran === 'Belum Disalurkan') countBelum++;
       else if (r.statusPenyaluran === 'Ditanggung Daerah') countDaerah++;
+      if (r.hasAnomaly) countAnomaly++;
+      if (r.hasOverDisbursement) countLebihBayar++;
+      if (r.hasNegativeDisbursement) countKoreksiMinus++;
     });
+
+    const totalMonthAnomalies = calculatedRows.filter((r) => r.hasAnomaly).length;
 
     const pctDisalurkan =
       totalTagihanLajnah > 0 ? Math.min(100, Math.round((totalDisalurkan / totalTagihanLajnah) * 100)) : 0;
@@ -675,33 +746,87 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
       totalTagihanLajnah,
       totalDisalurkan,
       totalSisa,
+      totalLebihBayar,
       pctDisalurkan,
       countLunas,
       countSebagian,
       countBelum,
       countDaerah,
+      countAnomaly,
+      countLebihBayar,
+      countKoreksiMinus,
+      totalMonthAnomalies,
     };
-  }, [filteredRows]);
+  }, [filteredRows, calculatedRows]);
 
   const detailRow = useMemo(() => {
     if (!detailDaiId) return null;
     return rowByDaiId.get(detailDaiId.toUpperCase()) || null;
   }, [detailDaiId, rowByDaiId]);
 
-  const openNewDisbursementModal = (row?: DaiKafalahCalculationRow) => {
+  const selectDaiForForm = (user: UserAccount, presetNominal?: number, presetKet?: string) => {
+    setFormDaiId(user.id);
+    setDaiSearchQuery(getCanonicalDaiName(user));
+    setDaiDropdownOpen(false);
+    setFormAnomalyConfirmed(false);
+    if (!editingItem) {
+      if (typeof presetNominal === 'number' && presetNominal !== 0) {
+        setFormNominalDisplay(formatSignedNumericInputDisplay(presetNominal));
+      } else {
+        const found = rowByDaiId.get(user.id.toUpperCase());
+        if (found) {
+          if (found.kafalahLebihDisalurkan > 0) {
+            setFormNominalDisplay(formatSignedNumericInputDisplay(-found.kafalahLebihDisalurkan));
+            setFormKeterangan(
+              presetKet ??
+                `Pengembalian / koreksi kelebihan transfer kafalah ${formatYearMonthId(formBulan || selectedMonth)}`
+            );
+            return;
+          }
+          const sug =
+            found.kafalahBelumTersalurkan > 0
+              ? found.kafalahBelumTersalurkan
+              : found.tanggunganDpp;
+          setFormNominalDisplay(sug > 0 ? formatNumericInputDisplay(sug) : '');
+        }
+      }
+      if (presetKet !== undefined) {
+        setFormKeterangan(presetKet);
+      }
+    }
+  };
+
+  const openNewDisbursementModal = (
+    row?: DaiKafalahCalculationRow,
+    opts?: { presetNominal?: number; presetKeterangan?: string }
+  ) => {
     setEditingItem(null);
-    setFormDaiId(row ? row.daiId : daiUsers[0]?.id || '');
     setFormBulan(selectedMonth);
     setFormTanggal(getTodayYmd());
-    const suggestedNominal = row
-      ? row.kafalahBelumTersalurkan > 0
-        ? row.kafalahBelumTersalurkan
-        : row.tanggunganDpp
-      : 0;
-    setFormNominalDisplay(suggestedNominal > 0 ? formatNumericInputDisplay(suggestedNominal) : '');
-    setFormKeterangan(
-      row ? `Penyaluran Kafalah ${formatYearMonthId(selectedMonth)}` : ''
-    );
+    setFormAnomalyConfirmed(false);
+    setDaiDropdownOpen(false);
+    setDaiHighlightIdx(0);
+    if (row) {
+      setFormDaiId(row.daiId);
+      setDaiSearchQuery(row.namaDai);
+      const suggestedNominal =
+        typeof opts?.presetNominal === 'number'
+          ? opts.presetNominal
+          : row.kafalahBelumTersalurkan > 0
+            ? row.kafalahBelumTersalurkan
+            : row.tanggunganDpp;
+      setFormNominalDisplay(
+        suggestedNominal !== 0 ? formatSignedNumericInputDisplay(suggestedNominal) : ''
+      );
+      setFormKeterangan(
+        opts?.presetKeterangan ?? `Penyaluran Kafalah ${formatYearMonthId(selectedMonth)}`
+      );
+    } else {
+      setFormDaiId('');
+      setDaiSearchQuery('');
+      setFormNominalDisplay('');
+      setFormKeterangan(`Penyaluran Kafalah ${formatYearMonthId(selectedMonth)}`);
+    }
     setFormSaveState('idle');
     setFormOpen(true);
   };
@@ -709,13 +834,41 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
   const openEditDisbursementModal = (item: KafalahPenyaluranItem) => {
     setEditingItem(item);
     setFormDaiId(item.daiId);
+    const matched = daiUsers.find((u) => u.id.toUpperCase() === item.daiId.toUpperCase());
+    setDaiSearchQuery(matched ? getCanonicalDaiName(matched) : item.namaDai || item.daiId);
+    setDaiDropdownOpen(false);
     setFormBulan(normalizeYearMonth(item.bulan) || selectedMonth);
     setFormTanggal(item.tanggalPenyaluran || getTodayYmd());
-    setFormNominalDisplay(item.nominal > 0 ? formatNumericInputDisplay(item.nominal) : '');
+    setFormNominalDisplay(item.nominal !== 0 ? formatSignedNumericInputDisplay(item.nominal) : '');
     setFormKeterangan(item.keterangan || '');
+    setFormAnomalyConfirmed(false);
     setFormSaveState('idle');
     setFormOpen(true);
   };
+
+  // Filtered Dai suggestions for the searchable combobox in Catat Penyaluran Kafalah modal
+  const filteredDaiOptions = useMemo(() => {
+    const q = daiSearchQuery.trim().toLowerCase();
+    const qDigits = normalizeDigitsOnly(daiSearchQuery);
+    const sorted = [...daiUsers].sort((a, b) =>
+      getCanonicalDaiName(a).localeCompare(getCanonicalDaiName(b), 'id')
+    );
+    if (!q) return sorted.slice(0, 60);
+    return sorted
+      .filter((u) => {
+        const nama = getCanonicalDaiName(u).toLowerCase();
+        const idLower = u.id.toLowerCase();
+        const rek = normalizeDigitsOnly(u.profil?.rekeningBerkahMobile || '');
+        const prov = String(u.provinsiPenempatan || '').toLowerCase();
+        return (
+          nama.includes(q) ||
+          idLower.includes(q) ||
+          prov.includes(q) ||
+          (qDigits.length >= 2 && rek.includes(qDigits))
+        );
+      })
+      .slice(0, 60);
+  }, [daiUsers, daiSearchQuery]);
 
   const selectedFormRow = useMemo(() => {
     if (!formDaiId) return null;
@@ -752,16 +905,57 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
     disbursements,
   ]);
 
+  const parsedFormNominal = useMemo(
+    () => parseSignedNumericInputValue(formNominalDisplay),
+    [formNominalDisplay]
+  );
+
+  const formWarningInfo = useMemo(() => {
+    if (!parsedFormNominal) return null;
+    if (parsedFormNominal < 0) {
+      return {
+        kind: 'negative' as const,
+        title: 'Konfirmasi Transaksi Minus (Pengembalian / Koreksi)',
+        text: `Nominal ${formatRupiah(parsedFormNominal)} akan mengurangi total penyaluran bulan ini (misalnya pengembalian kelebihan transfer dari Dai).`,
+      };
+    }
+    if (selectedFormRow) {
+      const prevNominalIfEditing = editingItem ? Number(editingItem.nominal) || 0 : 0;
+      const effectiveAlready = selectedFormRow.kafalahDisalurkan - prevNominalIfEditing;
+      const projectedTotal = effectiveAlready + parsedFormNominal;
+      if (selectedFormRow.tanggunganDpp > 0 && projectedTotal > selectedFormRow.tanggunganDpp) {
+        const excess = projectedTotal - selectedFormRow.tanggunganDpp;
+        return {
+          kind: 'overpayment' as const,
+          title: 'Peringatan Kelebihan Transfer (Lebih Bayar)',
+          text: `Total tersalurkan menjadi ${formatRupiah(projectedTotal)}, melebihi Tagihan Lajnah (${formatRupiah(selectedFormRow.tanggunganDpp)}) sebesar ${formatRupiah(excess)}. Data ini akan ditandai sebagai kejanggalan.`,
+        };
+      }
+      if (selectedFormRow.tanggunganDpp <= 0) {
+        return {
+          kind: 'zero_bill' as const,
+          title: 'Tagihan Lajnah Bulan Ini Rp 0',
+          text: 'Dai/Daiyah belum memiliki tagihan Lajnah aktif pada bulan ini (atau ditanggung daerah). Pastikan pencatatan memang disengaja.',
+        };
+      }
+    }
+    return null;
+  }, [parsedFormNominal, selectedFormRow, editingItem]);
+
   const handleSubmitSingle = async (e: React.FormEvent) => {
     e.preventDefault();
     const targetUser = daiUsers.find((u) => u.id.toUpperCase() === formDaiId.toUpperCase());
     if (!targetUser) {
-      onToast('error', 'Pilih Dai/Daiyah tujuan penyaluran terlebih dahulu.');
+      onToast('error', 'Ketik dan pilih Dai/Daiyah tujuan penyaluran dari daftar terlebih dahulu.');
       return;
     }
-    const nominalNum = parseNumericInputValue(formNominalDisplay);
-    if (!nominalNum || nominalNum <= 0) {
-      onToast('error', 'Nominal penyaluran harus lebih dari Rp 0.');
+    const nominalNum = parseSignedNumericInputValue(formNominalDisplay);
+    if (!nominalNum || nominalNum === 0) {
+      onToast('error', 'Nominal penyaluran tidak boleh Rp 0. Gunakan angka minus (contoh: -200.000) untuk koreksi/pengembalian.');
+      return;
+    }
+    if (formWarningInfo && !formAnomalyConfirmed) {
+      onToast('error', 'Centang kotak konfirmasi terlebih dahulu untuk melanjutkan transaksi minus / lebih bayar.');
       return;
     }
     const normBulan = normalizeYearMonth(formBulan);
@@ -795,7 +989,9 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
         'success',
         editingItem
           ? `Penyaluran kafalah ${item.namaDai} berhasil diperbarui.`
-          : `Penyaluran ${formatRupiah(item.nominal)} untuk ${item.namaDai} berhasil dicatat.`
+          : item.nominal < 0
+            ? `Koreksi/pengembalian ${formatRupiah(item.nominal)} untuk ${item.namaDai} berhasil dicatat.`
+            : `Penyaluran ${formatRupiah(item.nominal)} untuk ${item.namaDai} berhasil dicatat.`
       );
       setTimeout(() => {
         setFormOpen(false);
@@ -887,9 +1083,9 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
       { Kolom: 'Rekening_Berkah', Wajib: 'WAJIB (Kunci Utama)', Keterangan: 'Nomor Rekening Berkah Mobile milik Dai/Daiyah (sesuai menu Rekening Berkah). Sistem otomatis mencocokkan ID Dai & tagihan kafalah dari nomor rekening ini.' },
       { Kolom: 'Nama_Dai', Wajib: 'Opsional', Keterangan: 'Boleh dikosongkan atau diisi sebagai referensi; sistem akan menggunakan Nama Dai resmi berdasarkan Rekening Berkah yang cocok.' },
       { Kolom: 'Tanggal_Penyaluran', Wajib: 'Wajib', Keterangan: 'Format YYYY-MM-DD (misal 2026-10-25) atau DD/MM/YYYY.' },
-      { Kolom: 'Nominal', Wajib: 'Wajib', Keterangan: 'Nominal rupiah yang disalurkan (angka > 0, misal 1500000).' },
+      { Kolom: 'Nominal', Wajib: 'Wajib', Keterangan: 'Nominal rupiah yang disalurkan (misal 1500000). Nilai minus (misal -200000) juga diterima untuk koreksi / pengembalian kelebihan transfer dan akan dikonfirmasi sebelum impor.' },
       { Kolom: 'Bulan', Wajib: 'Wajib', Keterangan: 'Bulan tagihan kafalah, format YYYY-MM (misal 2026-10) atau "Oktober 2026". Jika kosong, otomatis memakai bulan aktif yang sedang dipilih.' },
-      { Kolom: 'Keterangan', Wajib: 'Opsional', Keterangan: 'Catatan transfer, termin 1/2, referensi mutasi, dll.' },
+      { Kolom: 'Keterangan', Wajib: 'Opsional', Keterangan: 'Catatan transfer, termin 1/2, pengembalian kelebihan transfer, referensi mutasi, dll.' },
     ];
     const wsGuide = XLSX.utils.json_to_sheet(guideRows);
     wsGuide['!cols'] = [{ wch: 22 }, { wch: 20 }, { wch: 80 }];
@@ -933,7 +1129,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
         if (rek && !allByRek.has(rek)) allByRek.set(rek, u);
       });
 
-      // Track cumulative imported nominal per (daiId, bulanYm) in this batch to detect over-disbursement
+      // Track cumulative imported nominal per (daiId, bulanYm) in this batch (signed, supports minus refund)
       const batchRunningNominal = new Map<string, number>();
 
       const parsed: ImportPreviewRow[] = rawJson.map((rowObj, idx) => {
@@ -976,6 +1172,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
         const matchedUser = scopedMatches.length === 1 ? scopedMatches[0] : null;
 
         let status: ImportPreviewRow['status'] = 'valid';
+        let warningKind: ImportPreviewRow['warningKind'] = undefined;
         let message = 'Cocok dengan Rekening Berkah terdaftar.';
         let tagihanLajnah = 0;
         let sudahDisalurkanSebelum = 0;
@@ -999,9 +1196,9 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
         } else if (!bulanYm) {
           status = 'error';
           message = `Format Bulan "${String(rawBulanVal || '')}" tidak dikenali (gunakan YYYY-MM atau "Oktober 2026").`;
-        } else if (nominal <= 0) {
+        } else if (nominal === 0) {
           status = 'error';
-          message = 'Nominal harus lebih dari Rp 0.';
+          message = 'Nominal tidak boleh Rp 0 (boleh positif untuk transfer atau minus untuk pengembalian/koreksi).';
         } else {
           // Compute exact billing for matchedUser & bulanYm
           const compKey = `${matchedUser.id.toUpperCase()}::${bulanYm}`;
@@ -1021,7 +1218,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
           tagihanLajnah = calc.tanggunganDpp;
           const prevBatch = batchRunningNominal.get(compKey) || 0;
           sudahDisalurkanSebelum = calc.kafalahDisalurkan + prevBatch;
-          sisaSebelum = Math.max(0, tagihanLajnah - sudahDisalurkanSebelum);
+          sisaSebelum = tagihanLajnah - sudahDisalurkanSebelum;
           batchRunningNominal.set(compKey, prevBatch + nominal);
 
           const officialName = getCanonicalDaiName(matchedUser);
@@ -1029,12 +1226,20 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
             namaAutoMapped = true;
           }
 
-          if (tagihanLajnah <= 0) {
+          if (nominal < 0) {
             status = 'warning';
-            message = 'Rekening cocok, namun tagihan Lajnah bulan ini Rp 0 (belum ada/belum diverifikasi atau ditanggung daerah). Tetap dapat diimpor.';
+            warningKind = 'negative';
+            const totalSetelah = sudahDisalurkanSebelum + nominal;
+            message = `Nominal minus (${formatRupiah(nominal)}) diterima sebagai koreksi / pengembalian kelebihan transfer (total bersih menjadi ${formatRupiah(totalSetelah)} dari tagihan ${formatRupiah(tagihanLajnah)}). Perlu konfirmasi sebelum impor.`;
+          } else if (tagihanLajnah <= 0) {
+            status = 'warning';
+            warningKind = 'zero_bill';
+            message = 'Rekening cocok, namun tagihan Lajnah bulan ini Rp 0 (belum ada/belum diverifikasi atau ditanggung daerah). Tetap dapat diimpor setelah konfirmasi.';
           } else if (nominal > sisaSebelum) {
             status = 'warning';
-            message = `Nominal melebihi sisa tagihan Lajnah (${formatRupiah(sisaSebelum)}). Periksa apakah ada kelebihan transfer.`;
+            warningKind = 'overpayment';
+            const excess = nominal - Math.max(0, sisaSebelum);
+            message = `Melebihi sisa tagihan Lajnah (${formatRupiah(Math.max(0, sisaSebelum))}) sebesar ${formatRupiah(excess)} — berpotensi lebih bayar / perlu pengembalian.`;
           } else if (namaAutoMapped && !rawNama) {
             message = `ID Dai (${matchedUser.id}) & Nama otomatis terdeteksi dari Rekening Berkah.`;
           } else if (namaAutoMapped) {
@@ -1061,6 +1266,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
           sudahDisalurkanSebelum,
           sisaSebelum,
           status,
+          warningKind,
           message,
         };
       });
@@ -1068,6 +1274,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
       setImportFileName(file.name);
       setImportRows(parsed);
       setImportFilterTab('all');
+      setImportConfirmOpen(false);
     } catch (err) {
       onToast(
         'error',
@@ -1079,6 +1286,9 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
   const importSummary = useMemo(() => {
     let valid = 0;
     let warning = 0;
+    let negativeCount = 0;
+    let overpaymentCount = 0;
+    let zeroBillCount = 0;
     let error = 0;
     let autoMapped = 0;
     let totalNominalValid = 0;
@@ -1089,6 +1299,9 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
       } else if (r.status === 'warning') {
         warning++;
         totalNominalValid += r.nominal;
+        if (r.warningKind === 'negative') negativeCount++;
+        else if (r.warningKind === 'overpayment') overpaymentCount++;
+        else if (r.warningKind === 'zero_bill') zeroBillCount++;
       } else {
         error++;
       }
@@ -1099,19 +1312,28 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
       importable: valid + warning,
       valid,
       warning,
+      negativeCount,
+      overpaymentCount,
+      zeroBillCount,
       error,
       autoMapped,
       totalNominalValid,
     };
   }, [importRows]);
 
+  const warningImportRows = useMemo(
+    () => importRows.filter((r) => r.status === 'warning'),
+    [importRows]
+  );
+
   const displayedImportRows = useMemo(() => {
-    if (importFilterTab === 'valid') return importRows.filter((r) => r.status !== 'error');
+    if (importFilterTab === 'valid') return importRows.filter((r) => r.status === 'valid');
+    if (importFilterTab === 'warning') return importRows.filter((r) => r.status === 'warning');
     if (importFilterTab === 'error') return importRows.filter((r) => r.status === 'error');
     return importRows;
   }, [importRows, importFilterTab]);
 
-  const handleConfirmImport = async () => {
+  const executeConfirmImport = async () => {
     const validRows = importRows.filter((r) => r.status !== 'error' && r.matchedUser);
     if (validRows.length === 0) {
       onToast('error', 'Tidak ada baris valid yang dapat diimpor.');
@@ -1128,7 +1350,11 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
       bulan: r.bulanYm,
       tanggalPenyaluran: r.tanggalYmd,
       nominal: r.nominal,
-      keterangan: r.keterangan || `Impor Penyaluran Kafalah ${formatYearMonthId(r.bulanYm)}`,
+      keterangan:
+        r.keterangan ||
+        (r.nominal < 0
+          ? `Koreksi / Pengembalian Kelebihan Kafalah ${formatYearMonthId(r.bulanYm)}`
+          : `Impor Penyaluran Kafalah ${formatYearMonthId(r.bulanYm)}`),
       sumber: 'import',
       createdBy: currentUser.namaLengkap,
       updatedBy: currentUser.namaLengkap,
@@ -1141,11 +1367,36 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
         'success',
         `Berhasil mengimpor ${res.savedCount ?? batchItems.length} transaksi penyaluran kafalah.`
       );
+      setImportConfirmOpen(false);
       setImportOpen(false);
       setImportRows([]);
       setImportFileName('');
     } else {
       onToast('error', res.error || 'Gagal mengimpor data penyaluran kafalah.');
+    }
+  };
+
+  const handleTriggerImportClick = () => {
+    const validRows = importRows.filter((r) => r.status !== 'error' && r.matchedUser);
+    if (validRows.length === 0) {
+      onToast('error', 'Tidak ada baris valid yang dapat diimpor.');
+      return;
+    }
+    if (importSummary.warning > 0) {
+      setImportConfirmOpen(true);
+      return;
+    }
+    void executeConfirmImport();
+  };
+
+  const handleCopyPjTransferLink = async () => {
+    try {
+      await navigator.clipboard.writeText(pjTransferPortalUrl);
+      setPjLinkCopied(true);
+      window.setTimeout(() => setPjLinkCopied(false), 2000);
+      onToast('success', 'Tautan khusus PJ Transfer Kafalah berhasil disalin.');
+    } catch {
+      onToast('error', 'Gagal menyalin tautan. Silakan salin secara manual dari kotak tautan.');
     }
   };
 
@@ -1209,7 +1460,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
           Akses Terbatas
         </h2>
         <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-          Menu Penyaluran Kafalah hanya tersedia untuk Super Admin, Admin, dan Admin Muslimah.
+          Menu Penyaluran Kafalah hanya tersedia untuk Super Admin, Admin, Admin Muslimah, dan PJ Transfer Kafalah.
         </p>
       </div>
     );
@@ -1317,11 +1568,29 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
             <span>Ekspor Rekap</span>
           </button>
 
+          {canSharePjTransferLink && (
+            <button
+              type="button"
+              onClick={() => setPjLinkModalOpen(true)}
+              className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--accent-primary)',
+                color: 'var(--accent-primary)',
+              }}
+              title="Salin atau bagikan tautan khusus input penyaluran untuk PJ Transfer"
+            >
+              <Link2 className="h-3.5 w-3.5" />
+              <span>Link PJ Transfer</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
               setImportRows([]);
               setImportFileName('');
+              setImportConfirmOpen(false);
               setImportOpen(true);
             }}
             className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer transition-colors hover:opacity-90"
@@ -1400,7 +1669,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
             <span>Status Penyaluran</span>
             <ListChecks className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
           </div>
-          <div className="flex flex-wrap items-center gap-2 pt-0.5 text-xs font-bold tabular-nums">
+          <div className="flex flex-wrap items-center gap-1.5 pt-0.5 text-xs font-bold tabular-nums">
             <span className="px-2 py-0.5 rounded-md bg-emerald-500/12 text-emerald-700">
               Lunas: {kpi.countLunas}
             </span>
@@ -1414,6 +1683,19 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
               <span className="px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-700">
                 Daerah: {kpi.countDaerah}
               </span>
+            )}
+            {kpi.totalMonthAnomalies > 0 && (
+              <button
+                type="button"
+                onClick={() =>
+                  setStatusFilter((prev) => (prev === 'KEJANGGALAN' ? 'SEMUA' : 'KEJANGGALAN'))
+                }
+                className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border cursor-pointer transition-opacity hover:opacity-85 bg-rose-500/12 text-rose-700 border-rose-500/30"
+                title="Klik untuk menyaring Dai/Daiyah dengan kejanggalan penyaluran (lebih bayar / koreksi minus)"
+              >
+                <AlertTriangle className="h-3 w-3 shrink-0" />
+                <span>Kejanggalan: {kpi.totalMonthAnomalies}</span>
+              </button>
             )}
           </div>
         </div>
@@ -1455,6 +1737,9 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
             aria-label="Filter Status Penyaluran"
           >
             <option value="SEMUA">Status: Semua</option>
+            <option value="KEJANGGALAN">Ada Kejanggalan (Lebih Bayar / Koreksi Minus)</option>
+            <option value="LEBIH_BAYAR">Lebih Bayar (Perlu Pengembalian)</option>
+            <option value="KOREKSI_MINUS">Ada Transaksi Minus / Koreksi</option>
             <option value="BELUM_LUNAS">Belum Lunas (Belum / Sebagian)</option>
             <option value="BELUM_DISALURKAN">Belum Disalurkan</option>
             <option value="SEBAGIAN">Disalurkan Sebagian</option>
@@ -1525,7 +1810,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
         {/* Secondary filter row */}
         <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
           <div className="flex flex-wrap items-center gap-2">
-            {role === 'super_admin' && (
+            {canFilterBothGenders && (
               <select
                 value={genderFilter}
                 onChange={(e) => setGenderFilter(e.target.value as 'ALL' | 'L' | 'P')}
@@ -1601,6 +1886,28 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
             <span>Unduh Template Impor (.xlsx)</span>
           </button>
         </div>
+
+        {/* Anomaly Alert Strip */}
+        {kpi.totalMonthAnomalies > 0 && (
+          <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+            <div className="flex items-start sm:items-center gap-2 text-amber-800 dark:text-amber-200">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 sm:mt-0 text-amber-600" />
+              <span>
+                Terdeteksi <strong>{kpi.totalMonthAnomalies} Dai/Daiyah</strong> dengan kejanggalan penyaluran pada periode{' '}
+                <strong>{formatYearMonthId(selectedMonth)}</strong> (lebih bayar / transaksi koreksi minus).
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() =>
+                setStatusFilter((prev) => (prev === 'KEJANGGALAN' ? 'SEMUA' : 'KEJANGGALAN'))
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-amber-600/40 bg-white/70 dark:bg-black/20 px-2.5 py-1 text-[11px] font-bold text-amber-800 dark:text-amber-200 cursor-pointer shrink-0 hover:opacity-85"
+            >
+              {statusFilter === 'KEJANGGALAN' ? 'Tampilkan Semua' : 'Tampilkan Yang Janggal'}
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Main Billing & Disbursement Table */}
@@ -1704,15 +2011,40 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                   return (
                     <tr
                       key={row.daiId}
-                      className="border-b transition-colors hover:bg-black/[0.02] dark:hover:bg-white/[0.02]"
+                      className={`border-b transition-colors ${
+                        row.hasOverDisbursement
+                          ? 'bg-rose-500/[0.045] hover:bg-rose-500/[0.07]'
+                          : row.hasAnomaly
+                            ? 'bg-amber-500/[0.045] hover:bg-amber-500/[0.07]'
+                            : 'hover:bg-black/[0.02] dark:hover:bg-white/[0.02]'
+                      }`}
                       style={{ borderColor: 'var(--border-subtle)' }}
                     >
                       <td className="py-3 px-3 text-center tabular-nums" style={{ color: 'var(--text-muted)' }}>
                         {pagination.startIndex + idx + 1}
                       </td>
-                      <td className="py-3 px-4 min-w-[200px]">
-                        <div className="font-bold leading-snug" style={{ color: 'var(--text-primary)' }}>
-                          {row.namaDai}
+                      <td className="py-3 px-4 min-w-[215px]">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold leading-snug" style={{ color: 'var(--text-primary)' }}>
+                            {row.namaDai}
+                          </span>
+                          {row.hasOverDisbursement && (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-700 border border-rose-500/30"
+                              title={row.anomalyReasons.join(' · ')}
+                            >
+                              <AlertTriangle className="h-2.5 w-2.5 shrink-0" />
+                              Lebih Bayar
+                            </span>
+                          )}
+                          {row.hasNegativeDisbursement && (
+                            <span
+                              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-800 border border-amber-500/30"
+                              title="Terdapat catatan transaksi minus / pengembalian koreksi"
+                            >
+                              Koreksi Minus
+                            </span>
+                          )}
                         </div>
                         <div className="flex flex-wrap items-center gap-1.5 mt-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
                           <span className="font-mono-code">{row.daiId}</span>
@@ -1756,8 +2088,10 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                       <td className="py-3 px-4 text-right tabular-nums font-bold whitespace-nowrap" style={{ color: 'var(--accent-primary)' }}>
                         {formatRupiah(row.tanggunganDpp)}
                       </td>
-                      <td className="py-3 px-4 text-right tabular-nums font-bold whitespace-nowrap text-emerald-700">
-                        <div>{formatRupiah(row.kafalahDisalurkan)}</div>
+                      <td className="py-3 px-4 text-right tabular-nums font-bold whitespace-nowrap">
+                        <div className={row.kafalahDisalurkan < 0 ? 'text-rose-700' : 'text-emerald-700'}>
+                          {formatRupiah(row.kafalahDisalurkan)}
+                        </div>
                         {row.disbursementItems.length > 0 && (
                           <div className="text-[10px] font-medium" style={{ color: 'var(--text-muted)' }}>
                             {row.disbursementItems.length}x · {formatDateId(row.disbursementItems[0].tanggalPenyaluran)}
@@ -1770,29 +2104,31 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                             row.kafalahBelumTersalurkan > 0
                               ? 'text-amber-600'
                               : row.kafalahLebihDisalurkan > 0
-                                ? 'text-blue-600'
+                                ? 'text-rose-600'
                                 : 'text-emerald-600'
                           }
                         >
                           {formatRupiah(row.kafalahBelumTersalurkan)}
                         </span>
                         {row.kafalahLebihDisalurkan > 0 && (
-                          <div className="text-[10px] text-blue-600 font-semibold">
+                          <div className="text-[10px] text-rose-600 font-bold">
                             +{formatRupiah(row.kafalahLebihDisalurkan)} lebih
                           </div>
                         )}
                       </td>
                       <td className="py-3 px-4 text-center whitespace-nowrap">
-                        <span
-                          className="inline-flex items-center px-2.5 py-1 rounded-lg border text-[11px] font-bold"
-                          style={{
-                            backgroundColor: badge.bg,
-                            color: badge.color,
-                            borderColor: badge.border,
-                          }}
-                        >
-                          {row.statusPenyaluran}
-                        </span>
+                        <div className="inline-flex flex-col items-center gap-1">
+                          <span
+                            className="inline-flex items-center px-2.5 py-1 rounded-lg border text-[11px] font-bold"
+                            style={{
+                              backgroundColor: row.hasOverDisbursement ? 'rgba(225, 29, 72, 0.12)' : badge.bg,
+                              color: row.hasOverDisbursement ? '#be123c' : badge.color,
+                              borderColor: row.hasOverDisbursement ? 'rgba(225, 29, 72, 0.35)' : badge.border,
+                            }}
+                          >
+                            {row.hasOverDisbursement ? 'Lebih Bayar' : row.statusPenyaluran}
+                          </span>
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="inline-flex items-center justify-end gap-1.5">
@@ -1889,46 +2225,161 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
         }
       >
         <div className="space-y-4">
-          {/* Select Dai */}
-          <div className="space-y-1.5">
+          {/* Searchable Combobox Dai / Daiyah Penerima */}
+          <div className="space-y-1.5" ref={daiComboboxRef}>
             <label className="text-xs font-semibold block" style={{ color: 'var(--text-primary)' }}>
               Dai / Daiyah Penerima
             </label>
-            <select
-              value={formDaiId}
-              onChange={(e) => {
-                const nextId = e.target.value;
-                setFormDaiId(nextId);
-                if (!editingItem) {
-                  const found = rowByDaiId.get(nextId.toUpperCase());
-                  if (found) {
-                    const sug =
-                      found.kafalahBelumTersalurkan > 0
-                        ? found.kafalahBelumTersalurkan
-                        : found.tanggunganDpp;
-                    setFormNominalDisplay(sug > 0 ? formatNumericInputDisplay(sug) : '');
+            <div className="relative">
+              <Search
+                className="h-4 w-4 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
+                style={{ color: 'var(--text-muted)' }}
+              />
+              <input
+                type="text"
+                disabled={Boolean(editingItem)}
+                value={daiSearchQuery}
+                onFocus={() => {
+                  if (!editingItem) {
+                    setDaiDropdownOpen(true);
+                    setDaiHighlightIdx(0);
                   }
-                }
-              }}
-              disabled={Boolean(editingItem)}
-              className="w-full rounded-xl border px-3 py-2.5 text-xs font-medium cursor-pointer disabled:opacity-65"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-              required
-            >
-              <option value="">-- Pilih Dai / Daiyah --</option>
-              {daiUsers.map((u) => {
-                const rek = normalizeDigitsOnly(u.profil?.rekeningBerkahMobile || '');
-                return (
-                  <option key={u.id} value={u.id}>
-                    {getCanonicalDaiName(u)} ({u.id}) {rek ? `· Rek: ${rek}` : '· Belum Ada Rek.'}
-                  </option>
-                );
-              })}
-            </select>
+                }}
+                onChange={(e) => {
+                  setDaiSearchQuery(e.target.value);
+                  setFormDaiId('');
+                  setDaiDropdownOpen(true);
+                  setDaiHighlightIdx(0);
+                }}
+                onKeyDown={(e) => {
+                  if (editingItem) return;
+                  if (e.key === 'ArrowDown') {
+                    e.preventDefault();
+                    setDaiDropdownOpen(true);
+                    setDaiHighlightIdx((prev) =>
+                      Math.min(prev + 1, Math.max(0, filteredDaiOptions.length - 1))
+                    );
+                  } else if (e.key === 'ArrowUp') {
+                    e.preventDefault();
+                    setDaiHighlightIdx((prev) => Math.max(0, prev - 1));
+                  } else if (e.key === 'Enter' && daiDropdownOpen && filteredDaiOptions[daiHighlightIdx]) {
+                    e.preventDefault();
+                    selectDaiForForm(filteredDaiOptions[daiHighlightIdx]);
+                  } else if (e.key === 'Escape') {
+                    setDaiDropdownOpen(false);
+                  }
+                }}
+                placeholder="Ketik nama Dai/Daiyah, ID Dai, atau nomor Rekening Berkah..."
+                className="w-full rounded-xl border pl-9 pr-14 py-2.5 text-xs font-medium disabled:opacity-65"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: daiDropdownOpen ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+                autoComplete="off"
+              />
+              <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5">
+                {!editingItem && (daiSearchQuery || formDaiId) && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setDaiSearchQuery('');
+                      setFormDaiId('');
+                      setDaiDropdownOpen(true);
+                      setDaiHighlightIdx(0);
+                    }}
+                    className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                    title="Hapus pilihan"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                )}
+                {!editingItem && (
+                  <button
+                    type="button"
+                    onClick={() => setDaiDropdownOpen((o) => !o)}
+                    className="p-1 rounded-md hover:bg-black/5 dark:hover:bg-white/10 cursor-pointer"
+                    style={{ color: 'var(--text-muted)' }}
+                    title="Tampilkan daftar Dai"
+                  >
+                    <ChevronDown
+                      className={`h-3.5 w-3.5 transition-transform ${daiDropdownOpen ? 'rotate-180' : ''}`}
+                    />
+                  </button>
+                )}
+              </div>
+
+              {/* Dropdown Daftar Nama Dai Live */}
+              {daiDropdownOpen && !editingItem && (
+                <div
+                  className="absolute left-0 right-0 mt-1.5 rounded-xl border shadow-xl overflow-hidden z-40"
+                  style={{
+                    backgroundColor: 'var(--bg-surface)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <div className="max-h-60 overflow-y-auto divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                    {filteredDaiOptions.length === 0 ? (
+                      <div className="px-3.5 py-4 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                        Tidak ditemukan Dai/Daiyah dengan kata kunci &ldquo;{daiSearchQuery}&rdquo;.
+                      </div>
+                    ) : (
+                      filteredDaiOptions.map((u, i) => {
+                        const rek = normalizeDigitsOnly(u.profil?.rekeningBerkahMobile || '');
+                        const calcRow = rowByDaiId.get(u.id.toUpperCase());
+                        const isSelected = u.id.toUpperCase() === formDaiId.toUpperCase();
+                        const isHighlighted = i === daiHighlightIdx;
+                        return (
+                          <button
+                            key={u.id}
+                            type="button"
+                            onMouseDown={(ev) => {
+                              ev.preventDefault();
+                              selectDaiForForm(u);
+                            }}
+                            onMouseEnter={() => setDaiHighlightIdx(i)}
+                            className="w-full text-left px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 cursor-pointer transition-colors"
+                            style={{
+                              backgroundColor: isSelected
+                                ? 'var(--accent-primary-soft)'
+                                : isHighlighted
+                                  ? 'var(--bg-surface-muted)'
+                                  : 'transparent',
+                            }}
+                          >
+                            <div className="min-w-0">
+                              <div className="font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                                {getCanonicalDaiName(u)}
+                              </div>
+                              <div className="text-[11px] flex flex-wrap items-center gap-1.5 mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                                <span className="font-mono-code">{u.id}</span>
+                                <span>· {rek ? `Rek: ${rek}` : 'Belum ada rek.'}</span>
+                              </div>
+                            </div>
+                            <div className="text-right shrink-0 tabular-nums">
+                              {calcRow && calcRow.kafalahLebihDisalurkan > 0 ? (
+                                <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-rose-500/15 text-rose-700">
+                                  Lebih +{formatRupiah(calcRow.kafalahLebihDisalurkan)}
+                                </span>
+                              ) : calcRow && calcRow.kafalahBelumTersalurkan > 0 ? (
+                                <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-amber-500/15 text-amber-700">
+                                  Sisa {formatRupiah(calcRow.kafalahBelumTersalurkan)}
+                                </span>
+                              ) : calcRow && calcRow.statusPenyaluran === 'Lunas' ? (
+                                <span className="inline-block px-1.5 py-0.5 rounded text-[10px] font-bold bg-emerald-500/15 text-emerald-700">
+                                  Lunas
+                                </span>
+                              ) : null}
+                            </div>
+                          </button>
+                        );
+                      })
+                    )}
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           {/* Info Box Rekening & Tagihan */}
@@ -1966,10 +2417,16 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                 </div>
                 <div>
                   <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                    Sisa Tagihan
+                    {selectedFormRow.kafalahLebihDisalurkan > 0 ? 'Lebih Bayar' : 'Sisa Tagihan'}
                   </div>
-                  <div className="font-bold tabular-nums text-amber-600">
-                    {formatRupiah(selectedFormRow.kafalahBelumTersalurkan)}
+                  <div
+                    className={`font-bold tabular-nums ${
+                      selectedFormRow.kafalahLebihDisalurkan > 0 ? 'text-rose-600' : 'text-amber-600'
+                    }`}
+                  >
+                    {selectedFormRow.kafalahLebihDisalurkan > 0
+                      ? `+${formatRupiah(selectedFormRow.kafalahLebihDisalurkan)}`
+                      : formatRupiah(selectedFormRow.kafalahBelumTersalurkan)}
                   </div>
                 </div>
               </div>
@@ -1985,7 +2442,10 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
               <input
                 type="month"
                 value={formBulan}
-                onChange={(e) => setFormBulan(e.target.value)}
+                onChange={(e) => {
+                  setFormBulan(e.target.value);
+                  setFormAnomalyConfirmed(false);
+                }}
                 className="w-full rounded-xl border px-3 py-2 text-xs font-medium tabular-nums"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
@@ -2015,26 +2475,43 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
             </div>
           </div>
 
-          {/* Nominal */}
+          {/* Nominal (mendukung nilai minus untuk pengembalian/koreksi) */}
           <div className="space-y-1.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <label className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                Nominal Disalurkan (Rp)
+                Nominal Disalurkan / Koreksi (Rp)
               </label>
-              {selectedFormRow && selectedFormRow.kafalahBelumTersalurkan > 0 && (
+              {selectedFormRow && selectedFormRow.kafalahLebihDisalurkan > 0 ? (
                 <button
                   type="button"
-                  onClick={() =>
+                  onClick={() => {
+                    setFormNominalDisplay(
+                      formatSignedNumericInputDisplay(-selectedFormRow.kafalahLebihDisalurkan)
+                    );
+                    setFormKeterangan(
+                      `Pengembalian / koreksi kelebihan transfer kafalah ${formatYearMonthId(formBulan || selectedMonth)}`
+                    );
+                    setFormAnomalyConfirmed(false);
+                  }}
+                  className="text-[11px] font-bold cursor-pointer hover:underline text-rose-600"
+                >
+                  Isi Pengembalian (-{formatRupiah(selectedFormRow.kafalahLebihDisalurkan)})
+                </button>
+              ) : selectedFormRow && selectedFormRow.kafalahBelumTersalurkan > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
                     setFormNominalDisplay(
                       formatNumericInputDisplay(selectedFormRow.kafalahBelumTersalurkan)
-                    )
-                  }
+                    );
+                    setFormAnomalyConfirmed(false);
+                  }}
                   className="text-[11px] font-bold cursor-pointer hover:underline"
                   style={{ color: 'var(--accent-primary)' }}
                 >
                   Isi Sisa Lunas ({formatRupiah(selectedFormRow.kafalahBelumTersalurkan)})
                 </button>
-              )}
+              ) : null}
             </div>
             <div className="relative">
               <span
@@ -2045,23 +2522,54 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
               </span>
               <input
                 type="text"
-                inputMode="numeric"
+                inputMode="text"
                 value={formNominalDisplay}
                 onChange={(e) => {
-                  const num = parseNumericInputValue(e.target.value);
-                  setFormNominalDisplay(num > 0 ? formatNumericInputDisplay(num) : '');
+                  const raw = e.target.value.trim();
+                  setFormAnomalyConfirmed(false);
+                  if (raw === '-') {
+                    setFormNominalDisplay('-');
+                    return;
+                  }
+                  const num = parseSignedNumericInputValue(raw);
+                  setFormNominalDisplay(num !== 0 ? formatSignedNumericInputDisplay(num) : '');
                 }}
-                placeholder="1.500.000"
+                placeholder="1.500.000 atau -200.000 untuk pengembalian"
                 className="w-full rounded-xl border pl-9 pr-3 py-2.5 text-sm font-bold tabular-nums"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
-                  borderColor: 'var(--border-subtle)',
-                  color: 'var(--text-primary)',
+                  borderColor: parsedFormNominal < 0 ? '#e11d48' : 'var(--border-subtle)',
+                  color: parsedFormNominal < 0 ? '#be123c' : 'var(--text-primary)',
                 }}
                 required
               />
             </div>
+            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+              Gunakan tanda minus (misal <span className="font-mono-code font-semibold">-200.000</span>) untuk mencatat pengembalian kelebihan transfer.
+            </p>
           </div>
+
+          {/* Inline Confirmation for Minus / Overpayment / Zero Bill */}
+          {formWarningInfo && (
+            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 space-y-2 text-xs">
+              <div className="flex items-start gap-2 text-amber-800 dark:text-amber-200">
+                <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+                <div>
+                  <div className="font-bold">{formWarningInfo.title}</div>
+                  <p className="mt-0.5 leading-relaxed opacity-90">{formWarningInfo.text}</p>
+                </div>
+              </div>
+              <label className="flex items-center gap-2 pt-1 cursor-pointer select-none font-semibold text-amber-900 dark:text-amber-100">
+                <input
+                  type="checkbox"
+                  checked={formAnomalyConfirmed}
+                  onChange={(e) => setFormAnomalyConfirmed(e.target.checked)}
+                  className="h-4 w-4 rounded accent-amber-600 cursor-pointer"
+                />
+                <span>Saya sudah mengecek nominal ini dan mengonfirmasi untuk disimpan.</span>
+              </label>
+            </div>
+          )}
 
           {/* Keterangan */}
           <div className="space-y-1.5">
@@ -2072,7 +2580,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
               rows={2}
               value={formKeterangan}
               onChange={(e) => setFormKeterangan(e.target.value)}
-              placeholder="Contoh: Transfer Tahap 1 via Berkah Mobile / Pelunasan Kafalah"
+              placeholder="Contoh: Transfer Tahap 1 via Berkah Mobile / Pengembalian kelebihan kafalah"
               className="w-full rounded-xl border px-3 py-2 text-xs"
               style={{
                 backgroundColor: 'var(--bg-surface)',
@@ -2198,6 +2706,37 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
               </div>
             </div>
 
+            {/* Anomaly Callout inside Detail Modal */}
+            {detailRow.hasAnomaly && (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+                <div className="flex items-start gap-2.5 text-rose-800 dark:text-rose-200">
+                  <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600" />
+                  <div className="space-y-0.5">
+                    <div className="font-bold">Terdeteksi Kejanggalan Penyaluran</div>
+                    <ul className="list-disc pl-4 space-y-0.5 text-[11px]">
+                      {detailRow.anomalyReasons.map((reason, i) => (
+                        <li key={i}>{reason}</li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+                {detailRow.kafalahLebihDisalurkan > 0 && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      openNewDisbursementModal(detailRow, {
+                        presetNominal: -detailRow.kafalahLebihDisalurkan,
+                        presetKeterangan: `Pengembalian / koreksi kelebihan transfer kafalah ${detailRow.monthLabel}`,
+                      })
+                    }
+                    className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 text-[11px] font-bold bg-rose-600 text-white cursor-pointer shrink-0 hover:opacity-90"
+                  >
+                    Catat Pengembalian (-{formatRupiah(detailRow.kafalahLebihDisalurkan)})
+                  </button>
+                )}
+              </div>
+            )}
+
             {/* Transaction List */}
             <div className="space-y-2">
               <h4 className="text-xs font-bold uppercase tracking-wide" style={{ color: 'var(--text-secondary)' }}>
@@ -2218,17 +2757,28 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                   {detailRow.disbursementItems.map((tx) => (
                     <div
                       key={tx.id}
-                      className="rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+                      className={`rounded-xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 ${
+                        tx.nominal < 0 ? 'bg-rose-500/[0.04]' : ''
+                      }`}
                       style={{
-                        backgroundColor: 'var(--bg-surface)',
-                        borderColor: 'var(--border-subtle)',
+                        backgroundColor: tx.nominal < 0 ? undefined : 'var(--bg-surface)',
+                        borderColor: tx.nominal < 0 ? 'rgba(225, 29, 72, 0.35)' : 'var(--border-subtle)',
                       }}
                     >
                       <div className="space-y-1 min-w-0">
                         <div className="flex flex-wrap items-center gap-2">
-                          <span className="text-sm font-extrabold tabular-nums text-emerald-700">
+                          <span
+                            className={`text-sm font-extrabold tabular-nums ${
+                              tx.nominal < 0 ? 'text-rose-700' : 'text-emerald-700'
+                            }`}
+                          >
                             {formatRupiah(tx.nominal)}
                           </span>
+                          {tx.nominal < 0 && (
+                            <span className="text-[10px] px-2 py-0.5 rounded-md font-bold bg-rose-500/15 text-rose-700">
+                              Koreksi / Pengembalian
+                            </span>
+                          )}
                           <span
                             className="text-[11px] px-2 py-0.5 rounded-md font-semibold"
                             style={{
@@ -2321,7 +2871,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
             <button
               type="button"
               disabled={importSaving || importSummary.importable === 0}
-              onClick={handleConfirmImport}
+              onClick={handleTriggerImportClick}
               className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
             >
               {importSaving ? (
@@ -2330,8 +2880,9 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                 <>
                   <Upload className="h-3.5 w-3.5" />
                   <span>
-                    Impor {importSummary.importable} Baris Valid (
-                    {formatRupiah(importSummary.totalNominalValid)})
+                    {importSummary.warning > 0
+                      ? `Lanjut Konfirmasi & Impor ${importSummary.importable} Baris (${formatRupiah(importSummary.totalNominalValid)})`
+                      : `Impor ${importSummary.importable} Baris Valid (${formatRupiah(importSummary.totalNominalValid)})`}
                   </span>
                 </>
               )}
@@ -2357,7 +2908,8 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                 <p style={{ color: 'var(--text-muted)' }}>
                   Meskipun kolom Nama Dai dikosongkan atau berbeda penulisan, sistem tetap mendeteksi{' '}
                   <strong>ID Dai &amp; Tagihan Kafalah</strong> secara akurat dari{' '}
-                  <strong>Nomor Rekening Berkah</strong> yang terdaftar di Menu Rekening Berkah.
+                  <strong>Nomor Rekening Berkah</strong>. Nominal <strong>minus</strong> (contoh:{' '}
+                  <span className="font-mono-code">-200000</span>) juga diterima sebagai koreksi / pengembalian kelebihan transfer dan akan dikonfirmasi sebelum disimpan.
                 </p>
               </div>
             </div>
@@ -2409,49 +2961,77 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
           {importRows.length > 0 && (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex flex-wrap items-center gap-2 text-xs font-bold tabular-nums">
-                  <span className="px-2.5 py-1 rounded-lg bg-emerald-500/12 text-emerald-700">
+                <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold tabular-nums">
+                  <button
+                    type="button"
+                    onClick={() => setImportFilterTab('all')}
+                    className="px-2.5 py-1 rounded-lg bg-emerald-500/12 text-emerald-700 cursor-pointer hover:opacity-85"
+                    title="Total baris siap diimpor (Valid + Peringatan)"
+                  >
                     Siap Impor: {importSummary.importable}
-                  </span>
+                  </button>
                   {importSummary.autoMapped > 0 && (
                     <span className="px-2.5 py-1 rounded-lg bg-blue-500/10 text-blue-700">
                       Auto-Deteksi ID via Rekening: {importSummary.autoMapped}
                     </span>
                   )}
                   {importSummary.warning > 0 && (
-                    <span className="px-2.5 py-1 rounded-lg bg-amber-500/12 text-amber-700">
-                      Peringatan: {importSummary.warning}
-                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setImportFilterTab('warning')}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-amber-500/15 text-amber-800 border border-amber-500/35 cursor-pointer hover:opacity-85"
+                      title="Klik untuk melihat semua baris Peringatan (termasuk nominal minus & lebih bayar)"
+                    >
+                      <AlertTriangle className="h-3.5 w-3.5" />
+                      <span>
+                        Peringatan: {importSummary.warning}
+                        {importSummary.negativeCount > 0 ? ` (${importSummary.negativeCount} minus)` : ''}
+                      </span>
+                    </button>
                   )}
                   {importSummary.error > 0 && (
-                    <span className="px-2.5 py-1 rounded-lg bg-red-500/10 text-red-700">
+                    <button
+                      type="button"
+                      onClick={() => setImportFilterTab('error')}
+                      className="px-2.5 py-1 rounded-lg bg-red-500/10 text-red-700 cursor-pointer hover:opacity-85"
+                      title="Klik untuk melihat baris yang ditolak"
+                    >
                       Ditolak: {importSummary.error}
-                    </span>
+                    </button>
                   )}
                 </div>
 
-                <div className="inline-flex rounded-lg border p-0.5 text-[11px]" style={{ borderColor: 'var(--border-subtle)' }}>
+                <div className="inline-flex flex-wrap rounded-lg border p-0.5 text-[11px]" style={{ borderColor: 'var(--border-subtle)' }}>
                   {(
                     [
                       ['all', `Semua (${importSummary.total})`],
-                      ['valid', `Valid (${importSummary.importable})`],
+                      ['valid', `Valid (${importSummary.valid})`],
+                      ['warning', `Peringatan (${importSummary.warning})`],
                       ['error', `Ditolak (${importSummary.error})`],
                     ] as const
-                  ).map(([key, label]) => (
-                    <button
-                      key={key}
-                      type="button"
-                      onClick={() => setImportFilterTab(key)}
-                      className="px-2.5 py-1 rounded-md font-semibold cursor-pointer"
-                      style={{
-                        backgroundColor:
-                          importFilterTab === key ? 'var(--accent-primary)' : 'transparent',
-                        color: importFilterTab === key ? '#ffffff' : 'var(--text-secondary)',
-                      }}
-                    >
-                      {label}
-                    </button>
-                  ))}
+                  ).map(([key, label]) => {
+                    const isActive = importFilterTab === key;
+                    const activeBg =
+                      key === 'warning'
+                        ? '#d97706'
+                        : key === 'error'
+                          ? '#dc2626'
+                          : 'var(--accent-primary)';
+                    return (
+                      <button
+                        key={key}
+                        type="button"
+                        onClick={() => setImportFilterTab(key)}
+                        className="px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors"
+                        style={{
+                          backgroundColor: isActive ? activeBg : 'transparent',
+                          color: isActive ? '#ffffff' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {label}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
@@ -2477,83 +3057,339 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                       </tr>
                     </thead>
                     <tbody>
-                      {displayedImportRows.map((row) => (
-                        <tr
-                          key={row.rowNum}
-                          className="border-b"
-                          style={{ borderColor: 'var(--border-subtle)' }}
-                        >
-                          <td className="py-2 px-2.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                            #{row.rowNum}
-                          </td>
-                          <td className="py-2 px-2.5 font-mono-code font-semibold whitespace-nowrap">
-                            {row.rekeningClean || <span className="text-red-600">(kosong)</span>}
-                          </td>
-                          <td className="py-2 px-2.5 min-w-[170px]">
-                            {row.matchedUser ? (
-                              <div>
-                                <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                                  {getCanonicalDaiName(row.matchedUser)}
-                                </div>
-                                <div className="font-mono-code text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                                  {row.matchedUser.id}
-                                  {row.rawNama &&
-                                    row.rawNama.toLowerCase() !==
-                                      getCanonicalDaiName(row.matchedUser).toLowerCase() && (
-                                      <span> · File: {row.rawNama}</span>
-                                    )}
-                                </div>
-                              </div>
-                            ) : (
-                              <span className="text-red-600 font-medium">
-                                {row.rawNama || 'Tidak terdeteksi'}
-                              </span>
-                            )}
-                          </td>
-                          <td className="py-2 px-2.5 whitespace-nowrap tabular-nums">
-                            <div className="font-semibold">
-                              {row.bulanYm ? formatYearMonthId(row.bulanYm) : '-'}
-                            </div>
-                            <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                              {row.tanggalYmd}
-                            </div>
-                          </td>
-                          <td className="py-2 px-2.5 text-right tabular-nums whitespace-nowrap">
-                            {row.matchedUser ? formatRupiah(row.sisaSebelum) : '-'}
-                          </td>
-                          <td className="py-2 px-2.5 text-right tabular-nums font-bold whitespace-nowrap">
-                            {formatRupiah(row.nominal)}
-                          </td>
-                          <td className="py-2 px-2.5 min-w-[220px]">
-                            <div className="flex items-start gap-1.5">
-                              {row.status === 'valid' ? (
-                                <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
-                              ) : row.status === 'warning' ? (
-                                <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
-                              ) : (
-                                <XCircle className="h-3.5 w-3.5 text-red-600 shrink-0 mt-0.5" />
-                              )}
-                              <span
-                                className={
-                                  row.status === 'error'
-                                    ? 'text-red-700 font-medium'
-                                    : row.status === 'warning'
-                                      ? 'text-amber-700 font-medium'
-                                      : 'text-emerald-700'
-                                }
-                              >
-                                {row.message}
-                              </span>
-                            </div>
+                      {displayedImportRows.length === 0 ? (
+                        <tr>
+                          <td colSpan={7} className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                            Tidak ada baris pada kategori filter ini.
                           </td>
                         </tr>
-                      ))}
+                      ) : (
+                        displayedImportRows.map((row) => (
+                          <tr
+                            key={row.rowNum}
+                            className={`border-b ${
+                              row.status === 'warning'
+                                ? 'bg-amber-500/[0.06]'
+                                : row.status === 'error'
+                                  ? 'bg-red-500/[0.03]'
+                                  : ''
+                            }`}
+                            style={{ borderColor: 'var(--border-subtle)' }}
+                          >
+                            <td className="py-2 px-2.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                              #{row.rowNum}
+                            </td>
+                            <td className="py-2 px-2.5 font-mono-code font-semibold whitespace-nowrap">
+                              {row.rekeningClean || <span className="text-red-600">(kosong)</span>}
+                            </td>
+                            <td className="py-2 px-2.5 min-w-[170px]">
+                              {row.matchedUser ? (
+                                <div>
+                                  <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                                    {getCanonicalDaiName(row.matchedUser)}
+                                  </div>
+                                  <div className="font-mono-code text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                    {row.matchedUser.id}
+                                    {row.rawNama &&
+                                      row.rawNama.toLowerCase() !==
+                                        getCanonicalDaiName(row.matchedUser).toLowerCase() && (
+                                        <span> · File: {row.rawNama}</span>
+                                      )}
+                                  </div>
+                                </div>
+                              ) : (
+                                <span className="text-red-600 font-medium">
+                                  {row.rawNama || 'Tidak terdeteksi'}
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-2.5 whitespace-nowrap tabular-nums">
+                              <div className="font-semibold">
+                                {row.bulanYm ? formatYearMonthId(row.bulanYm) : '-'}
+                              </div>
+                              <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                {row.tanggalYmd}
+                              </div>
+                            </td>
+                            <td className="py-2 px-2.5 text-right tabular-nums whitespace-nowrap">
+                              {row.matchedUser ? (
+                                <span className={row.sisaSebelum < 0 ? 'text-rose-600 font-bold' : ''}>
+                                  {formatRupiah(row.sisaSebelum)}
+                                </span>
+                              ) : (
+                                '-'
+                              )}
+                            </td>
+                            <td
+                              className={`py-2 px-2.5 text-right tabular-nums font-bold whitespace-nowrap ${
+                                row.nominal < 0 ? 'text-rose-700' : ''
+                              }`}
+                            >
+                              <div>{formatRupiah(row.nominal)}</div>
+                              {row.nominal < 0 && (
+                                <span className="inline-block mt-0.5 px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-500/15 text-rose-700">
+                                  Koreksi Minus
+                                </span>
+                              )}
+                            </td>
+                            <td className="py-2 px-2.5 min-w-[230px]">
+                              <div className="flex items-start gap-1.5">
+                                {row.status === 'valid' ? (
+                                  <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 shrink-0 mt-0.5" />
+                                ) : row.status === 'warning' ? (
+                                  <AlertTriangle className="h-3.5 w-3.5 text-amber-600 shrink-0 mt-0.5" />
+                                ) : (
+                                  <XCircle className="h-3.5 w-3.5 text-red-600 shrink-0 mt-0.5" />
+                                )}
+                                <span
+                                  className={
+                                    row.status === 'error'
+                                      ? 'text-red-700 font-medium'
+                                      : row.status === 'warning'
+                                        ? 'text-amber-800 dark:text-amber-200 font-medium'
+                                        : 'text-emerald-700'
+                                  }
+                                >
+                                  {row.message}
+                                </span>
+                              </div>
+                            </td>
+                          </tr>
+                        ))
+                      )}
                     </tbody>
                   </table>
                 </div>
               </div>
             </div>
           )}
+        </div>
+      </AppModal>
+
+      {/* Modal Konfirmasi Peringatan & Nominal Minus Sebelum Benar-Benar Diimpor */}
+      <AppModal
+        open={importConfirmOpen}
+        onClose={() => !importSaving && setImportConfirmOpen(false)}
+        title="Konfirmasi Data Peringatan & Nominal Minus"
+        subtitle="Harap periksa kembali baris peringatan berikut sebelum benar-benar disimpan ke data penyaluran kafalah."
+        maxWidthClass="max-w-3xl"
+        footer={
+          <>
+            <button
+              type="button"
+              disabled={importSaving}
+              onClick={() => {
+                setImportConfirmOpen(false);
+                setImportFilterTab('warning');
+              }}
+              className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer disabled:opacity-50"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-secondary)',
+                backgroundColor: 'var(--bg-surface)',
+              }}
+            >
+              Kembali &amp; Cek Ulang
+            </button>
+            <button
+              type="button"
+              disabled={importSaving}
+              onClick={executeConfirmImport}
+              className="btn-primary inline-flex items-center gap-2 rounded-xl px-5 py-2 text-xs font-bold cursor-pointer disabled:opacity-50"
+            >
+              {importSaving ? (
+                <SmartLoader size="sm" inline label="Mengimpor..." context="import-confirm" />
+              ) : (
+                <>
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>
+                    Ya, Konfirmasi &amp; Impor {importSummary.importable} Baris ({formatRupiah(importSummary.totalNominalValid)})
+                  </span>
+                </>
+              )}
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4 text-xs">
+          <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-3.5 space-y-2">
+            <div className="flex items-start gap-2 text-amber-900 dark:text-amber-100">
+              <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-amber-600" />
+              <div className="space-y-1">
+                <div className="font-bold">
+                  Terdapat {importSummary.warning} baris peringatan dari total {importSummary.importable} baris yang akan diimpor:
+                </div>
+                <div className="flex flex-wrap gap-2 pt-0.5 font-semibold tabular-nums">
+                  {importSummary.negativeCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-rose-500/15 text-rose-700">
+                      Nominal Minus (Koreksi / Pengembalian): {importSummary.negativeCount} baris
+                    </span>
+                  )}
+                  {importSummary.overpaymentCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-800">
+                      Melebihi Sisa Tagihan (Lebih Bayar): {importSummary.overpaymentCount} baris
+                    </span>
+                  )}
+                  {importSummary.zeroBillCount > 0 && (
+                    <span className="px-2 py-0.5 rounded-md bg-blue-500/15 text-blue-700">
+                      Tagihan Lajnah Rp 0: {importSummary.zeroBillCount} baris
+                    </span>
+                  )}
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
+            <div className="max-h-72 overflow-y-auto">
+              <table className="w-full text-[11px] border-collapse">
+                <thead className="sticky top-0" style={{ backgroundColor: 'var(--bg-surface-muted)' }}>
+                  <tr className="border-b" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                    <th className="py-2 px-2.5 text-left">Baris</th>
+                    <th className="py-2 px-2.5 text-left">Dai / Daiyah</th>
+                    <th className="py-2 px-2.5 text-left">Bulan</th>
+                    <th className="py-2 px-2.5 text-right">Nominal</th>
+                    <th className="py-2 px-2.5 text-left">Catatan Peringatan</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {warningImportRows.map((w) => (
+                    <tr key={w.rowNum} className="border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <td className="py-2 px-2.5 tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                        #{w.rowNum}
+                      </td>
+                      <td className="py-2 px-2.5 font-bold" style={{ color: 'var(--text-primary)' }}>
+                        {w.matchedUser ? getCanonicalDaiName(w.matchedUser) : w.rawNama}
+                        <div className="font-mono-code font-normal text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          {w.matchedUser?.id} · {w.rekeningClean}
+                        </div>
+                      </td>
+                      <td className="py-2 px-2.5 whitespace-nowrap">
+                        {formatYearMonthId(w.bulanYm)}
+                      </td>
+                      <td
+                        className={`py-2 px-2.5 text-right font-bold tabular-nums whitespace-nowrap ${
+                          w.nominal < 0 ? 'text-rose-700' : 'text-amber-700'
+                        }`}
+                      >
+                        {formatRupiah(w.nominal)}
+                      </td>
+                      <td className="py-2 px-2.5 text-amber-800 dark:text-amber-200">
+                        {w.message}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            Dai/Daiyah yang memiliki lebih bayar atau koreksi minus juga akan otomatis ditandai di daftar menu Penyaluran Kafalah agar mudah dipantau dan ditindaklanjuti.
+          </p>
+        </div>
+      </AppModal>
+
+      {/* Modal Link Khusus PJ Transfer Kafalah */}
+      <AppModal
+        open={pjLinkModalOpen}
+        onClose={() => setPjLinkModalOpen(false)}
+        title="Link Khusus PJ Transfer Kafalah"
+        subtitle="Akses khusus bagi PJ Transfer untuk mencatat penyaluran satuan maupun impor Excel secara tersinkron."
+        maxWidthClass="max-w-lg"
+        footer={
+          <>
+            {role === 'super_admin' && onNavigateToAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  setPjLinkModalOpen(false);
+                  onNavigateToAdmin();
+                }}
+                className="rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                style={{
+                  borderColor: 'var(--accent-primary)',
+                  color: 'var(--accent-primary)',
+                  backgroundColor: 'var(--accent-primary-soft)',
+                }}
+              >
+                Kelola Akun PJ Transfer di Menu Admin
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setPjLinkModalOpen(false)}
+              className="btn-primary rounded-xl px-4 py-2 text-xs font-bold cursor-pointer"
+            >
+              Selesai
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4 text-xs">
+          <div
+            className="rounded-xl border p-3.5 space-y-2"
+            style={{
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+              Tautan Portal Khusus PJ Transfer:
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={pjTransferPortalUrl}
+                onFocus={(e) => e.currentTarget.select()}
+                className="flex-1 rounded-lg border px-3 py-2 font-mono-code text-[11px]"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              />
+              <button
+                type="button"
+                onClick={handleCopyPjTransferLink}
+                className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold shrink-0 cursor-pointer"
+              >
+                {pjLinkCopied ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                <span>{pjLinkCopied ? 'Disalin' : 'Salin Link'}</span>
+              </button>
+            </div>
+            <div className="pt-1">
+              <a
+                href={pjTransferPortalUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 text-[11px] font-bold hover:underline"
+                style={{ color: 'var(--accent-primary)' }}
+              >
+                <ExternalLink className="h-3 w-3" />
+                <span>Buka Tautan di Tab Baru</span>
+              </a>
+            </div>
+          </div>
+
+          <div className="space-y-1.5 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+              Cara Penggunaan untuk PJ Transfer:
+            </div>
+            <ol className="list-decimal pl-4 space-y-1">
+              <li>
+                Tambahkan akun petugas di menu <strong>Admin → Tambah Admin</strong> lalu pilih jenis peran{' '}
+                <strong>PJ Transfer Kafalah</strong>.
+              </li>
+              <li>
+                Bagikan tautan di atas beserta Nomor WA &amp; Kode Akses kepada PJ Transfer tersebut.
+              </li>
+              <li>
+                Saat PJ Transfer masuk, ruang kerjanya langsung fokus pada <strong>Penyaluran Kafalah</strong> (bisa catat per Dai maupun impor Excel massal), dan seluruh data langsung tersinkron ke menu Kafalah &amp; Penyaluran Kafalah.
+              </li>
+            </ol>
+          </div>
         </div>
       </AppModal>
     </div>

@@ -67,6 +67,30 @@ export function parseNumericInputValue(raw: string): number {
   return Number.isFinite(n) ? Math.max(0, n) : 0;
 }
 
+/**
+ * Format tampilan input nominal bertanda (+/-) dengan pemisah ribuan (#.###), misal -200.000.
+ */
+export function formatSignedNumericInputDisplay(amount: number): string {
+  const n = Math.round(Number(amount) || 0);
+  if (n === 0) return '';
+  const sign = n < 0 ? '-' : '';
+  return `${sign}${Math.abs(n).toLocaleString('id-ID')}`;
+}
+
+/**
+ * Parsing string input nominal bertanda (+/-) termasuk format minus "-200.000" atau "(200.000)".
+ */
+export function parseSignedNumericInputValue(raw: string): number {
+  const s = String(raw || '').trim();
+  if (!s) return 0;
+  const isNeg = s.startsWith('-') || (s.startsWith('(') && s.endsWith(')'));
+  const digits = s.replace(/[^0-9]/g, '');
+  if (!digits) return 0;
+  const n = Number(digits);
+  if (!Number.isFinite(n)) return 0;
+  return isNeg ? -Math.round(n) : Math.round(n);
+}
+
 export function formatRupiah(amount: number): string {
   return new Intl.NumberFormat('id-ID', {
     style: 'currency',
@@ -354,6 +378,8 @@ export function roleLabel(role: string): string {
       return 'Admin (Ikhwan)';
     case 'admin_muslimah':
       return 'Admin Muslimah';
+    case 'pj_transfer':
+      return 'PJ Transfer Kafalah';
     case 'dai':
       return 'Dai Utusan';
     case 'daiyah':

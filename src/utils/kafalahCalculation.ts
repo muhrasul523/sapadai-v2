@@ -485,6 +485,10 @@ export interface DaiKafalahCalculationRow {
   kafalahLebihDisalurkan: number;
   statusPenyaluran: KafalahPenyaluranStatus;
   disbursementItems: KafalahPenyaluranItem[];
+  hasNegativeDisbursement: boolean;
+  hasOverDisbursement: boolean;
+  hasAnomaly: boolean;
+  anomalyReasons: string[];
 
   // Rincian Penambah/Pengurang & Termin dari Menu Tanggungan Kafalah
   penambahRules: KafalahTanggunganRule[];
@@ -735,8 +739,11 @@ export function computeDaiMonthlyKafalah(params: {
     });
 
   const disbursementSum = disbursementItems.reduce(
-    (sum, item) => sum + Math.max(0, Math.round(Number(item.nominal) || 0)),
+    (sum, item) => sum + Math.round(Number(item.nominal) || 0),
     0
+  );
+  const hasNegativeDisbursement = disbursementItems.some(
+    (item) => Math.round(Number(item.nominal) || 0) < 0
   );
 
   const legacyRawDisalurkan =
@@ -762,6 +769,31 @@ export function computeDaiMonthlyKafalah(params: {
   const kafalahLebihDisalurkan = nilaiTersembunyiBelumVerifikasi
     ? 0
     : Math.max(0, kafalahDisalurkan - tanggunganDpp);
+
+  const hasOverDisbursement = !nilaiTersembunyiBelumVerifikasi && kafalahLebihDisalurkan > 0;
+  const hasZeroBillTransfer =
+    disbursementItems.length > 0 && tanggunganDpp <= 0 && kafalahDisalurkan > 0;
+  const hasNetNegativeDisbursement = kafalahDisalurkan < 0;
+
+  const anomalyReasons: string[] = [];
+  if (hasOverDisbursement) {
+    if (tanggunganDpp <= 0) {
+      anomalyReasons.push('Ada penyaluran saat tagihan Lajnah Rp 0');
+    } else {
+      anomalyReasons.push(
+        `Lebih bayar Rp ${kafalahLebihDisalurkan.toLocaleString('id-ID')} (perlu pengembalian)`
+      );
+    }
+  } else if (hasZeroBillTransfer) {
+    anomalyReasons.push('Ada penyaluran saat tagihan Lajnah Rp 0');
+  }
+  if (hasNegativeDisbursement) {
+    anomalyReasons.push('Ada transaksi koreksi / pengembalian minus');
+  }
+  if (hasNetNegativeDisbursement) {
+    anomalyReasons.push('Total bersih penyaluran bernilai minus');
+  }
+  const hasAnomaly = anomalyReasons.length > 0;
 
   let statusPenyaluran: KafalahPenyaluranStatus;
   if (kafalahDisalurkan > 0) {
@@ -833,6 +865,10 @@ export function computeDaiMonthlyKafalah(params: {
     kafalahLebihDisalurkan,
     statusPenyaluran,
     disbursementItems,
+    hasNegativeDisbursement,
+    hasOverDisbursement,
+    hasAnomaly,
+    anomalyReasons,
     penambahRules: tanggunganSummary.penambahList,
     pengurangRules: tanggunganSummary.pengurangList,
     terminLabel,

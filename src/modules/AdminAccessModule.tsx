@@ -47,7 +47,7 @@ interface AdminAccessModuleProps {
   isLoading?: boolean;
   onRefreshAdmins?: () => Promise<void>;
   onSaveAdmin: (
-    payload: Omit<AdminAccount, 'id' | 'role'> & { id?: string }
+    payload: Omit<AdminAccount, 'id' | 'role'> & { id?: string; role?: AdminAccount['role'] }
   ) => Promise<{ ok: boolean; admin?: AdminAccount; error?: string }>;
   onDeleteAdmin: (id: string) => Promise<{ ok: boolean; error?: string }>;
   onSaveKelompok?: (
@@ -67,6 +67,7 @@ interface AdminFormState {
   whatsapp: string;
   kodeAkses: string;
   gender: GenderCode;
+  role: AdminAccount['role'];
   email: string;
   kodeVerifikator: string;
   status: 'Aktif' | 'Nonaktif';
@@ -77,6 +78,7 @@ const EMPTY_FORM: AdminFormState = {
   whatsapp: '',
   kodeAkses: '',
   gender: 'L',
+  role: 'admin',
   email: '',
   kodeVerifikator: '',
   status: 'Aktif',
@@ -102,7 +104,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   const [activeTab, setActiveTab] = useState<'admins' | 'kelompok'>('admins');
   const [search, setSearch] = useState('');
   const [searchKelompok, setSearchKelompok] = useState('');
-  const [filterGender, setFilterGender] = useState<'ALL' | GenderCode>('ALL');
+  const [filterGender, setFilterGender] = useState<'ALL' | 'L' | 'P' | 'PJ_TRANSFER'>('ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Nonaktif'>('Aktif');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<AdminFormState>(EMPTY_FORM);
@@ -168,9 +170,11 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
     const total = admins.length;
     let ikhwan = 0;
     let akhwat = 0;
+    let pjTransfer = 0;
     let aktif = 0;
     for (const a of admins) {
-      if (a.gender === 'P') akhwat++;
+      if (a.role === 'pj_transfer') pjTransfer++;
+      else if (a.gender === 'P') akhwat++;
       else ikhwan++;
       if (a.status === 'Aktif') aktif++;
     }
@@ -184,6 +188,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       total,
       ikhwan,
       akhwat,
+      pjTransfer,
       aktif,
       totalKelompok: kelompokList.length,
       totalDaiInKelompok: uniqueDaiAssigned.size,
@@ -193,14 +198,17 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return admins.filter((a) => {
-      if (filterGender !== 'ALL' && a.gender !== filterGender) return false;
+      if (filterGender === 'PJ_TRANSFER' && a.role !== 'pj_transfer') return false;
+      if (filterGender === 'L' && (a.role === 'pj_transfer' || a.gender !== 'L')) return false;
+      if (filterGender === 'P' && (a.role === 'pj_transfer' || a.gender !== 'P')) return false;
       if (filterStatus !== 'ALL' && a.status !== filterStatus) return false;
       if (!q) return true;
       return (
         a.nama.toLowerCase().includes(q) ||
         a.id.toLowerCase().includes(q) ||
         (a.whatsapp || '').includes(q) ||
-        (a.kodeVerifikator || '').toLowerCase().includes(q)
+        (a.kodeVerifikator || '').toLowerCase().includes(q) ||
+        (a.role === 'pj_transfer' && 'pj transfer kafalah'.includes(q))
       );
     });
   }, [admins, filterGender, filterStatus, search]);
@@ -242,12 +250,15 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   };
 
   const openEditModal = (a: AdminAccount) => {
+    const resolvedRole: AdminAccount['role'] =
+      a.role === 'pj_transfer' ? 'pj_transfer' : a.gender === 'P' ? 'admin_muslimah' : 'admin';
     setForm({
       id: a.id,
       nama: a.nama,
       whatsapp: a.whatsapp,
       kodeAkses: a.kodeAkses,
       gender: a.gender,
+      role: resolvedRole,
       email: a.email || '',
       kodeVerifikator: a.kodeVerifikator || '',
       status: a.status,
@@ -278,6 +289,13 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       return;
     }
 
+    const resolvedRole: AdminAccount['role'] =
+      form.role === 'pj_transfer'
+        ? 'pj_transfer'
+        : form.gender === 'P'
+          ? 'admin_muslimah'
+          : 'admin';
+
     setSaveState('saving');
     try {
       const res = await onSaveAdmin({
@@ -286,6 +304,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
         whatsapp: wa,
         kodeAkses,
         gender: form.gender,
+        role: resolvedRole,
         email: form.email.trim(),
         kodeVerifikator: form.kodeVerifikator.trim().toUpperCase(),
         status: form.status,
@@ -297,19 +316,20 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       }
       setSaveState('saved');
       const isNew = !form.id;
-      const createdAdminObj: AdminAccount | null = isNew
-        ? res.admin || {
-            id: `ADM-${Date.now()}`,
-            nama,
-            whatsapp: wa,
-            kodeAkses,
-            gender: form.gender,
-            role: form.gender === 'P' ? 'admin_muslimah' : 'admin',
-            email: form.email.trim(),
-            kodeVerifikator: form.kodeVerifikator.trim().toUpperCase(),
-            status: form.status,
-          }
-        : null;
+      const createdAdminObj: AdminAccount | null =
+        isNew && resolvedRole !== 'pj_transfer'
+          ? res.admin || {
+              id: `ADM-${Date.now()}`,
+              nama,
+              whatsapp: wa,
+              kodeAkses,
+              gender: form.gender,
+              role: resolvedRole,
+              email: form.email.trim(),
+              kodeVerifikator: form.kodeVerifikator.trim().toUpperCase(),
+              status: form.status,
+            }
+          : null;
       window.setTimeout(() => {
         setSaveState('idle');
         setModalOpen(false);
@@ -317,10 +337,16 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
           setNewlyCreatedAdmin(createdAdminObj);
         }
       }, 380);
+      const roleToastLabel =
+        resolvedRole === 'pj_transfer'
+          ? 'PJ Transfer Kafalah'
+          : resolvedRole === 'admin_muslimah'
+            ? 'Admin Muslimah'
+            : 'Admin';
       onToast(
         form.id
-          ? `Data Admin ${nama} berhasil diperbarui.`
-          : `${form.gender === 'P' ? 'Admin Muslimah' : 'Admin'} ${nama} berhasil ditambahkan.`
+          ? `Data ${roleToastLabel} ${nama} berhasil diperbarui.`
+          : `${roleToastLabel} ${nama} berhasil ditambahkan.`
       );
     } catch {
       setFormError('Terjadi kendala saat menyimpan data Admin.');
@@ -396,13 +422,25 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   };
 
   const handleCopyCredentials = async (a: AdminAccount) => {
-    const roleText = a.gender === 'P' ? 'Admin Muslimah (Cakupan Daiyah)' : 'Admin (Cakupan Dai)';
+    const isPjTransfer = a.role === 'pj_transfer';
+    const roleText = isPjTransfer
+      ? 'PJ Transfer Kafalah (Khusus Penyaluran Kafalah)'
+      : a.gender === 'P'
+        ? 'Admin Muslimah (Cakupan Daiyah)'
+        : 'Admin (Cakupan Dai)';
+    const basePortalUrl =
+      typeof window !== 'undefined' && window.location?.origin
+        ? `${window.location.origin}${window.location.pathname}`
+        : 'https://sapadai.duwd.web.id/';
+    const portalUrl = isPjTransfer
+      ? `${basePortalUrl.replace(/\/?$/, '')}?portal=pj-transfer`
+      : basePortalUrl;
     const text = [
       `Akses Login ${roleText} SAPADAI`,
       `Nama: ${a.nama}`,
       `Nomor WA: ${a.whatsapp}`,
       `Kode Akses: ${a.kodeAkses}`,
-      `Alamat Portal: https://sapadai.duwd.web.id`,
+      `Alamat Portal: ${portalUrl}`,
     ].join('\n');
     try {
       await navigator.clipboard.writeText(text);
@@ -436,7 +474,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
             Admin
           </h1>
           <p className="mt-1 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Kelola akun Admin (Ikhwan) dan Admin Muslimah (Akhwat) secara terpisah dari data SDM. Jenis kelamin menentukan cakupan data Dai atau Daiyah.
+            Kelola akun Admin (Ikhwan), Admin Muslimah (Akhwat), dan PJ Transfer Kafalah secara terpisah dari data SDM.
           </p>
         </div>
 
@@ -520,16 +558,21 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
         <div className="surface-card p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Total Admin</span>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Total Akun</span>
             <ShieldCheck className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
           </div>
-          <div className="mt-2 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-            {formatNumberId(stats.total)}
+          <div className="mt-2 flex items-baseline gap-2">
+            <span className="text-2xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+              {formatNumberId(stats.total)}
+            </span>
+            <span className="text-[11px] font-medium tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              ({formatNumberId(stats.aktif)} aktif)
+            </span>
           </div>
         </div>
         <div className="surface-card p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Admin (Laki-laki)</span>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Admin (Ikhwan)</span>
             <Shield className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
           </div>
           <div className="mt-2 text-2xl font-extrabold tabular-nums" style={{ color: 'var(--accent-primary)' }}>
@@ -547,11 +590,11 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
         </div>
         <div className="surface-card p-4">
           <div className="flex items-center justify-between">
-            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Akun Aktif</span>
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>PJ Transfer Kafalah</span>
             <UserCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           </div>
           <div className="mt-2 text-2xl font-extrabold tabular-nums text-emerald-600 dark:text-emerald-400">
-            {formatNumberId(stats.aktif)}
+            {formatNumberId(stats.pjTransfer)}
           </div>
         </div>
         <div className="surface-card p-4 col-span-2 lg:col-span-1">
@@ -629,7 +672,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
               {
                 type: 'segmented',
                 id: 'adm-gender',
-                label: 'Kategori Admin',
+                label: 'Kategori Akun',
                 value: filterGender,
                 defaultValue: 'ALL',
                 placement: 'popover',
@@ -637,8 +680,9 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                   { value: 'ALL', label: 'Semua' },
                   { value: 'L', label: 'Admin (L)' },
                   { value: 'P', label: 'Admin Muslimah (P)' },
+                  { value: 'PJ_TRANSFER', label: 'PJ Transfer' },
                 ],
-                onChange: (v) => setFilterGender(v as 'ALL' | 'L' | 'P'),
+                onChange: (v) => setFilterGender(v as 'ALL' | 'L' | 'P' | 'PJ_TRANSFER'),
               },
             ]}
             sort={{
@@ -761,17 +805,30 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                           </div>
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
-                          <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {a.gender === 'P' ? 'Perempuan' : 'Laki-laki'}
-                          </div>
-                          <div
-                            className="text-[11px] font-medium"
-                            style={{
-                              color: a.gender === 'P' ? 'var(--accent-secondary)' : 'var(--accent-primary)',
-                            }}
-                          >
-                            {a.gender === 'P' ? 'Admin Muslimah · Lihat Daiyah' : 'Admin · Lihat Dai'}
-                          </div>
+                          {a.role === 'pj_transfer' ? (
+                            <>
+                              <div className="font-bold text-emerald-700 dark:text-emerald-300">
+                                PJ Transfer Kafalah
+                              </div>
+                              <div className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                                Khusus Penyaluran Kafalah · Dai &amp; Daiyah
+                              </div>
+                            </>
+                          ) : (
+                            <>
+                              <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                {a.gender === 'P' ? 'Perempuan' : 'Laki-laki'}
+                              </div>
+                              <div
+                                className="text-[11px] font-medium"
+                                style={{
+                                  color: a.gender === 'P' ? 'var(--accent-secondary)' : 'var(--accent-primary)',
+                                }}
+                              >
+                                {a.gender === 'P' ? 'Admin Muslimah · Lihat Daiyah' : 'Admin · Lihat Dai'}
+                              </div>
+                            </>
+                          )}
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           {a.whatsapp ? (
@@ -818,7 +875,11 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                           </span>
                         </td>
                         <td className="py-3.5 px-4">
-                          {ledGroups.length > 0 ? (
+                          {a.role === 'pj_transfer' ? (
+                            <span className="inline-flex items-center rounded-md bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
+                              Khusus Transfer Kafalah
+                            </span>
+                          ) : ledGroups.length > 0 ? (
                             <div className="flex flex-wrap gap-1 max-w-[230px]">
                               {ledGroups.map((g) => (
                                 <button
@@ -861,24 +922,26 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                         </td>
                         <td className="py-3.5 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => openCreateKelompokForAdmin(a)}
-                              className="btn-secondary text-[11px] px-2.5 py-1.5"
-                              style={{
-                                borderColor: 'var(--accent-primary)',
-                                color: 'var(--accent-primary)',
-                                backgroundColor: 'var(--accent-soft)',
-                              }}
-                              title={
-                                ledGroups.length > 0
-                                  ? 'Tambah Kelompok Dai baru untuk PJ ini'
-                                  : 'Tetapkan Admin ini sebagai PJ Dai & pilih Dai binaannya'
-                              }
-                            >
-                              <UsersRound className="h-3.5 w-3.5" />
-                              {ledGroups.length > 0 ? '+ Kelompok PJ' : 'Tetapkan PJ Dai'}
-                            </button>
+                            {a.role !== 'pj_transfer' && (
+                              <button
+                                type="button"
+                                onClick={() => openCreateKelompokForAdmin(a)}
+                                className="btn-secondary text-[11px] px-2.5 py-1.5"
+                                style={{
+                                  borderColor: 'var(--accent-primary)',
+                                  color: 'var(--accent-primary)',
+                                  backgroundColor: 'var(--accent-soft)',
+                                }}
+                                title={
+                                  ledGroups.length > 0
+                                    ? 'Tambah Kelompok Dai baru untuk PJ ini'
+                                    : 'Tetapkan Admin ini sebagai PJ Dai & pilih Dai binaannya'
+                                }
+                              >
+                                <UsersRound className="h-3.5 w-3.5" />
+                                {ledGroups.length > 0 ? '+ Kelompok PJ' : 'Tetapkan PJ Dai'}
+                              </button>
+                            )}
                             <button
                               type="button"
                               onClick={() => handleCopyCredentials(a)}
@@ -1261,29 +1324,43 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
 
           <div>
             <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
-              Jenis Kelamin (Menentukan Cakupan Akses) <span className="text-rose-500">*</span>
+              Peran &amp; Cakupan Akses <span className="text-rose-500">*</span>
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
               {(
                 [
                   {
-                    val: 'L' as const,
-                    title: 'Laki-laki (Admin)',
-                    desc: 'Hanya melihat & memverifikasi data Dai (Ikhwan)',
+                    roleVal: 'admin' as const,
+                    genderVal: 'L' as const,
+                    title: 'Admin (Ikhwan)',
+                    desc: 'Kelola & verifikasi data Dai (Laki-laki)',
                   },
                   {
-                    val: 'P' as const,
-                    title: 'Perempuan (Admin Muslimah)',
-                    desc: 'Hanya melihat & memverifikasi data Daiyah (Akhwat)',
+                    roleVal: 'admin_muslimah' as const,
+                    genderVal: 'P' as const,
+                    title: 'Admin Muslimah',
+                    desc: 'Kelola & verifikasi data Daiyah (Perempuan)',
+                  },
+                  {
+                    roleVal: 'pj_transfer' as const,
+                    genderVal: form.gender,
+                    title: 'PJ Transfer Kafalah',
+                    desc: 'Khusus transfer & impor penyaluran kafalah (Dai & Daiyah)',
                   },
                 ] as const
               ).map((opt) => {
-                const active = form.gender === opt.val;
+                const active = form.role === opt.roleVal;
                 return (
                   <button
-                    key={opt.val}
+                    key={opt.roleVal}
                     type="button"
-                    onClick={() => setForm((f) => ({ ...f, gender: opt.val }))}
+                    onClick={() =>
+                      setForm((f) => ({
+                        ...f,
+                        role: opt.roleVal,
+                        gender: opt.roleVal === 'pj_transfer' ? f.gender : opt.genderVal,
+                      }))
+                    }
                     className="text-left rounded-xl border p-3 transition-all cursor-pointer"
                     style={{
                       borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
@@ -1293,13 +1370,58 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                     <div className="font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
                       {opt.title}
                     </div>
-                    <div className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    <div className="mt-0.5 text-[11px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
                       {opt.desc}
                     </div>
                   </button>
                 );
               })}
             </div>
+            {form.role === 'pj_transfer' && (
+              <div
+                className="mt-2.5 rounded-xl border p-3 space-y-2 text-[11px]"
+                style={{
+                  borderColor: 'rgba(16,185,129,0.35)',
+                  backgroundColor: 'rgba(16,185,129,0.06)',
+                }}
+              >
+                <div className="font-bold text-emerald-700 dark:text-emerald-300">
+                  Akses Khusus Penyaluran Kafalah
+                </div>
+                <p style={{ color: 'var(--text-secondary)' }}>
+                  Akun ini hanya dapat membuka menu <strong>Penyaluran Kafalah</strong> (catat transfer per Dai &amp; impor Excel) dan otomatis tersinkron ke menu Kafalah. Bagikan link portal khusus melalui tombol <strong>Salin</strong> setelah tersimpan.
+                </p>
+                <div className="flex items-center gap-2 pt-0.5">
+                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    Jenis Kelamin Petugas:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, gender: 'L' }))}
+                    className="rounded-lg border px-2.5 py-1 font-bold cursor-pointer"
+                    style={{
+                      borderColor: form.gender === 'L' ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                      backgroundColor: form.gender === 'L' ? 'var(--accent-primary)' : 'var(--bg-surface)',
+                      color: form.gender === 'L' ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Laki-laki
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setForm((f) => ({ ...f, gender: 'P' }))}
+                    className="rounded-lg border px-2.5 py-1 font-bold cursor-pointer"
+                    style={{
+                      borderColor: form.gender === 'P' ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                      backgroundColor: form.gender === 'P' ? 'var(--accent-primary)' : 'var(--bg-surface)',
+                      color: form.gender === 'P' ? '#ffffff' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Perempuan
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -1380,7 +1502,14 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       >
         <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
           Akun <strong>{deletingAdmin?.nama}</strong> tidak akan lagi dapat masuk sebagai{' '}
-          <strong>{deletingAdmin?.gender === 'P' ? 'Admin Muslimah' : 'Admin'}</strong>. Data SDM Dai/Daiyah dan riwayat verifikasi sebelumnya tetap aman.
+          <strong>
+            {deletingAdmin?.role === 'pj_transfer'
+              ? 'PJ Transfer Kafalah'
+              : deletingAdmin?.gender === 'P'
+                ? 'Admin Muslimah'
+                : 'Admin'}
+          </strong>
+          . Data SDM Dai/Daiyah dan riwayat sebelumnya tetap aman.
         </p>
       </AppModal>
 

@@ -3,6 +3,7 @@ export type UserRole =
   | 'super_admin'
   | 'admin'
   | 'admin_muslimah'
+  | 'pj_transfer'
   | 'dai'
   | 'daiyah';
 
@@ -630,7 +631,7 @@ export interface AdminAccount {
   whatsapp: string; // normalized 628...
   kodeAkses: string; // kata sandi login khusus admin
   gender: GenderCode; // 'L' -> Admin (Dai), 'P' -> Admin Muslimah (Daiyah)
-  role: 'admin' | 'admin_muslimah';
+  role: 'admin' | 'admin_muslimah' | 'pj_transfer';
   email?: string;
   status: 'Aktif' | 'Nonaktif';
   kodeVerifikator?: string; // e.g., V-01, V-02

@@ -3590,7 +3590,8 @@ function processLogin_(payload) {
         return { ok: false, error: 'Kode akses yang Anda masukkan salah.' };
       }
       var aGender = String(ar.gender || 'L').trim().toUpperCase() === 'P' ? 'P' : 'L';
-      var aRole = aGender === 'P' ? 'admin_muslimah' : 'admin';
+      var rawAdminRole = String(ar.role || ar.Role || '').trim().toLowerCase();
+      var aRole = rawAdminRole === 'pj_transfer' ? 'pj_transfer' : (aGender === 'P' ? 'admin_muslimah' : 'admin');
       var aId = cleanSheetText_(ar.id || ('ADM-' + (a + 1)));
       var aNama = String(ar.nama || aId).trim();
       var adminUser = {
@@ -3618,7 +3619,10 @@ function processLogin_(payload) {
         },
         tanggungan: []
       };
-      logLoginAttempt_(loginType, userInput, 'BERHASIL', 'Login Admin sukses ID ' + aId);
+      var adminRoleLabel = aRole === 'pj_transfer'
+        ? 'PJ Transfer Kafalah'
+        : (aGender === 'P' ? 'Admin Muslimah' : 'Admin');
+      logLoginAttempt_(loginType, userInput, 'BERHASIL', 'Login ' + adminRoleLabel + ' sukses ID ' + aId);
       logActivity_({
         actorId: aId,
         actorName: aNama,
@@ -3626,7 +3630,7 @@ function processLogin_(payload) {
         module: 'Login',
         action: 'LOGIN',
         targetId: aId,
-        summary: 'Login Admin berhasil (' + (aGender === 'P' ? 'Admin Muslimah' : 'Admin') + ')',
+        summary: 'Login berhasil (' + adminRoleLabel + ')',
         status: 'BERHASIL',
         waInfo: loginType === 'wa' ? normInput : '',
         emailInfo: loginType === 'email' ? normInput : ''
@@ -3682,7 +3686,7 @@ function processLogin_(payload) {
 
   var gender = inferGenderFromId_(matchedId, matched.Jenis_Kelamin || matched.gender || (fullUser ? fullUser.gender : ''));
   var rawRole = String(matched.Role || matched.role || '').trim().toLowerCase();
-  var validRoles = ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'];
+  var validRoles = ['super_admin', 'admin', 'admin_muslimah', 'pj_transfer', 'dai', 'daiyah'];
   var resolvedRole = isPrimarySuperAdmin
     ? 'super_admin'
     : (validRoles.indexOf(rawRole) !== -1
@@ -9975,6 +9979,30 @@ function parseRupiahGas_(val) {
   return isFinite(num) ? Math.max(0, Math.round(num)) : 0;
 }
 
+function parseSignedRupiahGas_(val) {
+  if (typeof val === 'number') {
+    return isFinite(val) ? Math.round(val) : 0;
+  }
+  var s = String(val || '').replace(/^'+/, '').trim();
+  if (!s) return 0;
+  var isNeg = false;
+  if (/^\(.*\)$/.test(s)) {
+    isNeg = true;
+    s = s.slice(1, -1).trim();
+  }
+  s = s.replace(/[\u2212\u2013\u2014]/g, '-');
+  if (s.indexOf('-') !== -1) {
+    isNeg = true;
+  }
+  var cleaned = s.replace(/rp\.?/gi, '').replace(/\s+/g, '').replace(/,\d{1,2}$/, '');
+  var digits = cleaned.replace(/[^0-9]/g, '');
+  if (!digits) return 0;
+  var num = Number(digits);
+  if (!isFinite(num)) return 0;
+  var rounded = Math.round(num);
+  return isNeg ? -rounded : rounded;
+}
+
 function formatTerminOptionLabelGas_(opt) {
   var start = Math.min(31, Math.max(1, Math.round(Number(opt.tanggalMulai) || 1)));
   var end = Math.min(31, Math.max(start, Math.round(Number(opt.tanggalSelesai) || start)));
@@ -10383,7 +10411,7 @@ function deleteKafalahTanggungan_(payload) {
 
 function isPenyaluranManagerRole_(role) {
   var r = String(role || '').trim().toLowerCase();
-  return r === 'super_admin' || r === 'admin' || r === 'admin_muslimah';
+  return r === 'super_admin' || r === 'admin' || r === 'admin_muslimah' || r === 'pj_transfer';
 }
 
 function normalizeRekeningDigitsGas_(val) {
@@ -10556,7 +10584,7 @@ function listPenyaluranKafalah_(payload) {
         rekeningBerkah: rekVal,
         bulan: bulanVal,
         tanggalPenyaluran: idx.tanggalPenyaluran !== undefined ? formatSheetDateYmdGas_(row[idx.tanggalPenyaluran]) : '',
-        nominal: idx.nominal !== undefined ? parseRupiahGas_(row[idx.nominal]) : 0,
+        nominal: idx.nominal !== undefined ? parseSignedRupiahGas_(row[idx.nominal]) : 0,
         keterangan: idx.keterangan !== undefined ? String(row[idx.keterangan] || '').trim() : '',
         sumber: sumberRaw === 'import' ? 'import' : 'manual',
         createdAt: idx.createdAt !== undefined ? String(row[idx.createdAt] || '').trim() : '',
@@ -10600,7 +10628,7 @@ function upsertPenyaluranKafalah_(payload) {
   try {
     var actorRole = String((payload && payload.actorRole) || '').trim().toLowerCase();
     if (!isPenyaluranManagerRole_(actorRole)) {
-      return { ok: false, error: 'Akses ditolak: hanya Super Admin, Admin, dan Admin Muslimah yang dapat mencatat penyaluran kafalah.' };
+      return { ok: false, error: 'Akses ditolak: hanya Super Admin, Admin, Admin Muslimah, dan PJ Transfer Kafalah yang dapat mencatat penyaluran kafalah.' };
     }
 
     var rawItems = Array.isArray(payload && payload.items)
@@ -10678,9 +10706,9 @@ function upsertPenyaluranKafalah_(payload) {
         return;
       }
 
-      var nominalNum = parseRupiahGas_(src.nominal);
-      if (!nominalNum || nominalNum <= 0) {
-        skippedErrors.push('Baris #' + (idxItem + 1) + ' (' + daiIdClean + '): Nominal penyaluran harus lebih dari 0.');
+      var nominalNum = parseSignedRupiahGas_(src.nominal);
+      if (!nominalNum || nominalNum === 0) {
+        skippedErrors.push('Baris #' + (idxItem + 1) + ' (' + daiIdClean + '): Nominal penyaluran tidak boleh Rp 0.');
         return;
       }
 
@@ -10772,7 +10800,7 @@ function deletePenyaluranKafalah_(payload) {
   try {
     var actorRole = String((payload && payload.actorRole) || '').trim().toLowerCase();
     if (!isPenyaluranManagerRole_(actorRole)) {
-      return { ok: false, error: 'Akses ditolak: hanya Super Admin, Admin, dan Admin Muslimah yang dapat menghapus data penyaluran kafalah.' };
+      return { ok: false, error: 'Akses ditolak: hanya Super Admin, Admin, Admin Muslimah, dan PJ Transfer Kafalah yang dapat menghapus data penyaluran kafalah.' };
     }
     var targetId = String((payload && payload.id) || '').replace(/^'+/, '').trim();
     if (!targetId) return { ok: false, error: 'ID data penyaluran kafalah kosong.' };
@@ -11187,7 +11215,8 @@ function listAdmins_() {
       var nama = String(r.nama || r.Nama || '').trim();
       if (!id && !nama) continue;
       var gender = String(r.gender || 'L').trim().toUpperCase() === 'P' ? 'P' : 'L';
-      var role = gender === 'P' ? 'admin_muslimah' : 'admin';
+      var rawRole = String(r.role || r.Role || '').trim().toLowerCase();
+      var role = rawRole === 'pj_transfer' ? 'pj_transfer' : (gender === 'P' ? 'admin_muslimah' : 'admin');
       var statusRaw = String(r.status || 'Aktif').trim();
       admins.push({
         id: id || ('ADM-' + String(i + 1).padStart(3, '0')),
@@ -11217,7 +11246,8 @@ function saveAdmin_(payload) {
     var wa = normalizeWhatsApp_(payload.whatsapp || payload.wa || '');
     var kodeAkses = cleanSheetText_(payload.kodeAkses !== undefined ? payload.kodeAkses : payload.kode_akses);
     var gender = String(payload.gender || 'L').trim().toUpperCase() === 'P' ? 'P' : 'L';
-    var role = gender === 'P' ? 'admin_muslimah' : 'admin';
+    var requestedRole = String(payload.role || '').trim().toLowerCase();
+    var role = requestedRole === 'pj_transfer' ? 'pj_transfer' : (gender === 'P' ? 'admin_muslimah' : 'admin');
     var email = String(payload.email || '').trim();
     var status = String(payload.status || 'Aktif').trim().toLowerCase() === 'nonaktif' ? 'Nonaktif' : 'Aktif';
     var kodeVerif = cleanSheetText_(payload.kodeVerifikator || payload.kode_verifikator || '');
@@ -11263,6 +11293,7 @@ function saveAdmin_(payload) {
     }
 
     if (!kodeVerif) {
+      var prefixCode = role === 'pj_transfer' ? 'TF-' : 'V-';
       var maxV = 0;
       existingList.forEach(function(it) {
         var mv = String(it.kodeVerifikator || '').match(/(\d+)$/);
@@ -11272,7 +11303,7 @@ function saveAdmin_(payload) {
         }
       });
       var nextV = maxV + 1;
-      kodeVerif = 'V-' + (nextV < 10 ? '0' : '') + nextV;
+      kodeVerif = prefixCode + (nextV < 10 ? '0' : '') + nextV;
     }
 
     var tsNow = todayWita_();
@@ -11305,6 +11336,9 @@ function saveAdmin_(payload) {
       updatedAt: tsNow
     };
 
+    var savedRoleLabel = role === 'pj_transfer'
+      ? 'PJ Transfer Kafalah'
+      : (gender === 'P' ? 'Admin Muslimah' : 'Admin');
     logActivity_({
       actorId: String(payload.actorId || SUPER_ADMIN_PRIMARY_ID),
       actorName: String(payload.actorName || 'Super Admin'),
@@ -11312,7 +11346,7 @@ function saveAdmin_(payload) {
       module: 'Admin',
       action: isEdit ? 'EDIT' : 'TAMBAH',
       targetId: targetId,
-      summary: (isEdit ? 'Memperbarui' : 'Menambahkan') + ' akun ' + (gender === 'P' ? 'Admin Muslimah' : 'Admin') + ': ' + nama + ' (' + targetId + ')',
+      summary: (isEdit ? 'Memperbarui' : 'Menambahkan') + ' akun ' + savedRoleLabel + ': ' + nama + ' (' + targetId + ')',
       status: 'BERHASIL',
       waInfo: wa
     });
