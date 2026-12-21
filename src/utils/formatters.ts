@@ -160,11 +160,127 @@ function parseAnyIndoDate(raw?: string): {
   return null;
 }
 
+/**
+ * Mengubah penyebutan hari "Minggu" menjadi "Ahad" pada semua teks tanggal
+ * tanpa mengubah kata "Mingguan".
+ */
+export function replaceMingguWithAhad(text: string): string {
+  return String(text || '')
+    .replace(/\bMinggu\b/g, 'Ahad')
+    .replace(/\bminggu\b/g, 'ahad')
+    .replace(/\bMINGGU\b/g, 'AHAD');
+}
+
+const ID_DAYS_AHAD = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+const FULL_ID_MONTHS_FMT = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember',
+];
+
+/** Format tanggal dengan nama hari (Ahad–Sabtu): "Ahad, 5 November 2026" */
+export function formatDateWithDayId(dateStr?: string): string {
+  if (!dateStr) return '-';
+  const p = parseAnyIndoDate(dateStr);
+  if (!p) return replaceMingguWithAhad(String(dateStr).trim()) || '-';
+  const dt = new Date(p.year, p.month - 1, p.day);
+  const dayName = ID_DAYS_AHAD[dt.getDay()] || '';
+  const monName = FULL_ID_MONTHS_FMT[p.month - 1] || String(p.month);
+  return `${dayName}, ${p.day} ${monName} ${p.year}`;
+}
+
+export interface MasaPengabdianResult {
+  valid: boolean;
+  isFuture: boolean;
+  totalDays: number;
+  years: number;
+  months: number;
+  days: number;
+  daysLabel: string;
+  detailLabel: string;
+  formattedArrivalDate: string;
+}
+
+/**
+ * Menghitung masa pengabdian (jumlah hari bertugas) sejak tanggal tiba di tempat tugas.
+ */
+export function computeMasaPengabdian(tanggalTibaTugas?: string): MasaPengabdianResult {
+  const empty: MasaPengabdianResult = {
+    valid: false,
+    isFuture: false,
+    totalDays: 0,
+    years: 0,
+    months: 0,
+    days: 0,
+    daysLabel: 'Belum diisi',
+    detailLabel: '',
+    formattedArrivalDate: '-',
+  };
+  const raw = String(tanggalTibaTugas || '').trim();
+  if (!raw) return empty;
+  const parsed = parseAnyIndoDate(raw);
+  if (!parsed) return empty;
+
+  const start = new Date(parsed.year, parsed.month - 1, parsed.day);
+  if (Number.isNaN(start.getTime())) return empty;
+
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const diffMs = today.getTime() - start.getTime();
+  const rawDays = Math.floor(diffMs / 86400000);
+  const formattedArrivalDate = `${parsed.day} ${FULL_ID_MONTHS_FMT[parsed.month - 1] || parsed.month} ${parsed.year}`;
+
+  if (rawDays < 0) {
+    return {
+      valid: true,
+      isFuture: true,
+      totalDays: 0,
+      years: 0,
+      months: 0,
+      days: 0,
+      daysLabel: '0 hari bertugas',
+      detailLabel: `Mulai bertugas ${formattedArrivalDate}`,
+      formattedArrivalDate,
+    };
+  }
+
+  // Hitung kalender tahun, bulan, hari untuk ringkasan mudah dibaca
+  let years = today.getFullYear() - start.getFullYear();
+  let months = today.getMonth() - start.getMonth();
+  let days = today.getDate() - start.getDate();
+  if (days < 0) {
+    months -= 1;
+    const prevMonthLastDay = new Date(today.getFullYear(), today.getMonth(), 0).getDate();
+    days += prevMonthLastDay;
+  }
+  if (months < 0) {
+    years -= 1;
+    months += 12;
+  }
+
+  const parts: string[] = [];
+  if (years > 0) parts.push(`${years} tahun`);
+  if (months > 0) parts.push(`${months} bulan`);
+  if (years === 0 && months === 0) parts.push(`${days} hari`);
+  else if (years === 0 && days > 0) parts.push(`${days} hari`);
+
+  return {
+    valid: true,
+    isFuture: false,
+    totalDays: rawDays,
+    years,
+    months,
+    days,
+    daysLabel: `${formatNumberId(rawDays)} hari bertugas`,
+    detailLabel: parts.join(' '),
+    formattedArrivalDate,
+  };
+}
+
 /** Format tanggal standar aplikasi: "5 Nov 2026" (tanpa 0 di depan, bukan 5/11/2026) */
 export function formatDateId(dateStr?: string): string {
   if (!dateStr) return '-';
   const p = parseAnyIndoDate(dateStr);
-  if (!p) return String(dateStr).trim() || '-';
+  if (!p) return replaceMingguWithAhad(String(dateStr).trim()) || '-';
   const mon = SHORT_ID_MONTHS_FMT[p.month - 1] || String(p.month);
   return `${p.day} ${mon} ${p.year}`;
 }
@@ -173,7 +289,7 @@ export function formatDateId(dateStr?: string): string {
 export function formatDateTimeId(dateStr?: string): string {
   if (!dateStr) return '-';
   const p = parseAnyIndoDate(dateStr);
-  if (!p) return String(dateStr).trim() || '-';
+  if (!p) return replaceMingguWithAhad(String(dateStr).trim()) || '-';
   const mon = SHORT_ID_MONTHS_FMT[p.month - 1] || String(p.month);
   const datePart = `${p.day} ${mon} ${p.year}`;
   if (p.hour !== undefined && p.minute !== undefined) {

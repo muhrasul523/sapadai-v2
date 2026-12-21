@@ -81,6 +81,48 @@ import {
   DEFAULT_MAINTENANCE_CONFIG,
   normalizeMaintenanceConfig,
 } from '../components/MaintenanceNotice';
+import {
+  backgroundSyncQueue,
+  type BackgroundSyncExecutionResult,
+} from './backgroundSyncQueue';
+
+export type DomainSyncEvent =
+  | { type: 'tanggungan'; items: KafalahTanggunganRule[]; config?: KafalahTanggunganConfig }
+  | { type: 'penyaluran'; items: KafalahPenyaluranItem[] }
+  | { type: 'tanggungan_config'; config: KafalahTanggunganConfig }
+  | { type: 'leave_config'; config: LeaveConfig }
+  | { type: 'ui_config'; config: UiExperienceConfig }
+  | { type: 'maintenance_config'; config: MaintenanceConfig }
+  | { type: 'scoring_config'; config: KinerjaScoringConfig }
+  | { type: 'kinerja_init'; data: KinerjaInitData }
+  | { type: 'kinerja_verifikasi'; record: KinerjaVerifikasiRecord }
+  | { type: 'kinerja_report'; record: KinerjaReportRecord }
+  | { type: 'kelompok'; items: KelompokDai[] };
+
+const snapshotUpdateListeners = new Set<(snap: SapadaiStateSnapshot) => void>();
+const domainSyncListeners = new Set<(event: DomainSyncEvent) => void>();
+const tempToRealPhotoIdMap = new Map<string, string>();
+let waKickHandlerBound = false;
+
+function emitSnapshotUpdated(snap: SapadaiStateSnapshot): void {
+  snapshotUpdateListeners.forEach((fn) => {
+    try {
+      fn(snap);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
+
+function emitDomainSyncUpdated(event: DomainSyncEvent): void {
+  domainSyncListeners.forEach((fn) => {
+    try {
+      fn(event);
+    } catch {
+      // ignore listener errors
+    }
+  });
+}
 
 const MAINTENANCE_CONFIG_CACHE_KEY = 'sapadai_maintenance_config_v1';
 
@@ -297,8 +339,17 @@ function normalizeSnapshot(raw: Partial<SapadaiStateSnapshot> | null | undefined
     kafalah: Array.isArray(raw.kafalah) ? raw.kafalah : [],
     leaves: Array.isArray(raw.leaves) ? raw.leaves : [],
     documents: Array.isArray(raw.documents) ? raw.documents : [],
+    documentCategories: Array.isArray(raw.documentCategories) ? raw.documentCategories : undefined,
     contacts: Array.isArray(raw.contacts) ? raw.contacts : [],
+    landingPhotos: Array.isArray(raw.landingPhotos) ? raw.landingPhotos : [],
+    landingPhotosConfig:
+      raw.landingPhotosConfig && typeof raw.landingPhotosConfig === 'object'
+        ? raw.landingPhotosConfig
+        : undefined,
+    publicStats:
+      raw.publicStats && typeof raw.publicStats === 'object' ? raw.publicStats : undefined,
     branding: raw.branding || loadBranding(),
+    maintenanceConfig: raw.maintenanceConfig,
     activityLogs: Array.isArray(raw.activityLogs) ? raw.activityLogs : [],
   };
 }
@@ -560,6 +611,9 @@ export const apiService = {
     branding?: AppBrandingSettings;
     documents?: DocumentItem[];
     contacts?: ContactPerson[];
+    landingPhotos?: import('../types/sapadai').LandingPhotoItem[];
+    landingPhotosConfig?: import('../types/sapadai').LandingPhotosConfig;
+    publicStats?: import('../types/sapadai').PublicLandingStats;
     units?: PlacementUnitItem[];
     maintenanceConfig?: MaintenanceConfig;
   } | null> {
@@ -584,6 +638,15 @@ export const apiService = {
         branding,
         documents: Array.isArray(json.data.documents) ? json.data.documents : undefined,
         contacts: Array.isArray(json.data.contacts) ? json.data.contacts : undefined,
+        landingPhotos: Array.isArray(json.data.landingPhotos) ? json.data.landingPhotos : undefined,
+        landingPhotosConfig:
+          json.data.landingPhotosConfig && typeof json.data.landingPhotosConfig === 'object'
+            ? json.data.landingPhotosConfig
+            : undefined,
+        publicStats:
+          json.data.publicStats && typeof json.data.publicStats === 'object'
+            ? json.data.publicStats
+            : undefined,
         units: Array.isArray(json.data.units) && json.data.units.length > 0 ? json.data.units : undefined,
         maintenanceConfig,
       };
@@ -667,6 +730,17 @@ export const apiService = {
                 ? json.data.documentCategories
                 : prevSnap.documentCategories,
               contacts: Array.isArray(json.data.contacts) ? json.data.contacts : [],
+              landingPhotos: Array.isArray(json.data.landingPhotos)
+                ? json.data.landingPhotos
+                : prevSnap.landingPhotos || [],
+              landingPhotosConfig:
+                json.data.landingPhotosConfig && typeof json.data.landingPhotosConfig === 'object'
+                  ? json.data.landingPhotosConfig
+                  : prevSnap.landingPhotosConfig,
+              publicStats:
+                json.data.publicStats && typeof json.data.publicStats === 'object'
+                  ? json.data.publicStats
+                  : prevSnap.publicStats,
               branding: json.data.branding
                 ? saveBrandingLocal(json.data.branding as Partial<AppBrandingSettings>)
                 : loadBranding(),
@@ -848,6 +922,95 @@ export const apiService = {
     }
   },
 
+  onSnapshotUpdated(listener: (snap: SapadaiStateSnapshot) => void): () => void {
+    snapshotUpdateListeners.add(listener);
+    return () => {
+      snapshotUpdateListeners.delete(listener);
+    };
+  },
+
+  onDomainSyncUpdated(listener: (event: DomainSyncEvent) => void): () => void {
+    domainSyncListeners.add(listener);
+    return () => {
+      domainSyncListeners.delete(listener);
+    };
+  },
+
+  checkMaintenanceWriteBlocked(action: string): { blocked: boolean; error?: string } {
+    const sessionActor = readSessionActorQuick();
+    const isSuperAdminActor =
+      sessionActor.role === 'super_admin' ||
+      sessionActor.userId.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
+    if (!isSuperAdminActor && !MAINTENANCE_CLIENT_READ_EXEMPT.has(action)) {
+      const cachedMaint = loadCachedMaintenanceConfigSafe();
+      if (cachedMaint.enabled) {
+        return {
+          blocked: true,
+          error:
+            'Mohon maaf, aplikasi sedang dalam pemeliharaan. Pengisian dan perubahan data sementara tidak dapat dilakukan.',
+        };
+      }
+    }
+    return { blocked: false };
+  },
+
+  enqueueGasWrite(
+    action: string,
+    payloadOrFactory: unknown | (() => unknown),
+    options: {
+      label: string;
+      dedupeKey?: string;
+      onSuccess?: (res: BackgroundSyncExecutionResult) => void;
+      onError?: (err: string) => void;
+    }
+  ): { ok: boolean; queued?: boolean; error?: string } {
+    const guard = this.checkMaintenanceWriteBlocked(action);
+    if (guard.blocked) {
+      return { ok: false, error: guard.error };
+    }
+
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, queued: false };
+    }
+
+    if (!waKickHandlerBound) {
+      waKickHandlerBound = true;
+      backgroundSyncQueue.setWaQueueKickHandler(() => {
+        void this.postToGasIfEnabled('processWaNotifQueueNow', {
+          forceNow: false,
+          maxPerRun: 3,
+          actorId: 'SYSTEM',
+          actorName: 'Latar Belakang',
+          actorRole: 'super_admin',
+        });
+      });
+    }
+
+    backgroundSyncQueue.enqueue({
+      label: options.label,
+      action,
+      dedupeKey: options.dedupeKey,
+      executor: async () => {
+        const resolvedPayload =
+          typeof payloadOrFactory === 'function'
+            ? (payloadOrFactory as () => unknown)()
+            : payloadOrFactory;
+        const res = await this.postToGasIfEnabled(action, resolvedPayload);
+        return {
+          ok: res.ok,
+          data: res.data,
+          error: res.error,
+          maintenanceBlocked: Boolean(res.data && res.data.maintenanceBlocked),
+        };
+      },
+      onSuccess: options.onSuccess,
+      onError: options.onError,
+    });
+
+    return { ok: true, queued: true };
+  },
+
   async saveGatewayConfigToGas(payload: {
     wapisenderBaseUrl?: string;
     wapisenderApiKey?: string;
@@ -860,14 +1023,17 @@ export const apiService = {
     if (!cfg.gasEndpointUrl) {
       return { ok: false, message: 'Masukkan dan simpan tautan layanan data terlebih dahulu.' };
     }
-    const res = await this.postToGasIfEnabled('saveGatewayConfig', payload);
-    if (res.ok) {
-      return { ok: true, message: 'Pengaturan WhatsApp dan Email berhasil disimpan.' };
+    const q = this.enqueueGasWrite('saveGatewayConfig', payload, {
+      label: 'Pengaturan WhatsApp & Email',
+      dedupeKey: 'saveGatewayConfig',
+    });
+    if (!q.ok) {
+      return { ok: false, message: q.error || 'Gagal menyimpan pengaturan.' };
     }
-    return { ok: false, message: res.error || 'Gagal menyimpan pengaturan. Silakan coba kembali.' };
+    return { ok: true, message: 'Pengaturan WhatsApp dan Email sedang disimpan di latar belakang.' };
   },
 
-  // --- CRUD Mutations (update local store immediately + sync GAS if configured) ---
+  // --- CRUD Mutations (update local store immediately + sync GAS in background queue) ---
 
   async upsertUser(user: UserAccount): Promise<SapadaiStateSnapshot> {
     const normalized: UserAccount = {
@@ -883,7 +1049,10 @@ export const apiService = {
     if (idx >= 0) snap.users[idx] = normalized;
     else snap.users.unshift(normalized);
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('upsertUser', normalized);
+    this.enqueueGasWrite('upsertUser', normalized, {
+      label: `Data ${normalized.namaLengkap || normalized.id}`,
+      dedupeKey: `upsertUser:${normalized.id}`,
+    });
     return snap;
   },
 
@@ -941,11 +1110,18 @@ export const apiService = {
     });
 
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('upsertSdm', {
-      previousId: matchId,
-      user: normalized,
-      actor,
-    });
+    this.enqueueGasWrite(
+      'upsertSdm',
+      {
+        previousId: matchId,
+        user: normalized,
+        actor,
+      },
+      {
+        label: `Data SDM ${normalized.namaLengkap || normalized.id}`,
+        dedupeKey: `upsertSdm:${matchId}`,
+      }
+    );
     return snap;
   },
 
@@ -958,19 +1134,17 @@ export const apiService = {
     this.saveLocalSnapshot(snap);
     const cfg = this.getConfig();
     if (cfg.mode === 'gas' && cfg.gasEndpointUrl) {
-      const res = await this.postToGasIfEnabled('saveBranding', saved);
-      if (res.ok) {
+      const q = this.enqueueGasWrite('saveBranding', saved, {
+        label: 'Identitas & Logo Aplikasi',
+        dedupeKey: 'saveBranding',
+      });
+      if (!q.ok) {
         return {
           branding: saved,
-          synced: true,
-          message: 'Identitas aplikasi, logo, dan gambar pratinjau berhasil disimpan.',
+          synced: false,
+          message: q.error || 'Gagal menyimpan perubahan identitas aplikasi.',
         };
       }
-      return {
-        branding: saved,
-        synced: false,
-        message: `Gagal menyimpan perubahan: ${res.error || 'Silakan coba beberapa saat lagi.'}`,
-      };
     }
     return {
       branding: saved,
@@ -1105,13 +1279,20 @@ export const apiService = {
 
     this.saveLocalSnapshot(snap);
 
-    await this.postToGasIfEnabled('saveMutasi', {
-      previousId: previousId || normalized.id,
-      user: normalized,
-      historyEntry: newHistoryEntry,
-      recordHistory,
-      actor,
-    });
+    this.enqueueGasWrite(
+      'saveMutasi',
+      {
+        previousId: previousId || normalized.id,
+        user: normalized,
+        historyEntry: newHistoryEntry,
+        recordHistory,
+        actor,
+      },
+      {
+        label: `Penempatan ${normalized.namaLengkap || normalized.id}`,
+        dedupeKey: `saveMutasi:${normalized.id}`,
+      }
+    );
     return snap;
   },
 
@@ -1254,7 +1435,10 @@ export const apiService = {
     else list.push(clean);
     snap.units = list;
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('upsertUnit', clean);
+    this.enqueueGasWrite('upsertUnit', clean, {
+      label: `Unit ${clean.unit}`,
+      dedupeKey: `upsertUnit:${clean.unit.toLowerCase()}`,
+    });
     return snap;
   },
 
@@ -1262,7 +1446,11 @@ export const apiService = {
     const snap = this.loadLocalSnapshot();
     snap.units = (snap.units || OFFICIAL_UNITS).filter((u) => u.unit !== unitName);
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('deleteUnit', { unit: unitName });
+    this.enqueueGasWrite(
+      'deleteUnit',
+      { unit: unitName },
+      { label: `Hapus Unit ${unitName}` }
+    );
     return snap;
   },
 
@@ -1272,7 +1460,10 @@ export const apiService = {
     if (idx >= 0) snap.reports[idx] = report;
     else snap.reports.unshift(report);
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('upsertReport', report);
+    this.enqueueGasWrite('upsertReport', report, {
+      label: `Laporan ${report.periodeBulan || report.namaPengirim || ''}`.trim(),
+      dedupeKey: `upsertReport:${report.id}`,
+    });
     return snap;
   },
 
@@ -1282,7 +1473,10 @@ export const apiService = {
     if (idx >= 0) snap.kafalah[idx] = record;
     else snap.kafalah.unshift(record);
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('upsertKafalah', record);
+    this.enqueueGasWrite('upsertKafalah', record, {
+      label: `Kafalah ${record.namaPenerima || record.periodeBulan || ''}`.trim(),
+      dedupeKey: `upsertKafalah:${record.id}`,
+    });
     return snap;
   },
 
@@ -1291,27 +1485,52 @@ export const apiService = {
     files?: LeaveUploadFile[],
     actor?: { actorId?: string; actorName?: string; actorRole?: string }
   ): Promise<{ snapshot: SapadaiStateSnapshot; savedLeave: LeaveRequest; ok: boolean; error?: string }> {
-    const res = await this.postToGasIfEnabled('saveLeaveWithFiles', {
-      leave,
-      files: Array.isArray(files) ? files.slice(0, 2) : [],
-      actorId: actor?.actorId || leave.userId,
-      actorName: actor?.actorName || leave.namaPemohon,
-      actorRole: actor?.actorRole || 'user',
-    });
-    const finalLeave: LeaveRequest =
-      res.ok && res.data && res.data.leave
-        ? (res.data.leave as LeaveRequest)
-        : leave;
+    const guard = this.checkMaintenanceWriteBlocked('saveLeaveWithFiles');
+    if (guard.blocked) {
+      return {
+        snapshot: this.loadLocalSnapshot(),
+        savedLeave: leave,
+        ok: false,
+        error: guard.error,
+      };
+    }
+
     const snap = this.loadLocalSnapshot();
-    const idx = snap.leaves.findIndex((l) => l.id === finalLeave.id);
-    if (idx >= 0) snap.leaves[idx] = finalLeave;
-    else snap.leaves.unshift(finalLeave);
+    const idx = snap.leaves.findIndex((l) => l.id === leave.id);
+    if (idx >= 0) snap.leaves[idx] = leave;
+    else snap.leaves.unshift(leave);
     this.saveLocalSnapshot(snap);
+
+    this.enqueueGasWrite(
+      'saveLeaveWithFiles',
+      {
+        leave,
+        files: Array.isArray(files) ? files.slice(0, 2) : [],
+        actorId: actor?.actorId || leave.userId,
+        actorName: actor?.actorName || leave.namaPemohon,
+        actorRole: actor?.actorRole || 'user',
+      },
+      {
+        label: `Perizinan ${leave.namaPemohon || leave.jenisPengajuan}`,
+        dedupeKey: `leave:${leave.id}`,
+        onSuccess: (res) => {
+          if (res.ok && res.data && res.data.leave) {
+            const serverLeave = res.data.leave as LeaveRequest;
+            const latest = this.loadLocalSnapshot();
+            const lIdx = latest.leaves.findIndex((l) => l.id === serverLeave.id);
+            if (lIdx >= 0) latest.leaves[lIdx] = serverLeave;
+            else latest.leaves.unshift(serverLeave);
+            this.saveLocalSnapshot(latest);
+            emitSnapshotUpdated(latest);
+          }
+        },
+      }
+    );
+
     return {
       snapshot: snap,
-      savedLeave: finalLeave,
-      ok: res.ok,
-      error: res.error,
+      savedLeave: leave,
+      ok: true,
     };
   },
 
@@ -1382,30 +1601,37 @@ export const apiService = {
     config: LeaveConfig,
     actor?: { actorId?: string; actorName?: string }
   ): Promise<{ ok: boolean; config: LeaveConfig; error?: string }> {
+    const guard = this.checkMaintenanceWriteBlocked('saveLeaveConfig');
+    if (guard.blocked) return { ok: false, config, error: guard.error };
     try {
       localStorage.setItem('sapadai_leave_config_v1', JSON.stringify(config));
     } catch {
       // ignore
     }
-    const res = await this.postToGasIfEnabled('saveLeaveConfig', {
-      config,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-    });
-    if (res.ok && res.data && res.data.config) {
-      const next = res.data.config as LeaveConfig;
-      try {
-        localStorage.setItem('sapadai_leave_config_v1', JSON.stringify(next));
-      } catch {
-        // ignore
+    this.enqueueGasWrite(
+      'saveLeaveConfig',
+      {
+        config,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+      },
+      {
+        label: 'Pengaturan Perizinan',
+        dedupeKey: 'saveLeaveConfig',
+        onSuccess: (res) => {
+          if (res.ok && res.data && res.data.config) {
+            const next = res.data.config as LeaveConfig;
+            try {
+              localStorage.setItem('sapadai_leave_config_v1', JSON.stringify(next));
+            } catch {
+              // ignore
+            }
+            emitDomainSyncUpdated({ type: 'leave_config', config: next });
+          }
+        },
       }
-      return { ok: true, config: next };
-    }
-    return {
-      ok: false,
-      config,
-      error: res.error || 'Tersimpan lokal, gagal menyinkronkan ke layanan pusat.',
-    };
+    );
+    return { ok: true, config };
   },
 
   getCachedUiExperienceConfig(): UiExperienceConfig {
@@ -1448,24 +1674,30 @@ export const apiService = {
     actor?: { actorId?: string; actorName?: string }
   ): Promise<{ ok: boolean; config: UiExperienceConfig; error?: string }> {
     const localSaved = setLiveUiExperienceConfig(config);
-    const res = await this.postToGasIfEnabled('saveUiExperienceConfig', {
-      config: localSaved,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-    });
-    if (res.ok && res.data && res.data.config) {
-      const next = setLiveUiExperienceConfig(
-        normalizeUiExperienceConfig(res.data.config as Partial<UiExperienceConfig>)
-      );
-      return { ok: true, config: next };
+    const q = this.enqueueGasWrite(
+      'saveUiExperienceConfig',
+      {
+        config: localSaved,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+      },
+      {
+        label: 'Pengaturan Tampilan & Tema',
+        dedupeKey: 'saveUiExperienceConfig',
+        onSuccess: (res) => {
+          if (res.ok && res.data && res.data.config) {
+            const next = setLiveUiExperienceConfig(
+              normalizeUiExperienceConfig(res.data.config as Partial<UiExperienceConfig>)
+            );
+            emitDomainSyncUpdated({ type: 'ui_config', config: next });
+          }
+        },
+      }
+    );
+    if (!q.ok) {
+      return { ok: false, config: localSaved, error: q.error };
     }
-    return {
-      ok: false,
-      config: localSaved,
-      error:
-        res.error ||
-        'Tersimpan sementara di perangkat ini, namun belum tersinkron ke layanan pusat.',
-    };
+    return { ok: true, config: localSaved };
   },
 
   /* --------------------------------------------------------------------------
@@ -1511,29 +1743,29 @@ export const apiService = {
     actor?: { actorId?: string; actorName?: string }
   ): Promise<{ ok: boolean; config: MaintenanceConfig; error?: string }> {
     const normalized = normalizeMaintenanceConfig(config);
-    const res = await this.postToGasIfEnabled('saveMaintenanceConfig', {
-      config: normalized,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-      actorRole: 'super_admin',
-    });
-    if (res.ok && res.data && res.data.config) {
-      const synced = saveCachedMaintenanceConfigSafe(
-        res.data.config as Partial<MaintenanceConfig>
-      );
-      return { ok: true, config: synced };
-    }
-    if (res.ok) {
-      const savedLocal = saveCachedMaintenanceConfigSafe(normalized);
-      return { ok: true, config: savedLocal };
-    }
-    return {
-      ok: false,
-      config: loadCachedMaintenanceConfigSafe(),
-      error:
-        res.error ||
-        'Gagal menyimpan pengaturan Mode Pemeliharaan. Silakan coba lagi.',
-    };
+    const savedLocal = saveCachedMaintenanceConfigSafe(normalized);
+    this.enqueueGasWrite(
+      'saveMaintenanceConfig',
+      {
+        config: normalized,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+        actorRole: 'super_admin',
+      },
+      {
+        label: 'Pengaturan Mode Pemeliharaan',
+        dedupeKey: 'saveMaintenanceConfig',
+        onSuccess: (res) => {
+          if (res.ok && res.data && res.data.config) {
+            const synced = saveCachedMaintenanceConfigSafe(
+              res.data.config as Partial<MaintenanceConfig>
+            );
+            emitDomainSyncUpdated({ type: 'maintenance_config', config: synced });
+          }
+        },
+      }
+    );
+    return { ok: true, config: savedLocal };
   },
 
   /* --------------------------------------------------------------------------
@@ -1631,6 +1863,55 @@ export const apiService = {
       // ignore
     }
 
+    // Import batch besar tetap ditunggu agar progres import tetap akurat; edit satuan/kecil langsung berjalan di latar belakang
+    const isBulkImport = batch.length > 5 || Boolean(options?.skipReturnItems);
+    if (!isBulkImport) {
+      const q = this.enqueueGasWrite(
+        'upsertKafalahTanggungan',
+        {
+          items: batch,
+          dedupeByKey: Boolean(options?.dedupeByKey),
+          skipReturnItems: false,
+          actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+          actorName: actor?.actorName || 'Super Admin',
+          actorRole: actor?.actorRole || 'super_admin',
+        },
+        {
+          label:
+            batch.length === 1
+              ? `Tanggungan Kafalah ${batch[0].namaDai || batch[0].daiId}`
+              : `${batch.length} Data Tanggungan Kafalah`,
+          dedupeKey: batch.length === 1 ? `tanggungan:${batch[0].id}` : undefined,
+          onSuccess: (res) => {
+            if (res.ok && res.data && Array.isArray(res.data.items)) {
+              const synced = res.data.items.map((x: Partial<KafalahTanggunganRule>) =>
+                sanitizeRule(x)
+              );
+              const nextCfg = res.data.config
+                ? normalizeKafalahTanggunganConfig(res.data.config)
+                : undefined;
+              try {
+                localStorage.setItem('sapadai_kafalah_tanggungan_rules_v1', JSON.stringify(synced));
+                if (nextCfg) {
+                  localStorage.setItem(
+                    'sapadai_kafalah_tanggungan_config_v1',
+                    JSON.stringify(nextCfg)
+                  );
+                }
+              } catch {
+                // ignore
+              }
+              emitDomainSyncUpdated({ type: 'tanggungan', items: synced, config: nextCfg });
+            }
+          },
+        }
+      );
+      if (!q.ok) {
+        return { ok: false, items: localList, error: q.error };
+      }
+      return { ok: true, items: localList };
+    }
+
     const res = await this.postToGasIfEnabled('upsertKafalahTanggungan', {
       items: batch,
       dedupeByKey: Boolean(options?.dedupeByKey),
@@ -1683,28 +1964,35 @@ export const apiService = {
       // ignore
     }
 
-    const res = await this.postToGasIfEnabled('deleteKafalahTanggungan', {
-      id,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-      actorRole: actor?.actorRole || 'super_admin',
-    });
-
-    if (res.ok && res.data && Array.isArray(res.data.items)) {
-      const synced = res.data.items.map((x: Partial<KafalahTanggunganRule>) => sanitizeRule(x));
-      try {
-        localStorage.setItem('sapadai_kafalah_tanggungan_rules_v1', JSON.stringify(synced));
-      } catch {
-        // ignore
+    const q = this.enqueueGasWrite(
+      'deleteKafalahTanggungan',
+      {
+        id,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+        actorRole: actor?.actorRole || 'super_admin',
+      },
+      {
+        label: 'Hapus Tanggungan Kafalah',
+        onSuccess: (res) => {
+          if (res.ok && res.data && Array.isArray(res.data.items)) {
+            const synced = res.data.items.map((x: Partial<KafalahTanggunganRule>) =>
+              sanitizeRule(x)
+            );
+            try {
+              localStorage.setItem('sapadai_kafalah_tanggungan_rules_v1', JSON.stringify(synced));
+            } catch {
+              // ignore
+            }
+            emitDomainSyncUpdated({ type: 'tanggungan', items: synced });
+          }
+        },
       }
-      return { ok: true, items: synced };
+    );
+    if (!q.ok) {
+      return { ok: false, items: localList, error: q.error };
     }
-
-    return {
-      ok: false,
-      items: localList,
-      error: res.error || 'Dihapus sementara, namun gagal menyinkronkan ke pusat.',
-    };
+    return { ok: true, items: localList };
   },
 
   /* --------------------------------------------------------------------------
@@ -1846,6 +2134,63 @@ export const apiService = {
       // ignore
     }
 
+    // Import Excel massal tetap ditunggu agar ringkasan validasi rekening akurat; input satuan langsung di latar belakang
+    if (batch.length <= 3) {
+      const q = this.enqueueGasWrite(
+        'upsertPenyaluranKafalah',
+        {
+          items: batch,
+          actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+          actorName: actor?.actorName || 'Super Admin',
+          actorRole: actor?.actorRole || 'super_admin',
+        },
+        {
+          label:
+            batch.length === 1
+              ? `Penyaluran Kafalah ${batch[0].namaDai || batch[0].daiId}`
+              : `${batch.length} Data Penyaluran Kafalah`,
+          dedupeKey: batch.length === 1 ? `penyaluran:${batch[0].id}` : undefined,
+          onSuccess: (res) => {
+            if (res.ok && res.data && Array.isArray(res.data.items)) {
+              const synced: KafalahPenyaluranItem[] = res.data.items.map(
+                (x: Partial<KafalahPenyaluranItem>) => ({
+                  id: String(x.id || '').trim(),
+                  daiId: String(x.daiId || '').trim(),
+                  namaDai: String(x.namaDai || '').trim(),
+                  gender: x.gender === 'P' ? 'P' : 'L',
+                  rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
+                  bulan: String(x.bulan || '').trim(),
+                  tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
+                  nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+                  keterangan: String(x.keterangan || '').trim(),
+                  sumber: x.sumber === 'import' ? 'import' : 'manual',
+                  createdAt: String(x.createdAt || ''),
+                  createdBy: String(x.createdBy || ''),
+                  updatedAt: String(x.updatedAt || ''),
+                  updatedBy: String(x.updatedBy || ''),
+                })
+              );
+              try {
+                localStorage.setItem('sapadai_penyaluran_kafalah_v1', JSON.stringify(synced));
+              } catch {
+                // ignore
+              }
+              emitDomainSyncUpdated({ type: 'penyaluran', items: synced });
+            }
+          },
+        }
+      );
+      if (!q.ok) {
+        return { ok: false, items: localList, error: q.error };
+      }
+      return {
+        ok: true,
+        items: localList,
+        savedCount: batch.length,
+        skippedErrors: [],
+      };
+    }
+
     const res = await this.postToGasIfEnabled('upsertPenyaluranKafalah', {
       items: batch,
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
@@ -1907,45 +2252,50 @@ export const apiService = {
       // ignore
     }
 
-    const res = await this.postToGasIfEnabled('deletePenyaluranKafalah', {
-      id,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-      actorRole: actor?.actorRole || 'super_admin',
-    });
-
-    if (res.ok && res.data && Array.isArray(res.data.items)) {
-      const synced: KafalahPenyaluranItem[] = res.data.items.map(
-        (x: Partial<KafalahPenyaluranItem>) => ({
-          id: String(x.id || '').trim(),
-          daiId: String(x.daiId || '').trim(),
-          namaDai: String(x.namaDai || '').trim(),
-          gender: x.gender === 'P' ? 'P' : 'L',
-          rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
-          bulan: String(x.bulan || '').trim(),
-          tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
-          nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
-          keterangan: String(x.keterangan || '').trim(),
-          sumber: x.sumber === 'import' ? 'import' : 'manual',
-          createdAt: String(x.createdAt || ''),
-          createdBy: String(x.createdBy || ''),
-          updatedAt: String(x.updatedAt || ''),
-          updatedBy: String(x.updatedBy || ''),
-        })
-      );
-      try {
-        localStorage.setItem('sapadai_penyaluran_kafalah_v1', JSON.stringify(synced));
-      } catch {
-        // ignore
+    const q = this.enqueueGasWrite(
+      'deletePenyaluranKafalah',
+      {
+        id,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+        actorRole: actor?.actorRole || 'super_admin',
+      },
+      {
+        label: 'Hapus Penyaluran Kafalah',
+        onSuccess: (res) => {
+          if (res.ok && res.data && Array.isArray(res.data.items)) {
+            const synced: KafalahPenyaluranItem[] = res.data.items.map(
+              (x: Partial<KafalahPenyaluranItem>) => ({
+                id: String(x.id || '').trim(),
+                daiId: String(x.daiId || '').trim(),
+                namaDai: String(x.namaDai || '').trim(),
+                gender: x.gender === 'P' ? 'P' : 'L',
+                rekeningBerkah: String(x.rekeningBerkah || '').replace(/\D/g, ''),
+                bulan: String(x.bulan || '').trim(),
+                tanggalPenyaluran: String(x.tanggalPenyaluran || '').trim(),
+                nominal: Math.max(0, Math.round(Number(x.nominal) || 0)),
+                keterangan: String(x.keterangan || '').trim(),
+                sumber: x.sumber === 'import' ? 'import' : 'manual',
+                createdAt: String(x.createdAt || ''),
+                createdBy: String(x.createdBy || ''),
+                updatedAt: String(x.updatedAt || ''),
+                updatedBy: String(x.updatedBy || ''),
+              })
+            );
+            try {
+              localStorage.setItem('sapadai_penyaluran_kafalah_v1', JSON.stringify(synced));
+            } catch {
+              // ignore
+            }
+            emitDomainSyncUpdated({ type: 'penyaluran', items: synced });
+          }
+        },
       }
-      return { ok: true, items: synced };
+    );
+    if (!q.ok) {
+      return { ok: false, items: localList, error: q.error };
     }
-
-    return {
-      ok: false,
-      items: localList,
-      error: res.error || 'Data belum dapat dihapus dari penyimpanan pusat. Silakan coba kembali.',
-    };
+    return { ok: true, items: localList };
   },
 
   async getKafalahTanggunganConfig(): Promise<{
@@ -1992,25 +2342,33 @@ export const apiService = {
     } catch {
       // ignore
     }
-    const res = await this.postToGasIfEnabled('saveKafalahTanggunganConfig', {
-      config: normalized,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-    });
-    if (res.ok && res.data && res.data.config) {
-      const synced = normalizeKafalahTanggunganConfig(res.data.config);
-      try {
-        localStorage.setItem('sapadai_kafalah_tanggungan_config_v1', JSON.stringify(synced));
-      } catch {
-        // ignore
+    const q = this.enqueueGasWrite(
+      'saveKafalahTanggunganConfig',
+      {
+        config: normalized,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+      },
+      {
+        label: 'Pengaturan Tanggungan Kafalah',
+        dedupeKey: 'saveKafalahTanggunganConfig',
+        onSuccess: (res) => {
+          if (res.ok && res.data && res.data.config) {
+            const synced = normalizeKafalahTanggunganConfig(res.data.config);
+            try {
+              localStorage.setItem('sapadai_kafalah_tanggungan_config_v1', JSON.stringify(synced));
+            } catch {
+              // ignore
+            }
+            emitDomainSyncUpdated({ type: 'tanggungan_config', config: synced });
+          }
+        },
       }
-      return { ok: true, config: synced };
+    );
+    if (!q.ok) {
+      return { ok: false, config: normalized, error: q.error };
     }
-    return {
-      ok: false,
-      config: normalized,
-      error: res.error || 'Tersimpan sementara, namun gagal menyinkronkan ke pusat.',
-    };
+    return { ok: true, config: normalized };
   },
 
   async upsertDocument(
@@ -2022,27 +2380,47 @@ export const apiService = {
       actorRole?: string;
     }
   ): Promise<{ snapshot: SapadaiStateSnapshot; ok: boolean; error?: string; document?: DocumentItem }> {
-    const res = await this.postToGasIfEnabled('saveDocumentWithFile', {
-      document: doc,
-      fileData: options?.fileData || null,
-      actorId: options?.actorId,
-      actorName: options?.actorName,
-      actorRole: options?.actorRole,
-    });
-    const savedDoc: DocumentItem =
-      res.ok && res.data && res.data.document
-        ? (res.data.document as DocumentItem)
-        : doc;
+    const guard = this.checkMaintenanceWriteBlocked('saveDocumentWithFile');
+    if (guard.blocked) {
+      return { snapshot: this.loadLocalSnapshot(), ok: false, error: guard.error, document: doc };
+    }
+
     const snap = this.loadLocalSnapshot();
-    const idx = snap.documents.findIndex((d) => d.id === savedDoc.id);
-    if (idx >= 0) snap.documents[idx] = savedDoc;
-    else snap.documents.unshift(savedDoc);
+    const idx = snap.documents.findIndex((d) => d.id === doc.id);
+    if (idx >= 0) snap.documents[idx] = doc;
+    else snap.documents.unshift(doc);
     this.saveLocalSnapshot(snap);
+
+    this.enqueueGasWrite(
+      'saveDocumentWithFile',
+      {
+        document: doc,
+        fileData: options?.fileData || null,
+        actorId: options?.actorId,
+        actorName: options?.actorName,
+        actorRole: options?.actorRole,
+      },
+      {
+        label: `Dokumen ${doc.judul || doc.id}`,
+        dedupeKey: `doc:${doc.id}`,
+        onSuccess: (res) => {
+          if (res.ok && res.data && res.data.document) {
+            const savedDoc = res.data.document as DocumentItem;
+            const latest = this.loadLocalSnapshot();
+            const dIdx = latest.documents.findIndex((d) => d.id === savedDoc.id);
+            if (dIdx >= 0) latest.documents[dIdx] = savedDoc;
+            else latest.documents.unshift(savedDoc);
+            this.saveLocalSnapshot(latest);
+            emitSnapshotUpdated(latest);
+          }
+        },
+      }
+    );
+
     return {
       snapshot: snap,
-      ok: res.ok,
-      error: res.error,
-      document: savedDoc,
+      ok: true,
+      document: doc,
     };
   },
 
@@ -2053,12 +2431,16 @@ export const apiService = {
     const snap = this.loadLocalSnapshot();
     snap.documents = snap.documents.filter((d) => d.id !== docId);
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('deleteDocument', {
-      id: docId,
-      actorId: actor?.actorId,
-      actorName: actor?.actorName,
-      actorRole: actor?.actorRole,
-    });
+    this.enqueueGasWrite(
+      'deleteDocument',
+      {
+        id: docId,
+        actorId: actor?.actorId,
+        actorName: actor?.actorName,
+        actorRole: actor?.actorRole,
+      },
+      { label: 'Hapus Dokumen' }
+    );
     return snap;
   },
 
@@ -2067,32 +2449,53 @@ export const apiService = {
     renamedMap?: Record<string, string>,
     actor?: { actorId?: string; actorName?: string; actorRole?: string }
   ): Promise<{ snapshot: SapadaiStateSnapshot; ok: boolean; error?: string }> {
+    const guard = this.checkMaintenanceWriteBlocked('saveDocumentCategories');
+    if (guard.blocked) {
+      return { snapshot: this.loadLocalSnapshot(), ok: false, error: guard.error };
+    }
+
     const ordered = categories.map((c, idx) => ({ ...c, urutan: idx + 1 }));
-    const res = await this.postToGasIfEnabled('saveDocumentCategories', {
-      categories: ordered,
-      renamedMap: renamedMap || {},
-      actorId: actor?.actorId,
-      actorName: actor?.actorName,
-      actorRole: actor?.actorRole,
-    });
-    const finalCats: DocumentCategoryItem[] =
-      res.ok && res.data && Array.isArray(res.data.categories)
-        ? (res.data.categories as DocumentCategoryItem[])
-        : ordered;
     const snap = this.loadLocalSnapshot();
-    snap.documentCategories = finalCats;
+    snap.documentCategories = ordered;
     if (renamedMap && Object.keys(renamedMap).length > 0) {
       snap.documents = snap.documents.map((d) =>
         renamedMap[d.kategori] ? { ...d, kategori: renamedMap[d.kategori] } : d
       );
     }
     this.saveLocalSnapshot(snap);
-    return { snapshot: snap, ok: res.ok, error: res.error };
+
+    this.enqueueGasWrite(
+      'saveDocumentCategories',
+      {
+        categories: ordered,
+        renamedMap: renamedMap || {},
+        actorId: actor?.actorId,
+        actorName: actor?.actorName,
+        actorRole: actor?.actorRole,
+      },
+      {
+        label: 'Kategori Dokumen',
+        dedupeKey: 'saveDocumentCategories',
+        onSuccess: (res) => {
+          if (res.ok && res.data && Array.isArray(res.data.categories)) {
+            const latest = this.loadLocalSnapshot();
+            latest.documentCategories = res.data.categories as DocumentCategoryItem[];
+            this.saveLocalSnapshot(latest);
+            emitSnapshotUpdated(latest);
+          }
+        },
+      }
+    );
+
+    return { snapshot: snap, ok: true };
   },
 
   async upsertContact(contact: ContactPerson): Promise<SapadaiStateSnapshot> {
+    const cat = String(contact.kategori || contact.divisi || 'Umum').trim() || 'Umum';
     const normalized: ContactPerson = {
       ...contact,
+      kategori: cat,
+      divisi: cat,
       whatsapp: normalizeWhatsApp(contact.whatsapp),
     };
     const snap = this.loadLocalSnapshot();
@@ -2100,8 +2503,176 @@ export const apiService = {
     if (idx >= 0) snap.contacts[idx] = normalized;
     else snap.contacts.push(normalized);
     this.saveLocalSnapshot(snap);
-    await this.postToGasIfEnabled('upsertContact', normalized);
+    this.enqueueGasWrite('upsertContact', normalized, {
+      label: `Narahubung ${normalized.nama}`,
+      dedupeKey: `contact:${normalized.id}`,
+    });
     return snap;
+  },
+
+  async deleteContact(
+    contactId: string,
+    actor?: { actorId: string; actorName: string; actorRole: string }
+  ): Promise<SapadaiStateSnapshot> {
+    const snap = this.loadLocalSnapshot();
+    snap.contacts = snap.contacts.filter((c) => c.id !== contactId);
+    this.saveLocalSnapshot(snap);
+    this.enqueueGasWrite(
+      'deleteContact',
+      { id: contactId, ...(actor || {}) },
+      { label: 'Hapus Narahubung' }
+    );
+    return snap;
+  },
+
+  async saveContactsOrder(orderedContacts: ContactPerson[]): Promise<SapadaiStateSnapshot> {
+    const snap = this.loadLocalSnapshot();
+    snap.contacts = orderedContacts;
+    this.saveLocalSnapshot(snap);
+    this.enqueueGasWrite(
+      'saveContactsOrder',
+      { contacts: orderedContacts },
+      {
+        label: 'Urutan Narahubung',
+        dedupeKey: 'saveContactsOrder',
+      }
+    );
+    return snap;
+  },
+
+  async saveLandingPhoto(
+    payload: {
+      base64: string;
+      fileName: string;
+      caption: string;
+      active: boolean;
+    },
+    actor?: { actorId: string; actorName: string; actorRole: string }
+  ): Promise<{ snapshot: SapadaiStateSnapshot; ok: boolean; error?: string }> {
+    const guard = this.checkMaintenanceWriteBlocked('saveLandingPhoto');
+    if (guard.blocked) {
+      return { snapshot: this.loadLocalSnapshot(), ok: false, error: guard.error };
+    }
+
+    const snap = this.loadLocalSnapshot();
+    const nextOrder = (snap.landingPhotos?.length || 0) + 1;
+    const optimisticId = `LPH-${Date.now()}`;
+    const optimisticPhoto: import('../types/sapadai').LandingPhotoItem = {
+      id: optimisticId,
+      url: payload.base64,
+      caption: String(payload.caption || '').trim(),
+      active: payload.active !== false,
+      urutan: nextOrder,
+      uploadedBy: actor?.actorName || 'Pengelola',
+      uploadedAt: new Date().toISOString().slice(0, 10),
+    };
+    snap.landingPhotos = [...(snap.landingPhotos || []), optimisticPhoto];
+    this.saveLocalSnapshot(snap);
+
+    this.enqueueGasWrite(
+      'saveLandingPhoto',
+      {
+        id: optimisticId,
+        ...payload,
+        ...(actor || {}),
+      },
+      {
+        label: payload.caption ? `Foto "${payload.caption}"` : 'Unggah Foto Halaman Depan',
+        onSuccess: (res) => {
+          const uploadedPhoto = res.data?.photo as
+            | import('../types/sapadai').LandingPhotoItem
+            | undefined;
+          if (uploadedPhoto && uploadedPhoto.url) {
+            if (uploadedPhoto.id && uploadedPhoto.id !== optimisticId) {
+              tempToRealPhotoIdMap.set(optimisticId, uploadedPhoto.id);
+            }
+            const latest = this.loadLocalSnapshot();
+            const list = Array.isArray(latest.landingPhotos) ? [...latest.landingPhotos] : [];
+            const pIdx = list.findIndex((p) => p.id === optimisticId || p.id === uploadedPhoto.id);
+            if (pIdx >= 0) {
+              list[pIdx] = {
+                ...uploadedPhoto,
+                caption: list[pIdx].caption,
+                active: list[pIdx].active,
+                urutan: list[pIdx].urutan,
+              };
+            } else {
+              list.push(uploadedPhoto);
+            }
+            latest.landingPhotos = list;
+            this.saveLocalSnapshot(latest);
+            emitSnapshotUpdated(latest);
+          }
+        },
+      }
+    );
+
+    return { snapshot: snap, ok: true };
+  },
+
+  async updateLandingPhotosBatch(
+    photos: import('../types/sapadai').LandingPhotoItem[]
+  ): Promise<{ snapshot: SapadaiStateSnapshot; ok: boolean; error?: string }> {
+    const snap = this.loadLocalSnapshot();
+    snap.landingPhotos = photos;
+    this.saveLocalSnapshot(snap);
+    const q = this.enqueueGasWrite(
+      'updateLandingPhotosBatch',
+      () => ({
+        photos: photos.map((p) => ({
+          ...p,
+          id: tempToRealPhotoIdMap.get(p.id) || p.id,
+        })),
+      }),
+      {
+        label: 'Daftar Foto Halaman Depan',
+        dedupeKey: 'updateLandingPhotosBatch',
+      }
+    );
+    return { snapshot: snap, ok: q.ok, error: q.error };
+  },
+
+  async deleteLandingPhoto(
+    photoId: string,
+    actor?: { actorId: string; actorName: string; actorRole: string }
+  ): Promise<{ snapshot: SapadaiStateSnapshot; ok: boolean; error?: string }> {
+    const snap = this.loadLocalSnapshot();
+    snap.landingPhotos = (snap.landingPhotos || []).filter((p) => p.id !== photoId);
+    this.saveLocalSnapshot(snap);
+    const q = this.enqueueGasWrite(
+      'deleteLandingPhoto',
+      () => ({
+        id: tempToRealPhotoIdMap.get(photoId) || photoId,
+        ...(actor || {}),
+      }),
+      { label: 'Hapus Foto Halaman Depan' }
+    );
+    return { snapshot: snap, ok: q.ok, error: q.error };
+  },
+
+  async saveLandingPhotosConfig(
+    config: import('../types/sapadai').LandingPhotosConfig,
+    actor?: { actorId: string; actorName: string; actorRole: string }
+  ): Promise<{ snapshot: SapadaiStateSnapshot; ok: boolean; error?: string }> {
+    const snap = this.loadLocalSnapshot();
+    snap.landingPhotosConfig = {
+      ...config,
+      updatedAt: new Date().toISOString().slice(0, 10),
+      updatedBy: actor?.actorName || config.updatedBy || 'Pengelola',
+    };
+    this.saveLocalSnapshot(snap);
+    const q = this.enqueueGasWrite(
+      'saveLandingPhotosConfig',
+      {
+        ...config,
+        ...(actor || {}),
+      },
+      {
+        label: 'Pengaturan Foto Halaman Depan',
+        dedupeKey: 'saveLandingPhotosConfig',
+      }
+    );
+    return { snapshot: snap, ok: q.ok, error: q.error };
   },
 
   /**
@@ -2190,7 +2761,16 @@ export const apiService = {
     synced: boolean;
     error?: string;
   }> {
-    const cfg = this.getConfig();
+    const guard = this.checkMaintenanceWriteBlocked('saveProfile');
+    if (guard.blocked) {
+      return {
+        snapshot: this.loadLocalSnapshot(),
+        savedUser: user,
+        synced: false,
+        error: guard.error,
+      };
+    }
+
     const nowTimestamp = new Date().toLocaleString('id-ID', {
       timeZone: 'Asia/Makassar',
       day: '2-digit',
@@ -2203,7 +2783,7 @@ export const apiService = {
 
     const canonicalNama =
       String(user.profil?.namaLengkapTanpaGelar || '').trim() || user.namaLengkap;
-    let finalUser: UserAccount = {
+    const finalUser: UserAccount = {
       ...user,
       namaLengkap: canonicalNama,
       whatsapp: normalizeWhatsApp(user.whatsapp),
@@ -2215,48 +2795,6 @@ export const apiService = {
         fotoWajahUrl: extras?.base64Wajah ? extras.base64Wajah : user.profil.fotoWajahUrl,
       },
     };
-
-    let synced = false;
-    let error: string | undefined;
-
-    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim()) {
-      try {
-        const flat = buildProfileFlatRecord(finalUser);
-        const res = await fetch(cfg.gasEndpointUrl.trim(), {
-          method: 'POST',
-          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
-          body: JSON.stringify({
-            action: 'saveProfile',
-            token: cfg.apiToken || undefined,
-            payload: {
-              ...flat,
-              base64_ktp: extras?.base64Ktp || '',
-              file_name_ktp: extras?.fileNameKtp || '',
-              base64_wajah: extras?.base64Wajah || '',
-              file_name_wajah: extras?.fileNameWajah || '',
-              editor_email: extras?.editorEmail || finalUser.email || '',
-            },
-          }),
-        });
-        const json = await res.json();
-        if (json?.ok) {
-          synced = true;
-          finalUser = {
-            ...finalUser,
-            profil: {
-              ...finalUser.profil,
-              profileUpdatedAt: json.timestamp || nowTimestamp,
-              fotoKtpUrl: json.foto_ktp_url || finalUser.profil.fotoKtpUrl,
-              fotoWajahUrl: json.foto_wajah_url || finalUser.profil.fotoWajahUrl,
-            },
-          };
-        } else {
-          error = json?.error || json?.message || 'Profil belum berhasil tersimpan. Silakan coba kembali.';
-        }
-      } catch (err) {
-        error = err instanceof Error ? err.message : 'Koneksi terganggu. Silakan coba beberapa saat lagi.';
-      }
-    }
 
     const snap = this.loadLocalSnapshot();
     const idx = snap.users.findIndex((u) => u.id.toUpperCase() === finalUser.id.toUpperCase());
@@ -2296,7 +2834,49 @@ export const apiService = {
 
     this.saveLocalSnapshot(snap);
 
-    return { snapshot: snap, savedUser: finalUser, synced, error };
+    const flat = buildProfileFlatRecord(finalUser);
+    this.enqueueGasWrite(
+      'saveProfile',
+      {
+        ...flat,
+        base64_ktp: extras?.base64Ktp || '',
+        file_name_ktp: extras?.fileNameKtp || '',
+        base64_wajah: extras?.base64Wajah || '',
+        file_name_wajah: extras?.fileNameWajah || '',
+        editor_email: extras?.editorEmail || finalUser.email || '',
+      },
+      {
+        label: `Profil ${finalUser.namaLengkap || finalUser.id}`,
+        dedupeKey: `saveProfile:${finalUser.id.toUpperCase()}`,
+        onSuccess: (res) => {
+          const json = res.data || {};
+          const serverKtp = typeof json.foto_ktp_url === 'string' ? json.foto_ktp_url : '';
+          const serverWajah = typeof json.foto_wajah_url === 'string' ? json.foto_wajah_url : '';
+          const serverTs = typeof json.timestamp === 'string' ? json.timestamp : '';
+          if (serverKtp || serverWajah || serverTs) {
+            const latest = this.loadLocalSnapshot();
+            const uIdx = latest.users.findIndex(
+              (u) => u.id.toUpperCase() === finalUser.id.toUpperCase()
+            );
+            if (uIdx >= 0) {
+              latest.users[uIdx] = {
+                ...latest.users[uIdx],
+                profil: {
+                  ...latest.users[uIdx].profil,
+                  profileUpdatedAt: serverTs || latest.users[uIdx].profil.profileUpdatedAt,
+                  fotoKtpUrl: serverKtp || latest.users[uIdx].profil.fotoKtpUrl,
+                  fotoWajahUrl: serverWajah || latest.users[uIdx].profil.fotoWajahUrl,
+                },
+              };
+              this.saveLocalSnapshot(latest);
+              emitSnapshotUpdated(latest);
+            }
+          }
+        },
+      }
+    );
+
+    return { snapshot: snap, savedUser: finalUser, synced: true };
   },
 
   /**
@@ -3024,18 +3604,25 @@ export const apiService = {
 
     const cfg = this.getConfig();
     if (cfg.gasEndpointUrl.trim()) {
-      const res = await this.postToGasIfEnabled('adminUpdateAccount', {
-        id: cleanId,
-        nama: targetName,
-        wa: cleanWa,
-        password: cleanPass,
-        actor,
-      });
-      if (!res.ok) {
+      const q = this.enqueueGasWrite(
+        'adminUpdateAccount',
+        {
+          id: cleanId,
+          nama: targetName,
+          wa: cleanWa,
+          password: cleanPass,
+          actor,
+        },
+        {
+          label: `Akun ${targetName} (${cleanId})`,
+          dedupeKey: `adminUpdateAccount:${cleanId}`,
+        }
+      );
+      if (!q.ok) {
         return {
           ok: false,
           snapshot: snap,
-          message: res.error || 'Gagal menyimpan perubahan akun.',
+          message: q.error || 'Gagal menyimpan perubahan akun.',
         };
       }
     }
@@ -3404,19 +3991,91 @@ export const apiService = {
     message?: string;
     error?: string;
   }> {
-    const res = await this.postToGasIfEnabled('saveKinerjaLaporan', payload);
-    if (res.ok && res.data) {
-      return {
-        ok: true,
-        id_laporan: String(res.data.id_laporan || ''),
-        upload_persetujuan: String(res.data.upload_persetujuan || payload.existing_file_urls || ''),
-        record: res.data.record as KinerjaReportRecord | undefined,
-        message: String(res.data.message || `Laporan bulan ${payload.bulan_laporan} berhasil dikirim.`),
-      };
+    const guard = this.checkMaintenanceWriteBlocked('saveKinerjaLaporan');
+    if (guard.blocked) {
+      return { ok: false, error: guard.error };
     }
+
+    const nowTs = nowTimestampWita();
+    const optimisticId = `LAP-${Date.now()}`;
+    const optimisticRecord: KinerjaReportRecord = {
+      timestamp: nowTs,
+      kode_laporan: `${payload.id_pengguna}-${payload.bulan_laporan}`,
+      id_laporan: optimisticId,
+      bulan_laporan: payload.bulan_laporan,
+      id_pengguna: payload.id_pengguna,
+      nama_dai: payload.nama_dai,
+      amanah: payload.amanah,
+      upload_persetujuan: payload.existing_file_urls || '',
+      a1_jml: payload.a1_jml,
+      a1_rincian: payload.a1_rincian,
+      a2_jml: payload.a2_jml,
+      a2_rincian: payload.a2_rincian,
+      a3_jml: payload.a3_jml,
+      a3_rincian: payload.a3_rincian,
+      a4_jml: payload.a4_jml,
+      a4_rincian: payload.a4_rincian,
+      a5_jml: payload.a5_jml,
+      a5_rincian: payload.a5_rincian,
+      waktu_berkantor_jam: payload.waktu_berkantor_jam,
+      sharing_dai_jml: payload.sharing_dai_jml,
+      sharing_dai_rincian: payload.sharing_dai_rincian,
+      c1_halaqah: payload.c1_halaqah,
+      c1_peserta: payload.c1_peserta,
+      c1_aktif: payload.c1_aktif,
+      c1_rincian: payload.c1_rincian,
+      c2_dirosa_halaqah: payload.c2_dirosa_halaqah,
+      c2_dirosa_peserta: payload.c2_dirosa_peserta,
+      c2_dirosa_aktif: payload.c2_dirosa_aktif,
+      c2_tahsin_halaqah: payload.c2_tahsin_halaqah,
+      c2_tahsin_peserta: payload.c2_tahsin_peserta,
+      c2_tahsin_aktif: payload.c2_tahsin_aktif,
+      c2_total_halaqah: payload.c2_total_halaqah,
+      c2_total_peserta: payload.c2_total_peserta,
+      c2_total_aktif: payload.c2_total_aktif,
+      c2_rincian: payload.c2_rincian,
+      khotbah_jumat: payload.khotbah_jumat,
+      taklim_tablig: payload.taklim_tablig,
+      silaturahmi_internal_jml: payload.silaturahmi_internal_jml,
+      silaturahmi_internal_rincian: payload.silaturahmi_internal_rincian,
+      silaturahmi_eksternal_jml: payload.silaturahmi_eksternal_jml,
+      silaturahmi_eksternal_rincian: payload.silaturahmi_eksternal_rincian,
+      kegiatan_lainnya: payload.kegiatan_lainnya,
+      marhalah: payload.marhalah,
+      nama_murabbi: payload.nama_murabbi,
+      wa_murabbi: payload.wa_murabbi,
+      ketidakhadiran_tarbiyah: payload.ketidakhadiran_tarbiyah,
+      nama_pimpinan: payload.nama_pimpinan,
+      jabatan_pimpinan: payload.jabatan_pimpinan,
+      wa_pimpinan: payload.wa_pimpinan,
+      evaluasi_pribadi: payload.evaluasi_pribadi,
+      tantangan_kategori: payload.tantangan_kategori,
+      tantangan_judul: payload.tantangan_judul,
+      tantangan_uraian: payload.tantangan_uraian,
+      kisah_kategori: payload.kisah_kategori,
+      kisah_judul: payload.kisah_judul,
+      kisah_uraian: payload.kisah_uraian,
+    };
+
+    this.enqueueGasWrite('saveKinerjaLaporan', payload, {
+      label: `Laporan Kinerja ${payload.bulan_laporan} (${payload.nama_dai || payload.id_pengguna})`,
+      dedupeKey: `kinerjaLaporan:${payload.id_pengguna}:${payload.bulan_laporan}`,
+      onSuccess: (res) => {
+        if (res.ok && res.data && res.data.record) {
+          emitDomainSyncUpdated({
+            type: 'kinerja_report',
+            record: res.data.record as KinerjaReportRecord,
+          });
+        }
+      },
+    });
+
     return {
-      ok: false,
-      error: res.error || 'Laporan kinerja belum berhasil disimpan. Silakan coba kembali.',
+      ok: true,
+      id_laporan: optimisticId,
+      upload_persetujuan: payload.existing_file_urls || '',
+      record: optimisticRecord,
+      message: `Laporan bulan ${payload.bulan_laporan} diterima dan sedang disimpan di latar belakang.`,
     };
   },
 
@@ -3456,39 +4115,72 @@ export const apiService = {
     insidentilUserIds?: string[];
     config?: KinerjaConfig;
   }): Promise<{ ok: boolean; data?: KinerjaInitData; error?: string }> {
-    const res = await this.postToGasIfEnabled('saveKinerjaConfig', payload);
-    if (res.ok && res.data) {
-      const data: KinerjaInitData = {
-        bulan: Array.isArray(res.data.bulan) ? (res.data.bulan as string[]) : [],
-        allBulan: Array.isArray(res.data.allBulan) ? (res.data.allBulan as KinerjaMonthItem[]) : [],
-        amanah: Array.isArray(res.data.amanah) ? (res.data.amanah as string[]) : [],
-        config: (res.data.config as KinerjaConfig) || {
-          nama_tombol_sukses: 'Konfirmasi ke Lajnah Dai',
-          link_tombol_sukses: '',
-          durasi_redirect: 0,
-          rutinAktif: true,
-          rutinTanggalMulai: 1,
-          rutinJamMulai: '00:00',
-          rutinTanggalSelesai: 5,
-          rutinJamSelesai: '23:59',
-          insidentilAktif: false,
-          insidentilJudul: 'Jadwal Insidentil / Susulan',
-          insidentilBuka: '',
-          insidentilTutup: '',
-          insidentilUserIds: [],
-          jadwal: [],
-          min_uraian_chars: 50,
-        },
-        serverTimeWita: String(res.data.serverTimeWita || new Date().toISOString()),
-      };
-      try {
-        localStorage.setItem('sapadai_kinerja_init_v1', JSON.stringify(data));
-      } catch {
-        // ignore
-      }
-      return { ok: true, data };
+    const guard = this.checkMaintenanceWriteBlocked('saveKinerjaConfig');
+    if (guard.blocked) {
+      return { ok: false, error: guard.error };
     }
-    return { ok: false, error: res.error || 'Gagal menyimpan pengaturan Laporan Kinerja.' };
+
+    const cached = this.loadCachedKinerjaInit();
+    const nextAllBulan = payload.allBulan || cached?.allBulan || [];
+    const nextBulan = nextAllBulan
+      .filter((b) => String(b.status || '').toLowerCase() === 'aktif')
+      .map((b) => b.nama_bulan);
+    const optimisticData: KinerjaInitData = {
+      bulan: nextBulan.length > 0 ? nextBulan : cached?.bulan || [],
+      allBulan: nextAllBulan,
+      amanah: payload.amanah || cached?.amanah || [],
+      config: payload.config || cached?.config || {
+        nama_tombol_sukses: 'Konfirmasi ke Lajnah Dai',
+        link_tombol_sukses: '',
+        durasi_redirect: 0,
+        rutinAktif: true,
+        rutinTanggalMulai: 1,
+        rutinJamMulai: '00:00',
+        rutinTanggalSelesai: 5,
+        rutinJamSelesai: '23:59',
+        insidentilAktif: false,
+        insidentilJudul: 'Jadwal Insidentil / Susulan',
+        insidentilBuka: '',
+        insidentilTutup: '',
+        insidentilUserIds: payload.insidentilUserIds || [],
+        jadwal: [],
+        min_uraian_chars: 50,
+      },
+      serverTimeWita: new Date().toISOString(),
+    };
+    try {
+      localStorage.setItem('sapadai_kinerja_init_v1', JSON.stringify(optimisticData));
+    } catch {
+      // ignore
+    }
+
+    this.enqueueGasWrite('saveKinerjaConfig', payload, {
+      label: 'Pengaturan Jadwal & Laporan Kinerja',
+      dedupeKey: 'saveKinerjaConfig',
+      onSuccess: (res) => {
+        if (res.ok && res.data) {
+          const data: KinerjaInitData = {
+            bulan: Array.isArray(res.data.bulan) ? (res.data.bulan as string[]) : optimisticData.bulan,
+            allBulan: Array.isArray(res.data.allBulan)
+              ? (res.data.allBulan as KinerjaMonthItem[])
+              : optimisticData.allBulan,
+            amanah: Array.isArray(res.data.amanah)
+              ? (res.data.amanah as string[])
+              : optimisticData.amanah,
+            config: (res.data.config as KinerjaConfig) || optimisticData.config,
+            serverTimeWita: String(res.data.serverTimeWita || new Date().toISOString()),
+          };
+          try {
+            localStorage.setItem('sapadai_kinerja_init_v1', JSON.stringify(data));
+          } catch {
+            // ignore
+          }
+          emitDomainSyncUpdated({ type: 'kinerja_init', data });
+        }
+      },
+    });
+
+    return { ok: true, data: optimisticData };
   },
 
   getCachedKinerjaScoringConfig(): KinerjaScoringConfig {
@@ -3611,73 +4303,72 @@ export const apiService = {
     } catch {
       // ignore
     }
-    const res = await this.postToGasIfEnabled('saveKinerjaScoringConfig', {
-      config: normalizedLocal,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-      actorRole: actor?.actorRole || 'super_admin',
-    });
-    if (res.ok && res.data && res.data.config) {
-      const serverCfg = res.data.config as Partial<KinerjaScoringConfig>;
-      const rawServerTariff = serverCfg.kafalahTariff as Record<string, unknown> | undefined;
-      const serverHasTariff = Boolean(rawServerTariff && typeof rawServerTariff === 'object');
-      const serverHasRincianFlag = Boolean(
-        serverHasTariff && typeof rawServerTariff?.showRincianKafalahToDai === 'boolean'
-      );
-      const normalizedServer = normalizeKinerjaScoringConfig(serverCfg);
-      const localAmanahCount = Object.keys(normalizedLocal.kafalahTariff.tunjanganAmanah || {}).length;
-      const localWilayahCount = Object.keys(normalizedLocal.kafalahTariff.tunjanganWilayah || {}).length;
-      const serverAmanahCount = Object.keys(normalizedServer.kafalahTariff.tunjanganAmanah || {}).length;
-      const serverWilayahCount = Object.keys(normalizedServer.kafalahTariff.tunjanganWilayah || {}).length;
-      const tariffMapsPreserved =
-        (localAmanahCount === 0 || serverAmanahCount > 0) &&
-        (localWilayahCount === 0 || serverWilayahCount > 0);
-      const serverSavedToSheet =
-        typeof res.data.savedToSheet === 'string' && res.data.savedToSheet.trim()
-          ? res.data.savedToSheet.trim()
-          : undefined;
+    const q = this.enqueueGasWrite(
+      'saveKinerjaScoringConfig',
+      {
+        config: normalizedLocal,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+        actorRole: actor?.actorRole || 'super_admin',
+      },
+      {
+        label: 'Bobot Penilaian & Tarif Kafalah',
+        dedupeKey: 'saveKinerjaScoringConfig',
+        onSuccess: (res) => {
+          if (res.ok && res.data && res.data.config) {
+            const serverCfg = res.data.config as Partial<KinerjaScoringConfig>;
+            const rawServerTariff = serverCfg.kafalahTariff as Record<string, unknown> | undefined;
+            const serverHasTariff = Boolean(rawServerTariff && typeof rawServerTariff === 'object');
+            const serverHasRincianFlag = Boolean(
+              serverHasTariff && typeof rawServerTariff?.showRincianKafalahToDai === 'boolean'
+            );
+            const normalizedServer = normalizeKinerjaScoringConfig(serverCfg);
+            const localAmanahCount = Object.keys(normalizedLocal.kafalahTariff.tunjanganAmanah || {}).length;
+            const localWilayahCount = Object.keys(normalizedLocal.kafalahTariff.tunjanganWilayah || {}).length;
+            const serverAmanahCount = Object.keys(normalizedServer.kafalahTariff.tunjanganAmanah || {}).length;
+            const serverWilayahCount = Object.keys(normalizedServer.kafalahTariff.tunjanganWilayah || {}).length;
+            const tariffMapsPreserved =
+              (localAmanahCount === 0 || serverAmanahCount > 0) &&
+              (localWilayahCount === 0 || serverWilayahCount > 0);
 
-      if (serverHasTariff && serverHasRincianFlag && tariffMapsPreserved) {
-        try {
-          localStorage.removeItem('sapadai_kafalah_tariff_override_v1');
-          localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(normalizedServer));
-        } catch {
-          // ignore
-        }
-        return {
-          ok: true,
-          config: normalizedServer,
-          backendNeedsRedeploy: false,
-          savedToSheet: serverSavedToSheet,
-        };
+            if (serverHasTariff && serverHasRincianFlag && tariffMapsPreserved) {
+              try {
+                localStorage.removeItem('sapadai_kafalah_tariff_override_v1');
+                localStorage.setItem(
+                  'sapadai_kinerja_scoring_config_v1',
+                  JSON.stringify(normalizedServer)
+                );
+              } catch {
+                // ignore
+              }
+              emitDomainSyncUpdated({ type: 'scoring_config', config: normalizedServer });
+            } else {
+              const mergedPreserved = normalizeKinerjaScoringConfig({
+                ...serverCfg,
+                kafalahTariff: normalizedLocal.kafalahTariff,
+              });
+              try {
+                localStorage.setItem(
+                  'sapadai_kafalah_tariff_override_v1',
+                  JSON.stringify(normalizedLocal.kafalahTariff)
+                );
+                localStorage.setItem(
+                  'sapadai_kinerja_scoring_config_v1',
+                  JSON.stringify(mergedPreserved)
+                );
+              } catch {
+                // ignore
+              }
+              emitDomainSyncUpdated({ type: 'scoring_config', config: mergedPreserved });
+            }
+          }
+        },
       }
-
-      // Server masih versi lama yang belum menyimpan showRincianKafalahToDai / Tunjangan Amanah & Wilayah:
-      // Jangan timpa perubahan yang baru saja dipilih pengguna!
-      const mergedPreserved = normalizeKinerjaScoringConfig({
-        ...serverCfg,
-        kafalahTariff: normalizedLocal.kafalahTariff,
-      });
-      try {
-        localStorage.setItem(
-          'sapadai_kafalah_tariff_override_v1',
-          JSON.stringify(normalizedLocal.kafalahTariff)
-        );
-        localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(mergedPreserved));
-      } catch {
-        // ignore
-      }
-      return {
-        ok: true,
-        config: mergedPreserved,
-        backendNeedsRedeploy: true,
-      };
+    );
+    if (!q.ok) {
+      return { ok: false, config: normalizedLocal, error: q.error };
     }
-    return {
-      ok: false,
-      config: normalizedLocal,
-      error: res.error || 'Tersimpan lokal, namun gagal menyinkronkan ke layanan pusat.',
-    };
+    return { ok: true, config: normalizedLocal, backendNeedsRedeploy: false };
   },
 
   getCachedDriveFolders(): DriveFolderEntry[] {
@@ -3731,25 +4422,34 @@ export const apiService = {
     } catch {
       // ignore
     }
-    const res = await this.postToGasIfEnabled('saveDriveFolders', {
-      folders,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-    });
-    if (res.ok && res.data && Array.isArray(res.data.folders)) {
-      const list = res.data.folders as DriveFolderEntry[];
-      try {
-        localStorage.setItem('sapadai_drive_folders_v1', JSON.stringify(list));
-      } catch {
-        // ignore
+    const q = this.enqueueGasWrite(
+      'saveDriveFolders',
+      {
+        folders,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+      },
+      {
+        label: 'Pengaturan Folder Arsip',
+        dedupeKey: 'saveDriveFolders',
+        onSuccess: (res) => {
+          if (res.ok && res.data && Array.isArray(res.data.folders)) {
+            try {
+              localStorage.setItem(
+                'sapadai_drive_folders_v1',
+                JSON.stringify(res.data.folders as DriveFolderEntry[])
+              );
+            } catch {
+              // ignore
+            }
+          }
+        },
       }
-      return { ok: true, folders: list };
+    );
+    if (!q.ok) {
+      return { ok: false, folders, error: q.error };
     }
-    return {
-      ok: false,
-      folders,
-      error: res.error || 'Perubahan belum berhasil disimpan penuh. Silakan coba lagi.',
-    };
+    return { ok: true, folders };
   },
 
   /* ==========================================================================
@@ -3825,21 +4525,47 @@ export const apiService = {
     status: 'Diterima' | 'Ditolak';
     catatan: string;
   }): Promise<{ ok: boolean; record?: KinerjaVerifikasiRecord; error?: string }> {
-    const res = await this.postToGasIfEnabled('saveKinerjaVerifikasi', payload);
-    if (res.ok && res.data && res.data.record) {
-      const rec = res.data.record as KinerjaVerifikasiRecord;
-      try {
-        const prev = this.loadCachedKinerjaVerifikasi();
-        localStorage.setItem('sapadai_kinerja_verifikasi_v1', JSON.stringify([...prev, rec]));
-      } catch {
-        // ignore
-      }
-      return { ok: true, record: rec };
+    const guard = this.checkMaintenanceWriteBlocked('saveKinerjaVerifikasi');
+    if (guard.blocked) {
+      return { ok: false, error: guard.error };
     }
-    return {
-      ok: false,
-      error: res.error || 'Gagal menyimpan hasil verifikasi laporan.',
+
+    const optimisticRec: KinerjaVerifikasiRecord = {
+      timestamp: nowTimestampWita(),
+      id_verifikator: payload.id_verifikator,
+      nama_verifikator: payload.nama_verifikator,
+      bulan_laporan: payload.bulan_laporan,
+      id_dai: payload.id_dai,
+      id_laporan: payload.id_laporan,
+      status: payload.status,
+      catatan: payload.catatan,
     };
+
+    try {
+      const prev = this.loadCachedKinerjaVerifikasi();
+      localStorage.setItem('sapadai_kinerja_verifikasi_v1', JSON.stringify([...prev, optimisticRec]));
+    } catch {
+      // ignore
+    }
+
+    this.enqueueGasWrite('saveKinerjaVerifikasi', payload, {
+      label: `Verifikasi ${payload.nama_dai || payload.id_dai} (${payload.status})`,
+      dedupeKey: `verif:${payload.id_laporan || payload.id_dai}:${payload.bulan_laporan}`,
+      onSuccess: (res) => {
+        if (res.ok && res.data && res.data.record) {
+          const rec = res.data.record as KinerjaVerifikasiRecord;
+          try {
+            const prev = this.loadCachedKinerjaVerifikasi();
+            localStorage.setItem('sapadai_kinerja_verifikasi_v1', JSON.stringify([...prev, rec]));
+          } catch {
+            // ignore
+          }
+          emitDomainSyncUpdated({ type: 'kinerja_verifikasi', record: rec });
+        }
+      },
+    });
+
+    return { ok: true, record: optimisticRec };
   },
 
   loadCachedVerifikatorAssignments(): VerifikatorAssignment[] {
@@ -3896,25 +4622,34 @@ export const apiService = {
     } catch {
       // ignore
     }
-    const res = await this.postToGasIfEnabled('saveVerifikatorAssignments', {
-      assignments,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-    });
-    if (res.ok && res.data && Array.isArray(res.data.assignments)) {
-      const list = res.data.assignments as VerifikatorAssignment[];
-      try {
-        localStorage.setItem('sapadai_verifikator_assignments_v1', JSON.stringify(list));
-      } catch {
-        // ignore
+    const q = this.enqueueGasWrite(
+      'saveVerifikatorAssignments',
+      {
+        assignments,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+      },
+      {
+        label: 'Pembagian Verifikator Laporan',
+        dedupeKey: 'saveVerifikatorAssignments',
+        onSuccess: (res) => {
+          if (res.ok && res.data && Array.isArray(res.data.assignments)) {
+            try {
+              localStorage.setItem(
+                'sapadai_verifikator_assignments_v1',
+                JSON.stringify(res.data.assignments as VerifikatorAssignment[])
+              );
+            } catch {
+              // ignore
+            }
+          }
+        },
       }
-      return { ok: true, assignments: list };
+    );
+    if (!q.ok) {
+      return { ok: false, assignments, error: q.error };
     }
-    return {
-      ok: false,
-      assignments,
-      error: res.error || 'Pembagian verifikator belum berhasil disimpan. Coba simpan ulang.',
-    };
+    return { ok: true, assignments };
   },
 
   loadCachedAdmins(): AdminAccount[] {
@@ -3955,64 +4690,107 @@ export const apiService = {
     payload: Omit<AdminAccount, 'id' | 'role'> & { id?: string },
     actor?: { actorId?: string; actorName?: string }
   ): Promise<{ ok: boolean; admin?: AdminAccount; admins: AdminAccount[]; error?: string }> {
-    const res = await this.postToGasIfEnabled('saveAdmin', {
-      ...payload,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-    });
-    if (res.ok && res.data) {
-      const list = Array.isArray(res.data.admins)
-        ? (res.data.admins as AdminAccount[])
-        : loadCachedAdminsSafe();
-      try {
-        localStorage.setItem('sapadai_admins_cache_v1', JSON.stringify(list));
-      } catch {
-        // ignore
-      }
-      const snap = this.loadLocalSnapshot();
-      const nextSnap: SapadaiStateSnapshot = { ...snap, admins: list };
-      this.saveLocalSnapshot(nextSnap);
-      return {
-        ok: true,
-        admin: res.data.admin as AdminAccount | undefined,
-        admins: list,
-      };
+    const guard = this.checkMaintenanceWriteBlocked('saveAdmin');
+    if (guard.blocked) {
+      return { ok: false, admins: loadCachedAdminsSafe(), error: guard.error };
     }
-    return {
-      ok: false,
-      admins: loadCachedAdminsSafe(),
-      error: res.error || 'Gagal menyimpan data Admin.',
+
+    const existingList = loadCachedAdminsSafe();
+    const optimisticId = payload.id || `ADM-${String(existingList.length + 1).padStart(3, '0')}`;
+    const optimisticAdmin: AdminAccount = {
+      ...payload,
+      id: optimisticId,
+      role: payload.gender === 'P' ? 'admin_muslimah' : 'admin',
+      updatedAt: nowTimestampWita(),
     };
+    const nextList = [...existingList];
+    const idx = nextList.findIndex((a) => a.id === optimisticId);
+    if (idx >= 0) nextList[idx] = optimisticAdmin;
+    else nextList.push(optimisticAdmin);
+
+    try {
+      localStorage.setItem('sapadai_admins_cache_v1', JSON.stringify(nextList));
+    } catch {
+      // ignore
+    }
+    const snap = this.loadLocalSnapshot();
+    this.saveLocalSnapshot({ ...snap, admins: nextList });
+
+    this.enqueueGasWrite(
+      'saveAdmin',
+      {
+        ...payload,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+      },
+      {
+        label: `Admin ${payload.nama || optimisticId}`,
+        dedupeKey: payload.id ? `saveAdmin:${payload.id}` : undefined,
+        onSuccess: (res) => {
+          if (res.ok && res.data && Array.isArray(res.data.admins)) {
+            const list = res.data.admins as AdminAccount[];
+            try {
+              localStorage.setItem('sapadai_admins_cache_v1', JSON.stringify(list));
+            } catch {
+              // ignore
+            }
+            const latest = this.loadLocalSnapshot();
+            const nextSnap: SapadaiStateSnapshot = { ...latest, admins: list };
+            this.saveLocalSnapshot(nextSnap);
+            emitSnapshotUpdated(nextSnap);
+          }
+        },
+      }
+    );
+
+    return { ok: true, admin: optimisticAdmin, admins: nextList };
   },
 
   async deleteAdmin(
     id: string,
     actor?: { actorId?: string; actorName?: string }
   ): Promise<{ ok: boolean; admins: AdminAccount[]; error?: string }> {
-    const res = await this.postToGasIfEnabled('deleteAdmin', {
-      id,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-    });
-    if (res.ok && res.data) {
-      const list = Array.isArray(res.data.admins)
-        ? (res.data.admins as AdminAccount[])
-        : loadCachedAdminsSafe().filter((a) => a.id !== id);
-      try {
-        localStorage.setItem('sapadai_admins_cache_v1', JSON.stringify(list));
-      } catch {
-        // ignore
-      }
-      const snap = this.loadLocalSnapshot();
-      const nextSnap: SapadaiStateSnapshot = { ...snap, admins: list };
-      this.saveLocalSnapshot(nextSnap);
-      return { ok: true, admins: list };
+    const guard = this.checkMaintenanceWriteBlocked('deleteAdmin');
+    if (guard.blocked) {
+      return { ok: false, admins: loadCachedAdminsSafe(), error: guard.error };
     }
-    return {
-      ok: false,
-      admins: loadCachedAdminsSafe(),
-      error: res.error || 'Gagal menghapus data Admin.',
-    };
+
+    const nextList = loadCachedAdminsSafe().filter((a) => a.id !== id);
+    try {
+      localStorage.setItem('sapadai_admins_cache_v1', JSON.stringify(nextList));
+    } catch {
+      // ignore
+    }
+    const snap = this.loadLocalSnapshot();
+    this.saveLocalSnapshot({ ...snap, admins: nextList });
+
+    this.enqueueGasWrite(
+      'deleteAdmin',
+      {
+        id,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+      },
+      {
+        label: 'Hapus Data Admin',
+        onSuccess: (res) => {
+          if (res.ok && res.data && Array.isArray(res.data.admins)) {
+            const list = res.data.admins as AdminAccount[];
+            try {
+              localStorage.setItem('sapadai_admins_cache_v1', JSON.stringify(list));
+            } catch {
+              // ignore
+            }
+            const latest = this.loadLocalSnapshot();
+            const nextSnap: SapadaiStateSnapshot = { ...latest, admins: list };
+            this.saveLocalSnapshot(nextSnap);
+            emitSnapshotUpdated(nextSnap);
+          }
+        },
+      }
+    );
+
+    return { ok: true, admins: nextList };
   },
 
   /* ==========================================================================
@@ -4073,6 +4851,11 @@ export const apiService = {
     kelompok: Partial<KelompokDai> & { namaKelompok: string; pjNama: string; memberIds: string[] },
     actor?: { actorId?: string; actorName?: string }
   ): Promise<{ ok: boolean; item?: KelompokDai; items: KelompokDai[]; error?: string }> {
+    const guard = this.checkMaintenanceWriteBlocked('saveKelompokDai');
+    if (guard.blocked) {
+      return { ok: false, items: this.getCachedKelompokDai(), error: guard.error };
+    }
+
     const localList = [...this.getCachedKelompokDai()];
     const cleanInput = normalizeKelompokDai(kelompok as unknown as Record<string, unknown>);
     const tempId =
@@ -4084,45 +4867,6 @@ export const apiService = {
       updatedBy: actor?.actorName || 'Super Admin',
     };
 
-    const res = await this.postToGasIfEnabled('saveKelompokDai', {
-      kelompok: {
-        ...cleanInput,
-        id: cleanInput.id || '',
-      },
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-    });
-
-    if (res.ok && res.data && Array.isArray(res.data.items)) {
-      const items = res.data.items.map((x: Record<string, unknown>) => normalizeKelompokDai(x));
-      try {
-        localStorage.setItem('sapadai_kelompok_dai_cache_v1', JSON.stringify(items));
-      } catch {
-        // ignore
-      }
-      const snap = this.loadLocalSnapshot();
-      this.saveLocalSnapshot({ ...snap, kelompokDai: items });
-      return {
-        ok: true,
-        item: res.data.item
-          ? normalizeKelompokDai(res.data.item as Record<string, unknown>)
-          : optimistic,
-        items,
-      };
-    }
-
-    // Jika endpoint GAS aktif namun gagal menyimpan, JANGAN buat data bayangan di cache lokal
-    const hasGas = Boolean(this.getConfig().gasEndpointUrl.trim());
-    if (hasGas) {
-      return {
-        ok: false,
-        items: localList,
-        error:
-          res.error ||
-          'Gagal menyimpan Kelompok Dai. Silakan coba beberapa saat lagi.',
-      };
-    }
-
     const existingIdx = localList.findIndex((x) => x.id === optimistic.id);
     if (existingIdx >= 0) localList[existingIdx] = optimistic;
     else localList.push(optimistic);
@@ -4131,34 +4875,52 @@ export const apiService = {
     } catch {
       // ignore
     }
-    return {
-      ok: true,
-      item: optimistic,
-      items: localList,
-    };
+    const snap = this.loadLocalSnapshot();
+    this.saveLocalSnapshot({ ...snap, kelompokDai: localList });
+
+    this.enqueueGasWrite(
+      'saveKelompokDai',
+      {
+        kelompok: {
+          ...cleanInput,
+          id: cleanInput.id || '',
+        },
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+      },
+      {
+        label: `Kelompok ${cleanInput.namaKelompok}`,
+        dedupeKey: cleanInput.id ? `kelompok:${cleanInput.id}` : undefined,
+        onSuccess: (res) => {
+          if (res.ok && res.data && Array.isArray(res.data.items)) {
+            const items = res.data.items.map((x: Record<string, unknown>) =>
+              normalizeKelompokDai(x)
+            );
+            try {
+              localStorage.setItem('sapadai_kelompok_dai_cache_v1', JSON.stringify(items));
+            } catch {
+              // ignore
+            }
+            const latest = this.loadLocalSnapshot();
+            this.saveLocalSnapshot({ ...latest, kelompokDai: items });
+            emitDomainSyncUpdated({ type: 'kelompok', items });
+          }
+        },
+      }
+    );
+
+    return { ok: true, item: optimistic, items: localList };
   },
 
   async deleteKelompokDai(
     id: string,
     actor?: { actorId?: string; actorName?: string }
   ): Promise<{ ok: boolean; items: KelompokDai[]; error?: string }> {
-    const res = await this.postToGasIfEnabled('deleteKelompokDai', {
-      id,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-    });
-    if (res.ok && res.data && Array.isArray(res.data.items)) {
-      const items = res.data.items.map((x: Record<string, unknown>) => normalizeKelompokDai(x));
-      try {
-        localStorage.setItem('sapadai_kelompok_dai_cache_v1', JSON.stringify(items));
-      } catch {
-        // ignore
-      }
-      const snap = this.loadLocalSnapshot();
-      this.saveLocalSnapshot({ ...snap, kelompokDai: items });
-      return { ok: true, items };
+    const guard = this.checkMaintenanceWriteBlocked('deleteKelompokDai');
+    if (guard.blocked) {
+      return { ok: false, items: this.getCachedKelompokDai(), error: guard.error };
     }
-    // Bersihkan dari cache lokal bila data memang sudah tidak ada di server/sheet
+
     const localList = this.getCachedKelompokDai().filter((x) => x.id !== id);
     try {
       localStorage.setItem('sapadai_kelompok_dai_cache_v1', JSON.stringify(localList));
@@ -4168,18 +4930,34 @@ export const apiService = {
     const snap = this.loadLocalSnapshot();
     this.saveLocalSnapshot({ ...snap, kelompokDai: localList });
 
-    const errMsg = String(res.error || '');
-    const isAlreadyMissing =
-      !this.getConfig().gasEndpointUrl.trim() ||
-      /tidak ditemukan/i.test(errMsg);
-    if (isAlreadyMissing) {
-      return { ok: true, items: localList };
-    }
-    return {
-      ok: false,
-      items: localList,
-      error: res.error || 'Gagal menghapus Kelompok Dai di server.',
-    };
+    this.enqueueGasWrite(
+      'deleteKelompokDai',
+      {
+        id,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+      },
+      {
+        label: 'Hapus Kelompok Dai',
+        onSuccess: (res) => {
+          if (res.ok && res.data && Array.isArray(res.data.items)) {
+            const items = res.data.items.map((x: Record<string, unknown>) =>
+              normalizeKelompokDai(x)
+            );
+            try {
+              localStorage.setItem('sapadai_kelompok_dai_cache_v1', JSON.stringify(items));
+            } catch {
+              // ignore
+            }
+            const latest = this.loadLocalSnapshot();
+            this.saveLocalSnapshot({ ...latest, kelompokDai: items });
+            emitDomainSyncUpdated({ type: 'kelompok', items });
+          }
+        },
+      }
+    );
+
+    return { ok: true, items: localList };
   },
 
   /* ==========================================================================
@@ -4653,144 +5431,241 @@ export const apiService = {
     rule: Omit<WaGroupAuditRule, 'id'> & { id?: string },
     actor?: { actorId?: string; actorName?: string; actorRole?: string }
   ): Promise<WaAuditConfigResponse> {
-    const res = await this.postToGasIfEnabled('saveWaGroupRule', {
-      rule,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Admin',
-      actorRole: actor?.actorRole || 'super_admin',
-    });
-    if (res.ok && res.data) {
-      const groupRules = Array.isArray(res.data.groupRules)
-        ? (res.data.groupRules as WaGroupAuditRule[])
-        : [];
-      const specialContacts = Array.isArray(res.data.specialContacts)
-        ? (res.data.specialContacts as WaSpecialContact[])
-        : [];
-      try {
-        localStorage.setItem(
-          'sapadai_wa_audit_config_v1',
-          JSON.stringify({ groupRules, specialContacts })
-        );
-      } catch {
-        // ignore
-      }
-      return { ok: true, groupRules, specialContacts };
-    }
     const cached = this.getCachedWaAuditConfig();
-    return {
-      ok: false,
-      groupRules: cached.groupRules,
-      specialContacts: cached.specialContacts,
-      error: String((res.data && res.data.error) || res.error || 'Gagal menyimpan aturan grup WA.'),
+    const optimisticRule: WaGroupAuditRule = {
+      ...rule,
+      id: rule.id || `WGR-${Date.now()}`,
     };
+    const nextRules = [...cached.groupRules];
+    const rIdx = nextRules.findIndex((r) => r.id === optimisticRule.id);
+    if (rIdx >= 0) nextRules[rIdx] = optimisticRule;
+    else nextRules.push(optimisticRule);
+    try {
+      localStorage.setItem(
+        'sapadai_wa_audit_config_v1',
+        JSON.stringify({ groupRules: nextRules, specialContacts: cached.specialContacts })
+      );
+    } catch {
+      // ignore
+    }
+
+    const q = this.enqueueGasWrite(
+      'saveWaGroupRule',
+      {
+        rule: optimisticRule,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Admin',
+        actorRole: actor?.actorRole || 'super_admin',
+      },
+      {
+        label: `Aturan Grup WA ${rule.groupName || ''}`.trim(),
+        dedupeKey: `waGroupRule:${optimisticRule.id}`,
+        onSuccess: (res) => {
+          if (res.ok && res.data) {
+            const groupRules = Array.isArray(res.data.groupRules)
+              ? (res.data.groupRules as WaGroupAuditRule[])
+              : nextRules;
+            const specialContacts = Array.isArray(res.data.specialContacts)
+              ? (res.data.specialContacts as WaSpecialContact[])
+              : cached.specialContacts;
+            try {
+              localStorage.setItem(
+                'sapadai_wa_audit_config_v1',
+                JSON.stringify({ groupRules, specialContacts })
+              );
+            } catch {
+              // ignore
+            }
+          }
+        },
+      }
+    );
+    if (!q.ok) {
+      return {
+        ok: false,
+        groupRules: cached.groupRules,
+        specialContacts: cached.specialContacts,
+        error: q.error,
+      };
+    }
+    return { ok: true, groupRules: nextRules, specialContacts: cached.specialContacts };
   },
 
   async deleteWaGroupRule(
     id: string,
     actor?: { actorId?: string; actorName?: string; actorRole?: string }
   ): Promise<WaAuditConfigResponse> {
-    const res = await this.postToGasIfEnabled('deleteWaGroupRule', {
-      id,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Admin',
-      actorRole: actor?.actorRole || 'super_admin',
-    });
-    if (res.ok && res.data) {
-      const groupRules = Array.isArray(res.data.groupRules)
-        ? (res.data.groupRules as WaGroupAuditRule[])
-        : [];
-      const specialContacts = Array.isArray(res.data.specialContacts)
-        ? (res.data.specialContacts as WaSpecialContact[])
-        : [];
-      try {
-        localStorage.setItem(
-          'sapadai_wa_audit_config_v1',
-          JSON.stringify({ groupRules, specialContacts })
-        );
-      } catch {
-        // ignore
-      }
-      return { ok: true, groupRules, specialContacts };
-    }
     const cached = this.getCachedWaAuditConfig();
-    return {
-      ok: false,
-      groupRules: cached.groupRules,
-      specialContacts: cached.specialContacts,
-      error: String((res.data && res.data.error) || res.error || 'Gagal menghapus aturan grup WA.'),
-    };
+    const nextRules = cached.groupRules.filter((r) => r.id !== id);
+    try {
+      localStorage.setItem(
+        'sapadai_wa_audit_config_v1',
+        JSON.stringify({ groupRules: nextRules, specialContacts: cached.specialContacts })
+      );
+    } catch {
+      // ignore
+    }
+
+    const q = this.enqueueGasWrite(
+      'deleteWaGroupRule',
+      {
+        id,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Admin',
+        actorRole: actor?.actorRole || 'super_admin',
+      },
+      {
+        label: 'Hapus Aturan Grup WA',
+        onSuccess: (res) => {
+          if (res.ok && res.data) {
+            const groupRules = Array.isArray(res.data.groupRules)
+              ? (res.data.groupRules as WaGroupAuditRule[])
+              : nextRules;
+            const specialContacts = Array.isArray(res.data.specialContacts)
+              ? (res.data.specialContacts as WaSpecialContact[])
+              : cached.specialContacts;
+            try {
+              localStorage.setItem(
+                'sapadai_wa_audit_config_v1',
+                JSON.stringify({ groupRules, specialContacts })
+              );
+            } catch {
+              // ignore
+            }
+          }
+        },
+      }
+    );
+    if (!q.ok) {
+      return {
+        ok: false,
+        groupRules: cached.groupRules,
+        specialContacts: cached.specialContacts,
+        error: q.error,
+      };
+    }
+    return { ok: true, groupRules: nextRules, specialContacts: cached.specialContacts };
   },
 
   async saveWaSpecialContact(
     contact: Omit<WaSpecialContact, 'id'> & { id?: string },
     actor?: { actorId?: string; actorName?: string; actorRole?: string }
   ): Promise<WaAuditConfigResponse> {
-    const res = await this.postToGasIfEnabled('saveWaSpecialContact', {
-      contact: { ...contact, wa: normalizeWhatsApp(contact.wa) },
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Admin',
-      actorRole: actor?.actorRole || 'super_admin',
-    });
-    if (res.ok && res.data) {
-      const groupRules = Array.isArray(res.data.groupRules)
-        ? (res.data.groupRules as WaGroupAuditRule[])
-        : [];
-      const specialContacts = Array.isArray(res.data.specialContacts)
-        ? (res.data.specialContacts as WaSpecialContact[])
-        : [];
-      try {
-        localStorage.setItem(
-          'sapadai_wa_audit_config_v1',
-          JSON.stringify({ groupRules, specialContacts })
-        );
-      } catch {
-        // ignore
-      }
-      return { ok: true, groupRules, specialContacts };
-    }
     const cached = this.getCachedWaAuditConfig();
-    return {
-      ok: false,
-      groupRules: cached.groupRules,
-      specialContacts: cached.specialContacts,
-      error: String((res.data && res.data.error) || res.error || 'Gagal menyimpan kontak khusus WA.'),
+    const optimisticContact: WaSpecialContact = {
+      ...contact,
+      id: contact.id || `WSC-${Date.now()}`,
+      wa: normalizeWhatsApp(contact.wa),
     };
+    const nextContacts = [...cached.specialContacts];
+    const cIdx = nextContacts.findIndex((c) => c.id === optimisticContact.id);
+    if (cIdx >= 0) nextContacts[cIdx] = optimisticContact;
+    else nextContacts.push(optimisticContact);
+    try {
+      localStorage.setItem(
+        'sapadai_wa_audit_config_v1',
+        JSON.stringify({ groupRules: cached.groupRules, specialContacts: nextContacts })
+      );
+    } catch {
+      // ignore
+    }
+
+    const q = this.enqueueGasWrite(
+      'saveWaSpecialContact',
+      {
+        contact: optimisticContact,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Admin',
+        actorRole: actor?.actorRole || 'super_admin',
+      },
+      {
+        label: `Kontak Khusus WA ${contact.nama || ''}`.trim(),
+        dedupeKey: `waSpecialContact:${optimisticContact.id}`,
+        onSuccess: (res) => {
+          if (res.ok && res.data) {
+            const groupRules = Array.isArray(res.data.groupRules)
+              ? (res.data.groupRules as WaGroupAuditRule[])
+              : cached.groupRules;
+            const specialContacts = Array.isArray(res.data.specialContacts)
+              ? (res.data.specialContacts as WaSpecialContact[])
+              : nextContacts;
+            try {
+              localStorage.setItem(
+                'sapadai_wa_audit_config_v1',
+                JSON.stringify({ groupRules, specialContacts })
+              );
+            } catch {
+              // ignore
+            }
+          }
+        },
+      }
+    );
+    if (!q.ok) {
+      return {
+        ok: false,
+        groupRules: cached.groupRules,
+        specialContacts: cached.specialContacts,
+        error: q.error,
+      };
+    }
+    return { ok: true, groupRules: cached.groupRules, specialContacts: nextContacts };
   },
 
   async deleteWaSpecialContact(
     id: string,
     actor?: { actorId?: string; actorName?: string; actorRole?: string }
   ): Promise<WaAuditConfigResponse> {
-    const res = await this.postToGasIfEnabled('deleteWaSpecialContact', {
-      id,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Admin',
-      actorRole: actor?.actorRole || 'super_admin',
-    });
-    if (res.ok && res.data) {
-      const groupRules = Array.isArray(res.data.groupRules)
-        ? (res.data.groupRules as WaGroupAuditRule[])
-        : [];
-      const specialContacts = Array.isArray(res.data.specialContacts)
-        ? (res.data.specialContacts as WaSpecialContact[])
-        : [];
-      try {
-        localStorage.setItem(
-          'sapadai_wa_audit_config_v1',
-          JSON.stringify({ groupRules, specialContacts })
-        );
-      } catch {
-        // ignore
-      }
-      return { ok: true, groupRules, specialContacts };
-    }
     const cached = this.getCachedWaAuditConfig();
-    return {
-      ok: false,
-      groupRules: cached.groupRules,
-      specialContacts: cached.specialContacts,
-      error: String((res.data && res.data.error) || res.error || 'Gagal menghapus kontak khusus WA.'),
-    };
+    const nextContacts = cached.specialContacts.filter((c) => c.id !== id);
+    try {
+      localStorage.setItem(
+        'sapadai_wa_audit_config_v1',
+        JSON.stringify({ groupRules: cached.groupRules, specialContacts: nextContacts })
+      );
+    } catch {
+      // ignore
+    }
+
+    const q = this.enqueueGasWrite(
+      'deleteWaSpecialContact',
+      {
+        id,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Admin',
+        actorRole: actor?.actorRole || 'super_admin',
+      },
+      {
+        label: 'Hapus Kontak Khusus WA',
+        onSuccess: (res) => {
+          if (res.ok && res.data) {
+            const groupRules = Array.isArray(res.data.groupRules)
+              ? (res.data.groupRules as WaGroupAuditRule[])
+              : cached.groupRules;
+            const specialContacts = Array.isArray(res.data.specialContacts)
+              ? (res.data.specialContacts as WaSpecialContact[])
+              : nextContacts;
+            try {
+              localStorage.setItem(
+                'sapadai_wa_audit_config_v1',
+                JSON.stringify({ groupRules, specialContacts })
+              );
+            } catch {
+              // ignore
+            }
+          }
+        },
+      }
+    );
+    if (!q.ok) {
+      return {
+        ok: false,
+        groupRules: cached.groupRules,
+        specialContacts: cached.specialContacts,
+        error: q.error,
+      };
+    }
+    return { ok: true, groupRules: cached.groupRules, specialContacts: nextContacts };
   },
 
   /* ==========================================================================
@@ -4858,28 +5733,28 @@ export const apiService = {
     error?: string;
   }> {
     this.saveCachedWaNotifConfig(config);
-    const res = await this.postToGasIfEnabled('saveWaNotifConfig', {
-      config,
-      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-      actorName: actor?.actorName || 'Super Admin',
-      actorRole: actor?.actorRole || 'super_admin',
-    });
-    if (res.ok && res.data && res.data.config) {
-      const saved = res.data.config as WaNotifAutomationConfig;
-      this.saveCachedWaNotifConfig(saved);
-      return {
-        ok: true,
-        config: saved,
-        triggers: res.data.triggers as
-          | { queueTriggerActive: boolean; reminderTriggerActive: boolean; totalTriggers: number }
-          | undefined,
-      };
+    const q = this.enqueueGasWrite(
+      'saveWaNotifConfig',
+      {
+        config,
+        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+        actorName: actor?.actorName || 'Super Admin',
+        actorRole: actor?.actorRole || 'super_admin',
+      },
+      {
+        label: 'Pengaturan Notifikasi WhatsApp',
+        dedupeKey: 'saveWaNotifConfig',
+        onSuccess: (res) => {
+          if (res.ok && res.data && res.data.config) {
+            this.saveCachedWaNotifConfig(res.data.config as WaNotifAutomationConfig);
+          }
+        },
+      }
+    );
+    if (!q.ok) {
+      return { ok: false, config, error: q.error };
     }
-    return {
-      ok: false,
-      config,
-      error: String((res.data && res.data.error) || res.error || 'Gagal menyimpan konfigurasi notifikasi WA ke server.'),
-    };
+    return { ok: true, config };
   },
 
   async getWaNotifQueue(

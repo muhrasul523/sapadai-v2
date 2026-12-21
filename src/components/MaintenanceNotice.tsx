@@ -10,6 +10,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { AppBrandingSettings, MaintenanceConfig } from '../types/sapadai';
+import { replaceMingguWithAhad } from '../utils/formatters';
 import { SmartLoader } from './SmartLoader';
 
 export const DEFAULT_MAINTENANCE_CONFIG: MaintenanceConfig = {
@@ -77,9 +78,9 @@ export function formatWitaEstimateLabel(value?: string): string {
       minute: '2-digit',
       hour12: false,
     });
-    return `${formatted.replace(/\./g, ':')} WITA`;
+    return `${replaceMingguWithAhad(formatted).replace(/\./g, ':')} WITA`;
   } catch {
-    return `${String(value || '').replace('T', ' ')} WITA`;
+    return `${replaceMingguWithAhad(String(value || '')).replace('T', ' ')} WITA`;
   }
 }
 

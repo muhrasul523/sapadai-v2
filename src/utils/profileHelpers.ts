@@ -75,6 +75,7 @@ export const UPDATE_PROFIL_HEADERS: string[] = [
   'foto_wajah_url',
   'alumni',
   'tahun_diutus',
+  'tanggal_tiba_tugas',
   'pendidikan_terakhir',
   'tempat_lahir',
   'tanggal_lahir',
@@ -312,38 +313,104 @@ export function getEffectiveSpouseList(user: UserAccount): SpouseProfileItem[] {
     .filter((item) => item.nama || item.wa || item.nik || item.tglLahir || item.anak > 0);
 }
 
+export interface ProfileMissingItem {
+  key: string;
+  label: string;
+  tab: 'utama' | 'alamat' | 'keluarga' | 'lainnya';
+}
+
 export function computeProfileCompleteness(user: UserAccount): {
   percent: number;
   filled: number;
   total: number;
   label: 'Lengkap' | 'Sebagian' | 'Belum Diisi';
+  missingItems: ProfileMissingItem[];
 } {
   const p = user.profil || ({} as UserAccount['profil']);
-  const checks = [
-    Boolean(user.email?.trim()),
-    Boolean((p.namaLengkapTanpaGelar || user.namaLengkap)?.trim()),
-    Boolean(p.namaSesuaiKtp?.trim()),
-    normalizeDigitsOnly(p.nik).length === 16,
-    Boolean(p.fotoKtpUrl?.trim()),
-    Boolean(p.fotoWajahUrl?.trim()),
-    Boolean((p.alumni || p.almamater)?.trim()),
-    Boolean((p.tahunDiutus || p.tahunTugasMulai)?.trim()),
-    Boolean(p.pendidikanTerakhir?.trim()),
-    Boolean(p.tempatLahir?.trim()),
-    Boolean(normalizeFlexibleDate(p.tanggalLahir)),
-    Boolean(p.domisiliProvinsi?.trim() && p.domisiliKabupaten?.trim()),
-    Boolean(p.asalProvinsi?.trim() && p.asalKabupaten?.trim()),
-    Boolean(p.jenisBpjs?.trim()),
-    Boolean(p.namaAyahKandung?.trim() && p.namaIbuKandung?.trim()),
-    Boolean(p.marhalah?.trim() && p.namaMurabbi?.trim()),
-    Boolean(p.namaPimpinan?.trim() && p.jabatanPimpinan?.trim()),
-    Boolean(p.namaBank?.trim() && p.nomorRekening?.trim() && p.namaPemilik?.trim()),
+  const items: { key: string; label: string; tab: ProfileMissingItem['tab']; ok: boolean }[] = [
+    { key: 'email', label: 'Alamat Email', tab: 'utama', ok: Boolean(user.email?.trim()) },
+    {
+      key: 'namaTanpaGelar',
+      label: 'Nama Lengkap Tanpa Gelar',
+      tab: 'utama',
+      ok: Boolean((p.namaLengkapTanpaGelar || user.namaLengkap)?.trim()),
+    },
+    { key: 'namaSesuaiKtp', label: 'Nama Sesuai KTP', tab: 'utama', ok: Boolean(p.namaSesuaiKtp?.trim()) },
+    { key: 'nik', label: 'NIK (16 Digit)', tab: 'utama', ok: normalizeDigitsOnly(p.nik).length === 16 },
+    { key: 'fotoKtp', label: 'Foto KTP', tab: 'utama', ok: Boolean(p.fotoKtpUrl?.trim()) },
+    { key: 'fotoWajah', label: 'Pas Foto Wajah', tab: 'utama', ok: Boolean(p.fotoWajahUrl?.trim()) },
+    { key: 'alumni', label: 'Alumni / Almamater', tab: 'utama', ok: Boolean((p.alumni || p.almamater)?.trim()) },
+    {
+      key: 'tahunDiutus',
+      label: 'Tahun Diutus',
+      tab: 'utama',
+      ok: Boolean((p.tahunDiutus || p.tahunTugasMulai)?.trim()),
+    },
+    {
+      key: 'tanggalTibaTugas',
+      label: 'Tanggal Tiba di Tempat Tugas',
+      tab: 'utama',
+      ok: Boolean(normalizeFlexibleDate(p.tanggalTibaTugas)),
+    },
+    {
+      key: 'pendidikanTerakhir',
+      label: 'Pendidikan Terakhir',
+      tab: 'utama',
+      ok: Boolean(p.pendidikanTerakhir?.trim()),
+    },
+    { key: 'tempatLahir', label: 'Tempat Lahir', tab: 'alamat', ok: Boolean(p.tempatLahir?.trim()) },
+    {
+      key: 'tanggalLahir',
+      label: 'Tanggal Lahir',
+      tab: 'alamat',
+      ok: Boolean(normalizeFlexibleDate(p.tanggalLahir)),
+    },
+    {
+      key: 'domisili',
+      label: 'Alamat Domisili Saat Ini',
+      tab: 'alamat',
+      ok: Boolean(p.domisiliProvinsi?.trim() && p.domisiliKabupaten?.trim()),
+    },
+    {
+      key: 'asal',
+      label: 'Alamat Asal',
+      tab: 'alamat',
+      ok: Boolean(p.asalProvinsi?.trim() && p.asalKabupaten?.trim()),
+    },
+    { key: 'jenisBpjs', label: 'Jenis BPJS', tab: 'keluarga', ok: Boolean(p.jenisBpjs?.trim()) },
+    {
+      key: 'orangTua',
+      label: 'Nama Ayah & Ibu Kandung',
+      tab: 'keluarga',
+      ok: Boolean(p.namaAyahKandung?.trim() && p.namaIbuKandung?.trim()),
+    },
+    {
+      key: 'tarbiyah',
+      label: 'Marhalah & Nama Murabbi',
+      tab: 'lainnya',
+      ok: Boolean(p.marhalah?.trim() && p.namaMurabbi?.trim()),
+    },
+    {
+      key: 'pimpinan',
+      label: 'Nama & Jabatan Pimpinan',
+      tab: 'lainnya',
+      ok: Boolean(p.namaPimpinan?.trim() && p.jabatanPimpinan?.trim()),
+    },
+    {
+      key: 'rekening',
+      label: 'Data Rekening Bank',
+      tab: 'lainnya',
+      ok: Boolean(p.namaBank?.trim() && p.nomorRekening?.trim() && p.namaPemilik?.trim()),
+    },
   ];
-  const filled = checks.filter(Boolean).length;
-  const total = checks.length;
+  const filled = items.filter((item) => item.ok).length;
+  const total = items.length;
   const percent = Math.round((filled / total) * 100);
   const label = percent >= 85 ? 'Lengkap' : percent >= 30 ? 'Sebagian' : 'Belum Diisi';
-  return { percent, filled, total, label };
+  const missingItems: ProfileMissingItem[] = items
+    .filter((item) => !item.ok)
+    .map(({ key, label: itemLabel, tab }) => ({ key, label: itemLabel, tab }));
+  return { percent, filled, total, label, missingItems };
 }
 
 /**
@@ -376,6 +443,7 @@ export function buildProfileFlatRecord(user: UserAccount): Record<string, string
     foto_wajah_url: (p.fotoWajahUrl || '').trim(),
     alumni: (p.alumni || p.almamater || '').trim(),
     tahun_diutus: String(p.tahunDiutus || p.tahunTugasMulai || '').trim(),
+    tanggal_tiba_tugas: normalizeFlexibleDate(p.tanggalTibaTugas),
     pendidikan_terakhir: (p.pendidikanTerakhir || '').trim(),
     tempat_lahir: (p.tempatLahir || '').trim().toUpperCase(),
     tanggal_lahir: normalizeFlexibleDate(p.tanggalLahir),
@@ -525,6 +593,7 @@ export function mergeFlatProfileIntoUser(
       almamater: str('alumni') || baseUser.profil?.almamater || '',
       tahunDiutus: str('tahun_diutus') || baseUser.profil?.tahunDiutus || baseUser.profil?.tahunTugasMulai || '',
       tahunTugasMulai: str('tahun_diutus') || baseUser.profil?.tahunTugasMulai || '',
+      tanggalTibaTugas: normalizeFlexibleDate(str('tanggal_tiba_tugas')) || baseUser.profil?.tanggalTibaTugas || '',
       pendidikanTerakhir: str('pendidikan_terakhir') || baseUser.profil?.pendidikanTerakhir || '',
       tempatLahir: str('tempat_lahir').toUpperCase() || baseUser.profil?.tempatLahir || '',
       tanggalLahir: normalizeFlexibleDate(str('tanggal_lahir')) || baseUser.profil?.tanggalLahir || '',

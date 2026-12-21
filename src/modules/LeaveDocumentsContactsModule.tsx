@@ -676,6 +676,8 @@ interface DocumentsModuleProps {
     renamedMap?: Record<string, string>
   ) => Promise<{ ok: boolean; error?: string }>;
   onSaveContact?: (c: ContactPerson) => Promise<void>;
+  onDeleteContact?: (contactId: string) => Promise<void>;
+  onReorderContacts?: (orderedContacts: ContactPerson[]) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
@@ -692,6 +694,8 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
   onDeleteDocument,
   onSaveCategories,
   onSaveContact,
+  onDeleteContact,
+  onReorderContacts,
   onToast,
 }) => {
   const canManage = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
@@ -1155,6 +1159,8 @@ export const DocumentsModuleView: React.FC<DocumentsModuleProps> = ({
           contacts={contacts}
           isLoading={isLoading}
           onSaveContact={onSaveContact}
+          onDeleteContact={onDeleteContact}
+          onReorderContacts={onReorderContacts}
           onToast={onToast}
         />
       </div>
@@ -2128,109 +2134,378 @@ interface ContactsModuleProps {
   contacts: ContactPerson[];
   isLoading?: boolean;
   onSaveContact: (c: ContactPerson) => Promise<void>;
+  onDeleteContact?: (contactId: string) => Promise<void>;
+  onReorderContacts?: (orderedContacts: ContactPerson[]) => Promise<void>;
   onToast: (msg: string) => void;
 }
 
-type ContactSortKey = 'nama' | 'divisi' | 'cakupan';
+const DEFAULT_CONTACT_CATEGORIES = [
+  'Lajnah Dai Pusat',
+  'Divisi Muslimah',
+  'Kafalah & Keuangan',
+  'Pelaporan & Administrasi',
+  'Layanan Teknis',
+];
+
+function getContactCategoryName(c: ContactPerson): string {
+  return String(c.kategori || c.divisi || 'Umum').trim() || 'Umum';
+}
 
 export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
   role,
   contacts,
   isLoading = false,
   onSaveContact,
+  onDeleteContact,
+  onReorderContacts,
   onToast,
 }) => {
-  const canEdit = role === 'super_admin';
+  const canEdit = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
+  const isSuperAdmin = role === 'super_admin';
+
   const [search, setSearch] = useState('');
+  const [categoryFilter, setCategoryFilter] = useState('Semua');
   const [cakupanFilter, setCakupanFilter] = useState<'Semua' | ContactPerson['cakupan']>('Semua');
   const [editing, setEditing] = useState<ContactPerson | null>(null);
+  const [customCategoryInput, setCustomCategoryInput] = useState('');
+  const [useNewCategory, setUseNewCategory] = useState(false);
   const [contactSaveState, setContactSaveState] = useState<SaveVisualState>('idle');
+  const [deletingContact, setDeletingContact] = useState<ContactPerson | null>(null);
+  const [busyId, setBusyId] = useState<string | null>(null);
+
+  // Kumpulkan semua kategori beserta urutan kategorinya
+  const allCategoryMeta = useMemo(() => {
+    const map = new Map<string, { name: string; minCatOrder: number; firstSeenIdx: number }>();
+    contacts.forEach((c, idx) => {
+      const name = getContactCategoryName(c);
+      const key = name.toLowerCase();
+      const catOrd = typeof c.urutanKategori === 'number' && c.urutanKategori > 0 ? c.urutanKategori : 9999;
+      const existing = map.get(key);
+      if (!existing) {
+        map.set(key, { name, minCatOrder: catOrd, firstSeenIdx: idx });
+      } else if (catOrd < existing.minCatOrder) {
+        existing.minCatOrder = catOrd;
+      }
+    });
+    return Array.from(map.values()).sort((a, b) => {
+      if (a.minCatOrder !== b.minCatOrder) return a.minCatOrder - b.minCatOrder;
+      return a.firstSeenIdx - b.firstSeenIdx;
+    });
+  }, [contacts]);
+
+  const existingCategoryNames = useMemo(() => {
+    const list: string[] = [];
+    const seen = new Set<string>();
+    allCategoryMeta.forEach((m) => {
+      const k = m.name.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        list.push(m.name);
+      }
+    });
+    DEFAULT_CONTACT_CATEGORIES.forEach((def) => {
+      const k = def.toLowerCase();
+      if (!seen.has(k)) {
+        seen.add(k);
+        list.push(def);
+      }
+    });
+    return list;
+  }, [allCategoryMeta]);
 
   const visibleContacts = useMemo(() => {
     const q = search.trim().toLowerCase();
     return contacts.filter((c) => {
       if (role === 'dai' && c.cakupan === 'Khusus Daiyah (Akhwat)') return false;
       if (role === 'daiyah' && c.cakupan === 'Khusus Dai (Ikhwan)') return false;
+      const catName = getContactCategoryName(c);
+      if (categoryFilter !== 'Semua' && catName.toLowerCase() !== categoryFilter.toLowerCase()) return false;
       if (cakupanFilter !== 'Semua' && c.cakupan !== cakupanFilter) return false;
       if (
         q &&
         !c.nama.toLowerCase().includes(q) &&
-        !c.jabatan.toLowerCase().includes(q) &&
-        !c.divisi.toLowerCase().includes(q) &&
+        !(c.jabatan || '').toLowerCase().includes(q) &&
+        !catName.toLowerCase().includes(q) &&
+        !(c.divisi || '').toLowerCase().includes(q) &&
         !c.whatsapp.includes(q)
       ) {
         return false;
       }
       return true;
     });
-  }, [contacts, role, cakupanFilter, search]);
+  }, [contacts, role, categoryFilter, cakupanFilter, search]);
 
-  const contactTable = useDataTable<ContactPerson, ContactSortKey>({
-    items: visibleContacts,
-    initialSortKey: 'nama',
-    initialSortDir: 'asc',
-    defaultPageSize: 20,
-    getSortValue: (c, key) => {
-      switch (key) {
-        case 'nama':
-          return c.nama;
-        case 'divisi':
-          return c.divisi;
-        case 'cakupan':
-          return c.cakupan;
-      }
-    },
-  });
+  // Kelompokkan berdasarkan kategori sesuai urutanKategori lalu urutan item
+  const groupedContacts = useMemo(() => {
+    const catRankMap = new Map<string, number>();
+    allCategoryMeta.forEach((m, idx) => catRankMap.set(m.name.toLowerCase(), idx + 1));
+
+    const groupsMap = new Map<string, { category: string; order: number; items: ContactPerson[] }>();
+    visibleContacts.forEach((c) => {
+      const catName = getContactCategoryName(c);
+      const key = catName.toLowerCase();
+      const group = groupsMap.get(key) || {
+        category: catName,
+        order: catRankMap.get(key) ?? 9999,
+        items: [],
+      };
+      group.items.push(c);
+      groupsMap.set(key, group);
+    });
+
+    const groups = Array.from(groupsMap.values()).sort((a, b) => a.order - b.order);
+    groups.forEach((g) => {
+      g.items.sort((a, b) => {
+        const ua = typeof a.urutan === 'number' && a.urutan > 0 ? a.urutan : 9999;
+        const ub = typeof b.urutan === 'number' && b.urutan > 0 ? b.urutan : 9999;
+        if (ua !== ub) return ua - ub;
+        return a.nama.localeCompare(b.nama, 'id', { sensitivity: 'base' });
+      });
+    });
+    return groups;
+  }, [visibleContacts, allCategoryMeta]);
+
+  const openAddModal = () => {
+    const defaultCat = existingCategoryNames[0] || 'Lajnah Dai Pusat';
+    setUseNewCategory(false);
+    setCustomCategoryInput('');
+    setEditing({
+      id: `CNT-${Date.now().toString().slice(-5)}`,
+      nama: '',
+      kategori: defaultCat,
+      jabatan: '',
+      divisi: defaultCat,
+      whatsapp: '',
+      jamLayanan: 'Senin–Sabtu · 08.00–16.00 WITA',
+      cakupan:
+        role === 'admin_muslimah'
+          ? 'Khusus Daiyah (Akhwat)'
+          : role === 'admin'
+            ? 'Khusus Dai (Ikhwan)'
+            : 'Publik & Umum',
+      publik: false,
+      urutan: contacts.length + 1,
+      urutanKategori: allCategoryMeta.length + 1,
+    });
+  };
+
+  const openEditModal = (c: ContactPerson) => {
+    const cat = getContactCategoryName(c);
+    setUseNewCategory(false);
+    setCustomCategoryInput('');
+    setEditing({
+      ...c,
+      kategori: cat,
+      divisi: c.divisi || cat,
+    });
+  };
 
   const handleSave = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!editing) return;
+    const finalCategory = (useNewCategory ? customCategoryInput : editing.kategori || '').trim() || 'Umum';
+    const cleanName = editing.nama.trim();
+    const cleanWa = normalizeWhatsApp(editing.whatsapp);
+    if (!cleanName || !cleanWa) {
+      onToast('Nama dan nomor WhatsApp narahubung wajib diisi.');
+      return;
+    }
+
+    // Tentukan urutanKategori sesuai daftar kategori yang ada
+    const catIdx = allCategoryMeta.findIndex((m) => m.name.toLowerCase() === finalCategory.toLowerCase());
+    const urutanKategori = catIdx >= 0 ? catIdx + 1 : allCategoryMeta.length + 1;
+
+    // Jika non-SuperAdmin mengedit kontak lama, pertahankan nilai publik aslinya
+    const existingOld = contacts.find((c) => c.id === editing.id);
+    const finalPublik = isSuperAdmin
+      ? Boolean(editing.publik)
+      : existingOld
+        ? Boolean(existingOld.publik)
+        : false;
+
+    const sameCatItems = contacts.filter(
+      (c) => c.id !== editing.id && getContactCategoryName(c).toLowerCase() === finalCategory.toLowerCase()
+    );
+    const finalUrutan =
+      existingOld && getContactCategoryName(existingOld).toLowerCase() === finalCategory.toLowerCase()
+        ? existingOld.urutan || sameCatItems.length + 1
+        : sameCatItems.length + 1;
+
     setContactSaveState('saving');
     try {
       await onSaveContact({
         ...editing,
-        whatsapp: normalizeWhatsApp(editing.whatsapp),
+        nama: cleanName,
+        kategori: finalCategory,
+        divisi: finalCategory,
+        jabatan: (editing.jabatan || '').trim(),
+        whatsapp: cleanWa,
+        jamLayanan: (editing.jamLayanan || '').trim(),
+        publik: finalPublik,
+        urutan: finalUrutan,
+        urutanKategori,
       });
       setContactSaveState('saved');
       window.setTimeout(() => {
         setContactSaveState('idle');
         setEditing(null);
-      }, 450);
-      onToast('Narahubung resmi berhasil disimpan.');
+      }, 420);
+      onToast('Narahubung berhasil disimpan.');
     } catch {
       setContactSaveState('idle');
     }
   };
 
+  const persistOrderedContacts = async (nextList: ContactPerson[], msg: string) => {
+    if (onReorderContacts) {
+      await onReorderContacts(nextList);
+    } else {
+      for (const item of nextList) {
+        await onSaveContact(item);
+      }
+    }
+    onToast(msg);
+  };
+
+  const handleMoveCategory = async (categoryName: string, direction: -1 | 1) => {
+    const names = allCategoryMeta.map((m) => m.name);
+    const idx = names.findIndex((n) => n.toLowerCase() === categoryName.toLowerCase());
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= names.length) return;
+
+    const reorderedNames = [...names];
+    const [moved] = reorderedNames.splice(idx, 1);
+    reorderedNames.splice(targetIdx, 0, moved);
+
+    const rankMap = new Map<string, number>();
+    reorderedNames.forEach((n, i) => rankMap.set(n.toLowerCase(), i + 1));
+
+    const updated = contacts.map((c) => {
+      const cat = getContactCategoryName(c);
+      return {
+        ...c,
+        kategori: cat,
+        divisi: cat,
+        urutanKategori: rankMap.get(cat.toLowerCase()) ?? 99,
+      };
+    });
+
+    setBusyId(`cat:${categoryName}`);
+    try {
+      await persistOrderedContacts(updated, `Urutan kategori "${categoryName}" diperbarui.`);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleMoveContactInCategory = async (
+    categoryName: string,
+    contactId: string,
+    direction: -1 | 1
+  ) => {
+    const catKey = categoryName.toLowerCase();
+    const catItems = contacts
+      .filter((c) => getContactCategoryName(c).toLowerCase() === catKey)
+      .sort((a, b) => {
+        const ua = typeof a.urutan === 'number' && a.urutan > 0 ? a.urutan : 9999;
+        const ub = typeof b.urutan === 'number' && b.urutan > 0 ? b.urutan : 9999;
+        if (ua !== ub) return ua - ub;
+        return a.nama.localeCompare(b.nama, 'id', { sensitivity: 'base' });
+      });
+
+    const idx = catItems.findIndex((c) => c.id === contactId);
+    const targetIdx = idx + direction;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= catItems.length) return;
+
+    const reordered = [...catItems];
+    const [moved] = reordered.splice(idx, 1);
+    reordered.splice(targetIdx, 0, moved);
+
+    const itemOrderMap = new Map<string, number>();
+    reordered.forEach((c, i) => itemOrderMap.set(c.id, i + 1));
+
+    const catRank =
+      allCategoryMeta.findIndex((m) => m.name.toLowerCase() === catKey) + 1 || 1;
+
+    const updated = contacts.map((c) => {
+      if (!itemOrderMap.has(c.id)) return c;
+      const cat = getContactCategoryName(c);
+      return {
+        ...c,
+        kategori: cat,
+        divisi: cat,
+        urutan: itemOrderMap.get(c.id)!,
+        urutanKategori: catRank,
+      };
+    });
+
+    setBusyId(contactId);
+    try {
+      await persistOrderedContacts(updated, 'Urutan narahubung diperbarui.');
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleToggleLandingVisibility = async (c: ContactPerson) => {
+    if (!isSuperAdmin) return;
+    setBusyId(c.id);
+    try {
+      const cat = getContactCategoryName(c);
+      await onSaveContact({
+        ...c,
+        kategori: cat,
+        divisi: cat,
+        publik: !c.publik,
+      });
+      onToast(
+        !c.publik
+          ? `"${c.nama}" ditampilkan di Landing Page.`
+          : `"${c.nama}" disembunyikan dari Landing Page.`
+      );
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const handleConfirmDelete = async () => {
+    if (!deletingContact || !onDeleteContact) return;
+    setBusyId(deletingContact.id);
+    try {
+      await onDeleteContact(deletingContact.id);
+      onToast(`Narahubung "${deletingContact.nama}" berhasil dihapus.`);
+      setDeletingContact(null);
+    } finally {
+      setBusyId(null);
+    }
+  };
+
+  const publicCount = contacts.filter((c) => c.publik).length;
+  const isFiltered = Boolean(search.trim()) || categoryFilter !== 'Semua' || cakupanFilter !== 'Semua';
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
             Narahubung Resmi
           </h1>
           <p className="mt-1 text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Kontak koordinasi Lajnah Dai Pusat, Divisi Muslimah, dan Bagian Kafalah dengan akses langsung WhatsApp.
+            Daftar kontak layanan yang dikelompokkan berdasarkan kategori. Klik nomor atau tombol WhatsApp untuk menghubungi langsung.
           </p>
+          {isSuperAdmin && (
+            <p className="mt-1 text-xs font-medium" style={{ color: 'var(--accent-primary)' }}>
+              {publicCount} dari {contacts.length} narahubung saat ini ditampilkan di Landing Page.
+            </p>
+          )}
         </div>
         {canEdit && (
           <button
             type="button"
-            onClick={() =>
-              setEditing({
-                id: `CNT-${Date.now().toString().slice(-3)}`,
-                nama: '',
-                jabatan: '',
-                divisi: 'Lajnah Dai DPP Wahdah Islamiyah',
-                whatsapp: '',
-                jamLayanan: 'Senin–Sabtu · 08.00–16.00 WITA',
-                cakupan: 'Publik & Umum',
-                publik: false,
-              })
-            }
+            onClick={openAddModal}
             className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-4 py-2.5 text-xs font-semibold cursor-pointer whitespace-nowrap self-start"
           >
-            <Plus className="h-4 w-4" />
+            <Plus className="h-4 w-4 shrink-0" />
             <span>Tambah Narahubung</span>
           </button>
         )}
@@ -2240,12 +2515,26 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
       <UnifiedFilterBar
         searchValue={search}
         onSearchChange={setSearch}
-        searchPlaceholder="Cari nama, jabatan, divisi, atau WA..."
+        searchPlaceholder="Cari nama, kategori, jabatan, atau nomor WA..."
         fields={[
           {
             type: 'select',
+            id: 'cnt-kategori',
+            label: 'Kategori',
+            value: categoryFilter,
+            defaultValue: 'Semua',
+            placement: 'inline',
+            options: [
+              { value: 'Semua', label: 'Semua Kategori' },
+              ...allCategoryMeta.map((m) => ({ value: m.name, label: m.name })),
+            ],
+            onChange: setCategoryFilter,
+            minWidthClass: 'min-w-[165px]',
+          },
+          {
+            type: 'select',
             id: 'cnt-cakupan',
-            label: 'Cakupan Layanan',
+            label: 'Cakupan',
             value: cakupanFilter,
             defaultValue: 'Semua',
             placement: 'inline',
@@ -2260,110 +2549,267 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
             minWidthClass: 'min-w-[165px]',
           },
         ]}
-        sort={{
-          options: [
-            { value: 'nama', label: 'Nama' },
-            { value: 'divisi', label: 'Divisi' },
-            { value: 'cakupan', label: 'Cakupan' },
-          ],
-          sortKey: contactTable.sortKey,
-          sortDir: contactTable.sortDir,
-          onChangeKey: (k) => contactTable.setSort(k as ContactSortKey, 'asc'),
-          onToggleDir: () => contactTable.toggleSort(contactTable.sortKey),
-        }}
         resultCount={visibleContacts.length}
         totalCount={contacts.length}
-        resultLabel="kontak"
+        resultLabel="narahubung"
         onResetAll={() => {
           setSearch('');
+          setCategoryFilter('Semua');
           setCakupanFilter('Semua');
         }}
       />
 
-      {isLoading && contactTable.paginatedItems.length === 0 ? (
+      {isLoading && contacts.length === 0 ? (
         <CardGridSkeleton count={4} gridClassName="grid-cols-1 md:grid-cols-2" />
+      ) : groupedContacts.length === 0 ? (
+        <div className="surface-card p-10 text-center space-y-2">
+          <p className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+            Belum ada narahubung yang cocok
+          </p>
+          <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
+            {canEdit
+              ? 'Tambahkan narahubung baru agar Dai dan Daiyah mudah berkoordinasi.'
+              : 'Belum ada data narahubung yang tersedia untuk filter ini.'}
+          </p>
+        </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-          {contactTable.paginatedItems.map((c) => (
-            <div key={c.id} className="surface-card p-5 flex flex-col justify-between gap-4">
-              <div>
-                <div className="flex items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  <span>{c.cakupan}</span>
-                  <span>{c.publik ? 'Tampil Publik' : 'Internal Portal'}</span>
-                </div>
-                <h3 className="mt-1.5 text-base font-bold" style={{ color: 'var(--text-primary)' }}>
-                  {c.nama}
-                </h3>
-                <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                  {c.jabatan} · {c.divisi}
-                </p>
-                <p className="text-xs mt-2" style={{ color: 'var(--text-muted)' }}>
-                  Jam layanan: {c.jamLayanan}
-                </p>
-              </div>
-
+        <div className="space-y-6">
+          {groupedContacts.map((group, gIdx) => (
+            <section key={group.category} className="space-y-3">
+              {/* Header Kategori + Kontrol Urutan Kategori */}
               <div
-                className="pt-3 border-t flex items-center justify-between gap-3"
+                className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b"
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
-                <span className="font-mono-code text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
-                  {formatWhatsAppDisplay(c.whatsapp)}
-                </span>
-                <div className="flex items-center gap-2">
-                  {canEdit && (
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <span
+                    className="inline-flex h-6 min-w-6 items-center justify-center rounded-lg px-2 text-[11px] font-bold tabular-nums"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent-primary)',
+                    }}
+                  >
+                    {gIdx + 1}
+                  </span>
+                  <h2
+                    className="text-sm sm:text-base font-extrabold tracking-tight truncate"
+                    style={{ color: 'var(--text-primary)' }}
+                  >
+                    {group.category}
+                  </h2>
+                  <span
+                    className="text-[11px] font-semibold tabular-nums"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    ({group.items.length} kontak)
+                  </span>
+                </div>
+
+                {canEdit && !isFiltered && groupedContacts.length > 1 && (
+                  <div className="flex items-center gap-1">
+                    <span className="text-[11px] mr-1 hidden sm:inline" style={{ color: 'var(--text-muted)' }}>
+                      Urutan kategori:
+                    </span>
                     <button
                       type="button"
-                      onClick={() => setEditing(c)}
-                      className="p-2 rounded-lg border cursor-pointer"
+                      disabled={gIdx === 0 || busyId !== null}
+                      onClick={() => handleMoveCategory(group.category, -1)}
+                      className="p-1.5 rounded-lg border cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
                       style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
-                      title="Edit Narahubung"
+                      title="Naikkan urutan kategori"
                     >
-                      <Edit3 className="h-3.5 w-3.5" />
+                      <ArrowUp className="h-3.5 w-3.5" />
                     </button>
-                  )}
-                  <a
-                    href={getWhatsAppUrl(
-                      c.whatsapp,
-                      `Assalamu'alaikum warahmatullahi wabarakatuh, saya ingin berkoordinasi melalui layanan SAPADAI.`
-                    )}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap"
-                  >
-                    <MessageCircle className="h-3.5 w-3.5" />
-                    <span>Chat WhatsApp</span>
-                  </a>
-                </div>
+                    <button
+                      type="button"
+                      disabled={gIdx === groupedContacts.length - 1 || busyId !== null}
+                      onClick={() => handleMoveCategory(group.category, 1)}
+                      className="p-1.5 rounded-lg border cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                      style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                      title="Turunkan urutan kategori"
+                    >
+                      <ArrowDown className="h-3.5 w-3.5" />
+                    </button>
+                  </div>
+                )}
               </div>
-            </div>
+
+              {/* Daftar Narahubung dalam Kategori */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                {group.items.map((c, cIdx) => {
+                  const waHref = getWhatsAppUrl(
+                    c.whatsapp,
+                    `Assalamu'alaikum warahmatullahi wabarakatuh, saya ingin berkoordinasi melalui layanan SAPADAI.`
+                  );
+                  return (
+                    <div
+                      key={c.id}
+                      className="surface-card p-4 sm:p-5 flex flex-col justify-between gap-3.5"
+                    >
+                      <div className="space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <h3
+                                className="text-sm sm:text-base font-bold leading-snug"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {c.nama}
+                              </h3>
+                              {c.publik && (
+                                <span
+                                  className="inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold border"
+                                  style={{
+                                    backgroundColor: 'var(--status-success-bg)',
+                                    borderColor: 'var(--status-success-border)',
+                                    color: 'var(--status-success-text)',
+                                  }}
+                                >
+                                  <Eye className="h-2.5 w-2.5" />
+                                  <span>Landing Page</span>
+                                </span>
+                              )}
+                            </div>
+                            {c.jabatan && (
+                              <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                                {c.jabatan}
+                              </p>
+                            )}
+                          </div>
+
+                          {canEdit && (
+                            <div className="flex items-center gap-1 shrink-0">
+                              {!isFiltered && group.items.length > 1 && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={cIdx === 0 || busyId !== null}
+                                    onClick={() => handleMoveContactInCategory(group.category, c.id, -1)}
+                                    className="p-1.5 rounded-lg border cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                                    title="Pindah ke atas"
+                                  >
+                                    <ArrowUp className="h-3.5 w-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={cIdx === group.items.length - 1 || busyId !== null}
+                                    onClick={() => handleMoveContactInCategory(group.category, c.id, 1)}
+                                    className="p-1.5 rounded-lg border cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+                                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                                    title="Pindah ke bawah"
+                                  >
+                                    <ArrowDown className="h-3.5 w-3.5" />
+                                  </button>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(c)}
+                                className="p-1.5 rounded-lg border cursor-pointer"
+                                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                                title="Edit Narahubung"
+                              >
+                                <Edit3 className="h-3.5 w-3.5" />
+                              </button>
+                              {onDeleteContact && (
+                                <button
+                                  type="button"
+                                  onClick={() => setDeletingContact(c)}
+                                  className="p-1.5 rounded-lg border cursor-pointer text-red-600"
+                                  style={{ borderColor: 'var(--border-subtle)' }}
+                                  title="Hapus Narahubung"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          <span>{c.cakupan}</span>
+                          {c.jamLayanan && (
+                            <>
+                              <span>·</span>
+                              <span>{c.jamLayanan}</span>
+                            </>
+                          )}
+                        </div>
+
+                        {isSuperAdmin && (
+                          <div className="pt-1">
+                            <button
+                              type="button"
+                              disabled={busyId === c.id}
+                              onClick={() => handleToggleLandingVisibility(c)}
+                              className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer transition hover:opacity-85 disabled:opacity-50"
+                              style={{
+                                borderColor: c.publik
+                                  ? 'var(--status-success-border)'
+                                  : 'var(--border-subtle)',
+                                backgroundColor: c.publik
+                                  ? 'var(--status-success-bg)'
+                                  : 'var(--bg-surface-muted)',
+                                color: c.publik
+                                  ? 'var(--status-success-text)'
+                                  : 'var(--text-secondary)',
+                              }}
+                            >
+                              {c.publik ? (
+                                <>
+                                  <Check className="h-3 w-3 shrink-0" />
+                                  <span>Tampil di Landing Page</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Eye className="h-3 w-3 shrink-0" />
+                                  <span>Tampilkan di Landing Page</span>
+                                </>
+                              )}
+                            </button>
+                          </div>
+                        )}
+                      </div>
+
+                      <div
+                        className="pt-3 border-t flex flex-wrap items-center justify-between gap-2.5"
+                        style={{ borderColor: 'var(--border-subtle)' }}
+                      >
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="font-mono-code text-xs font-bold hover:underline underline-offset-2"
+                          style={{ color: 'var(--accent-primary)' }}
+                        >
+                          {formatWhatsAppDisplay(c.whatsapp)}
+                        </a>
+                        <a
+                          href={waHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="btn-primary inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0"
+                        >
+                          <MessageCircle className="h-3.5 w-3.5 shrink-0" />
+                          <span>Chat WhatsApp</span>
+                        </a>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </section>
           ))}
-          {contactTable.totalItems === 0 && (
-            <div className="surface-card p-10 md:col-span-2 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-              Tidak ada narahubung yang cocok dengan filter ini.
-            </div>
-          )}
         </div>
       )}
 
-      <div className="surface-card overflow-hidden">
-        <TablePagination
-          page={contactTable.page}
-          totalPages={contactTable.totalPages}
-          pageSize={contactTable.pageSize}
-          totalItems={contactTable.totalItems}
-          startIndex={contactTable.startIndex}
-          endIndex={contactTable.endIndex}
-          onPageChange={contactTable.setPage}
-          onPageSizeChange={contactTable.setPageSize}
-          itemLabel="narahubung"
-        />
-      </div>
-
+      {/* Modal Tambah / Edit Narahubung */}
       <AppModal
         open={Boolean(editing)}
         onClose={() => setEditing(null)}
         maxWidthClass="max-w-md"
-        title="Kelola Narahubung"
+        title={editing && contacts.some((x) => x.id === editing.id) ? 'Edit Narahubung' : 'Tambah Narahubung'}
         onSubmit={handleSave}
         footer={
           <div className="flex justify-end gap-2">
@@ -2386,29 +2832,66 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
         }
       >
         {editing && (
-          <div className="space-y-3 text-xs">
+          <div className="space-y-3.5 text-xs">
+            {/* Kategori */}
             <div>
-              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Nama / Unit Layanan</label>
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <label className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  Kategori <span className="text-red-500">*</span>
+                </label>
+                <button
+                  type="button"
+                  onClick={() => setUseNewCategory((prev) => !prev)}
+                  className="text-[11px] font-semibold underline underline-offset-2 cursor-pointer"
+                  style={{ color: 'var(--accent-primary)' }}
+                >
+                  {useNewCategory ? 'Pilih kategori yang ada' : '+ Buat kategori baru'}
+                </button>
+              </div>
+              {useNewCategory ? (
+                <input
+                  type="text"
+                  required
+                  value={customCategoryInput}
+                  onChange={(e) => setCustomCategoryInput(e.target.value)}
+                  placeholder="Contoh: Layanan Kafalah, Divisi Muslimah..."
+                  className="input-field w-full px-3 py-2"
+                />
+              ) : (
+                <select
+                  value={editing.kategori || existingCategoryNames[0] || ''}
+                  onChange={(e) =>
+                    setEditing({ ...editing, kategori: e.target.value, divisi: e.target.value })
+                  }
+                  className="input-field w-full px-3 py-2"
+                >
+                  {existingCategoryNames.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+              )}
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Nama Narahubung <span className="text-red-500">*</span>
+              </label>
               <input
                 type="text"
                 required
                 value={editing.nama}
                 onChange={(e) => setEditing({ ...editing, nama: e.target.value })}
+                placeholder="Contoh: Ust. Ahmad / Admin Layanan Dai"
                 className="input-field w-full px-3 py-2"
               />
             </div>
+
             <div>
-              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Jabatan / Peran</label>
-              <input
-                type="text"
-                required
-                value={editing.jabatan}
-                onChange={(e) => setEditing({ ...editing, jabatan: e.target.value })}
-                className="input-field w-full px-3 py-2"
-              />
-            </div>
-            <div>
-              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Nomor WhatsApp (otomatis 628...)</label>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Nomor WhatsApp <span className="text-red-500">*</span>
+              </label>
               <input
                 type="text"
                 required
@@ -2419,33 +2902,104 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
               />
               {editing.whatsapp && (
                 <p className="mt-1 font-mono-code text-[11px]" style={{ color: 'var(--accent-primary)' }}>
-                  Tersimpan: {normalizeWhatsApp(editing.whatsapp)}
+                  Format tersimpan: {normalizeWhatsApp(editing.whatsapp)}
                 </p>
               )}
             </div>
+
             <div>
-              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Cakupan Layanan</label>
-              <select
-                value={editing.cakupan}
-                onChange={(e) => setEditing({ ...editing, cakupan: e.target.value as ContactPerson['cakupan'] })}
-                className="input-field w-full px-3 py-2"
-              >
-                <option value="Publik & Umum">Publik & Umum</option>
-                <option value="Khusus Dai (Ikhwan)">Khusus Dai (Ikhwan)</option>
-                <option value="Khusus Daiyah (Akhwat)">Khusus Daiyah (Akhwat)</option>
-                <option value="Administrasi & Kafalah">Administrasi & Kafalah</option>
-              </select>
-            </div>
-            <label className="flex items-center gap-2 pt-1 cursor-pointer" style={{ color: 'var(--text-primary)' }}>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Jabatan / Keterangan (Opsional)
+              </label>
               <input
-                type="checkbox"
-                checked={editing.publik}
-                onChange={(e) => setEditing({ ...editing, publik: e.target.checked })}
+                type="text"
+                value={editing.jabatan}
+                onChange={(e) => setEditing({ ...editing, jabatan: e.target.value })}
+                placeholder="Contoh: Koordinator Pelaporan & Verifikasi"
+                className="input-field w-full px-3 py-2"
               />
-              <span>Tampilkan di halaman Publik (tanpa login)</span>
-            </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                  Cakupan Layanan
+                </label>
+                <select
+                  value={editing.cakupan}
+                  onChange={(e) =>
+                    setEditing({ ...editing, cakupan: e.target.value as ContactPerson['cakupan'] })
+                  }
+                  className="input-field w-full px-3 py-2"
+                >
+                  <option value="Publik & Umum">Publik &amp; Umum</option>
+                  <option value="Khusus Dai (Ikhwan)">Khusus Dai (Ikhwan)</option>
+                  <option value="Khusus Daiyah (Akhwat)">Khusus Daiyah (Akhwat)</option>
+                  <option value="Administrasi & Kafalah">Administrasi &amp; Kafalah</option>
+                </select>
+              </div>
+              <div>
+                <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                  Jam Layanan (Opsional)
+                </label>
+                <input
+                  type="text"
+                  value={editing.jamLayanan}
+                  onChange={(e) => setEditing({ ...editing, jamLayanan: e.target.value })}
+                  placeholder="Senin–Sabtu · 08.00–16.00 WITA"
+                  className="input-field w-full px-3 py-2"
+                />
+              </div>
+            </div>
+
+            {isSuperAdmin && (
+              <label
+                className="flex items-center gap-2.5 pt-2 border-t cursor-pointer"
+                style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+              >
+                <input
+                  type="checkbox"
+                  checked={editing.publik}
+                  onChange={(e) => setEditing({ ...editing, publik: e.target.checked })}
+                />
+                <span className="font-semibold">Tampilkan di Landing Page (halaman utama tanpa login)</span>
+              </label>
+            )}
           </div>
         )}
+      </AppModal>
+
+      {/* Modal Konfirmasi Hapus Narahubung */}
+      <AppModal
+        open={Boolean(deletingContact)}
+        onClose={() => setDeletingContact(null)}
+        maxWidthClass="max-w-sm"
+        title="Hapus Narahubung"
+        footer={
+          <div className="flex justify-end gap-2">
+            <button
+              type="button"
+              onClick={() => setDeletingContact(null)}
+              className="rounded-xl border px-4 py-2 text-xs font-semibold cursor-pointer"
+              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmDelete}
+              disabled={busyId !== null}
+              className="rounded-xl px-4 py-2 text-xs font-bold text-white bg-red-600 hover:bg-red-700 cursor-pointer disabled:opacity-50"
+            >
+              Ya, Hapus
+            </button>
+          </div>
+        }
+      >
+        <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+          Apakah Anda yakin ingin menghapus narahubung{' '}
+          <strong style={{ color: 'var(--text-primary)' }}>{deletingContact?.nama}</strong>?
+        </p>
       </AppModal>
     </div>
   );

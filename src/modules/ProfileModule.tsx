@@ -56,7 +56,12 @@ import type {
   SpouseProfileItem,
   UserAccount,
 } from '../types/sapadai';
-import { formatNumberId, normalizeWhatsApp } from '../utils/formatters';
+import {
+  computeMasaPengabdian,
+  formatDateId,
+  formatNumberId,
+  normalizeWhatsApp,
+} from '../utils/formatters';
 import { getGenderTerms } from '../utils/genderLabels';
 import {
   buildDaiKelompokMap,
@@ -97,6 +102,7 @@ interface ProfileFormDraft {
   fotoWajahUrl: string;
   alumni: string;
   tahunDiutus: string;
+  tanggalTibaTugas: string;
   pendidikanTerakhir: string;
   tempatLahir: string;
   tanggalLahir: string;
@@ -138,6 +144,7 @@ function createDraftFromUser(user: UserAccount): ProfileFormDraft {
     fotoWajahUrl: p.fotoWajahUrl || '',
     alumni: p.alumni || p.almamater || '',
     tahunDiutus: p.tahunDiutus || p.tahunTugasMulai || '',
+    tanggalTibaTugas: normalizeFlexibleDate(p.tanggalTibaTugas),
     pendidikanTerakhir: p.pendidikanTerakhir || '',
     tempatLahir: (p.tempatLahir || '').toUpperCase(),
     tanggalLahir: normalizeFlexibleDate(p.tanggalLahir),
@@ -238,6 +245,7 @@ function applyDraftToUser(user: UserAccount, draft: ProfileFormDraft): UserAccou
       almamater: draft.alumni,
       tahunDiutus: draft.tahunDiutus,
       tahunTugasMulai: draft.tahunDiutus,
+      tanggalTibaTugas: normalizeFlexibleDate(draft.tanggalTibaTugas),
       pendidikanTerakhir: draft.pendidikanTerakhir,
       tempatLahir: draft.tempatLahir.trim().toUpperCase(),
       tanggalLahir: normalizeFlexibleDate(draft.tanggalLahir),
@@ -1083,8 +1091,8 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
             />
           </div>
 
-          {/* Pendidikan & Alumni */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 pt-1">
+          {/* Pendidikan, Alumni & Masa Pengabdian */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
             <div>
               <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
                 Alumni / Jalur Kaderisasi <span className="text-red-500">*</span>
@@ -1129,6 +1137,42 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
               {errors.tahunDiutus && (
                 <p className="mt-1 text-[11px] font-semibold text-red-600">{errors.tahunDiutus}</p>
               )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Tanggal Tiba di Tempat Tugas
+              </label>
+              <input
+                type="date"
+                value={draft.tanggalTibaTugas}
+                onChange={(e) => {
+                  setDraft({ ...draft, tanggalTibaTugas: e.target.value });
+                  clearError('tanggalTibaTugas');
+                }}
+                className="input-field w-full px-3 py-2.5 text-sm tabular-nums"
+              />
+              <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                Jika sudah lama sekali, tanggal dapat diperkirakan.
+              </p>
+              {(() => {
+                const masa = computeMasaPengabdian(draft.tanggalTibaTugas);
+                if (!masa.valid) return null;
+                return (
+                  <div
+                    className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-semibold tabular-nums"
+                    style={{
+                      backgroundColor: 'var(--accent-soft)',
+                      borderColor: 'var(--border-subtle)',
+                      color: 'var(--accent-primary)',
+                    }}
+                  >
+                    <span>Masa Pengabdian:</span>
+                    <span className="font-bold">{masa.daysLabel}</span>
+                    {masa.detailLabel && <span className="opacity-85">({masa.detailLabel})</span>}
+                  </div>
+                );
+              })()}
             </div>
 
             <div>
@@ -2085,6 +2129,18 @@ const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({
             <Row label="Email" value={user.email} />
             <Row label="Alumni" value={p.alumni || p.almamater} />
             <Row label="Tahun Diutus" value={p.tahunDiutus || p.tahunTugasMulai} mono />
+            <Row
+              label="Tanggal Tiba Tugas"
+              value={p.tanggalTibaTugas ? formatDateId(p.tanggalTibaTugas) : '-'}
+              mono
+            />
+            <Row
+              label="Masa Pengabdian"
+              value={(() => {
+                const m = computeMasaPengabdian(p.tanggalTibaTugas);
+                return m.valid ? `${m.daysLabel}${m.detailLabel ? ` (${m.detailLabel})` : ''}` : '-';
+              })()}
+            />
             <Row label="Pendidikan Terakhir" value={p.pendidikanTerakhir} />
           </div>
 

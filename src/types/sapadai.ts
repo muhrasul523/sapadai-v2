@@ -141,6 +141,7 @@ export type MenuKey =
   | 'perizinan'
   | 'dokumen'
   | 'narahubung'
+  | 'galeri_landing'
   | 'kelola_akun'
   | 'rekening_berkah'
   | 'riwayat_aktivitas'
@@ -347,6 +348,7 @@ export interface UserAccount {
     fotoWajahUrl?: string;
     alumni?: string;
     tahunDiutus?: string;
+    tanggalTibaTugas?: string;
     tempatLahir: string;
     tanggalLahir: string;
     nik: string;
@@ -860,12 +862,60 @@ export interface DocumentItem {
 export interface ContactPerson {
   id: string;
   nama: string;
+  kategori?: string;
   jabatan: string;
   divisi: string;
   whatsapp: string; // normalized 628...
   jamLayanan: string;
   cakupan: 'Publik & Umum' | 'Khusus Dai (Ikhwan)' | 'Khusus Daiyah (Akhwat)' | 'Administrasi & Kafalah';
   publik: boolean;
+  urutan?: number;
+  urutanKategori?: number;
+}
+
+export interface LandingPhotoItem {
+  id: string;
+  url: string;
+  caption: string;
+  active: boolean;
+  urutan: number;
+  uploadedBy?: string;
+  uploadedAt?: string;
+}
+
+export interface LandingPhotosConfig {
+  mode: 'sequential' | 'random';
+  intervalSec: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface PublicLandingKaryaItem {
+  key: 'a1_jml' | 'a2_jml' | 'a3_jml' | 'a4_jml' | 'a5_jml';
+  kode: string;
+  label: string;
+  satuan: string;
+  total: number;
+}
+
+export interface PublicLandingStats {
+  daiAktifTotal: number;
+  daiAktifIkhwan: number;
+  daiAktifAkhwat: number;
+  provinsiCount: number;
+  kabupatenCount: number;
+  periodeLaporan: string;
+  jumlahPelaporPeriode: number;
+  tarbiyahHalaqah: number;
+  tarbiyahPeserta: number;
+  dirosaHalaqah: number;
+  dirosaPeserta: number;
+  tahsinHalaqah: number;
+  tahsinPeserta: number;
+  tahsinDirosaHalaqah: number;
+  tahsinDirosaPeserta: number;
+  karyaUnggulan: PublicLandingKaryaItem[];
+  updatedAt?: string;
 }
 
 export interface BackendConfig {
@@ -904,6 +954,9 @@ export interface SapadaiStateSnapshot {
   documents: DocumentItem[];
   documentCategories?: DocumentCategoryItem[];
   contacts: ContactPerson[];
+  landingPhotos?: LandingPhotoItem[];
+  landingPhotosConfig?: LandingPhotosConfig;
+  publicStats?: PublicLandingStats;
   branding?: AppBrandingSettings;
   maintenanceConfig?: MaintenanceConfig;
   activityLogs?: ActivityLogItem[];

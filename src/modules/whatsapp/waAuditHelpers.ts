@@ -369,15 +369,19 @@ export function interpolateWaTemplate(
   data: WaTemplateVarData
 ): string {
   const now = new Date();
-  const tanggalHariIni = now.toLocaleDateString('id-ID', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-  });
-  const bulanIni = now.toLocaleDateString('id-ID', {
-    month: 'long',
-    year: 'numeric',
-  });
+  const tanggalHariIni = now
+    .toLocaleDateString('id-ID', {
+      day: 'numeric',
+      month: 'long',
+      year: 'numeric',
+    })
+    .replace(/\bMinggu\b/g, 'Ahad');
+  const bulanIni = now
+    .toLocaleDateString('id-ID', {
+      month: 'long',
+      year: 'numeric',
+    })
+    .replace(/\bMinggu\b/g, 'Ahad');
   const wilayahFallback =
     data.wilayah ||
     [data.kecamatan, data.kabupaten, data.provinsi].filter((x) => x && x !== '-').join(', ') ||

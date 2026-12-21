@@ -355,7 +355,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
                       {isMaintenanceBlockLogin
-                        ? 'Masuk Pengelola (Super Admin)'
+                        ? 'Masuk Pengelola'
                         : 'Metode Masuk Akun'}
                     </span>
                     <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>

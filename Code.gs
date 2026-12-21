@@ -116,7 +116,7 @@ var SAPADAI_SHEETS = {
   Update_Profil: [
     'timestamp', 'dai_id', 'nama_lengkap_beserta_gelar', 'nama_lengkap_tanpa_gelar',
     'nama_sesuai_ktp', 'gelar_depan', 'gelar_belakang', 'nik', 'email',
-    'foto_ktp_url', 'foto_wajah_url', 'alumni', 'tahun_diutus', 'pendidikan_terakhir',
+    'foto_ktp_url', 'foto_wajah_url', 'alumni', 'tahun_diutus', 'tanggal_tiba_tugas', 'pendidikan_terakhir',
     'tempat_lahir', 'tanggal_lahir', 'domisili_prov_id', 'domisili_prov',
     'domisili_kabkota_id', 'domisili_kabkota', 'domisili_kec_id', 'domisili_kec',
     'domisili_desakel_id', 'domisili_desakel', 'asal_prov_id', 'asal_prov',
@@ -273,10 +273,15 @@ var OFFICIAL_UNITS_SEED = [
   ['199', 'Eksternal']
 ];
 
+var _reqCachedSpreadsheet_ = null;
+var _waEnqueuedInThisRequest_ = 0;
+
 function getSpreadsheet_() {
+  if (_reqCachedSpreadsheet_) return _reqCachedSpreadsheet_;
   var props = PropertiesService.getScriptProperties();
   var id = props.getProperty('SPREADSHEET_ID');
-  return id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  _reqCachedSpreadsheet_ = id ? SpreadsheetApp.openById(id) : SpreadsheetApp.getActiveSpreadsheet();
+  return _reqCachedSpreadsheet_;
 }
 
 function getProp_(key, fallback) {
@@ -1788,11 +1793,13 @@ function mergeSdmAndPenempatan_(opts) {
         var cId = profHm.map.dai_id;
         var cNama = profHm.map.nama_lengkap_tanpa_gelar;
         var cTahun = profHm.map.tahun_diutus;
+        var cTiba = profHm.map.tanggal_tiba_tugas;
         if (cId !== undefined && cNama !== undefined) {
           var lastR = profLiteSheet.getLastRow() - 1;
           var idsCol = profLiteSheet.getRange(2, cId + 1, lastR, 1).getDisplayValues();
           var namesCol = profLiteSheet.getRange(2, cNama + 1, lastR, 1).getDisplayValues();
           var yearsCol = cTahun !== undefined ? profLiteSheet.getRange(2, cTahun + 1, lastR, 1).getDisplayValues() : null;
+          var tibaCol = cTiba !== undefined ? profLiteSheet.getRange(2, cTiba + 1, lastR, 1).getDisplayValues() : null;
           for (var pi = 0; pi < idsCol.length; pi++) {
             var pDid = String(idsCol[pi][0] || '').trim();
             var pNama = cleanSheetText_(namesCol[pi][0]);
@@ -1808,6 +1815,13 @@ function mergeSdmAndPenempatan_(opts) {
                   if (!byId[pDid].profil || typeof byId[pDid].profil !== 'object') byId[pDid].profil = {};
                   byId[pDid].profil.tahunDiutus = pYr;
                   byId[pDid].tahunAngkatan = pYr;
+                }
+              }
+              if (tibaCol && tibaCol[pi]) {
+                var pTiba = cleanSheetText_(tibaCol[pi][0]);
+                if (pTiba) {
+                  if (!byId[pDid].profil || typeof byId[pDid].profil !== 'object') byId[pDid].profil = {};
+                  byId[pDid].profil.tanggalTibaTugas = pTiba;
                 }
               }
             }
@@ -1940,6 +1954,7 @@ function applyUpdateProfilRowToUser_(user, pr) {
   p.almamater = p.alumni;
   p.tahunDiutus = s('tahun_diutus') || p.tahunDiutus || p.tahunTugasMulai || '';
   p.tahunTugasMulai = p.tahunDiutus;
+  p.tanggalTibaTugas = s('tanggal_tiba_tugas') || p.tanggalTibaTugas || '';
   p.pendidikanTerakhir = s('pendidikan_terakhir') || p.pendidikanTerakhir || '';
   p.tempatLahir = s('tempat_lahir') || p.tempatLahir || '';
   p.tanggalLahir = s('tanggal_lahir') || p.tanggalLahir || '';
@@ -2014,6 +2029,8 @@ function readInformasiPublikForApp_(includeOgDataUrl) {
   var docCategories = [];
   var contacts = [];
   var customUnits = [];
+  var landingPhotos = [];
+  var landingPhotosConfig = { mode: 'sequential', intervalSec: 5 };
   var branding = null;
 
   rows.forEach(function(r) {
@@ -2043,16 +2060,47 @@ function readInformasiPublikForApp_(includeOgDataUrl) {
         });
       }
     } else if (tipe === 'NARAHUBUNG') {
+      var divisiOrCat = String(r.deskripsiAtauDivisi || '').trim() || 'Umum';
+      var parsedUrutan = Number(r.formatFile) || 0;
+      var parsedUrutanKat = Number(r.ukuranFile) || 0;
       contacts.push({
         id: String(r.id || ''),
         nama: String(r.judulAtauNama || ''),
+        kategori: divisiOrCat,
         jabatan: String(r.kategoriAtauJabatan || ''),
-        divisi: String(r.deskripsiAtauDivisi || ''),
+        divisi: divisiOrCat,
         whatsapp: normalizeWhatsApp_(r.nomorAtauWa || ''),
         jamLayanan: String(r.visibilityAtauJam || ''),
         cakupan: String(r.fileUrlAtauCakupan || 'Publik & Umum'),
-        publik: String(r.publikAtauPengunggah).toLowerCase() !== 'false'
+        publik: String(r.publikAtauPengunggah).toLowerCase() !== 'false',
+        urutan: parsedUrutan > 0 ? parsedUrutan : (contacts.length + 1),
+        urutanKategori: parsedUrutanKat > 0 ? parsedUrutanKat : 99
       });
+    } else if (tipe === 'LANDING_PHOTO') {
+      var photoUrl = String(r.fileUrlAtauCakupan || '').trim();
+      if (photoUrl) {
+        landingPhotos.push({
+          id: String(r.id || ('LPH-' + (landingPhotos.length + 1))),
+          url: photoUrl,
+          caption: String(r.judulAtauNama || '').trim(),
+          active: String(r.visibilityAtauJam || 'true').toLowerCase() !== 'false',
+          urutan: Number(r.formatFile) || (landingPhotos.length + 1),
+          uploadedBy: String(r.publikAtauPengunggah || '').trim(),
+          uploadedAt: formatDateIso_(r.updatedAt)
+        });
+      }
+    } else if (tipe === 'LANDING_PHOTO_CONFIG') {
+      try {
+        var parsedCfg = JSON.parse(String(r.deskripsiAtauDivisi || '{}'));
+        if (parsedCfg && typeof parsedCfg === 'object') {
+          landingPhotosConfig = {
+            mode: parsedCfg.mode === 'random' ? 'random' : 'sequential',
+            intervalSec: Math.max(3, Math.min(30, Number(parsedCfg.intervalSec) || 5)),
+            updatedAt: String(parsedCfg.updatedAt || formatDateIso_(r.updatedAt) || ''),
+            updatedBy: String(parsedCfg.updatedBy || '')
+          };
+        }
+      } catch (eLpc) {}
     } else if (tipe === 'UNIT') {
       var kode = String(r.kategoriAtauJabatan || '').trim();
       var unit = String(r.judulAtauNama || '').trim();
@@ -2100,10 +2148,25 @@ function readInformasiPublikForApp_(includeOgDataUrl) {
     });
   }
 
+  contacts.sort(function(a, b) {
+    var ca = Number(a.urutanKategori) || 9999;
+    var cb = Number(b.urutanKategori) || 9999;
+    if (ca !== cb) return ca - cb;
+    var ua = Number(a.urutan) || 9999;
+    var ub = Number(b.urutan) || 9999;
+    return ua - ub;
+  });
+
+  landingPhotos.sort(function(a, b) {
+    return (Number(a.urutan) || 0) - (Number(b.urutan) || 0);
+  });
+
   return {
     documents: docs,
     documentCategories: docCategories,
     contacts: contacts,
+    landingPhotos: landingPhotos,
+    landingPhotosConfig: landingPhotosConfig,
     units: customUnits,
     branding: branding
   };
@@ -2418,20 +2481,526 @@ function upsertInformasiPublik_(tipe, payload) {
       publikAtauPengunggah: 'true'
     });
   }
+  var contactCat = String(payload.kategori || payload.divisi || 'Umum').trim() || 'Umum';
   return upsertById_('InformasiPublik', 'id', {
     id: payload.id,
     tipe: 'NARAHUBUNG',
     judulAtauNama: payload.nama || '',
     kategoriAtauJabatan: payload.jabatan || '',
-    deskripsiAtauDivisi: payload.divisi || '',
+    deskripsiAtauDivisi: contactCat,
     nomorAtauWa: asSheetTextPhone_(payload.whatsapp || ''),
     visibilityAtauJam: payload.jamLayanan || '',
     fileUrlAtauCakupan: payload.cakupan || 'Publik & Umum',
-    formatFile: '',
-    ukuranFile: '',
+    formatFile: payload.urutan ? String(payload.urutan) : '',
+    ukuranFile: payload.urutanKategori ? String(payload.urutanKategori) : '',
     updatedAt: todayWita_(),
     publikAtauPengunggah: payload.publik === false ? 'false' : 'true'
   });
+}
+
+function deleteContact_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var contactId = String((payload && (payload.id || payload.contactId)) || '').trim();
+    if (!contactId) return { ok: false, error: 'ID narahubung wajib diisi.' };
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'InformasiPublik', SAPADAI_SHEETS.InformasiPublik);
+    var hm = getHeaderMap_(sheet);
+    var idCol = hm.map.id;
+    var tipeCol = hm.map.tipe;
+    var deletedName = contactId;
+    var found = false;
+    if (sheet.getLastRow() >= 2 && idCol !== undefined && tipeCol !== undefined) {
+      var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+      for (var i = vals.length - 1; i >= 0; i--) {
+        if (
+          String(vals[i][tipeCol] || '').toUpperCase() === 'NARAHUBUNG' &&
+          String(vals[i][idCol] || '').trim() === contactId
+        ) {
+          if (hm.map.judulAtauNama !== undefined) {
+            deletedName = String(vals[i][hm.map.judulAtauNama] || contactId);
+          }
+          sheet.deleteRow(i + 2);
+          found = true;
+          break;
+        }
+      }
+    }
+    logActivity_({
+      actorId: String((payload && payload.actorId) || 'ADMIN'),
+      actorName: String((payload && payload.actorName) || 'Admin'),
+      actorRole: String((payload && payload.actorRole) || 'admin'),
+      module: 'Narahubung',
+      action: 'HAPUS',
+      targetId: contactId,
+      summary: 'Menghapus narahubung "' + deletedName + '"',
+      status: found ? 'BERHASIL' : 'GAGAL'
+    });
+    return { ok: true, deletedId: contactId, found: found };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menghapus narahubung: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveContactsOrder_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var items = (payload && Array.isArray(payload.contacts)) ? payload.contacts : [];
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'InformasiPublik', SAPADAI_SHEETS.InformasiPublik);
+    var hm = getHeaderMap_(sheet);
+    var idCol = hm.map.id;
+    var tipeCol = hm.map.tipe;
+    if (sheet.getLastRow() < 2 || idCol === undefined || tipeCol === undefined) {
+      return { ok: true, updated: 0 };
+    }
+
+    var mapById = {};
+    items.forEach(function(item) {
+      if (item && item.id) mapById[String(item.id).trim()] = item;
+    });
+
+    var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+    var updatedCount = 0;
+    for (var i = 0; i < vals.length; i++) {
+      if (String(vals[i][tipeCol] || '').toUpperCase() !== 'NARAHUBUNG') continue;
+      var rid = String(vals[i][idCol] || '').trim();
+      var patch = mapById[rid];
+      if (!patch) continue;
+      if (hm.map.formatFile !== undefined && patch.urutan !== undefined) {
+        vals[i][hm.map.formatFile] = String(patch.urutan);
+      }
+      if (hm.map.ukuranFile !== undefined && patch.urutanKategori !== undefined) {
+        vals[i][hm.map.ukuranFile] = String(patch.urutanKategori);
+      }
+      if (hm.map.deskripsiAtauDivisi !== undefined && (patch.kategori || patch.divisi)) {
+        vals[i][hm.map.deskripsiAtauDivisi] = String(patch.kategori || patch.divisi);
+      }
+      updatedCount++;
+    }
+    if (updatedCount > 0) {
+      sheet.getRange(2, 1, vals.length, hm.headers.length).setValues(vals);
+    }
+    return { ok: true, updated: updatedCount, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan urutan narahubung: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveLandingPhoto_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(30000);
+  try {
+    var p = payload || {};
+    var rawB64 = String(p.base64 || '').trim();
+    if (!rawB64) return { ok: false, error: 'Berkas foto wajib diunggah.' };
+
+    var mimeType = 'image/jpeg';
+    var match = rawB64.match(/^data:([^;]+);base64,(.+)$/);
+    if (match) {
+      mimeType = String(match[1] || 'image/jpeg').toLowerCase();
+      rawB64 = match[2];
+    }
+    var ext = mimeType.indexOf('png') !== -1 ? '.png' : '.jpg';
+    var bytes = Utilities.base64Decode(rawB64);
+
+    var targetFolderId = getDriveFolderIdByKey_(
+      'dokumen_resmi',
+      getDriveFolderIdByKey_('draf', DEFAULT_DRAF_FOLDER_ID)
+    );
+    var folder = DriveApp.getFolderById(targetFolderId);
+    var stamp = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMdd_HHmmss');
+    var fileName = 'LANDING_PHOTO_' + stamp + ext;
+    var created = folder.createFile(Utilities.newBlob(bytes, mimeType, fileName));
+    try {
+      created.setSharing(DriveApp.Access.ANYONE_WITH_LINK, DriveApp.Permission.VIEW);
+    } catch (eShare) {}
+
+    var photoUrl = 'https://drive.google.com/uc?export=view&id=' + created.getId();
+    var existingPub = readInformasiPublikForApp_(false);
+    var nextOrder = (existingPub.landingPhotos ? existingPub.landingPhotos.length : 0) + 1;
+    var photoId = String(p.id || '').trim() || ('LPH-' + String(Date.now()));
+    var actorName = String(p.actorName || 'Pengelola').trim();
+    var today = todayWita_();
+
+    var photoObj = {
+      id: photoId,
+      url: photoUrl,
+      caption: String(p.caption || '').trim(),
+      active: p.active !== false,
+      urutan: nextOrder,
+      uploadedBy: actorName,
+      uploadedAt: today
+    };
+
+    upsertById_('InformasiPublik', 'id', {
+      id: photoObj.id,
+      tipe: 'LANDING_PHOTO',
+      judulAtauNama: photoObj.caption,
+      kategoriAtauJabatan: 'Foto Landing Page',
+      deskripsiAtauDivisi: '',
+      nomorAtauWa: '',
+      visibilityAtauJam: photoObj.active ? 'true' : 'false',
+      fileUrlAtauCakupan: photoObj.url,
+      formatFile: String(photoObj.urutan),
+      ukuranFile: formatBytesReadable_(bytes.length),
+      updatedAt: today,
+      publikAtauPengunggah: actorName
+    });
+
+    logActivity_({
+      actorId: String(p.actorId || 'ADMIN'),
+      actorName: actorName,
+      actorRole: String(p.actorRole || 'admin'),
+      module: 'Foto Landing Page',
+      action: 'SIMPAN',
+      targetId: photoObj.id,
+      summary: 'Mengunggah foto Landing Page' + (photoObj.caption ? ' ("' + photoObj.caption + '")' : ''),
+      status: 'BERHASIL'
+    });
+
+    return { ok: true, photo: photoObj, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal mengunggah foto Landing Page: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function updateLandingPhotosBatch_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var items = (payload && Array.isArray(payload.photos)) ? payload.photos : [];
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'InformasiPublik', SAPADAI_SHEETS.InformasiPublik);
+    var hm = getHeaderMap_(sheet);
+    var idCol = hm.map.id;
+    var tipeCol = hm.map.tipe;
+    if (sheet.getLastRow() < 2 || idCol === undefined || tipeCol === undefined) {
+      return { ok: true, updated: 0 };
+    }
+
+    var mapById = {};
+    items.forEach(function(item, idx) {
+      if (item && item.id) {
+        mapById[String(item.id).trim()] = {
+          caption: String(item.caption || '').trim(),
+          active: item.active !== false,
+          urutan: Number(item.urutan) || (idx + 1)
+        };
+      }
+    });
+
+    var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+    var updatedCount = 0;
+    for (var i = 0; i < vals.length; i++) {
+      if (String(vals[i][tipeCol] || '').toUpperCase() !== 'LANDING_PHOTO') continue;
+      var rid = String(vals[i][idCol] || '').trim();
+      var patch = mapById[rid];
+      if (!patch) continue;
+      if (hm.map.judulAtauNama !== undefined) {
+        vals[i][hm.map.judulAtauNama] = patch.caption;
+      }
+      if (hm.map.visibilityAtauJam !== undefined) {
+        vals[i][hm.map.visibilityAtauJam] = patch.active ? 'true' : 'false';
+      }
+      if (hm.map.formatFile !== undefined) {
+        vals[i][hm.map.formatFile] = String(patch.urutan);
+      }
+      updatedCount++;
+    }
+    if (updatedCount > 0) {
+      sheet.getRange(2, 1, vals.length, hm.headers.length).setValues(vals);
+    }
+    return { ok: true, updated: updatedCount, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal memperbarui daftar foto Landing Page: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteLandingPhoto_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var photoId = String((payload && (payload.id || payload.photoId)) || '').trim();
+    if (!photoId) return { ok: false, error: 'ID foto wajib diisi.' };
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'InformasiPublik', SAPADAI_SHEETS.InformasiPublik);
+    var hm = getHeaderMap_(sheet);
+    var idCol = hm.map.id;
+    var tipeCol = hm.map.tipe;
+    var found = false;
+    if (sheet.getLastRow() >= 2 && idCol !== undefined && tipeCol !== undefined) {
+      var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+      for (var i = vals.length - 1; i >= 0; i--) {
+        if (
+          String(vals[i][tipeCol] || '').toUpperCase() === 'LANDING_PHOTO' &&
+          String(vals[i][idCol] || '').trim() === photoId
+        ) {
+          sheet.deleteRow(i + 2);
+          found = true;
+          break;
+        }
+      }
+    }
+    logActivity_({
+      actorId: String((payload && payload.actorId) || 'ADMIN'),
+      actorName: String((payload && payload.actorName) || 'Admin'),
+      actorRole: String((payload && payload.actorRole) || 'admin'),
+      module: 'Foto Landing Page',
+      action: 'HAPUS',
+      targetId: photoId,
+      summary: 'Menghapus foto Landing Page (' + photoId + ')',
+      status: found ? 'BERHASIL' : 'GAGAL'
+    });
+    return { ok: true, deletedId: photoId, found: found };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menghapus foto Landing Page: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function saveLandingPhotosConfig_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var p = payload || {};
+    var cfg = {
+      mode: p.mode === 'random' ? 'random' : 'sequential',
+      intervalSec: Math.max(3, Math.min(30, Number(p.intervalSec) || 5)),
+      updatedAt: todayWita_(),
+      updatedBy: String(p.actorName || p.updatedBy || 'Pengelola').trim()
+    };
+    upsertById_('InformasiPublik', 'id', {
+      id: 'LANDING_PHOTO_CONFIG',
+      tipe: 'LANDING_PHOTO_CONFIG',
+      judulAtauNama: 'Pengaturan Slideshow Landing Page',
+      kategoriAtauJabatan: cfg.mode,
+      deskripsiAtauDivisi: JSON.stringify(cfg),
+      nomorAtauWa: String(cfg.intervalSec),
+      visibilityAtauJam: 'true',
+      fileUrlAtauCakupan: '',
+      formatFile: 'JSON',
+      ukuranFile: '',
+      updatedAt: cfg.updatedAt,
+      publikAtauPengunggah: cfg.updatedBy
+    });
+    return { ok: true, config: cfg, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan pengaturan foto Landing Page: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function parseMonthSortValue_(bulanStr) {
+  var s = String(bulanStr || '').trim().toLowerCase();
+  if (!s) return 0;
+  var months = {
+    januari: 1, januari_: 1, jan: 1,
+    februari: 2, pebruari: 2, feb: 2,
+    maret: 3, mar: 3,
+    april: 4, apr: 4,
+    mei: 5,
+    juni: 6, jun: 6,
+    juli: 7, jul: 7,
+    agustus: 8, agu: 8, agt: 8,
+    september: 9, sep: 9, sept: 9,
+    oktober: 10, okt: 10,
+    november: 11, nopember: 11, nov: 11,
+    desember: 12, des: 12
+  };
+  var yMatch = s.match(/(20\d{2})/);
+  var year = yMatch ? Number(yMatch[1]) : 0;
+  var month = 0;
+  Object.keys(months).forEach(function(k) {
+    if (!month && s.indexOf(k) !== -1) month = months[k];
+  });
+  if (!month) {
+    var ym = s.match(/(20\d{2})[-/](\d{1,2})/);
+    if (ym) {
+      year = Number(ym[1]);
+      month = Number(ym[2]);
+    }
+  }
+  return year * 100 + month;
+}
+
+function parseKinerjaTimestampMs_(tsStr) {
+  var s = String(tsStr || '').trim();
+  if (!s) return 0;
+  var m = s.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[\s,]+(\d{1,2})[:.](\d{2})(?:[:.](\d{2}))?)?/);
+  if (m) {
+    return new Date(
+      Number(m[3]),
+      Number(m[2]) - 1,
+      Number(m[1]),
+      Number(m[4] || 0),
+      Number(m[5] || 0),
+      Number(m[6] || 0)
+    ).getTime();
+  }
+  var parsed = Date.parse(s);
+  return isNaN(parsed) ? 0 : parsed;
+}
+
+function computePublicLandingStats_(usersOptional) {
+  var users = Array.isArray(usersOptional) ? usersOptional : mergeSdmAndPenempatan_({ lite: true });
+  var daiAktifTotal = 0;
+  var daiAktifIkhwan = 0;
+  var daiAktifAkhwat = 0;
+  var provSet = {};
+  var kabSet = {};
+
+  users.forEach(function(u) {
+    if (!u) return;
+    var r = String(u.role || '').toLowerCase();
+    if (r !== 'dai' && r !== 'daiyah') return;
+    var status = String(u.statusKeaktifan || '').trim().toLowerCase();
+    if (status !== 'aktif') return;
+
+    daiAktifTotal++;
+    if (String(u.gender || '').toUpperCase() === 'P' || r === 'daiyah') {
+      daiAktifAkhwat++;
+    } else {
+      daiAktifIkhwan++;
+    }
+
+    var prov = String(u.provinsiPenempatan || '').trim();
+    if (prov && prov !== '-') {
+      provSet[prov.toLowerCase()] = true;
+    }
+    var kab = String(u.kabupatenPenempatan || '').trim();
+    if (kab && kab !== '-') {
+      var kabKey = (prov ? prov.toLowerCase() + '::' : '') + kab.toLowerCase();
+      kabSet[kabKey] = true;
+    }
+  });
+
+  // Baca laporan kinerja (Sheet Laporan) dan cari bulan terbaru yang sudah terisi laporan
+  var laporanRows = [];
+  try {
+    laporanRows = readSheetObjects_('Laporan', false);
+  } catch (eLap) {
+    laporanRows = [];
+  }
+
+  var monthRowsMap = {};
+  laporanRows.forEach(function(row) {
+    var bln = String(row.bulan_laporan || '').trim();
+    if (!bln) return;
+    var key = bln.toLowerCase();
+    if (!monthRowsMap[key]) monthRowsMap[key] = { label: bln, sortVal: parseMonthSortValue_(bln), rows: [] };
+    monthRowsMap[key].rows.push(row);
+  });
+
+  var monthBuckets = Object.keys(monthRowsMap).map(function(k) { return monthRowsMap[k]; });
+  monthBuckets.sort(function(a, b) {
+    if (b.sortVal !== a.sortVal) return b.sortVal - a.sortVal;
+    return b.rows.length - a.rows.length;
+  });
+
+  var chosenBucket = monthBuckets.length > 0 ? monthBuckets[0] : null;
+  var periodeLaporan = chosenBucket ? chosenBucket.label : '';
+
+  // Deduplikasi: ambil laporan terbaru per id_pengguna pada bulan terpilih
+  var latestByUser = {};
+  if (chosenBucket) {
+    chosenBucket.rows.forEach(function(row, idx) {
+      var uid = String(row.id_pengguna || ('ROW-' + idx)).trim().toUpperCase();
+      var ts = parseKinerjaTimestampMs_(row.timestamp);
+      if (!latestByUser[uid] || ts >= latestByUser[uid].ts) {
+        latestByUser[uid] = { ts: ts, row: row };
+      }
+    });
+  }
+
+  var tarbiyahHalaqah = 0;
+  var tarbiyahPeserta = 0;
+  var dirosaHalaqah = 0;
+  var dirosaPeserta = 0;
+  var tahsinHalaqah = 0;
+  var tahsinPeserta = 0;
+  var tahsinDirosaHalaqah = 0;
+  var tahsinDirosaPeserta = 0;
+  var karyaSums = { a1_jml: 0, a2_jml: 0, a3_jml: 0, a4_jml: 0, a5_jml: 0 };
+
+  var userKeys = Object.keys(latestByUser);
+  userKeys.forEach(function(uid) {
+    var r = latestByUser[uid].row;
+    var num = function(v) {
+      var n = Number(String(v === undefined || v === null ? '' : v).replace(/[^0-9.-]/g, ''));
+      return isNaN(n) || n < 0 ? 0 : n;
+    };
+    tarbiyahHalaqah += num(r.c1_halaqah);
+    tarbiyahPeserta += num(r.c1_peserta);
+
+    var dHal = num(r.c2_dirosa_halaqah);
+    var dPes = num(r.c2_dirosa_peserta);
+    var tHal = num(r.c2_tahsin_halaqah);
+    var tPes = num(r.c2_tahsin_peserta);
+    var totHal = num(r.c2_total_halaqah);
+    var totPes = num(r.c2_total_peserta);
+
+    dirosaHalaqah += dHal;
+    dirosaPeserta += dPes;
+    tahsinHalaqah += tHal;
+    tahsinPeserta += tPes;
+    tahsinDirosaHalaqah += totHal > 0 ? totHal : (dHal + tHal);
+    tahsinDirosaPeserta += totPes > 0 ? totPes : (dPes + tPes);
+
+    karyaSums.a1_jml += num(r.a1_jml);
+    karyaSums.a2_jml += num(r.a2_jml);
+    karyaSums.a3_jml += num(r.a3_jml);
+    karyaSums.a4_jml += num(r.a4_jml);
+    karyaSums.a5_jml += num(r.a5_jml);
+  });
+
+  var scoringRes = getKinerjaScoringConfig_();
+  var karyaDefs = (scoringRes && scoringRes.config && Array.isArray(scoringRes.config.karyaUnggulan))
+    ? scoringRes.config.karyaUnggulan
+    : getDefaultKinerjaScoringConfig_().karyaUnggulan;
+
+  var karyaUnggulan = karyaDefs.slice(0, 5).map(function(def) {
+    var k = String(def.key || '');
+    return {
+      key: k,
+      kode: String(def.kode || ''),
+      label: String(def.label || ''),
+      satuan: String(def.satuan || 'Orang'),
+      total: karyaSums[k] || 0
+    };
+  });
+
+  return {
+    daiAktifTotal: daiAktifTotal,
+    daiAktifIkhwan: daiAktifIkhwan,
+    daiAktifAkhwat: daiAktifAkhwat,
+    provinsiCount: Object.keys(provSet).length,
+    kabupatenCount: Object.keys(kabSet).length,
+    periodeLaporan: periodeLaporan,
+    jumlahPelaporPeriode: userKeys.length,
+    tarbiyahHalaqah: tarbiyahHalaqah,
+    tarbiyahPeserta: tarbiyahPeserta,
+    dirosaHalaqah: dirosaHalaqah,
+    dirosaPeserta: dirosaPeserta,
+    tahsinHalaqah: tahsinHalaqah,
+    tahsinPeserta: tahsinPeserta,
+    tahsinDirosaHalaqah: tahsinDirosaHalaqah,
+    tahsinDirosaPeserta: tahsinDirosaPeserta,
+    karyaUnggulan: karyaUnggulan,
+    updatedAt: todayWita_()
+  };
 }
 
 function deleteUnit_(payload) {
@@ -7358,6 +7927,9 @@ function doGet(e) {
         branding: pubFast.branding,
         documents: pubFast.documents,
         contacts: pubFast.contacts,
+        landingPhotos: pubFast.landingPhotos,
+        landingPhotosConfig: pubFast.landingPhotosConfig,
+        publicStats: computePublicLandingStats_(),
         units: pubFast.units,
         maintenanceConfig: getMaintenanceConfig_().config
       },
@@ -7367,11 +7939,12 @@ function doGet(e) {
   if (action === 'bootstrap') {
     var isLite = !!(e && e.parameter && String(e.parameter.mode || '').toLowerCase() === 'lite');
     var pub = readInformasiPublikForApp_(false);
+    var mergedBootUsers = mergeSdmAndPenempatan_({ lite: isLite });
     return jsonOut_({
       ok: true,
       mode: isLite ? 'lite' : 'full',
       data: {
-        users: mergeSdmAndPenempatan_({ lite: isLite }),
+        users: mergedBootUsers,
         admins: listAdmins_().admins,
         kelompokDai: listKelompokDai_().items,
         units: pub.units,
@@ -7382,6 +7955,9 @@ function doGet(e) {
         documents: pub.documents,
         documentCategories: pub.documentCategories,
         contacts: pub.contacts,
+        landingPhotos: pub.landingPhotos,
+        landingPhotosConfig: pub.landingPhotosConfig,
+        publicStats: computePublicLandingStats_(mergedBootUsers),
         branding: pub.branding,
         maintenanceConfig: getMaintenanceConfig_().config
       },
@@ -11684,18 +12260,24 @@ function enqueueWaNotification_(eventKey, ctx) {
   try {
     var cfg = getWaNotifConfig_().config || getDefaultWaNotifConfig_();
     var evCfg = (cfg.events && cfg.events[eventKey]) ? cfg.events[eventKey] : null;
-    if (!evCfg) return { ok: false, skipped: true, reason: 'Event tidak dikenal' };
+    if (!evCfg) return { ok: false, skipped: true, reason: 'Event tidak dikenal', queuedCount: 0 };
 
     var sendToAdmin = Boolean(cfg.enabledAdminGroup && evCfg.enabledAdminGroup && cfg.adminGroupJid);
+    var wantDaiNotif = Boolean(cfg.enabledDai && evCfg.enabledDai);
+
+    // Percepat proses simpan: jika kedua jalur notifikasi tidak aktif, langsung kembali tanpa membaca sheet profil/SDM
+    if (!sendToAdmin && !wantDaiNotif) {
+      return { ok: true, skipped: true, reason: 'Toggle notifikasi nonaktif', queuedCount: 0 };
+    }
+
     var daiInfo = lookupDaiNotifContext_(ctx.daiId, ctx.daiName, ctx.daiWa);
-    var sendToDai = Boolean(cfg.enabledDai && evCfg.enabledDai && daiInfo.wa_dai && daiInfo.wa_dai.length >= 10);
+    var sendToDai = Boolean(wantDaiNotif && daiInfo.wa_dai && daiInfo.wa_dai.length >= 10);
 
     if (!sendToAdmin && !sendToDai) {
-      return { ok: true, skipped: true, reason: 'Toggle notifikasi nonaktif atau target belum tersedia' };
+      return { ok: true, skipped: true, reason: 'Target WA belum tersedia', queuedCount: 0 };
     }
 
     var nowDate = new Date();
-    var nowMs = nowDate.getTime();
     var vars = Object.assign({}, daiInfo, {
       nama: daiInfo.nama_dai,
       wa: daiInfo.wa_dai,
@@ -11746,15 +12328,14 @@ function enqueueWaNotification_(eventKey, ctx) {
       crossUserDelaySec: cfg.crossUserDelaySec
     });
 
-    // Proses cepat jika ada item yang sudah jatuh tempo sekarang (tanpa memblokir input pengguna)
-    try {
-      processWaNotifQueue_({ maxPerRun: 2 });
-    } catch (eKick) {}
+    // Jangan panggil processWaNotifQueue_ secara sinkron di sini agar proses simpan data selesai cepat;
+    // pengiriman WA diproses oleh pemicu terjadwal dan antrean latar belakang aplikasi.
+    _waEnqueuedInThisRequest_ += enqueuedIds.length;
 
-    return { ok: true, queuedIds: enqueuedIds };
+    return { ok: true, queuedIds: enqueuedIds, queuedCount: enqueuedIds.length };
   } catch (err) {
     Logger.log('enqueueWaNotification_ warn: ' + err);
-    return { ok: false, error: err.message };
+    return { ok: false, error: err.message, queuedCount: 0 };
   }
 }
 
@@ -12724,7 +13305,11 @@ function doPost(e) {
   var pObj = body.payload || {};
   var finishWrite_ = function(res) {
     if (res && res.ok) {
+      _waEnqueuedInThisRequest_ = 0;
       dispatchPostActionWaNotification_(action, pObj, res);
+      if (_waEnqueuedInThisRequest_ > 0) {
+        res.waEnqueued = _waEnqueuedInThisRequest_;
+      }
     }
     return jsonOut_(res);
   };
@@ -12862,6 +13447,12 @@ function doPost(e) {
   if (action === 'deleteDocument') return finishWrite_(deleteDocument_(pObj));
   if (action === 'saveDocumentCategories') return jsonOut_(saveDocumentCategories_(pObj));
   if (action === 'upsertContact') return finishWrite_(upsertInformasiPublik_('NARAHUBUNG', pObj));
+  if (action === 'deleteContact') return finishWrite_(deleteContact_(pObj));
+  if (action === 'saveContactsOrder') return finishWrite_(saveContactsOrder_(pObj));
+  if (action === 'saveLandingPhoto') return finishWrite_(saveLandingPhoto_(pObj));
+  if (action === 'updateLandingPhotosBatch') return finishWrite_(updateLandingPhotosBatch_(pObj));
+  if (action === 'deleteLandingPhoto') return finishWrite_(deleteLandingPhoto_(pObj));
+  if (action === 'saveLandingPhotosConfig') return finishWrite_(saveLandingPhotosConfig_(pObj));
   if (action === 'requestPasswordToken') return jsonOut_(requestPasswordToken_(pObj));
   if (action === 'verifyPasswordToken') return jsonOut_(verifyPasswordToken_(pObj));
   if (action === 'sendDualNotification') return jsonOut_(sendDualNotification_(pObj));

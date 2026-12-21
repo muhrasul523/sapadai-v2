@@ -40,7 +40,14 @@ import type {
   UserAccount,
   UserRole,
 } from '../types/sapadai';
-import { formatDateId, formatPeriodLabel, formatRupiah } from '../utils/formatters';
+import {
+  computeMasaPengabdian,
+  formatDateId,
+  formatNumberId,
+  formatPeriodLabel,
+  formatRupiah,
+} from '../utils/formatters';
+import { computeProfileCompleteness } from '../utils/profileHelpers';
 import {
   getCanonicalDaiName,
   getVerifikasiStatusLabel,
@@ -468,6 +475,171 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           <SmartLoader size="sm" inline label="Memuat ringkasan data SAPADAI terbaru..." context="dashboard" />
         </div>
       )}
+
+      {/* Kelengkapan Profil & Masa Pengabdian (khusus Dai & Daiyah) */}
+      {isPersonal && (() => {
+        const comp = computeProfileCompleteness(currentUser);
+        const masa = computeMasaPengabdian(currentUser.profil?.tanggalTibaTugas);
+        const isComplete = comp.missingItems.length === 0;
+        const barColor =
+          comp.percent >= 85
+            ? 'var(--status-success, #059669)'
+            : comp.percent >= 50
+              ? 'var(--status-warning, #d97706)'
+              : 'var(--status-danger, #dc2626)';
+        return (
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            <div className="surface-card p-5 lg:col-span-8 flex flex-col justify-between gap-4">
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <UserCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                    <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
+                      Kelengkapan Data Profil
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className="text-lg font-extrabold tabular-nums"
+                      style={{ color: barColor }}
+                    >
+                      {comp.percent}%
+                    </span>
+                    <span
+                      className="text-[11px] font-semibold tabular-nums"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      ({comp.filled}/{comp.total} poin)
+                    </span>
+                  </div>
+                </div>
+
+                {/* Progress Bar */}
+                <div
+                  className="mt-2.5 h-2.5 w-full rounded-full overflow-hidden"
+                  style={{ backgroundColor: 'var(--bg-surface-muted)' }}
+                >
+                  <div
+                    className="h-full rounded-full transition-all duration-500"
+                    style={{
+                      width: `${Math.max(4, Math.min(100, comp.percent))}%`,
+                      backgroundColor: barColor,
+                    }}
+                  />
+                </div>
+
+                {/* Daftar Poin Belum Lengkap */}
+                {isComplete ? (
+                  <div
+                    className="mt-3 flex items-center gap-2 rounded-xl border px-3 py-2 text-xs font-semibold"
+                    style={{
+                      backgroundColor: 'var(--status-success-bg)',
+                      borderColor: 'var(--status-success-border)',
+                      color: 'var(--status-success-text)',
+                    }}
+                  >
+                    <CheckCircle2 className="h-4 w-4 shrink-0" />
+                    <span>MasyaAllah, seluruh data profil Anda sudah lengkap 100%.</span>
+                  </div>
+                ) : (
+                  <div className="mt-3">
+                    <p className="text-[11px] font-semibold mb-1.5" style={{ color: 'var(--text-secondary)' }}>
+                      Poin yang belum diisi / belum lengkap ({comp.missingItems.length}):
+                    </p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {comp.missingItems.map((item) => (
+                        <button
+                          key={item.key}
+                          type="button"
+                          onClick={() => onNavigate('profil')}
+                          className="inline-flex items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-medium cursor-pointer transition hover:opacity-85"
+                          style={{
+                            backgroundColor: 'var(--bg-surface-muted)',
+                            borderColor: 'var(--border-subtle)',
+                            color: 'var(--text-primary)',
+                          }}
+                        >
+                          <span
+                            className="h-1.5 w-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: barColor }}
+                          />
+                          <span>{item.label}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              {!isComplete && (
+                <div className="flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => onNavigate('profil')}
+                    className="btn-primary inline-flex items-center gap-1.5 rounded-xl px-3.5 py-2 text-xs font-semibold cursor-pointer"
+                  >
+                    <span>Lengkapi Profil Sekarang</span>
+                    <ArrowUpRight className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              )}
+            </div>
+
+            {/* Kartu Masa Pengabdian */}
+            <div className="surface-card p-5 lg:col-span-4 flex flex-col justify-between gap-3">
+              <div>
+                <div className="flex items-center justify-between gap-2 text-xs font-medium" style={{ color: 'var(--text-muted)' }}>
+                  <span>Masa Pengabdian</span>
+                  <CalendarClock className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                </div>
+                {masa.valid ? (
+                  <>
+                    <p
+                      className="mt-2.5 text-3xl font-extrabold tabular-nums tracking-tight"
+                      style={{ color: 'var(--accent-primary)' }}
+                    >
+                      {formatNumberId(masa.totalDays)}
+                      <span className="ml-1.5 text-sm font-bold" style={{ color: 'var(--text-secondary)' }}>
+                        hari
+                      </span>
+                    </p>
+                    {masa.detailLabel && (
+                      <p className="mt-1 text-xs font-semibold" style={{ color: 'var(--text-primary)' }}>
+                        {masa.detailLabel}
+                      </p>
+                    )}
+                    <p className="mt-1.5 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Tiba di tempat tugas: {masa.formattedArrivalDate}
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <p className="mt-2.5 text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+                      Belum diisi
+                    </p>
+                    <p className="mt-1 text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                      Masukkan tanggal tiba di tempat tugas pada menu Profil untuk menampilkan jumlah hari bertugas Anda.
+                    </p>
+                  </>
+                )}
+              </div>
+              <button
+                type="button"
+                onClick={() => onNavigate('profil')}
+                className="inline-flex items-center justify-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer transition hover:opacity-85"
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--accent-primary)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                }}
+              >
+                <span>{masa.valid ? 'Lihat / Ubah di Profil' : 'Isi Tanggal Tiba Tugas'}</span>
+                <ArrowUpRight className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* 4-Column KPI Grid */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">

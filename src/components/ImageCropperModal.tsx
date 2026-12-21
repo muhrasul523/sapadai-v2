@@ -5,7 +5,7 @@ import { AppModal } from './AppModal';
 interface ImageCropperModalProps {
   open: boolean;
   imageSrc: string;
-  mode: 'ktp' | 'wajah';
+  mode: 'ktp' | 'wajah' | 'landing';
   onClose: () => void;
   onCropComplete: (croppedDataUrl: string) => void;
 }
@@ -17,12 +17,13 @@ export const ImageCropperModal: React.FC<ImageCropperModalProps> = ({
   onClose,
   onCropComplete,
 }) => {
-  // KTP = Landscape 8:5 (export 1280x800), Wajah = Portrait 3:4 (export 900x1200)
+  // KTP = Landscape 8:5 (1280x800), Landing = Landscape 16:10 (1440x900), Wajah = Portrait 3:4 (900x1200)
   const isKtp = mode === 'ktp';
-  const frameW = isKtp ? 360 : 270;
-  const frameH = isKtp ? 225 : 360;
-  const exportW = isKtp ? 1280 : 900;
-  const exportH = isKtp ? 800 : 1200;
+  const isLanding = mode === 'landing';
+  const frameW = isLanding ? 400 : isKtp ? 360 : 270;
+  const frameH = isLanding ? 250 : isKtp ? 225 : 360;
+  const exportW = isLanding ? 1440 : isKtp ? 1280 : 900;
+  const exportH = isLanding ? 900 : isKtp ? 800 : 1200;
 
   const imgRef = useRef<HTMLImageElement | null>(null);
   const [imgLoaded, setImgLoaded] = useState(false);
@@ -122,7 +123,13 @@ export const ImageCropperModal: React.FC<ImageCropperModalProps> = ({
       open={open}
       onClose={onClose}
       maxWidthClass="max-w-lg"
-      title={isKtp ? 'Sesuaikan Bingkai Foto KTP (8:5)' : 'Sesuaikan Bingkai Foto Wajah (3:4)'}
+      title={
+        isLanding
+          ? 'Sesuaikan Bingkai Foto Landing Page (16:10)'
+          : isKtp
+            ? 'Sesuaikan Bingkai Foto KTP (8:5)'
+            : 'Sesuaikan Bingkai Foto Wajah (3:4)'
+      }
       subtitle="Geser foto dan atur zoom agar seluruh bagian penting masuk rapi di dalam bingkai."
       headerLeft={
         <div
@@ -177,7 +184,7 @@ export const ImageCropperModal: React.FC<ImageCropperModalProps> = ({
           style={{
             width: `${frameW}px`,
             maxWidth: '100%',
-            aspectRatio: isKtp ? '8 / 5' : '3 / 4',
+            aspectRatio: isLanding ? '16 / 10' : isKtp ? '8 / 5' : '3 / 4',
             borderColor: 'var(--accent-primary)',
             cursor: dragging ? 'grabbing' : 'grab',
           }}

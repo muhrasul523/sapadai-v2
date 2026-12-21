@@ -7,6 +7,7 @@ import {
   MaintenanceBanner,
   MaintenanceFullScreenGate,
 } from './components/MaintenanceNotice';
+import { BackgroundSyncIndicator } from './components/BackgroundSyncIndicator';
 import { OfflineIndicator } from './components/PWAInstallControl';
 import { PublicLandingPage } from './components/PublicLandingPage';
 import { SmartLoader } from './components/SmartLoader';
@@ -15,6 +16,7 @@ import {
   SmoothPageSlide,
   TopTransitionBar,
 } from './components/SmoothTransition';
+import { backgroundSyncQueue } from './services/backgroundSyncQueue';
 import { KelompokFilterProvider } from './contexts/KelompokFilterContext';
 import { useTheme } from './hooks/useTheme';
 import { AccountAdminModule } from './modules/AccountAdminModule';
@@ -25,6 +27,7 @@ import { BackendConfigModule } from './modules/BackendConfigModule';
 import { BobotKinerjaModule } from './modules/BobotKinerjaModule';
 import { DashboardModule } from './modules/DashboardModule';
 import { KafalahModule } from './modules/KafalahModule';
+import { LandingPhotosModule } from './modules/LandingPhotosModule';
 import {
   ContactsModuleView,
   DocumentsModuleView,
@@ -63,6 +66,8 @@ import type {
   DocumentCategoryItem,
   DocumentItem,
   KafalahPenyaluranItem,
+  LandingPhotoItem,
+  LandingPhotosConfig,
   KafalahRecord,
   KafalahTanggunganConfig,
   KafalahTanggunganRule,
@@ -262,6 +267,80 @@ export default function App() {
     applyBrandingToDom(branding);
   }, [branding]);
 
+  // Sinkronisasi diam-diam saat proses simpan latar belakang selesai (URL foto/berkas/data terbaru dari pusat)
+  useEffect(() => {
+    const unsubSnap = apiService.onSnapshotUpdated((nextSnap) => {
+      setSnapshot(nextSnap);
+    });
+    const unsubDomain = apiService.onDomainSyncUpdated((ev) => {
+      switch (ev.type) {
+        case 'tanggungan':
+          setKafalahTanggunganRules(ev.items);
+          if (ev.config) setKafalahTanggunganConfig(ev.config);
+          break;
+        case 'penyaluran':
+          setPenyaluranKafalahList(ev.items);
+          break;
+        case 'tanggungan_config':
+          setKafalahTanggunganConfig(ev.config);
+          break;
+        case 'leave_config':
+          setLeaveConfig(ev.config);
+          break;
+        case 'ui_config':
+          setUiExperienceConfig(ev.config);
+          break;
+        case 'maintenance_config':
+          setMaintenanceConfig(ev.config);
+          break;
+        case 'scoring_config':
+          setKinerjaScoringConfig(ev.config);
+          break;
+        case 'kinerja_init':
+          setKinerjaInit(ev.data);
+          break;
+        case 'kinerja_verifikasi':
+          setKinerjaVerifikasi((prev) => [...prev, ev.record]);
+          break;
+        case 'kinerja_report':
+          setKinerjaReports((prev) => {
+            const key = `${String(ev.record.id_pengguna || '').toUpperCase()}__${String(ev.record.bulan_laporan || '').toLowerCase()}`;
+            const idx = prev.findIndex(
+              (r) =>
+                `${String(r.id_pengguna || '').toUpperCase()}__${String(r.bulan_laporan || '').toLowerCase()}` ===
+                key
+            );
+            if (idx >= 0) {
+              const copy = [...prev];
+              copy[idx] = ev.record;
+              return copy;
+            }
+            return [ev.record, ...prev];
+          });
+          break;
+        case 'kelompok':
+          setKelompokList(ev.items);
+          break;
+      }
+    });
+    const unsubEvents = backgroundSyncQueue.onEvent((ev) => {
+      if (ev.type === 'batch_done') {
+        if (ev.batchCount === 1) {
+          showToast(`${ev.lastLabel} berhasil tersimpan.`);
+        } else {
+          showToast(`${ev.batchCount} perubahan data berhasil tersimpan.`);
+        }
+      } else if (ev.type === 'task_error') {
+        showToast(`Gagal menyimpan ${ev.task.label}: ${ev.error}`);
+      }
+    });
+    return () => {
+      unsubSnap();
+      unsubDomain();
+      unsubEvents();
+    };
+  }, [showToast]);
+
   // Smooth directional menu selection
   const handleSelectMenu = useCallback(
     (nextMenu: MenuKey) => {
@@ -290,7 +369,7 @@ export default function App() {
       setIsBootstrapping(false);
     });
 
-    // Fast ~1s public hydration so brand-new browsers immediately get latest logo, branding, docs, contacts & maintenance
+    // Fast ~1s public hydration so brand-new browsers immediately get latest logo, branding, contacts, landing photos, public stats & maintenance
     void apiService.fetchPublicBootstrap().then((pub) => {
       if (cancelled || liveArrived || !pub) return;
       if (pub.branding) setBranding(pub.branding);
@@ -299,6 +378,9 @@ export default function App() {
         ...prev,
         documents: pub.documents ?? prev.documents,
         contacts: pub.contacts ?? prev.contacts,
+        landingPhotos: pub.landingPhotos ?? prev.landingPhotos,
+        landingPhotosConfig: pub.landingPhotosConfig ?? prev.landingPhotosConfig,
+        publicStats: pub.publicStats ?? prev.publicStats,
         units: pub.units ?? prev.units,
         branding: pub.branding ?? prev.branding,
       }));
@@ -1095,6 +1177,61 @@ export default function App() {
     setSnapshot(next);
   };
 
+  const handleDeleteContact = async (contactId: string) => {
+    const next = await apiService.deleteContact(contactId, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role,
+    });
+    setSnapshot(next);
+  };
+
+  const handleReorderContacts = async (orderedContacts: ContactPerson[]) => {
+    const next = await apiService.saveContactsOrder(orderedContacts);
+    setSnapshot(next);
+  };
+
+  const handleUploadLandingPhoto = async (payload: {
+    base64: string;
+    fileName: string;
+    caption: string;
+    active: boolean;
+  }) => {
+    const res = await apiService.saveLandingPhoto(payload, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role,
+    });
+    setSnapshot(res.snapshot);
+    return { ok: res.ok, error: res.error };
+  };
+
+  const handleUpdateLandingPhotos = async (photos: LandingPhotoItem[]) => {
+    const res = await apiService.updateLandingPhotosBatch(photos);
+    setSnapshot(res.snapshot);
+    return { ok: res.ok, error: res.error };
+  };
+
+  const handleDeleteLandingPhoto = async (photoId: string) => {
+    const res = await apiService.deleteLandingPhoto(photoId, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role,
+    });
+    setSnapshot(res.snapshot);
+    return { ok: res.ok, error: res.error };
+  };
+
+  const handleSaveLandingPhotosConfig = async (cfg: LandingPhotosConfig) => {
+    const res = await apiService.saveLandingPhotosConfig(cfg, {
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role,
+    });
+    setSnapshot(res.snapshot);
+    return { ok: res.ok, error: res.error };
+  };
+
   const handleReloadData = async () => {
     setSyncingOverlay((prev) => ({
       active: true,
@@ -1683,6 +1820,8 @@ export default function App() {
             onDeleteDocument={handleDeleteDocument}
             onSaveCategories={handleSaveDocumentCategories}
             onSaveContact={handleSaveContact}
+            onDeleteContact={handleDeleteContact}
+            onReorderContacts={handleReorderContacts}
             onToast={showToast}
           />
         );
@@ -1693,9 +1832,28 @@ export default function App() {
             contacts={snapshot.contacts}
             isLoading={isDataLoading}
             onSaveContact={handleSaveContact}
+            onDeleteContact={handleDeleteContact}
+            onReorderContacts={handleReorderContacts}
             onToast={showToast}
           />
         );
+      case 'galeri_landing':
+        return session.role === 'super_admin' ||
+          session.role === 'admin' ||
+          session.role === 'admin_muslimah' ? (
+          <LandingPhotosModule
+            role={session.role}
+            currentUser={currentUser}
+            photos={snapshot.landingPhotos || []}
+            config={snapshot.landingPhotosConfig}
+            isLoading={isDataLoading}
+            onUploadPhoto={handleUploadLandingPhoto}
+            onUpdatePhotos={handleUpdateLandingPhotos}
+            onDeletePhoto={handleDeleteLandingPhoto}
+            onSaveConfig={handleSaveLandingPhotosConfig}
+            onToast={showToast}
+          />
+        ) : null;
       case 'kelola_akun':
         return session.role === 'super_admin' ? (
           <AccountAdminModule
@@ -1840,8 +1998,11 @@ export default function App() {
             transition={{ duration: 0.28, ease: SMOOTH_EASE }}
           >
             <PublicLandingPage
-              documents={snapshot.documents}
               contacts={snapshot.contacts}
+              landingPhotos={snapshot.landingPhotos || []}
+              landingPhotosConfig={snapshot.landingPhotosConfig}
+              publicStats={snapshot.publicStats || null}
+              isLoadingPublic={isBootstrapping}
               branding={branding}
               maintenanceConfig={maintenanceConfig}
               onRefreshMaintenance={handleRefreshMaintenanceStatus}
@@ -2063,6 +2224,7 @@ export default function App() {
       />
 
       <OfflineIndicator />
+      {session.role !== 'public' && <BackgroundSyncIndicator />}
 
       <AnimatePresence>
         {toast && (() => {
