@@ -73,6 +73,16 @@ export type ToggleStyleId =
   | 'on_off'
   | 'check_cross';
 
+export type FontStyleId =
+  | 'inter'
+  | 'ibm_plex_sans'
+  | 'atkinson'
+  | 'source_sans_3'
+  | 'public_sans'
+  | 'dm_sans'
+  | 'nunito_sans'
+  | 'plus_jakarta';
+
 export type UiRotationMode = 'manual' | 'scheduled_ordered' | 'scheduled_random';
 export type UiEffectMode = 'fixed' | 'random_per_menu' | 'scheduled_random';
 export type UiRotationInterval = 'hourly' | 'daily' | 'weekly' | 'per_session';
@@ -85,6 +95,11 @@ export interface UiExperienceConfig {
   defaultTheme: ThemeId;
   defaultPaletteByTheme: Record<string, string>;
   paletteRotationMode?: 'fixed' | 'random_with_theme' | 'scheduled_random';
+  enabledFonts?: FontStyleId[];
+  fontOrder?: FontStyleId[];
+  fontRotationMode?: UiRotationMode;
+  fontRotationInterval?: UiRotationInterval;
+  defaultFont?: FontStyleId;
   enabledSidebars: SidebarStyleId[];
   sidebarRotationMode: UiRotationMode;
   sidebarRotationInterval: UiRotationInterval;
@@ -139,6 +154,7 @@ export type MenuKey =
   | 'kinerja_kafalah'
   | 'penyaluran_kafalah'
   | 'tanggungan_kafalah'
+  | 'rekap_dpw_dpd'
   | 'perizinan'
   | 'dokumen'
   | 'narahubung'

@@ -37,6 +37,7 @@ import { PenyaluranKafalahModule } from './modules/PenyaluranKafalahModule';
 import { PerizinanModule } from './modules/PerizinanModule';
 import { PlacementModule } from './modules/PlacementModule';
 import { ProfileModule } from './modules/ProfileModule';
+import { RekapDpwDpdModule } from './modules/RekapDpwDpdModule';
 import { RekeningBerkahModule } from './modules/RekeningBerkahModule';
 import { KinerjaReportModule } from './modules/KinerjaReportModule';
 import { KisahCeritaModule } from './modules/KisahCeritaModule';
@@ -183,6 +184,7 @@ export default function App() {
     clearUserThemeOverride,
     mode,
     toggleMode,
+    previewFont,
     activeSidebar,
     activeToggleStyle,
   } = useTheme(uiExperienceConfig, activeMenu);
@@ -1839,6 +1841,49 @@ export default function App() {
             onToast={showToast}
           />
         ) : null;
+      case 'rekap_dpw_dpd':
+        return session.role === 'super_admin' ||
+          session.role === 'admin' ||
+          session.role === 'admin_muslimah' ? (
+          <RekapDpwDpdModule
+            role={session.role}
+            currentUser={currentUser}
+            scopedUsers={scopedUsers}
+            kinerjaInit={kinerjaInit}
+            reports={effectiveKinerjaReports}
+            verifikasiList={effectiveKinerjaVerifikasi}
+            scoringConfig={kinerjaScoringConfig}
+            tanggunganRules={effectiveTanggunganRules}
+            leaves={scopedLeaves}
+            placementHistory={effectivePlacementHistory}
+            kafalahRecords={scopedKafalah}
+            disbursements={effectiveDisbursements}
+            quotaCutiSemester={leaveConfig.jatahCutiSemester}
+            isLoading={isDataLoading}
+            onRefresh={async () => {
+              const [repRes, verRes, cfgRes, tangRes, penyaluranRes, leaveCfgRes, detailsSnap] =
+                await Promise.all([
+                  apiService.listKinerjaReports(),
+                  apiService.listKinerjaVerifikasi(),
+                  apiService.getKinerjaScoringConfig(),
+                  apiService.listKafalahTanggungan(),
+                  apiService.listPenyaluranKafalah(),
+                  apiService.getLeaveConfig(),
+                  apiService.bootstrapDetails(snapshot),
+                ]);
+              if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
+              if (verRes.ok && Array.isArray(verRes.records)) setKinerjaVerifikasi(verRes.records);
+              if (cfgRes.config) setKinerjaScoringConfig(cfgRes.config);
+              if (Array.isArray(tangRes.items)) setKafalahTanggunganRules(tangRes.items);
+              if (tangRes.config) setKafalahTanggunganConfig(tangRes.config);
+              if (Array.isArray(penyaluranRes.items)) setPenyaluranKafalahList(penyaluranRes.items);
+              if (leaveCfgRes.config) setLeaveConfig(leaveCfgRes.config);
+              if (detailsSnap) setSnapshot(detailsSnap);
+              showToast('Data Rekap DPW & DPD berhasil diperbarui.');
+            }}
+            onToast={showToast}
+          />
+        ) : null;
       case 'perizinan':
         return (
           <PerizinanModule
@@ -1996,6 +2041,9 @@ export default function App() {
             openMaintenanceTabNonce={openMaintenanceTabNonce}
             onPreviewTheme={(tId, palId) => {
               setTheme(tId, palId);
+            }}
+            onPreviewFont={(fontId) => {
+              previewFont(fontId);
             }}
             scoringConfig={kinerjaScoringConfig}
             savingScoringConfig={savingScoringConfig}

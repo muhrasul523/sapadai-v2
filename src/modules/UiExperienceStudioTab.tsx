@@ -11,12 +11,14 @@ import {
   Shuffle,
   Sparkles,
   ToggleRight,
+  Type,
 } from 'lucide-react';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
 import { SmartToggle } from '../components/SmartToggle';
 import type {
   ButtonStyleId,
+  FontStyleId,
   LoaderStyleId,
   SidebarStyleId,
   ThemeId,
@@ -27,8 +29,11 @@ import type {
   UiRotationMode,
 } from '../types/sapadai';
 import {
+  ALL_FONT_IDS,
   BUTTON_STYLE_CATALOG,
   DEFAULT_UI_EXPERIENCE_CONFIG,
+  FONT_CATALOG,
+  getFontDefinition,
   getThemeDefinition,
   LOADER_CATALOG,
   normalizeUiExperienceConfig,
@@ -42,6 +47,7 @@ interface UiExperienceStudioTabProps {
   uiConfig: UiExperienceConfig;
   onSaveUiConfig: (next: UiExperienceConfig) => Promise<boolean>;
   onPreviewTheme?: (themeId: ThemeId, paletteId?: string) => void;
+  onPreviewFont?: (fontId: FontStyleId | null) => void;
   onToast: (msg: string) => void;
 }
 
@@ -68,13 +74,17 @@ export const UiExperienceStudioTab: React.FC<UiExperienceStudioTabProps> = ({
   uiConfig,
   onSaveUiConfig,
   onPreviewTheme,
+  onPreviewFont,
   onToast,
 }) => {
   const [draft, setDraft] = useState<UiExperienceConfig>(() =>
     normalizeUiExperienceConfig(uiConfig)
   );
   const [saveState, setSaveState] = useState<SaveVisualState>('idle');
-  const [subSection, setSubSection] = useState<'themes' | 'sidebar' | 'loaders' | 'controls'>('themes');
+  const [subSection, setSubSection] = useState<
+    'themes' | 'fonts' | 'sidebar' | 'loaders' | 'controls'
+  >('themes');
+  const [previewingFontId, setPreviewingFontId] = useState<FontStyleId | null>(null);
   const [previewToggleStates, setPreviewToggleStates] = useState<Record<string, boolean>>({
     preferences_switch: true,
     lock_unlock: true,
@@ -92,6 +102,54 @@ export const UiExperienceStudioTab: React.FC<UiExperienceStudioTabProps> = ({
   const orderedThemes = draft.themeOrder
     .map((id) => getThemeDefinition(id))
     .filter((t, i, arr) => arr.findIndex((x) => x.id === t.id) === i);
+
+  const draftEnabledFonts: FontStyleId[] =
+    draft.enabledFonts && draft.enabledFonts.length > 0 ? draft.enabledFonts : ['inter'];
+  const draftFontOrder: FontStyleId[] =
+    draft.fontOrder && draft.fontOrder.length > 0 ? draft.fontOrder : ALL_FONT_IDS;
+  const draftDefaultFont: FontStyleId = draft.defaultFont || draftEnabledFonts[0] || 'inter';
+  const draftFontMode: UiRotationMode = draft.fontRotationMode || 'manual';
+  const draftFontInterval: UiRotationInterval = draft.fontRotationInterval || 'daily';
+
+  const orderedFonts = draftFontOrder
+    .map((id) => getFontDefinition(id))
+    .filter((f, i, arr) => arr.findIndex((x) => x.id === f.id) === i);
+
+  const toggleFontEnabled = (id: FontStyleId) => {
+    setDraft((prev) => {
+      const currentEnabled =
+        prev.enabledFonts && prev.enabledFonts.length > 0 ? prev.enabledFonts : [...ALL_FONT_IDS];
+      const exists = currentEnabled.includes(id);
+      if (exists && currentEnabled.length <= 1) {
+        onToast('Minimal harus ada 1 jenis font yang aktif.');
+        return prev;
+      }
+      const nextEnabled = exists
+        ? currentEnabled.filter((x) => x !== id)
+        : [...currentEnabled, id];
+      const nextDefault =
+        prev.defaultFont && nextEnabled.includes(prev.defaultFont)
+          ? prev.defaultFont
+          : nextEnabled[0];
+      return {
+        ...prev,
+        enabledFonts: nextEnabled,
+        defaultFont: nextDefault,
+      };
+    });
+  };
+
+  const moveFontOrder = (id: FontStyleId, delta: -1 | 1) => {
+    setDraft((prev) => {
+      const list = [...(prev.fontOrder && prev.fontOrder.length > 0 ? prev.fontOrder : ALL_FONT_IDS)];
+      const idx = list.indexOf(id);
+      if (idx === -1) return prev;
+      const target = idx + delta;
+      if (target < 0 || target >= list.length) return prev;
+      [list[idx], list[target]] = [list[target], list[idx]];
+      return { ...prev, fontOrder: list };
+    });
+  };
 
   const toggleThemeEnabled = (id: ThemeId) => {
     setDraft((prev) => {
@@ -212,7 +270,9 @@ export const UiExperienceStudioTab: React.FC<UiExperienceStudioTabProps> = ({
     const ok = await onSaveUiConfig(normalized);
     if (ok) {
       setSaveState('saved');
-      onToast('Pengaturan Tema, Sidebar, Loading, Tombol & Toggle tersimpan permanen.');
+      setPreviewingFontId(null);
+      if (onPreviewFont) onPreviewFont(null);
+      onToast('Pengaturan Tema, Font, Sidebar, Loading & Tombol tersimpan permanen.');
       window.setTimeout(() => setSaveState('idle'), 1800);
     } else {
       setSaveState('idle');
@@ -221,6 +281,8 @@ export const UiExperienceStudioTab: React.FC<UiExperienceStudioTabProps> = ({
 
   const handleResetDefaults = () => {
     setDraft({ ...DEFAULT_UI_EXPERIENCE_CONFIG });
+    setPreviewingFontId(null);
+    if (onPreviewFont) onPreviewFont(null);
     onToast('Draft dikembalikan ke standar awal. Klik Simpan untuk menerapkan.');
   };
 
@@ -231,11 +293,10 @@ export const UiExperienceStudioTab: React.FC<UiExperienceStudioTabProps> = ({
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
           <div className="min-w-0">
             <h2 className="text-sm sm:text-base font-extrabold" style={{ color: 'var(--text-primary)' }}>
-              Pusat Kontrol Tema, Sidebar, Loading &amp; Efek Interaktif
+              Pusat Kontrol Tema, Font, Sidebar, Loading &amp; Efek Interaktif
             </h2>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-              Item yang dinonaktifkan otomatis disembunyikan dari seluruh pengguna. Tersimpan di Sheet{' '}
-              <span className="font-mono-code font-semibold">17_Pengaturan_Sistem</span>.
+              Pengaturan tampilan berlaku otomatis untuk seluruh pengguna setelah disimpan.
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
@@ -251,7 +312,7 @@ export const UiExperienceStudioTab: React.FC<UiExperienceStudioTabProps> = ({
               type="button"
               state={saveState}
               onClick={handleSave}
-              label="Simpan Pengaturan UI"
+              label="Simpan Pengaturan Tampilan"
               savingLabel="Menyimpan..."
               savedLabel="Tersimpan!"
             />
@@ -268,8 +329,9 @@ export const UiExperienceStudioTab: React.FC<UiExperienceStudioTabProps> = ({
         >
           {[
             { id: 'themes' as const, label: `Tema (${draft.enabledThemes.length}/${THEME_CATALOG.length})`, icon: Palette },
+            { id: 'fonts' as const, label: `Font & Angka (${draftEnabledFonts.length}/${FONT_CATALOG.length})`, icon: Type },
             { id: 'sidebar' as const, label: `Sidebar (${draft.enabledSidebars.length}/${SIDEBAR_CATALOG.length})`, icon: LayoutPanelLeft },
-            { id: 'loaders' as const, label: `Loading & AI (${draft.enabledLoaders.length}/${LOADER_CATALOG.length})`, icon: Sparkles },
+            { id: 'loaders' as const, label: `Animasi Loading (${draft.enabledLoaders.length}/${LOADER_CATALOG.length})`, icon: Sparkles },
             { id: 'controls' as const, label: `Tombol & Toggle (${draft.enabledButtonStyles.length}/${draft.enabledToggleStyles.length})`, icon: ToggleRight },
           ].map((tab) => {
             const Icon = tab.icon;
@@ -292,6 +354,307 @@ export const UiExperienceStudioTab: React.FC<UiExperienceStudioTabProps> = ({
           })}
         </div>
       </div>
+
+      {/* =====================================================================
+          SUB-SECTION 1B: FONT & KEJELASAN ANGKA (0, 6, 8) + PENJADWALAN OTOMATIS
+         ===================================================================== */}
+      {subSection === 'fonts' && (
+        <div className="space-y-4">
+          <div className="surface-card p-4 sm:p-5 space-y-4">
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                  Mode Pengaturan Font Global
+                </label>
+                <select
+                  value={draftFontMode}
+                  onChange={(e) =>
+                    setDraft((p) => ({
+                      ...p,
+                      fontRotationMode: e.target.value as UiRotationMode,
+                    }))
+                  }
+                  className="input-field text-xs"
+                >
+                  <option value="manual">Tetapkan 1 Jenis Font Saja</option>
+                  <option value="scheduled_ordered">Terjadwal Berurutan (Sesuai Urutan)</option>
+                  <option value="scheduled_random">Terjadwal Acak Otomatis</option>
+                </select>
+              </div>
+
+              {draftFontMode === 'manual' ? (
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Font Utama Global (Semua Pengguna)
+                  </label>
+                  <select
+                    value={draftDefaultFont}
+                    onChange={(e) => {
+                      const nextId = e.target.value as FontStyleId;
+                      setDraft((p) => ({ ...p, defaultFont: nextId }));
+                      if (onPreviewFont) {
+                        onPreviewFont(nextId);
+                        setPreviewingFontId(nextId);
+                      }
+                    }}
+                    className="input-field text-xs"
+                  >
+                    {draftEnabledFonts.map((id) => {
+                      const def = getFontDefinition(id);
+                      return (
+                        <option key={id} value={id}>
+                          {def.name}
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
+                    Interval Pergantian Font Otomatis
+                  </label>
+                  <select
+                    value={draftFontInterval}
+                    onChange={(e) =>
+                      setDraft((p) => ({
+                        ...p,
+                        fontRotationInterval: e.target.value as UiRotationInterval,
+                      }))
+                    }
+                    className="input-field text-xs"
+                  >
+                    {INTERVAL_OPTIONS.map((o) => (
+                      <option key={o.value} value={o.value}>
+                        {o.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              <div
+                className="rounded-xl p-3 border flex flex-col justify-center"
+                style={{
+                  backgroundColor: 'var(--bg-surface-muted)',
+                  borderColor: 'var(--border-subtle)',
+                }}
+              >
+                <div className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                  Standar Kejelasan Angka 0, 6 &amp; 8
+                </div>
+                <p className="text-[11px] mt-0.5 leading-snug" style={{ color: 'var(--text-muted)' }}>
+                  Nomor rekening &amp; kode kini memakai huruf presisi{' '}
+                  <span className="font-mono-code font-bold" style={{ color: 'var(--text-primary)' }}>
+                    0104000852 • 0680
+                  </span>{' '}
+                  agar angka 0, 6, dan 8 tegas dibedakan.
+                </p>
+              </div>
+            </div>
+
+            {previewingFontId && (
+              <div
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl px-3.5 py-2.5 border text-xs"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--accent-primary)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <span>
+                  Sedang pratinjau langsung:{' '}
+                  <strong>{getFontDefinition(previewingFontId).name}</strong>. Klik{' '}
+                  <strong>Simpan Pengaturan Tampilan</strong> untuk menetapkan permanen.
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPreviewingFontId(null);
+                    if (onPreviewFont) onPreviewFont(null);
+                  }}
+                  className="btn-secondary !min-h-0 py-1 px-2.5 text-[11px]"
+                >
+                  Hentikan Pratinjau
+                </button>
+              </div>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+            {orderedFonts.map((f, index) => {
+              const enabled = draftEnabledFonts.includes(f.id);
+              const isDefault = draftDefaultFont === f.id;
+              const isPreviewing = previewingFontId === f.id;
+
+              return (
+                <div
+                  key={f.id}
+                  className="surface-card p-4 flex flex-col justify-between gap-3 transition-all"
+                  style={{
+                    opacity: enabled ? 1 : 0.62,
+                    borderColor: isPreviewing || isDefault ? 'var(--accent-primary)' : undefined,
+                  }}
+                >
+                  <div className="space-y-3">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span
+                            className="inline-flex h-5 w-5 items-center justify-center rounded-md text-[10px] font-extrabold shrink-0"
+                            style={{
+                              backgroundColor: 'var(--bg-surface-muted)',
+                              color: 'var(--text-secondary)',
+                            }}
+                          >
+                            {index + 1}
+                          </span>
+                          <h3 className="text-sm font-extrabold truncate" style={{ color: 'var(--text-primary)' }}>
+                            {f.name}
+                          </h3>
+                          <span
+                            className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                            style={{
+                              backgroundColor: isDefault ? 'var(--accent-primary)' : 'var(--bg-surface-muted)',
+                              color: isDefault ? 'var(--accent-on-primary)' : 'var(--text-secondary)',
+                            }}
+                          >
+                            {isDefault ? 'Utama' : f.badge}
+                          </span>
+                        </div>
+                        <p className="text-[11px] mt-1 leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+                          {f.tagline}
+                        </p>
+                      </div>
+
+                      <div className="flex items-center gap-1 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => moveFontOrder(f.id, -1)}
+                          disabled={index === 0}
+                          className="btn-secondary !min-h-0 h-7 w-7 !p-0 disabled:opacity-30"
+                          title="Naikkan urutan"
+                        >
+                          <ArrowUp className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveFontOrder(f.id, 1)}
+                          disabled={index === orderedFonts.length - 1}
+                          className="btn-secondary !min-h-0 h-7 w-7 !p-0 disabled:opacity-30"
+                          title="Turunkan urutan"
+                        >
+                          <ArrowDown className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+
+                    {/* Live Font & Digit Clarity Preview Card */}
+                    <div
+                      className="rounded-xl p-3.5 border space-y-2.5"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-muted)',
+                        borderColor: 'var(--border-subtle)',
+                        fontFamily: f.cssFamily,
+                        fontFeatureSettings: f.featureSettings,
+                        fontVariantNumeric: 'tabular-nums lining-nums',
+                      }}
+                    >
+                      <div>
+                        <div className="text-sm font-bold leading-snug" style={{ color: 'var(--text-primary)' }}>
+                          Rekap Kafalah &amp; Kinerja DPW / DPD
+                        </div>
+                        <div className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                          Ustadz Abdullah • Sulawesi Selatan — Laporan bulan Oktober 2026 diverifikasi.
+                        </div>
+                      </div>
+
+                      <div
+                        className="rounded-lg px-3 py-2 border flex flex-wrap items-center justify-between gap-2"
+                        style={{
+                          backgroundColor: 'var(--bg-surface)',
+                          borderColor: 'var(--border-subtle)',
+                        }}
+                      >
+                        <div>
+                          <div className="text-[10px] font-semibold uppercase tracking-wide" style={{ color: 'var(--text-muted)' }}>
+                            Uji Angka 0 • 6 • 8
+                          </div>
+                          <div className="text-base font-extrabold tracking-wider" style={{ color: 'var(--text-primary)' }}>
+                            0123456789
+                          </div>
+                        </div>
+                        <div className="text-right">
+                          <div className="text-xs font-bold" style={{ color: 'var(--accent-primary)' }}>
+                            Rp 1.608.860
+                          </div>
+                          <div className="text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
+                            0680 • 8608 • 6086
+                          </div>
+                        </div>
+                      </div>
+
+                      <p className="text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
+                        {f.digitNote}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div
+                    className="flex flex-wrap items-center justify-between gap-2 pt-2.5 border-t"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <label className="inline-flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={enabled}
+                        onChange={() => toggleFontEnabled(f.id)}
+                        className="h-4 w-4 rounded accent-emerald-600 cursor-pointer"
+                      />
+                      <span style={{ color: enabled ? 'var(--text-primary)' : 'var(--text-muted)' }}>
+                        {enabled ? 'Aktif di Daftar' : 'Nonaktif'}
+                      </span>
+                    </label>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPreviewingFontId(f.id);
+                          if (onPreviewFont) onPreviewFont(f.id);
+                          onToast(`Pratinjau font "${f.name}" diterapkan sementara di layar Anda.`);
+                        }}
+                        className="btn-secondary !min-h-0 py-1.5 px-2.5 text-[11px]"
+                      >
+                        <Eye className="h-3.5 w-3.5" />
+                        <span>Pratinjau</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={!enabled || isDefault}
+                        onClick={() => {
+                          setDraft((p) => ({
+                            ...p,
+                            defaultFont: f.id,
+                            fontRotationMode: 'manual',
+                          }));
+                          setPreviewingFontId(f.id);
+                          if (onPreviewFont) onPreviewFont(f.id);
+                          onToast(`"${f.name}" dipilih sebagai font utama. Klik Simpan Pengaturan Tampilan.`);
+                        }}
+                        className="btn-primary !min-h-0 py-1.5 px-2.5 text-[11px] disabled:opacity-45"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                        <span>{isDefault ? 'Utama' : 'Jadikan Utama'}</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
 
       {/* =====================================================================
           SUB-SECTION 1: TEMA MULTI-GAYA, PALET WARNA & ROTASI GLOBAL

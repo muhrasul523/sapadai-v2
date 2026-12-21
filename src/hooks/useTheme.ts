@@ -2,16 +2,19 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import type {
   ButtonStyleId,
   ColorMode,
+  FontStyleId,
   SidebarStyleId,
   ThemeId,
   ToggleStyleId,
   UiExperienceConfig,
 } from '../types/sapadai';
 import {
+  applyFontVariablesToRoot,
   applyPaletteVariablesToRoot,
   DEFAULT_UI_EXPERIENCE_CONFIG,
   loadUserThemeOverride,
   resolveEffectiveButtonStyle,
+  resolveEffectiveFont,
   resolveEffectiveSidebar,
   resolveEffectiveThemeAndPalette,
   resolveEffectiveToggleStyle,
@@ -39,6 +42,8 @@ export function useTheme(
     palette: string | null;
   }>(() => loadUserThemeOverride());
 
+  const [fontPreviewOverride, setFontPreviewOverride] = useState<FontStyleId | null>(null);
+
   const [mode, setMode] = useState<ColorMode>(() => {
     try {
       const saved = localStorage.getItem(MODE_KEY) as ColorMode | null;
@@ -49,7 +54,7 @@ export function useTheme(
     return 'light';
   });
 
-  // Periodic tick (every 60s) so scheduled hourly/daily/weekly theme/sidebar/effect rotations take effect live
+  // Periodic tick (every 60s) so scheduled hourly/daily/weekly theme/font/sidebar/effect rotations take effect live
   const [scheduleTick, setScheduleTick] = useState(() => Math.floor(Date.now() / 60000));
   useEffect(() => {
     const id = window.setInterval(() => {
@@ -67,6 +72,11 @@ export function useTheme(
     setLiveActiveMenuKey(activeMenuKey);
   }, [activeMenuKey]);
 
+  // Clear temporary font preview when Super Admin saves a new UI config
+  useEffect(() => {
+    setFontPreviewOverride(null);
+  }, [uiConfig.defaultFont, uiConfig.fontRotationMode, uiConfig.fontRotationInterval, uiConfig.updatedAt]);
+
   const nowMs = useMemo(() => scheduleTick * 60000, [scheduleTick]);
 
   const resolvedThemeInfo = useMemo(
@@ -79,6 +89,13 @@ export function useTheme(
       ),
     [uiConfig, userOverride.theme, userOverride.palette, nowMs]
   );
+
+  const systemFont: FontStyleId = useMemo(
+    () => resolveEffectiveFont(uiConfig, nowMs),
+    [uiConfig, nowMs]
+  );
+
+  const activeFont: FontStyleId = fontPreviewOverride || systemFont;
 
   const activeSidebar: SidebarStyleId = useMemo(
     () => resolveEffectiveSidebar(uiConfig, nowMs),
@@ -109,6 +126,7 @@ export function useTheme(
     }
 
     applyPaletteVariablesToRoot(resolvedThemeInfo.theme, resolvedThemeInfo.paletteId, mode);
+    applyFontVariablesToRoot(activeFont);
 
     try {
       localStorage.setItem('sapadai_theme', resolvedThemeInfo.theme);
@@ -116,7 +134,14 @@ export function useTheme(
     } catch {
       // ignore
     }
-  }, [resolvedThemeInfo.theme, resolvedThemeInfo.paletteId, activeButtonStyle, activeToggleStyle, mode]);
+  }, [
+    resolvedThemeInfo.theme,
+    resolvedThemeInfo.paletteId,
+    activeFont,
+    activeButtonStyle,
+    activeToggleStyle,
+    mode,
+  ]);
 
   const setTheme = useCallback(
     (nextTheme: ThemeId, nextPaletteId?: string) => {
@@ -142,6 +167,10 @@ export function useTheme(
     setUserOverride({ theme: null, palette: null });
   }, []);
 
+  const previewFont = useCallback((nextFont: FontStyleId | null) => {
+    setFontPreviewOverride(nextFont);
+  }, []);
+
   const toggleMode = useCallback(
     () => setMode((prev) => (prev === 'light' ? 'dark' : 'light')),
     []
@@ -158,6 +187,9 @@ export function useTheme(
     mode,
     setMode,
     toggleMode,
+    activeFont,
+    systemFont,
+    previewFont,
     activeSidebar,
     activeButtonStyle,
     activeToggleStyle,

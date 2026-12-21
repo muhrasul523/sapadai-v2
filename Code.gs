@@ -9553,14 +9553,16 @@ function saveLeaveConfig_(payload) {
 }
 
 function buildUiExperienceSummary_(cfg) {
-  if (!cfg || typeof cfg !== 'object') return 'Pengaturan UI standar';
+  if (!cfg || typeof cfg !== 'object') return 'Pengaturan Tampilan standar';
   var tCount = Array.isArray(cfg.enabledThemes) ? cfg.enabledThemes.length : 0;
+  var fCount = Array.isArray(cfg.enabledFonts) ? cfg.enabledFonts.length : 8;
   var sCount = Array.isArray(cfg.enabledSidebars) ? cfg.enabledSidebars.length : 0;
   var lCount = Array.isArray(cfg.enabledLoaders) ? cfg.enabledLoaders.length : 0;
   var bCount = Array.isArray(cfg.enabledButtonStyles) ? cfg.enabledButtonStyles.length : 0;
   var tgCount = Array.isArray(cfg.enabledToggleStyles) ? cfg.enabledToggleStyles.length : 0;
   return (
     tCount + ' Tema (' + String(cfg.themeRotationMode || 'manual') + ': ' + String(cfg.defaultTheme || 'glass') + ') | ' +
+    fCount + ' Font (' + String(cfg.fontRotationMode || 'manual') + ': ' + String(cfg.defaultFont || 'inter') + ') | ' +
     sCount + ' Sidebar (' + String(cfg.activeSidebar || 'classic') + ') | ' +
     lCount + ' Loading | ' + bCount + ' Tombol | ' + tgCount + ' Toggle'
   );
@@ -9601,7 +9603,7 @@ function saveUiExperienceConfig_(payload) {
     upsertSettingRowsToSheet_([{
       kode: 'UI_EXPERIENCE_CONFIG',
       menu: 'Pengaturan',
-      nama_pengaturan: 'Tema Multi-Gaya, Sidebar, Loading, Tombol & Toggle',
+      nama_pengaturan: 'Tema Multi-Gaya, Font, Sidebar, Loading, Tombol & Toggle',
       ringkasan_nilai: buildUiExperienceSummary_(toSave),
       nilai_json: JSON.stringify(toSave),
       diperbarui_pada: nowStr,

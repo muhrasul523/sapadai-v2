@@ -77,6 +77,7 @@ import type {
   SuperAdminSuiteState,
   ThemeId,
   UiExperienceConfig,
+  FontStyleId,
   WaGatewaySettings,
 } from '../types/sapadai';
 import { downloadTextFile, formatNumberId, formatRupiah } from '../utils/formatters';
@@ -96,6 +97,7 @@ interface BackendConfigModuleProps {
   onSaveMaintenanceConfig?: (next: MaintenanceConfig) => Promise<boolean>;
   openMaintenanceTabNonce?: number;
   onPreviewTheme?: (themeId: ThemeId, paletteId?: string) => void;
+  onPreviewFont?: (fontId: FontStyleId | null) => void;
   scoringConfig?: KinerjaScoringConfig;
   onSaveScoringConfig?: (next: KinerjaScoringConfig) => Promise<boolean>;
   savingScoringConfig?: boolean;
@@ -120,6 +122,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   onSaveMaintenanceConfig,
   openMaintenanceTabNonce = 0,
   onPreviewTheme,
+  onPreviewFont,
   scoringConfig,
   onSaveScoringConfig,
   savingScoringConfig = false,
@@ -774,7 +777,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         {[
           { id: 'kinerja_kafalah' as const, label: 'Kinerja & Kafalah', icon: Wallet },
           { id: 'maintenance' as const, label: 'Mode Pemeliharaan', icon: Wrench, badge: maintenanceConfig.enabled ? 'AKTIF' : undefined },
-          { id: 'ui_experience' as const, label: 'Tema, Sidebar & Efek UI', icon: Sparkles },
+          { id: 'ui_experience' as const, label: 'Tema, Font & Efek Tampilan', icon: Sparkles },
           { id: 'branding' as const, label: 'Identitas & Logo', icon: Palette },
           { id: 'drive' as const, label: 'Folder Drive', icon: FolderOpen },
           { id: 'backend' as const, label: 'Koneksi Layanan', icon: Database },
@@ -1117,6 +1120,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
               return onSaveUiExperienceConfig(next);
             }}
             onPreviewTheme={onPreviewTheme}
+            onPreviewFont={onPreviewFont}
             onToast={onToast}
           />
         )}

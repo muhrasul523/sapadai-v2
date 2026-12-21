@@ -2,9 +2,9 @@
 @custom-variant dark (&:where(.dark, .dark *));
 
 @theme {
-  --font-sans: "Montserrat", "Plus Jakarta Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
-  --font-display: "Montserrat", "Plus Jakarta Sans", ui-sans-serif, system-ui, sans-serif;
-  --font-mono: "JetBrains Mono", "IBM Plex Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Inter", "IBM Plex Sans", ui-sans-serif, system-ui, -apple-system, sans-serif;
+  --font-display: "Inter", "IBM Plex Sans", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "Roboto Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
 }
 
 /* ============================================================================
@@ -1001,6 +1001,38 @@ html[data-theme="swiss_editorial"] h2 {
 }
 
 /* ============================================================================
+   SAPADAI HIGH-CLARITY FONT ENGINE (Kejelasan Angka 0, 6, 8 & Keterbacaan Tabel)
+   ============================================================================ */
+html[data-font="inter"],
+html[data-font="inter"] body {
+  font-feature-settings: "cv05" 1, "cv11" 1, "ss01" 1, "tnum" 1;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+html[data-font="ibm_plex_sans"],
+html[data-font="ibm_plex_sans"] body,
+html[data-font="atkinson"],
+html[data-font="atkinson"] body,
+html[data-font="source_sans_3"],
+html[data-font="source_sans_3"] body,
+html[data-font="public_sans"],
+html[data-font="public_sans"] body,
+html[data-font="dm_sans"],
+html[data-font="dm_sans"] body,
+html[data-font="nunito_sans"],
+html[data-font="nunito_sans"] body,
+html[data-font="plus_jakarta"],
+html[data-font="plus_jakarta"] body {
+  font-feature-settings: "tnum" 1, "lnum" 1;
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+table td,
+table th {
+  font-variant-numeric: tabular-nums lining-nums;
+}
+
+/* ============================================================================
    REUSABLE SEMANTIC SURFACES & STRUCTURAL THEME OVERRIDES
    ============================================================================ */
 @layer components {
@@ -1445,7 +1477,9 @@ table tbody tr td.sticky-cell-zebra {
 
 .font-mono-code {
   font-family: var(--font-mono);
-  font-variant-numeric: tabular-nums;
+  font-variant-numeric: tabular-nums lining-nums;
+  font-feature-settings: "tnum" 1, "lnum" 1, "zero" 0;
+  letter-spacing: 0.02em;
 }
 
 /* Smooth Filter Modal, Multi-Select Dropdown, Active Chips, and Table/List Transitions */

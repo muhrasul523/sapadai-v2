@@ -1,6 +1,7 @@
 import type {
   ButtonStyleId,
   ColorMode,
+  FontStyleId,
   LoaderStyleId,
   SidebarStyleId,
   ThemeId,
@@ -655,6 +656,102 @@ export const TOGGLE_STYLE_CATALOG: ToggleStyleDefinition[] = [
 
 export const ALL_TOGGLE_STYLE_IDS: ToggleStyleId[] = TOGGLE_STYLE_CATALOG.map((t) => t.id);
 
+export interface FontStyleDefinition {
+  id: FontStyleId;
+  name: string;
+  tagline: string;
+  digitNote: string;
+  badge: string;
+  cssFamily: string;
+  headingFamily: string;
+  featureSettings?: string;
+}
+
+export const FONT_CATALOG: FontStyleDefinition[] = [
+  {
+    id: 'inter',
+    name: 'Inter (Presisi Tinggi)',
+    tagline: 'Standar modern super jernih untuk angka laporan, nominal kafalah, dan nomor rekening.',
+    digitNote: 'Angka 0 oval bersih, 6 & 8 terbuka tajam — sangat mudah dibedakan di ukuran kecil.',
+    badge: 'Rekomendasi Utama',
+    cssFamily: '"Inter", ui-sans-serif, system-ui, -apple-system, sans-serif',
+    headingFamily: '"Inter", ui-sans-serif, system-ui, -apple-system, sans-serif',
+    featureSettings: '"cv05" 1, "cv11" 1, "ss01" 1, "tnum" 1',
+  },
+  {
+    id: 'atkinson',
+    name: 'Atkinson Hyperlegible Next',
+    tagline: 'Dirancang khusus untuk keterbacaan maksimal agar angka 0, 6, 8, dan huruf tidak tertukar.',
+    digitNote: 'Kontras bentuk angka 0, 6, 8, 9 paling tegas — ideal untuk validasi rekening & tabel.',
+    badge: 'Anti-Tukar Angka',
+    cssFamily: '"Atkinson Hyperlegible Next", "Inter", ui-sans-serif, system-ui, sans-serif',
+    headingFamily: '"Atkinson Hyperlegible Next", "Inter", ui-sans-serif, system-ui, sans-serif',
+    featureSettings: '"tnum" 1, "lnum" 1',
+  },
+  {
+    id: 'ibm_plex_sans',
+    name: 'IBM Plex Sans',
+    tagline: 'Tipografi korporat elegan, tegas, dan berwibawa untuk dashboard administrasi.',
+    digitNote: 'Proporsi angka 0 ramping, 6 melengkung terbuka, 8 berpinggang jelas.',
+    badge: 'Korporat Rapi',
+    cssFamily: '"IBM Plex Sans", "Inter", ui-sans-serif, system-ui, sans-serif',
+    headingFamily: '"IBM Plex Sans", "Inter", ui-sans-serif, system-ui, sans-serif',
+    featureSettings: '"tnum" 1, "lnum" 1',
+  },
+  {
+    id: 'source_sans_3',
+    name: 'Source Sans 3',
+    tagline: 'Humanis yang hangat dan nyaman dibaca dalam daftar data panjang serta laporan bulanan.',
+    digitNote: 'Ujung angka 6 & 9 terbuka lebar sehingga tidak menyerupai angka 8 maupun 0.',
+    badge: 'Nyaman Dibaca',
+    cssFamily: '"Source Sans 3", "Inter", ui-sans-serif, system-ui, sans-serif',
+    headingFamily: '"Source Sans 3", "Inter", ui-sans-serif, system-ui, sans-serif',
+    featureSettings: '"tnum" 1, "lnum" 1',
+  },
+  {
+    id: 'public_sans',
+    name: 'Public Sans',
+    tagline: 'Gaya layanan publik resmi yang netral, stabil, dan sangat rapi pada tabel angka.',
+    digitNote: 'Angka seragam sejajar kolom (tabular) dengan perbedaan jelas antara 0, 6, dan 8.',
+    badge: 'Resmi & Netral',
+    cssFamily: '"Public Sans", "Inter", ui-sans-serif, system-ui, sans-serif',
+    headingFamily: '"Public Sans", "Inter", ui-sans-serif, system-ui, sans-serif',
+    featureSettings: '"tnum" 1, "lnum" 1',
+  },
+  {
+    id: 'dm_sans',
+    name: 'DM Sans',
+    tagline: 'Geometris halus bergaya modern yang tetap ringan di layar ponsel maupun desktop.',
+    digitNote: 'Tampilan bersih dan seimbang dengan jarak antar angka yang lega.',
+    badge: 'Modern Ringan',
+    cssFamily: '"DM Sans", "Inter", ui-sans-serif, system-ui, sans-serif',
+    headingFamily: '"DM Sans", "Inter", ui-sans-serif, system-ui, sans-serif',
+    featureSettings: '"tnum" 1, "lnum" 1',
+  },
+  {
+    id: 'nunito_sans',
+    name: 'Nunito Sans',
+    tagline: 'Lembut, ramah, dan bersih untuk tampilan antarmuka harian yang menenangkan.',
+    digitNote: 'Bentuk angka membulat halus namun celah 6 dan 8 tetap jelas terlihat.',
+    badge: 'Ramah & Lembut',
+    cssFamily: '"Nunito Sans", "Inter", ui-sans-serif, system-ui, sans-serif',
+    headingFamily: '"Nunito Sans", "Inter", ui-sans-serif, system-ui, sans-serif',
+    featureSettings: '"tnum" 1, "lnum" 1',
+  },
+  {
+    id: 'plus_jakarta',
+    name: 'Plus Jakarta Sans',
+    tagline: 'Tipografi modern khas Indonesia dengan karakter tegas untuk judul & kartu ringkasan.',
+    digitNote: 'Cocok untuk judul besar; angka tetap sejajar rapi pada tabel keuangan.',
+    badge: 'Modern Nusantara',
+    cssFamily: '"Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif',
+    headingFamily: '"Plus Jakarta Sans", "Inter", ui-sans-serif, system-ui, sans-serif',
+    featureSettings: '"tnum" 1, "lnum" 1',
+  },
+];
+
+export const ALL_FONT_IDS: FontStyleId[] = FONT_CATALOG.map((f) => f.id);
+
 export const DEFAULT_UI_EXPERIENCE_CONFIG: UiExperienceConfig = {
   enabledThemes: [...ALL_THEME_IDS],
   themeOrder: [...ALL_THEME_IDS],
@@ -663,6 +760,11 @@ export const DEFAULT_UI_EXPERIENCE_CONFIG: UiExperienceConfig = {
   paletteRotationMode: 'random_with_theme',
   defaultTheme: 'glass',
   defaultPaletteByTheme: {},
+  enabledFonts: [...ALL_FONT_IDS],
+  fontOrder: [...ALL_FONT_IDS],
+  fontRotationMode: 'manual',
+  fontRotationInterval: 'daily',
+  defaultFont: 'inter',
   enabledSidebars: [...ALL_SIDEBAR_IDS],
   sidebarRotationMode: 'manual',
   sidebarRotationInterval: 'daily',
@@ -774,8 +876,16 @@ export function getThemePalette(themeId: ThemeId, paletteId?: string | null): Th
   return def.palettes[0];
 }
 
+export function getFontDefinition(fontId?: string | null): FontStyleDefinition {
+  return FONT_CATALOG.find((f) => f.id === fontId) || FONT_CATALOG[0];
+}
+
 function isValidThemeId(val: unknown): val is ThemeId {
   return typeof val === 'string' && ALL_THEME_IDS.includes(val as ThemeId);
+}
+
+function isValidFontId(val: unknown): val is FontStyleId {
+  return typeof val === 'string' && ALL_FONT_IDS.includes(val as FontStyleId);
 }
 
 function isValidSidebarId(val: unknown): val is SidebarStyleId {
@@ -893,6 +1003,23 @@ export function normalizeUiExperienceConfig(
     }
   }
 
+  const enabledFontsRaw = Array.isArray(src.enabledFonts)
+    ? src.enabledFonts.filter(isValidFontId)
+    : DEFAULT_UI_EXPERIENCE_CONFIG.enabledFonts || ALL_FONT_IDS;
+  const enabledFonts = Array.from(
+    new Set<FontStyleId>(enabledFontsRaw.length > 0 ? enabledFontsRaw : ['inter'])
+  );
+
+  const fontOrderRaw = Array.isArray(src.fontOrder)
+    ? src.fontOrder.filter(isValidFontId)
+    : [];
+  const fontOrder = Array.from(new Set<FontStyleId>([...fontOrderRaw, ...ALL_FONT_IDS]));
+
+  const defaultFont: FontStyleId =
+    isValidFontId(src.defaultFont) && enabledFonts.includes(src.defaultFont)
+      ? src.defaultFont
+      : enabledFonts[0];
+
   return {
     enabledThemes,
     themeOrder,
@@ -907,6 +1034,15 @@ export function normalizeUiExperienceConfig(
       : DEFAULT_UI_EXPERIENCE_CONFIG.paletteRotationMode,
     defaultTheme,
     defaultPaletteByTheme,
+    enabledFonts,
+    fontOrder,
+    fontRotationMode: isValidRotationMode(src.fontRotationMode)
+      ? src.fontRotationMode
+      : DEFAULT_UI_EXPERIENCE_CONFIG.fontRotationMode || 'manual',
+    fontRotationInterval: isValidInterval(src.fontRotationInterval)
+      ? src.fontRotationInterval
+      : DEFAULT_UI_EXPERIENCE_CONFIG.fontRotationInterval || 'daily',
+    defaultFont,
     enabledSidebars,
     sidebarRotationMode: isValidRotationMode(src.sidebarRotationMode)
       ? src.sidebarRotationMode
@@ -1149,6 +1285,49 @@ export function resolveEffectiveToggleStyle(
     return pool[stableHash(`tgl-sched:${bucket}`) % pool.length];
   }
   return pool[stableHash(`tgl-menu:${menuKey}:${seed}:${bucket}`) % pool.length];
+}
+
+export function getOrderedEnabledFonts(cfg: UiExperienceConfig): FontStyleId[] {
+  const enabledList =
+    Array.isArray(cfg.enabledFonts) && cfg.enabledFonts.length > 0
+      ? cfg.enabledFonts
+      : (['inter'] as FontStyleId[]);
+  const enabledSet = new Set(enabledList);
+  const orderBase = Array.isArray(cfg.fontOrder) ? cfg.fontOrder : ALL_FONT_IDS;
+  const ordered = orderBase.filter((id) => enabledSet.has(id));
+  for (const id of enabledList) {
+    if (!ordered.includes(id)) ordered.push(id);
+  }
+  return ordered.length > 0 ? ordered : ['inter'];
+}
+
+export function resolveEffectiveFont(cfg: UiExperienceConfig, nowMs = Date.now()): FontStyleId {
+  const pool = getOrderedEnabledFonts(cfg);
+  const mode = cfg.fontRotationMode || 'manual';
+  const defFont = cfg.defaultFont || 'inter';
+  if (mode === 'manual' || pool.length === 1) {
+    return pool.includes(defFont) ? defFont : pool[0];
+  }
+  const bucket = getTimeBucket(cfg.fontRotationInterval || 'daily', nowMs);
+  if (mode === 'scheduled_ordered') {
+    return pool[Math.abs(bucket) % pool.length];
+  }
+  return pool[stableHash(`font:${bucket}`) % pool.length];
+}
+
+export function applyFontVariablesToRoot(fontId: FontStyleId): void {
+  const root = document.documentElement;
+  const def = getFontDefinition(fontId);
+  root.setAttribute('data-font', def.id);
+  root.style.setProperty('--theme-font-sans', def.cssFamily);
+  root.style.setProperty('--theme-font-heading', def.headingFamily);
+  root.style.setProperty('--font-sans', def.cssFamily);
+  root.style.setProperty('--font-display', def.headingFamily);
+  try {
+    localStorage.setItem('sapadai_font', def.id);
+  } catch {
+    // ignore storage quota
+  }
 }
 
 export function applyPaletteVariablesToRoot(
