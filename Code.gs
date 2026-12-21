@@ -12271,6 +12271,15 @@ function enqueueWaNotification_(eventKey, ctx) {
     }
 
     var daiInfo = lookupDaiNotifContext_(ctx.daiId, ctx.daiName, ctx.daiWa);
+    // Pastikan nilai terbaru dari payload yang baru disimpan langsung dipakai meski sheet baru saja diperbarui
+    if (ctx.unit && String(ctx.unit).trim()) daiInfo.unit = String(ctx.unit).trim();
+    if (ctx.kabupaten && String(ctx.kabupaten).trim()) daiInfo.kabupaten = String(ctx.kabupaten).trim();
+    if (ctx.provinsi && String(ctx.provinsi).trim()) daiInfo.provinsi = String(ctx.provinsi).trim();
+    if (ctx.kecamatan && String(ctx.kecamatan).trim()) daiInfo.kecamatan = String(ctx.kecamatan).trim();
+    if (ctx.sk_penempatan && String(ctx.sk_penempatan).trim()) daiInfo.sk_penempatan = String(ctx.sk_penempatan).trim();
+    if (ctx.status_keaktifan && String(ctx.status_keaktifan).trim()) daiInfo.status_keaktifan = String(ctx.status_keaktifan).trim();
+    if (ctx.email_dai && String(ctx.email_dai).trim()) daiInfo.email_dai = String(ctx.email_dai).trim();
+
     var sendToDai = Boolean(wantDaiNotif && daiInfo.wa_dai && daiInfo.wa_dai.length >= 10);
 
     if (!sendToAdmin && !sendToDai) {
@@ -12352,23 +12361,30 @@ function enqueueRawWaMessages_(items, meta) {
     var sameDelayMs = Math.max(5, Number(meta.samePersonDelaySec || 60)) * 1000;
     var crossDelayMs = Math.max(5, Number(meta.crossUserDelaySec || 120)) * 1000;
 
-    // Scan recent 120 rows to compute smart anti-ban scheduling slot
+    // Scan recent 150 rows to compute smart anti-ban scheduling slot + coalesce pending duplicates
     var lastGlobalMs = 0;
     var lastGlobalDai = '';
     var lastPerTargetMs = {};
     var lastPerDaiMs = {};
+    var pendingRowByDedupeKey = {};
+    var scanStartRow = Math.max(2, lastRow - 150);
+    var scannedRows = [];
 
     if (lastRow >= 2) {
-      var startRow = Math.max(2, lastRow - 120);
-      var rows = sh.getRange(startRow, 1, lastRow - startRow + 1, headers.length).getValues();
-      for (var i = 0; i < rows.length; i++) {
-        var r = rows[i];
+      scannedRows = sh.getRange(scanStartRow, 1, lastRow - scanStartRow + 1, headers.length).getValues();
+      for (var i = 0; i < scannedRows.length; i++) {
+        var r = scannedRows[i];
         var st = hm.map.status !== undefined ? String(r[hm.map.status] || '').toUpperCase() : '';
         if (st === 'CANCELED' || st === 'FAILED') continue;
         var sMs = hm.map.scheduledAtMs !== undefined ? Number(r[hm.map.scheduledAtMs] || 0) : 0;
+        var tgt = hm.map.targetJidOrPhone !== undefined ? String(r[hm.map.targetJidOrPhone] || '').trim() : '';
+        var dId = hm.map.daiId !== undefined ? String(r[hm.map.daiId] || '').trim().toUpperCase() : '';
+        var evK = hm.map.eventKey !== undefined ? String(r[hm.map.eventKey] || '').trim() : '';
+
+        if (st === 'QUEUED' && evK && tgt && dId && dId !== '-') {
+          pendingRowByDedupeKey[evK + '|' + tgt + '|' + dId] = scanStartRow + i;
+        }
         if (!sMs) continue;
-        var tgt = hm.map.targetJidOrPhone !== undefined ? String(r[hm.map.targetJidOrPhone] || '') : '';
-        var dId = hm.map.daiId !== undefined ? String(r[hm.map.daiId] || '').toUpperCase() : '';
         if (sMs > lastGlobalMs) {
           lastGlobalMs = sMs;
           lastGlobalDai = dId;
@@ -12384,13 +12400,34 @@ function enqueueRawWaMessages_(items, meta) {
 
     var nowMs = Date.now();
     var createdStr = nowWita_();
-    var curDaiId = String(meta.daiId || '').toUpperCase();
+    var curEventKey = String(meta.eventKey || 'manual').trim();
+    var curDaiId = String(meta.daiId || '').trim().toUpperCase();
     var rowsToAppend = [];
     var ids = [];
 
     items.forEach(function(it, idx) {
       var tgt = String(it.targetJidOrPhone || '').trim();
       if (!tgt) return;
+
+      // Jika sudah ada antrean QUEUED yang belum terkirim untuk event + tujuan + dai yang sama,
+      // perbarui pesan pada antrean tersebut agar tidak menumpuk spam berulang tiap menit
+      var dedupeKey = (curEventKey && tgt && curDaiId && curDaiId !== '-') ? (curEventKey + '|' + tgt + '|' + curDaiId) : '';
+      if (dedupeKey && pendingRowByDedupeKey[dedupeKey]) {
+        var existRowNum = pendingRowByDedupeKey[dedupeKey];
+        if (hm.map.message !== undefined) {
+          sh.getRange(existRowNum, hm.map.message + 1).setValue(String(it.message || ''));
+        }
+        if (hm.map.createdAt !== undefined) {
+          sh.getRange(existRowNum, hm.map.createdAt + 1).setValue(createdStr);
+        }
+        if (hm.map.actorName !== undefined) {
+          sh.getRange(existRowNum, hm.map.actorName + 1).setValue(String(meta.actorName || ''));
+        }
+        if (hm.map.daiName !== undefined) {
+          sh.getRange(existRowNum, hm.map.daiName + 1).setValue(String(meta.daiName || ''));
+        }
+        return;
+      }
 
       var slotMs = nowMs;
       // 1. Jika 1 orang yang sama menginput berulang -> terapkan jeda per orang (mis. 1 menit)
@@ -12426,7 +12463,7 @@ function enqueueRawWaMessages_(items, meta) {
         scheduledAtMs: slotMs,
         sentAt: '',
         status: 'QUEUED',
-        eventKey: String(meta.eventKey || 'manual'),
+        eventKey: curEventKey,
         targetType: String(it.targetType || 'dai'),
         targetJidOrPhone: tgt,
         targetName: String(it.targetName || tgt),
@@ -12468,6 +12505,7 @@ function processWaNotifQueue_(options) {
     var hm = getHeaderMap_(sh);
     var headers = hm.headers;
     var values = sh.getRange(2, 1, lastRow - 1, headers.length).getValues();
+    var cfg = getWaNotifConfig_().config || getDefaultWaNotifConfig_();
     var maxPerRun = Math.max(1, Math.min(20, Number((options && options.maxPerRun) || 8)));
     var forceAll = Boolean(options && options.forceNow);
     var nowMs = Date.now();
@@ -12481,6 +12519,29 @@ function processWaNotifQueue_(options) {
       var status = hm.map.status !== undefined ? String(row[hm.map.status] || '').toUpperCase() : '';
       if (status !== 'QUEUED') continue;
 
+      var tgt = hm.map.targetJidOrPhone !== undefined ? String(row[hm.map.targetJidOrPhone] || '').trim() : '';
+      var msg = hm.map.message !== undefined ? String(row[hm.map.message] || '') : '';
+      var tType = hm.map.targetType !== undefined ? String(row[hm.map.targetType] || '').toLowerCase() : '';
+      var sheetRowIdx = i + 2;
+
+      // Batalkan otomatis antrean lama yang format pesannya rusak ([object Object] atau Dai/Daiyah kosong)
+      var isCorruptLegacyMsg =
+        msg.indexOf('[object Object]') !== -1 ||
+        msg.indexOf('Dai/Daiyah: *- (-)*') !== -1 ||
+        msg.indexOf('Dai/Daiyah: - (-)') !== -1;
+      if (isCorruptLegacyMsg) {
+        if (hm.map.status !== undefined) sh.getRange(sheetRowIdx, hm.map.status + 1).setValue('CANCELED');
+        if (hm.map.lastError !== undefined) sh.getRange(sheetRowIdx, hm.map.lastError + 1).setValue('Dibatalkan otomatis (format data lama tidak lengkap)');
+        continue;
+      }
+
+      // Hormati tombol master notifikasi: jika jalur tujuan sedang dinonaktifkan, hentikan pengiriman antrean lama
+      if ((tType === 'admin_group' && !cfg.enabledAdminGroup) || (tType === 'dai' && !cfg.enabledDai)) {
+        if (hm.map.status !== undefined) sh.getRange(sheetRowIdx, hm.map.status + 1).setValue('CANCELED');
+        if (hm.map.lastError !== undefined) sh.getRange(sheetRowIdx, hm.map.lastError + 1).setValue('Dibatalkan otomatis (notifikasi nonaktif)');
+        continue;
+      }
+
       var schedMs = hm.map.scheduledAtMs !== undefined ? Number(row[hm.map.scheduledAtMs] || 0) : 0;
       if (!forceAll && schedMs > nowMs) {
         remaining++;
@@ -12491,10 +12552,7 @@ function processWaNotifQueue_(options) {
         continue;
       }
 
-      var tgt = hm.map.targetJidOrPhone !== undefined ? String(row[hm.map.targetJidOrPhone] || '').trim() : '';
-      var msg = hm.map.message !== undefined ? String(row[hm.map.message] || '') : '';
       var attempts = (hm.map.attempts !== undefined ? Number(row[hm.map.attempts] || 0) : 0) + 1;
-      var sheetRowIdx = i + 2;
 
       var sendRes = { ok: false, error: 'Target atau pesan kosong' };
       if (tgt && msg) {
@@ -12638,16 +12696,27 @@ function dispatchPostActionWaNotification_(action, payload, result) {
   try {
     if (!result || !result.ok) return;
     var p = payload || {};
-    var actorId = String(p.actorId || p.userId || p.id_verifikator || p.dai_id || p.daiId || '').trim();
-    var actorName = String(p.actorName || p.nama_verifikator || p.user || p.namaLengkap || p.nama || '').trim();
-    var actorRole = String(p.actorRole || p.role || '').trim();
+    var actorObj = (p.actor && typeof p.actor === 'object') ? p.actor : {};
+    var userObj = (p.user && typeof p.user === 'object') ? p.user : {};
+    var histObj = (p.historyEntry && typeof p.historyEntry === 'object') ? p.historyEntry : {};
+    var userText = (typeof p.user === 'string') ? p.user : '';
+
+    var actorId = String(
+      p.actorId || actorObj.actorId || actorObj.id || p.userId || p.id_verifikator || p.dai_id || p.daiId || ''
+    ).trim();
+    var actorName = String(
+      p.actorName || actorObj.actorName || actorObj.nama || p.nama_verifikator || userText || p.namaLengkap || p.nama || ''
+    ).trim();
+    var actorRole = String(
+      p.actorRole || actorObj.actorRole || actorObj.role || p.role || ''
+    ).trim();
 
     if (action === 'saveProfile') {
       enqueueWaNotification_('profil_edit', {
         daiId: p.dai_id || p.daiId || p.id,
         daiName: p.nama_lengkap_beserta_gelar || p.nama_lengkap_tanpa_gelar || p.nama,
         actorId: actorId || p.dai_id,
-        actorName: actorName || p.user || 'Dai/Admin',
+        actorName: actorName || userText || p.nama_lengkap_tanpa_gelar || 'Dai/Admin',
         actorRole: actorRole || 'user',
         menu: 'Profil Dai',
         aksi: 'Perbarui Profil',
@@ -12662,7 +12731,7 @@ function dispatchPostActionWaNotification_(action, payload, result) {
       enqueueWaNotification_('laporan_input', {
         daiId: p.dai_id || p.id_pengguna || p.userId,
         daiName: p.nama_dai || p.namaPengirim,
-        actorId: actorId || p.dai_id || p.userId,
+        actorId: actorId || p.dai_id || p.id_pengguna || p.userId,
         actorName: actorName || p.nama_dai || p.namaPengirim || 'Dai',
         actorRole: actorRole || 'dai',
         menu: 'Laporan Kinerja',
@@ -12699,13 +12768,13 @@ function dispatchPostActionWaNotification_(action, payload, result) {
       var lv = result.leave || p.leave || p;
       var lvSt = String(lv.status || 'Menunggu');
       var isDecision = (lvSt === 'Disetujui' || lvSt === 'Ditolak');
-      var jenisIzin = String(lv.jenisIzin || lv.jenis || 'Perizinan');
+      var jenisIzin = String(lv.jenisPengajuan || lv.jenisIzin || lv.jenis || 'Perizinan');
       var tglRange = String(lv.tanggalMulai || '') + (lv.tanggalSelesai ? ' s/d ' + lv.tanggalSelesai : '');
       enqueueWaNotification_(isDecision ? 'perizinan_keputusan' : 'perizinan_ajukan', {
         daiId: lv.userId || lv.daiId,
-        daiName: lv.namaPengaju || lv.namaDai,
+        daiName: lv.namaPemohon || lv.namaPengaju || lv.namaDai,
         actorId: actorId || lv.approvedById || lv.userId,
-        actorName: actorName || lv.approvedBy || lv.namaPengaju || 'Pengguna',
+        actorName: actorName || lv.approvedBy || lv.namaPemohon || lv.namaPengaju || 'Pengguna',
         actorRole: actorRole || (isDecision ? 'admin' : 'dai'),
         menu: 'Perizinan',
         aksi: isDecision ? 'Keputusan Perizinan' : 'Pengajuan Perizinan',
@@ -12717,32 +12786,54 @@ function dispatchPostActionWaNotification_(action, payload, result) {
     }
 
     if (action === 'upsertSdm' || action === 'upsertUser') {
+      var sdmId = String(userObj.id || result.id || p.id || p.previousId || '').trim();
+      var sdmNama = String(userObj.namaLengkap || p.namaLengkap || p.nama || '').trim();
+      var sdmWa = String(userObj.whatsapp || p.whatsapp || p.wa || '').trim();
+      var sdmStatus = String(userObj.statusKeaktifan || p.statusKeaktifan || 'Tersimpan').trim();
       enqueueWaNotification_('sdm_upsert', {
-        daiId: result.id || p.id,
-        daiName: p.namaLengkap || p.nama,
-        daiWa: p.whatsapp || p.wa,
+        daiId: sdmId,
+        daiName: sdmNama,
+        daiWa: sdmWa,
+        status_keaktifan: sdmStatus,
+        email_dai: String(userObj.email || p.email || '').trim(),
         actorId: actorId || 'ADMIN',
         actorName: actorName || 'Admin SDM',
         actorRole: actorRole || 'admin',
         menu: 'SDM',
         aksi: 'Simpan Data SDM',
-        status: String(p.statusKeaktifan || 'Tersimpan'),
-        ringkasan: 'Simpan/Perbarui data SDM ' + String(p.namaLengkap || p.id || '')
+        status: sdmStatus,
+        ringkasan: 'Simpan/Perbarui data SDM ' + (sdmNama || sdmId || '-')
       });
       return;
     }
 
     if (action === 'saveMutasi') {
+      var mDaiId = String(userObj.id || histObj.idDai || p.daiId || p.ID_Dai || p.previousId || '').trim();
+      var mNama = String(userObj.namaLengkap || histObj.nama || p.nama || p.Nama || '').trim();
+      var mWa = String(userObj.whatsapp || p.whatsapp || p.wa || '').trim();
+      var mUnit = String(userObj.unitPenempatan || histObj.unit || p.unit || '').trim();
+      var mKab = String(userObj.kabupatenPenempatan || histObj.kabupaten || p.kabupaten || '').trim();
+      var mProv = String(userObj.provinsiPenempatan || histObj.provinsi || p.provinsi || '').trim();
+      var mKec = String(userObj.kecamatanPenempatan || histObj.kecamatan || p.kecamatan || '').trim();
+      var mSk = String(userObj.skPenempatan || userObj.nomorSK || histObj.skPenempatan || p.skPenempatan || '').trim();
+      var mStatus = String(userObj.statusKeaktifan || histObj.status || p.status || 'Aktif').trim();
       enqueueWaNotification_('penempatan_mutasi', {
-        daiId: p.daiId || p.ID_Dai,
-        daiName: p.nama || p.Nama,
+        daiId: mDaiId,
+        daiName: mNama,
+        daiWa: mWa,
+        unit: mUnit,
+        kabupaten: mKab,
+        provinsi: mProv,
+        kecamatan: mKec,
+        sk_penempatan: mSk,
+        status_keaktifan: mStatus,
         actorId: actorId || 'ADMIN',
         actorName: actorName || 'Admin Penempatan',
         actorRole: actorRole || 'admin',
         menu: 'Penempatan',
         aksi: 'Mutasi / Penempatan',
-        status: String(p.status || 'Aktif'),
-        ringkasan: 'Penempatan ' + String(p.unit || '-') + ' · ' + String(p.kabupaten || '') + ', ' + String(p.provinsi || '')
+        status: mStatus,
+        ringkasan: 'Penempatan ' + (mUnit || '-') + ' · ' + (mKab || '-') + ', ' + (mProv || '-')
       });
       return;
     }
