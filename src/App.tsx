@@ -388,6 +388,10 @@ export default function App() {
       if (navTimerRef.current) window.clearTimeout(navTimerRef.current);
       navTimerRef.current = window.setTimeout(() => setNavTransitioning(false), 320);
       window.scrollTo({ top: 0, behavior: 'smooth' });
+      const desktopScroller = document.querySelector<HTMLElement>('[data-app-scroll-container="true"]');
+      if (desktopScroller) {
+        desktopScroller.scrollTo({ top: 0, behavior: 'smooth' });
+      }
     },
     [activeMenu]
   );
@@ -2163,10 +2167,10 @@ export default function App() {
         ) : (
           <motion.div
             key="portal-authenticated"
-            initial={{ opacity: 0, y: 10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            transition={{ duration: 0.28, ease: SMOOTH_EASE }}
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.22, ease: SMOOTH_EASE }}
           >
             <KelompokFilterProvider value={kelompokFilterCtxValue}>
               <AppShell

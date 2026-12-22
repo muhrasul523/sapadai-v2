@@ -388,6 +388,14 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('utama');
   const roleMenuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const mainScrollRef = useRef<HTMLDivElement>(null);
+
+  // Reset posisi gulir konten utama saat berpindah menu
+  useEffect(() => {
+    if (mainScrollRef.current) {
+      mainScrollRef.current.scrollTop = 0;
+    }
+  }, [activeMenu]);
 
   const toggleSidebarHidden = () => {
     setSidebarHidden((prev) => {
@@ -945,11 +953,11 @@ export const AppShell: React.FC<AppShellProps> = ({
   const expandedDesktopWidth = sidebarStyle === 'workspaces' ? 'w-[288px]' : 'w-[258px]';
 
   return (
-    <div className="min-h-screen flex">
-      {/* Desktop Collapsible & Hideable Left Sidebar */}
+    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex">
+      {/* Desktop Collapsible & Hideable Left Sidebar — terkunci penuh di tinggi layar */}
       {!sidebarHidden && (
         <aside
-          className={`hidden lg:flex flex-col surface-sidebar sticky top-0 h-screen max-h-screen overflow-hidden shrink-0 transition-[width] duration-200 ${
+          className={`hidden lg:flex flex-col surface-sidebar h-screen max-h-screen overflow-hidden shrink-0 transition-[width] duration-200 ${
             collapsed ? 'w-[76px]' : expandedDesktopWidth
           }`}
         >
@@ -983,11 +991,11 @@ export const AppShell: React.FC<AppShellProps> = ({
         )}
       </AnimatePresence>
 
-      {/* Main Content Area */}
-      <div className="flex-1 flex flex-col min-w-0">
+      {/* Main Content Area — Header terkunci di atas, area konten bergulir independen di desktop */}
+      <div className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-hidden">
         {/* Top Bar */}
         <header
-          className="sticky top-0 z-30 h-14 sm:h-16 border-b px-3 sm:px-5 flex items-center justify-between gap-3"
+          className="sticky top-0 lg:static relative shrink-0 z-30 h-14 sm:h-16 border-b px-3 sm:px-5 flex items-center justify-between gap-3"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
@@ -1179,39 +1187,46 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </header>
 
-        {/* Live Background Group Creation Progress Banner */}
-        <AnimatePresence>
-          {role === 'super_admin' && activeGroupJob?.running && activeMenu !== 'grup_wa' && (
-            <motion.div
-              initial={{ opacity: 0, y: -10 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -10 }}
-              transition={{ duration: 0.24, ease: SMOOTH_EASE }}
-              className="border-b px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs"
-              style={{
-                backgroundColor: 'var(--accent-soft)',
-                borderColor: 'var(--border-subtle)',
-                color: 'var(--text-primary)',
-              }}
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                <UsersRound className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                <span className="font-semibold truncate">
-                  Pembuatan Grup &quot;{activeGroupJob.groupName}&quot; berjalan: {activeGroupJob.processed}/
-                  {activeGroupJob.total}
-                </span>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+        {/* Scrollable Content Region (desktop scroll terkunci di sini agar sidebar & header tetap diam) */}
+        <div
+          ref={mainScrollRef}
+          data-app-scroll-container="true"
+          className="flex-1 min-h-0 flex flex-col lg:overflow-y-auto overscroll-contain"
+        >
+          {/* Live Background Group Creation Progress Banner */}
+          <AnimatePresence>
+            {role === 'super_admin' && activeGroupJob?.running && activeMenu !== 'grup_wa' && (
+              <motion.div
+                initial={{ opacity: 0, y: -10 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -10 }}
+                transition={{ duration: 0.24, ease: SMOOTH_EASE }}
+                className="border-b px-4 sm:px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs shrink-0"
+                style={{
+                  backgroundColor: 'var(--accent-soft)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <UsersRound className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                  <span className="font-semibold truncate">
+                    Pembuatan Grup &quot;{activeGroupJob.groupName}&quot; berjalan: {activeGroupJob.processed}/
+                    {activeGroupJob.total}
+                  </span>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
 
-        {/* Compact 1-Tap Mobile PWA Install Banner (Android Chrome & iOS Safari) */}
-        <MobileInstallBanner />
+          {/* Compact 1-Tap Mobile PWA Install Banner (Android Chrome & iOS Safari) */}
+          <MobileInstallBanner />
 
-        {/* Active Module Viewport — Dimaksimalkan ~98% lebar layar dengan margin tipis proporsional */}
-        <main className="flex-1 px-2 sm:px-3 lg:px-4 py-3 pb-24 lg:pb-6 w-full max-w-[99%] mx-auto">
-          {children}
-        </main>
+          {/* Active Module Viewport — Dimaksimalkan ~98% lebar layar dengan margin tipis proporsional */}
+          <main className="flex-1 px-2 sm:px-3 lg:px-4 py-3 pb-24 lg:pb-6 w-full max-w-[99%] mx-auto">
+            {children}
+          </main>
+        </div>
 
         {/* Mobile Bottom Navigation Bar (Safe-Area Aware & Touch Friendly) */}
         <nav

@@ -116,6 +116,11 @@ interface DaiMatrixRow {
   nama: string;
   wilayah: string;
   provinsi: string;
+  kabupaten: string;
+  unitPenempatan: string;
+  penempatanUtama: string;
+  penempatanSub: string;
+  penempatanLengkap: string;
   summary: DaiMonthlyKafalahSummary;
 }
 
@@ -388,10 +393,32 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
   const allMatrixRows = useMemo<DaiMatrixRow[]>(() => {
     return directoryDai.map((u) => {
       const nama = getCanonicalDaiName(u);
-      const wilayah = [u.kabupatenPenempatan, u.provinsiPenempatan].filter(Boolean).join(', ') || '-';
-      const provinsi = u.provinsiPenempatan || 'Belum Diatur';
+      const unitPenempatan = (u.unitPenempatan || '').trim();
+      const kabupaten = (u.kabupatenPenempatan || '').trim();
+      const provinsiRaw = (u.provinsiPenempatan || '').trim();
+      const provinsi = provinsiRaw || 'Belum Diatur';
+      const wilayah = [kabupaten, provinsiRaw].filter(Boolean).join(', ') || 'Belum Diatur';
+      const penempatanUtama = unitPenempatan || kabupaten || provinsiRaw || 'Belum Diatur';
+      const penempatanSub = unitPenempatan
+        ? [kabupaten, provinsiRaw].filter(Boolean).join(', ')
+        : kabupaten && provinsiRaw
+          ? provinsiRaw
+          : '';
+      const penempatanLengkap =
+        [unitPenempatan, kabupaten, provinsiRaw].filter(Boolean).join(' · ') || 'Belum Diatur';
       const summary = resolveDaiMonthKafalahRules(u.id, scopedRules, selectedMonth);
-      return { user: u, nama, wilayah, provinsi, summary };
+      return {
+        user: u,
+        nama,
+        wilayah,
+        provinsi,
+        kabupaten,
+        unitPenempatan,
+        penempatanUtama,
+        penempatanSub,
+        penempatanLengkap,
+        summary,
+      };
     });
   }, [directoryDai, scopedRules, selectedMonth]);
 
@@ -415,7 +442,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
         const rulesText = row.summary.allActiveRules
           .map((r) => `${r.terminTanggal || ''} ${r.pihakPenanggung || ''} ${r.isFullTanggungan ? 'full 100%' : ''} ${r.persaudaraanNamaWilayah || ''} ${r.persaudaraanKodeWilayah || ''} ${r.keterangan || ''}`)
           .join(' ');
-        const hay = `${row.nama} ${row.user.id} ${row.wilayah} ${rulesText}`.toLowerCase();
+        const hay = `${row.nama} ${row.user.id} ${row.unitPenempatan} ${row.kabupaten} ${row.provinsi} ${row.wilayah} ${rulesText}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -425,6 +452,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
   type MatrixSortKey =
     | 'nama'
     | 'daiId'
+    | 'penempatan'
     | 'termin'
     | 'penambah'
     | 'pengurang'
@@ -438,7 +466,9 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
       setMatrixSortDir((prev) => (prev === 'asc' ? 'desc' : 'asc'));
     } else {
       setMatrixSortKey(key);
-      setMatrixSortDir(key === 'nama' || key === 'daiId' || key === 'termin' ? 'asc' : 'desc');
+      setMatrixSortDir(
+        key === 'nama' || key === 'daiId' || key === 'penempatan' || key === 'termin' ? 'asc' : 'desc'
+      );
     }
   };
 
@@ -451,6 +481,8 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
             return row.nama;
           case 'daiId':
             return row.user.id || '';
+          case 'penempatan':
+            return row.penempatanLengkap === 'Belum Diatur' ? null : row.penempatanLengkap;
           case 'termin':
             return row.summary.terminRule?.terminTanggal || null;
           case 'penambah':
@@ -486,7 +518,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
   });
 
   // Daftar Aturan & Riwayat (Flat)
-  type DaftarSortKey = 'nama' | 'daiId' | 'kategori' | 'nominal' | 'detail' | 'periode';
+  type DaftarSortKey = 'nama' | 'daiId' | 'penempatan' | 'kategori' | 'nominal' | 'detail' | 'periode';
   const [daftarSortKey, setDaftarSortKey] = useState<DaftarSortKey>('periode');
   const [daftarSortDir, setDaftarSortDir] = useState<SortDirection>('desc');
   const toggleDaftarSort = (key: DaftarSortKey) => {
@@ -519,7 +551,10 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
           return false;
         }
         if (q) {
-          const hay = `${r.namaDai} ${u ? getCanonicalDaiName(u) : ''} ${r.daiId} ${r.kategori} ${r.terminTanggal || ''} ${r.pihakPenanggung || ''} ${r.isFullTanggungan ? 'full 100%' : ''} ${r.persaudaraanNamaWilayah || ''} ${r.persaudaraanKodeWilayah || ''} ${r.keterangan || ''}`.toLowerCase();
+          const penempatanText = u
+            ? `${u.unitPenempatan || ''} ${u.kabupatenPenempatan || ''} ${u.provinsiPenempatan || ''}`
+            : '';
+          const hay = `${r.namaDai} ${u ? getCanonicalDaiName(u) : ''} ${r.daiId} ${penempatanText} ${r.kategori} ${r.terminTanggal || ''} ${r.pihakPenanggung || ''} ${r.isFullTanggungan ? 'full 100%' : ''} ${r.persaudaraanNamaWilayah || ''} ${r.persaudaraanKodeWilayah || ''} ${r.keterangan || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -532,6 +567,13 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
               return u ? getCanonicalDaiName(u) : r.namaDai || r.daiId;
             case 'daiId':
               return r.daiId || '';
+            case 'penempatan': {
+              const p = [u?.unitPenempatan, u?.kabupatenPenempatan, u?.provinsiPenempatan]
+                .map((x) => (x || '').trim())
+                .filter(Boolean)
+                .join(' · ');
+              return p || null;
+            }
             case 'kategori':
               return CATEGORY_META_MAP[r.kategori]?.shortLabel || r.kategori;
             case 'nominal':
@@ -654,13 +696,19 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
     };
   }, [filteredMatrixRows, config.terminOptions]);
 
-  // Opsi SearchableSelect Dai
+  // Opsi SearchableSelect Dai (memuat penempatan saat ini agar mudah dikenali & dicari)
   const daiSelectOptions = useMemo<SearchableOption[]>(() => {
-    return directoryDai.map((u) => ({
-      value: u.id,
-      label: getCanonicalDaiName(u),
-      sublabel: `${u.id} · ${u.provinsiPenempatan || '-'}`,
-    }));
+    return directoryDai.map((u) => {
+      const penempatan = [u.unitPenempatan, u.kabupatenPenempatan, u.provinsiPenempatan]
+        .map((x) => (x || '').trim())
+        .filter(Boolean)
+        .join(', ');
+      return {
+        value: u.id,
+        label: getCanonicalDaiName(u),
+        sublabel: `${u.id} · ${penempatan || 'Penempatan belum diatur'}`,
+      };
+    });
   }, [directoryDai]);
 
   // Opsi SearchableSelect Wilayah DPW (Provinsi) & DPD (Kabupaten/Kota)
@@ -1150,7 +1198,9 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
         'ID Dai',
         'Nama Dai/Daiyah',
         'Gender',
-        'Wilayah',
+        'Unit Penempatan',
+        'Kabupaten / Kota',
+        'Provinsi',
         'Bulan',
         'Termin Pencairan',
         'Penambah (Rp)',
@@ -1166,7 +1216,9 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
         row.user.id,
         row.nama,
         row.user.gender === 'P' ? 'Daiyah' : 'Dai',
-        row.wilayah,
+        row.unitPenempatan || '-',
+        row.kabupaten || '-',
+        row.provinsi,
         formatYearMonthId(selectedMonth),
         row.summary.terminRule?.terminTanggal || '-',
         row.summary.totalPenambah,
@@ -1769,6 +1821,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                   options: [
                     { value: 'nama', label: 'Urut: Nama' },
                     { value: 'daiId', label: 'Urut: ID Dai' },
+                    { value: 'penempatan', label: 'Urut: Penempatan' },
                     { value: 'termin', label: 'Urut: Termin' },
                     { value: 'penambah', label: 'Urut: Penambah' },
                     { value: 'pengurang', label: 'Urut: Pengurang' },
@@ -1786,6 +1839,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                     { value: 'periode', label: 'Urut: Periode' },
                     { value: 'nama', label: 'Urut: Nama' },
                     { value: 'daiId', label: 'Urut: ID Dai' },
+                    { value: 'penempatan', label: 'Urut: Penempatan' },
                     { value: 'kategori', label: 'Urut: Kategori' },
                     { value: 'nominal', label: 'Urut: Nominal' },
                   ],
@@ -1861,6 +1915,14 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                     </div>
                   </th>
                   <SortableHeader
+                    label="Penempatan Saat Ini"
+                    sortKey="penempatan"
+                    activeKey={matrixSortKey}
+                    direction={matrixSortDir}
+                    onToggle={toggleMatrixSort}
+                    className="py-3 px-3 min-w-[205px]"
+                  />
+                  <SortableHeader
                     label="Termin"
                     sortKey="termin"
                     activeKey={matrixSortKey}
@@ -1916,7 +1978,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                 {isLoading && matrixPagination.paginatedItems.length === 0 ? (
-                  <TableSkeletonRows rows={6} columns={9} />
+                  <TableSkeletonRows rows={6} columns={10} />
                 ) : (
                   <>
                     {matrixPagination.paginatedItems.map((row, idx) => {
@@ -1936,11 +1998,38 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                                 <div className="font-bold truncate max-w-[170px]" style={{ color: 'var(--text-primary)' }} title={row.nama}>
                                   {row.nama}
                                 </div>
-                                <div className="text-[10px] truncate max-w-[170px]" style={{ color: 'var(--text-muted)' }} title={`${row.user.id} · ${row.wilayah}`}>
-                                  <span className="font-mono-code">{row.user.id}</span> · {row.provinsi}
+                                <div className="text-[10px] truncate max-w-[170px]" style={{ color: 'var(--text-muted)' }} title={row.user.id}>
+                                  <span className="font-mono-code">{row.user.id}</span>
                                 </div>
                               </div>
                             </div>
+                          </td>
+
+                          {/* Penempatan Saat Ini */}
+                          <td className="py-3 px-3" title={row.penempatanLengkap}>
+                            {row.penempatanLengkap === 'Belum Diatur' ? (
+                              <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                Belum Diatur
+                              </span>
+                            ) : (
+                              <div className="min-w-0 max-w-[230px]">
+                                <div
+                                  className="font-semibold text-[11px] leading-snug truncate flex items-center gap-1"
+                                  style={{ color: 'var(--text-primary)' }}
+                                >
+                                  <MapPin className="h-3 w-3 shrink-0 opacity-70" style={{ color: 'var(--accent-primary)' }} />
+                                  <span className="truncate">{row.penempatanUtama}</span>
+                                </div>
+                                {row.penempatanSub && (
+                                  <div
+                                    className="text-[10px] leading-snug truncate pl-4"
+                                    style={{ color: 'var(--text-muted)' }}
+                                  >
+                                    {row.penempatanSub}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </td>
 
                           {/* Termin */}
@@ -2090,7 +2179,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                     })}
                     {matrixPagination.totalItems === 0 && (
                       <tr>
-                        <td colSpan={9} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
+                        <td colSpan={10} className="py-10 text-center" style={{ color: 'var(--text-muted)' }}>
                           Tidak ada Dai/Daiyah yang cocok dengan filter pencarian pada bulan {formatYearMonthId(selectedMonth)}.
                         </td>
                       </tr>
@@ -2165,6 +2254,14 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                     </div>
                   </th>
                   <SortableHeader
+                    label="Penempatan Saat Ini"
+                    sortKey="penempatan"
+                    activeKey={daftarSortKey}
+                    direction={daftarSortDir}
+                    onToggle={toggleDaftarSort}
+                    className="py-3 px-3 min-w-[195px]"
+                  />
+                  <SortableHeader
                     label="Kategori"
                     sortKey="kategori"
                     activeKey={daftarSortKey}
@@ -2204,6 +2301,16 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                 {daftarPagination.paginatedItems.map((rule, idx) => {
                   const meta = CATEGORY_META_MAP[rule.kategori];
                   const u = daiMap.get(rule.daiId.trim().toUpperCase());
+                  const unitP = (u?.unitPenempatan || '').trim();
+                  const kabP = (u?.kabupatenPenempatan || '').trim();
+                  const provP = (u?.provinsiPenempatan || '').trim();
+                  const penempatanUtama = unitP || kabP || provP || '';
+                  const penempatanSub = unitP
+                    ? [kabP, provP].filter(Boolean).join(', ')
+                    : kabP && provP
+                      ? provP
+                      : '';
+                  const penempatanFull = [unitP, kabP, provP].filter(Boolean).join(' · ');
                   const canSplitAtSelected =
                     isRuleActiveInMonth(rule, selectedMonth) &&
                     compareYearMonth(selectedMonth, rule.bulanMulai) > 0;
@@ -2218,8 +2325,29 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                         </div>
                         <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                           <span className="font-mono-code">{rule.daiId}</span>
-                          {u?.provinsiPenempatan ? ` · ${u.provinsiPenempatan}` : ''}
                         </div>
+                      </td>
+                      <td className="py-3 px-3" title={penempatanFull || 'Belum Diatur'}>
+                        {penempatanUtama ? (
+                          <div className="min-w-0 max-w-[220px]">
+                            <div
+                              className="font-semibold text-[11px] leading-snug truncate flex items-center gap-1"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              <MapPin className="h-3 w-3 shrink-0 opacity-70" style={{ color: 'var(--accent-primary)' }} />
+                              <span className="truncate">{penempatanUtama}</span>
+                            </div>
+                            {penempatanSub && (
+                              <div className="text-[10px] leading-snug truncate pl-4" style={{ color: 'var(--text-muted)' }}>
+                                {penempatanSub}
+                              </div>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                            Belum Diatur
+                          </span>
+                        )}
                       </td>
                       <td className="py-3 px-3 whitespace-nowrap">
                         <span className={`font-bold ${meta.accentText}`}>{meta.shortLabel}</span>
@@ -2332,7 +2460,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                 {daftarPagination.totalItems === 0 && (
                   <tr>
                     <td
-                      colSpan={canEdit ? 7 : 6}
+                      colSpan={canEdit ? 8 : 7}
                       className="py-10 text-center"
                       style={{ color: 'var(--text-muted)' }}
                     >
@@ -2830,7 +2958,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
         title={managedRow ? `${managedRow.nama}` : 'Rincian Tanggungan Kafalah'}
         subtitle={
           managedRow
-            ? `${managedRow.user.id} · ${managedRow.wilayah} · Periode ${formatYearMonthId(selectedMonth)}`
+            ? `${managedRow.user.id} · Periode ${formatYearMonthId(selectedMonth)}`
             : undefined
         }
         footer={
@@ -2851,6 +2979,30 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
       >
         {managedRow && (
           <div className="space-y-4">
+            {/* Informasi Penempatan Saat Ini */}
+            <div
+              className="rounded-xl border px-3.5 py-2.5 flex items-start gap-2.5 text-xs"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface-muted)',
+              }}
+            >
+              <MapPin className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--accent-primary)' }} />
+              <div className="min-w-0">
+                <div className="text-[10px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                  Penempatan Saat Ini
+                </div>
+                <div className="font-bold mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                  {managedRow.penempatanUtama}
+                </div>
+                {managedRow.penempatanSub && (
+                  <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                    {managedRow.penempatanSub}
+                  </div>
+                )}
+              </div>
+            </div>
+
             {KAFALAH_TANGGUNGAN_CATEGORIES.map((cat) => {
               const items = managedRow.summary.allActiveRules.filter((r) => r.kategori === cat.key);
               return (
@@ -3082,11 +3234,46 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
               value={formDaiId}
               onChange={setFormDaiId}
               options={daiSelectOptions}
-              placeholder="Cari nama atau ID Dai/Daiyah..."
-              searchPlaceholder="Ketik nama, ID, atau provinsi..."
+              placeholder="Cari nama, ID, atau penempatan Dai/Daiyah..."
+              searchPlaceholder="Ketik nama, ID, lembaga, atau wilayah..."
               disabled={Boolean(editingRuleId || splitSourceRule)}
               clearable={false}
             />
+            {(() => {
+              const selectedDai = formDaiId ? daiMap.get(formDaiId.trim().toUpperCase()) : undefined;
+              if (!selectedDai) return null;
+              const unitP = (selectedDai.unitPenempatan || '').trim();
+              const kabP = (selectedDai.kabupatenPenempatan || '').trim();
+              const provP = (selectedDai.provinsiPenempatan || '').trim();
+              const utama = unitP || kabP || provP || 'Belum Diatur';
+              const sub = unitP
+                ? [kabP, provP].filter(Boolean).join(', ')
+                : kabP && provP
+                  ? provP
+                  : '';
+              return (
+                <div
+                  className="mt-2 rounded-xl border px-3 py-2 flex items-start gap-2"
+                  style={{
+                    borderColor: 'var(--border-subtle)',
+                    backgroundColor: 'var(--bg-surface-muted)',
+                  }}
+                >
+                  <MapPin className="h-3.5 w-3.5 shrink-0 mt-0.5" style={{ color: 'var(--accent-primary)' }} />
+                  <div className="min-w-0 text-[11px] leading-snug">
+                    <span className="font-semibold" style={{ color: 'var(--text-muted)' }}>
+                      Penempatan Saat Ini:{' '}
+                    </span>
+                    <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                      {utama}
+                    </span>
+                    {sub && (
+                      <span style={{ color: 'var(--text-secondary)' }}> — {sub}</span>
+                    )}
+                  </div>
+                </div>
+              );
+            })()}
           </div>
 
           {/* 2. Pilih Kategori (6 Poin) */}
