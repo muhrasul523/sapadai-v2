@@ -1243,6 +1243,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                       Tanggungan DPW / DPD / Pihak Lain
                       {detailRow.tanggunganRulesList.length > 0 &&
                         ` (${formatTanggunganPihakLabel(detailRow.tanggunganRulesList)})`}
+                      {detailRow.isFullTanggungan && ' · Full 100%'}
                     </span>
                     <span className="font-bold tabular-nums text-indigo-700 dark:text-indigo-300 shrink-0">
                       -{formatRupiah(detailRow.tanggunganPihakLain)}
@@ -1253,6 +1254,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                       Tanggungan DPW/DPD Persaudaraan
                       {detailRow.persaudaraanRulesList.length > 0 &&
                         ` (${formatPersaudaraanWilayahLabel(detailRow.persaudaraanRulesList)})`}
+                      {detailRow.isFullPersaudaraan && ' · Full 100%'}
                     </span>
                     <span className="font-bold tabular-nums text-sky-700 dark:text-sky-300 shrink-0">
                       -{formatRupiah(detailRow.tanggunganPersaudaraan)}
@@ -1740,7 +1742,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <span className="font-semibold" style={{ color: 'var(--text-secondary)' }}>
-                        Tanggungan DPW / DPD
+                        Tanggungan DPW / DPD {myRow.isFullTanggungan ? '(Full 100%)' : ''}
                       </span>
                       <span className="font-extrabold tabular-nums text-indigo-700 dark:text-indigo-300">
                         {formatRupiah(myRow.tanggunganPihakLain)}
@@ -2328,6 +2330,11 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                             <div className="font-semibold text-indigo-700 dark:text-indigo-300">
                               {row.tanggunganPihakLain > 0 ? formatRupiah(row.tanggunganPihakLain) : '—'}
                             </div>
+                            {row.isFullTanggungan && (
+                              <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-extrabold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 mt-0.5">
+                                Full 100%
+                              </span>
+                            )}
                             {!row.nilaiTersembunyiBelumVerifikasi && pihakText && (
                               <div className="text-[10px] truncate max-w-[160px] ml-auto" style={{ color: 'var(--text-muted)' }}>
                                 {pihakText}
@@ -2338,6 +2345,11 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                             <div className="font-semibold text-sky-700 dark:text-sky-300">
                               {row.tanggunganPersaudaraan > 0 ? formatRupiah(row.tanggunganPersaudaraan) : '—'}
                             </div>
+                            {row.isFullPersaudaraan && (
+                              <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 mt-0.5">
+                                Full 100%
+                              </span>
+                            )}
                             {!row.nilaiTersembunyiBelumVerifikasi && persaudaraanText && (
                               <div className="text-[10px] truncate max-w-[165px] ml-auto" style={{ color: 'var(--text-muted)' }}>
                                 {persaudaraanText}
@@ -3381,10 +3393,20 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                         )}
                       </td>
                       <td className="py-2.5 px-2.5 text-right tabular-nums text-indigo-700 dark:text-indigo-300 font-semibold">
-                        {row.tanggunganPihakLain > 0 ? formatRupiah(row.tanggunganPihakLain) : '—'}
+                        <div>{row.tanggunganPihakLain > 0 ? formatRupiah(row.tanggunganPihakLain) : '—'}</div>
+                        {row.isFullTanggungan && (
+                          <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-extrabold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 mt-0.5">
+                            Full 100%
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-2.5 text-right tabular-nums text-sky-700 dark:text-sky-300 font-semibold">
-                        {row.tanggunganPersaudaraan > 0 ? formatRupiah(row.tanggunganPersaudaraan) : '—'}
+                        <div>{row.tanggunganPersaudaraan > 0 ? formatRupiah(row.tanggunganPersaudaraan) : '—'}</div>
+                        {row.isFullPersaudaraan && (
+                          <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-extrabold bg-sky-500/15 text-sky-700 dark:text-sky-300 mt-0.5">
+                            Full 100%
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-3 text-right tabular-nums font-black text-teal-700 dark:text-teal-400">
                         {row.nilaiTersembunyiBelumVerifikasi ? '—' : formatRupiah(row.tanggunganDpp)}

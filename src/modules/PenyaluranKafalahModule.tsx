@@ -2077,6 +2077,11 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                         <div className="font-medium" style={{ color: 'var(--text-secondary)' }}>
                           {formatRupiah(tanggunganLain)}
                         </div>
+                        {(row.isFullTanggungan || row.isFullPersaudaraan) && (
+                          <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-extrabold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 mt-0.5">
+                            Full 100%
+                          </span>
+                        )}
                         {tanggunganLain > 0 && (
                           <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
                             {row.tanggunganPihakLain > 0 ? `DPW/DPD ${formatRupiah(row.tanggunganPihakLain)}` : ''}

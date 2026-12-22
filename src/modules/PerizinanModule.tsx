@@ -256,6 +256,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
   const [reviewerTab, setReviewerTab] = useState<ReviewerTab>('pengajuan');
 
   // Filter states (Reviewer)
+  const [statusKeaktifanFilter, setStatusKeaktifanFilter] = useState<'AKTIF' | 'ALL' | 'NONAKTIF'>('AKTIF');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'Menunggu' | 'Disetujui' | 'Ditolak'>('ALL');
   const [jenisFilter, setJenisFilter] = useState<string>('ALL');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
@@ -329,24 +330,21 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
     return map;
   }, [scopedUsers]);
 
-  // Daftar Dai aktif dalam cakupan untuk Rekap Semesteran
+  // Daftar Dai dalam cakupan untuk Rekap Semesteran (default Aktif saja)
   const scopedDaiUsers = useMemo(() => {
     if (isDaiRole) return [currentUser];
     return scopedUsers.filter((u) => {
       if (u.role === 'super_admin' || u.role === 'admin' || u.role === 'admin_muslimah') return false;
-      if (!isActiveDaiStatus(u.statusKeaktifan)) {
-        const hasLeave = leaves.some(
-          (l) => String(l.userId || '').trim().toUpperCase() === String(u.id || '').trim().toUpperCase()
-        );
-        if (!hasLeave) return false;
-      }
+      const isAktif = isActiveDaiStatus(u.statusKeaktifan);
+      if (statusKeaktifanFilter === 'AKTIF' && !isAktif) return false;
+      if (statusKeaktifanFilter === 'NONAKTIF' && isAktif) return false;
       if (isSuperAdmin && genderFilter !== 'ALL' && u.gender !== genderFilter) return false;
       if (wilayahFilter !== 'ALL' && (u.provinsiPenempatan || 'Belum Diatur') !== wilayahFilter) {
         return false;
       }
       return true;
     });
-  }, [isDaiRole, currentUser, scopedUsers, leaves, isSuperAdmin, genderFilter, wilayahFilter]);
+  }, [isDaiRole, currentUser, scopedUsers, statusKeaktifanFilter, isSuperAdmin, genderFilter, wilayahFilter]);
 
   const wilayahOptions = useMemo(() => {
     const s = new Set<string>();
@@ -406,6 +404,12 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
       .filter((l) => {
         if (isDaiRole && String(l.userId || '').trim().toUpperCase() !== String(currentUser.id || '').trim().toUpperCase()) {
           return false;
+        }
+        if (!isDaiRole) {
+          const u = userMap.get(String(l.userId || '').trim().toUpperCase());
+          const isAktif = u ? isActiveDaiStatus(u.statusKeaktifan) : true;
+          if (statusKeaktifanFilter === 'AKTIF' && !isAktif) return false;
+          if (statusKeaktifanFilter === 'NONAKTIF' && isAktif) return false;
         }
         if (statusFilter !== 'ALL' && l.status !== statusFilter) return false;
         if (jenisFilter !== 'ALL' && l.jenisPengajuan !== jenisFilter) return false;
@@ -482,6 +486,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
     leaves,
     isDaiRole,
     currentUser.id,
+    statusKeaktifanFilter,
     statusFilter,
     jenisFilter,
     isSuperAdmin,
@@ -498,7 +503,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
   // Pagination daftar pengajuan (default 20)
   const leavesPagination = useTablePagination(filteredLeaves, {
     defaultPageSize: 20,
-    resetDeps: [statusFilter, jenisFilter, genderFilter, wilayahFilter, semesterFilterEnabled, selectedSemesterKey, searchQuery, leaveSort?.key, leaveSort?.dir],
+    resetDeps: [statusKeaktifanFilter, statusFilter, jenisFilter, genderFilter, wilayahFilter, semesterFilterEnabled, selectedSemesterKey, searchQuery, leaveSort?.key, leaveSort?.dir],
   });
 
   // Data Rekap Cuti & Izin Semesteran (per Dai)
@@ -1468,6 +1473,21 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
             fields={[
               {
                 type: 'segmented',
+                id: 'iz-keaktifan',
+                label: 'Keaktifan Dai',
+                value: statusKeaktifanFilter,
+                defaultValue: 'AKTIF',
+                placement: 'inline',
+                hidden: isDaiRole,
+                options: [
+                  { value: 'AKTIF', label: 'Aktif' },
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'NONAKTIF', label: 'Nonaktif' },
+                ],
+                onChange: (v) => setStatusKeaktifanFilter(v as 'AKTIF' | 'ALL' | 'NONAKTIF'),
+              },
+              {
+                type: 'segmented',
                 id: 'iz-status',
                 label: 'Status',
                 value: statusFilter,
@@ -1698,6 +1718,21 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
               </select>
             }
             fields={[
+              {
+                type: 'segmented',
+                id: 'iz-rekap-keaktifan',
+                label: 'Keaktifan Dai',
+                value: statusKeaktifanFilter,
+                defaultValue: 'AKTIF',
+                placement: 'inline',
+                hidden: isDaiRole,
+                options: [
+                  { value: 'AKTIF', label: 'Aktif' },
+                  { value: 'ALL', label: 'Semua' },
+                  { value: 'NONAKTIF', label: 'Nonaktif' },
+                ],
+                onChange: (v) => setStatusKeaktifanFilter(v as 'AKTIF' | 'ALL' | 'NONAKTIF'),
+              },
               {
                 type: 'segmented',
                 id: 'iz-rekap-mode',

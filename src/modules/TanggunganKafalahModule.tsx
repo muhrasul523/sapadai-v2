@@ -82,7 +82,7 @@ import {
   toYearMonth,
   type DaiMonthlyKafalahSummary,
 } from '../utils/kafalahTanggunganHelpers';
-import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
+import { getCanonicalDaiName, isActiveDaiStatus } from '../utils/kinerjaHelpers';
 import {
   downloadKafalahFlatTemplate,
   parseKafalahExcelWorkbook,
@@ -150,6 +150,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
 
   // Filter bersama
   const [search, setSearch] = useState('');
+  const [statusKeaktifanFilter, setStatusKeaktifanFilter] = useState<'AKTIF' | 'ALL' | 'NONAKTIF'>('AKTIF');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [wilayahFilter, setWilayahFilter] = useState<string>('ALL');
   const [categoryFilter, setCategoryFilter] = useState<'ALL' | 'HAS_ANY' | KafalahTanggunganCategory>('ALL');
@@ -187,6 +188,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
   const [formPeriodMode, setFormPeriodMode] = useState<PeriodMode>('seterusnya');
   const [formBulanSelesai, setFormBulanSelesai] = useState<string>(selectedMonth);
   const [formNominalText, setFormNominalText] = useState<string>('');
+  const [formIsFullTanggungan, setFormIsFullTanggungan] = useState<boolean>(false);
   const [formTerminTanggal, setFormTerminTanggal] = useState<string>(() =>
     config.terminOptions[0]
       ? formatTerminOptionLabel(config.terminOptions[0])
@@ -396,6 +398,9 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
   const filteredMatrixRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return allMatrixRows.filter((row) => {
+      const isAktif = isActiveDaiStatus(row.user.statusKeaktifan);
+      if (statusKeaktifanFilter === 'AKTIF' && !isAktif) return false;
+      if (statusKeaktifanFilter === 'NONAKTIF' && isAktif) return false;
       if (isSuperAdmin && genderFilter !== 'ALL' && row.user.gender !== genderFilter) return false;
       if (wilayahFilter !== 'ALL' && row.provinsi !== wilayahFilter) return false;
       if (categoryFilter === 'HAS_ANY' && !row.summary.hasAnyRule) return false;
@@ -408,14 +413,14 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
 
       if (q) {
         const rulesText = row.summary.allActiveRules
-          .map((r) => `${r.terminTanggal || ''} ${r.pihakPenanggung || ''} ${r.persaudaraanNamaWilayah || ''} ${r.persaudaraanKodeWilayah || ''} ${r.keterangan || ''}`)
+          .map((r) => `${r.terminTanggal || ''} ${r.pihakPenanggung || ''} ${r.isFullTanggungan ? 'full 100%' : ''} ${r.persaudaraanNamaWilayah || ''} ${r.persaudaraanKodeWilayah || ''} ${r.keterangan || ''}`)
           .join(' ');
         const hay = `${row.nama} ${row.user.id} ${row.wilayah} ${rulesText}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [allMatrixRows, isSuperAdmin, genderFilter, wilayahFilter, categoryFilter, search]);
+  }, [allMatrixRows, statusKeaktifanFilter, isSuperAdmin, genderFilter, wilayahFilter, categoryFilter, search]);
 
   type MatrixSortKey =
     | 'nama'
@@ -455,9 +460,17 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
           case 'khusus':
             return row.summary.khususRule?.nominal ? row.summary.khususRule.nominal : null;
           case 'tanggungan':
-            return row.summary.totalTanggungan > 0 ? row.summary.totalTanggungan : null;
+            return row.summary.hasFullTanggungan
+              ? Number.MAX_SAFE_INTEGER
+              : row.summary.totalTanggungan > 0
+                ? row.summary.totalTanggungan
+                : null;
           case 'persaudaraan':
-            return row.summary.totalPersaudaraan > 0 ? row.summary.totalPersaudaraan : null;
+            return row.summary.hasFullPersaudaraan
+              ? Number.MAX_SAFE_INTEGER
+              : row.summary.totalPersaudaraan > 0
+                ? row.summary.totalPersaudaraan
+                : null;
         }
       };
       const primary = compareSortValues(valOf(a), valOf(b), matrixSortDir);
@@ -469,7 +482,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
 
   const matrixPagination = useTablePagination(sortedMatrixRows, {
     defaultPageSize: 20,
-    resetDeps: [selectedMonth, search, genderFilter, wilayahFilter, categoryFilter, matrixSortKey, matrixSortDir],
+    resetDeps: [selectedMonth, search, statusKeaktifanFilter, genderFilter, wilayahFilter, categoryFilter, matrixSortKey, matrixSortDir],
   });
 
   // Daftar Aturan & Riwayat (Flat)
@@ -490,9 +503,12 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
     return scopedRules
       .filter((r) => {
         if (daftarScope === 'active_month' && !isRuleActiveInMonth(r, selectedMonth)) return false;
+        const u = daiMap.get(r.daiId.trim().toUpperCase());
+        const isAktif = u ? isActiveDaiStatus(u.statusKeaktifan) : true;
+        if (statusKeaktifanFilter === 'AKTIF' && !isAktif) return false;
+        if (statusKeaktifanFilter === 'NONAKTIF' && isAktif) return false;
         if (isSuperAdmin && genderFilter !== 'ALL' && r.gender !== genderFilter) return false;
         if (wilayahFilter !== 'ALL') {
-          const u = daiMap.get(r.daiId.trim().toUpperCase());
           if ((u?.provinsiPenempatan || 'Belum Diatur') !== wilayahFilter) return false;
         }
         if (
@@ -503,8 +519,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
           return false;
         }
         if (q) {
-          const u = daiMap.get(r.daiId.trim().toUpperCase());
-          const hay = `${r.namaDai} ${u ? getCanonicalDaiName(u) : ''} ${r.daiId} ${r.kategori} ${r.terminTanggal || ''} ${r.pihakPenanggung || ''} ${r.persaudaraanNamaWilayah || ''} ${r.persaudaraanKodeWilayah || ''} ${r.keterangan || ''}`.toLowerCase();
+          const hay = `${r.namaDai} ${u ? getCanonicalDaiName(u) : ''} ${r.daiId} ${r.kategori} ${r.terminTanggal || ''} ${r.pihakPenanggung || ''} ${r.isFullTanggungan ? 'full 100%' : ''} ${r.persaudaraanNamaWilayah || ''} ${r.persaudaraanKodeWilayah || ''} ${r.keterangan || ''}`.toLowerCase();
           if (!hay.includes(q)) return false;
         }
         return true;
@@ -520,7 +535,11 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
             case 'kategori':
               return CATEGORY_META_MAP[r.kategori]?.shortLabel || r.kategori;
             case 'nominal':
-              return r.kategori === 'termin' ? (r.terminTanggal || null) : r.nominal;
+              return r.kategori === 'termin'
+                ? (r.terminTanggal || null)
+                : r.isFullTanggungan
+                  ? Number.MAX_SAFE_INTEGER
+                  : r.nominal;
             case 'detail':
               return (
                 r.pihakPenanggung ||
@@ -542,6 +561,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
     scopedRules,
     daftarScope,
     selectedMonth,
+    statusKeaktifanFilter,
     isSuperAdmin,
     genderFilter,
     wilayahFilter,
@@ -554,7 +574,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
 
   const daftarPagination = useTablePagination(filteredFlatRules, {
     defaultPageSize: 20,
-    resetDeps: [selectedMonth, daftarScope, search, genderFilter, wilayahFilter, categoryFilter, daftarSortKey, daftarSortDir],
+    resetDeps: [selectedMonth, daftarScope, search, statusKeaktifanFilter, genderFilter, wilayahFilter, categoryFilter, daftarSortKey, daftarSortDir],
   });
 
   // KPI Dinamis untuk bulan & filter aktif
@@ -601,11 +621,11 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
         totalKhusus += s.khususRule.nominal;
         countKhususDai++;
       }
-      if (s.totalTanggungan > 0) {
+      if (s.totalTanggungan > 0 || s.hasFullTanggungan) {
         totalTanggungan += s.totalTanggungan;
         countTanggunganDai++;
       }
-      if (s.totalPersaudaraan > 0) {
+      if (s.totalPersaudaraan > 0 || s.hasFullPersaudaraan) {
         totalPersaudaraan += s.totalPersaudaraan;
         countPersaudaraanDai++;
       }
@@ -706,6 +726,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
     setFormPeriodMode('seterusnya');
     setFormBulanSelesai(selectedMonth);
     setFormNominalText('');
+    setFormIsFullTanggungan(false);
     const defaultTerminLabel = config.terminOptions[0]
       ? formatTerminOptionLabel(config.terminOptions[0])
       : 'Termin 1 (Tgl 1–5)';
@@ -749,6 +770,10 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
       );
     }
     setFormNominalText(rule.nominal > 0 ? formatRupiahInputValue(rule.nominal) : '');
+    setFormIsFullTanggungan(
+      Boolean(rule.isFullTanggungan) &&
+        (rule.kategori === 'tanggungan' || rule.kategori === 'persaudaraan')
+    );
     setFormTerminTanggal(
       matchedTermin
         ? formatTerminOptionLabel(matchedTermin)
@@ -789,6 +814,10 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
       setFormBulanSelesai(selectedMonth);
     }
     setFormNominalText(rule.nominal > 0 ? formatRupiahInputValue(rule.nominal) : '');
+    setFormIsFullTanggungan(
+      Boolean(rule.isFullTanggungan) &&
+        (rule.kategori === 'tanggungan' || rule.kategori === 'persaudaraan')
+    );
     setFormTerminTanggal(
       matchedTermin
         ? formatTerminOptionLabel(matchedTermin)
@@ -858,14 +887,17 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
 
     const nominalNum = parseRupiahInput(formNominalText);
     const meta = CATEGORY_META_MAP[formKategori];
+    const effectiveFullTanggungan =
+      (formKategori === 'tanggungan' || formKategori === 'persaudaraan') &&
+      Boolean(formIsFullTanggungan);
 
     if (formKategori === 'termin') {
       if (!formTerminTanggal.trim()) {
         setFormError('Tentukan tanggal pencairan termin terlebih dahulu.');
         return;
       }
-    } else if (meta.requiresNominal && nominalNum <= 0) {
-      setFormError('Masukkan nominal Rupiah lebih dari 0.');
+    } else if (meta.requiresNominal && !effectiveFullTanggungan && nominalNum <= 0) {
+      setFormError('Masukkan nominal Rupiah lebih dari 0 atau pilih opsi Full 100% Kafalah.');
       return;
     }
 
@@ -916,7 +948,8 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
         kategori: formKategori,
         bulanMulai: formBulanMulai,
         bulanSelesai: computedBulanSelesai,
-        nominal: formKategori === 'termin' ? 0 : nominalNum,
+        nominal: formKategori === 'termin' || effectiveFullTanggungan ? 0 : nominalNum,
+        isFullTanggungan: effectiveFullTanggungan,
         terminTanggal: formKategori === 'termin' ? formTerminTanggal.trim() : '',
         pihakPenanggung: formKategori === 'tanggungan' ? formPihakPenanggung.trim() : '',
         persaudaraanTingkat: formKategori === 'persaudaraan' ? formPersaudaraanTingkat : '',
@@ -1139,13 +1172,13 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
         row.summary.totalPenambah,
         row.summary.totalPengurang,
         row.summary.khususRule?.nominal || 0,
-        row.summary.totalTanggungan,
+        row.summary.hasFullTanggungan ? 'Full 100% (Lajnah Rp 0)' : row.summary.totalTanggungan,
         row.summary.tanggunganList
-          .map((t) => `${t.pihakPenanggung || '-'}${t.keterangan ? ` (${t.keterangan})` : ''}`)
+          .map((t) => `${t.pihakPenanggung || '-'}${t.isFullTanggungan ? ' [Full 100%]' : ''}${t.keterangan ? ` (${t.keterangan})` : ''}`)
           .join('; ') || '-',
-        row.summary.totalPersaudaraan,
+        row.summary.hasFullPersaudaraan ? 'Full 100% (Lajnah Rp 0)' : row.summary.totalPersaudaraan,
         row.summary.persaudaraanList
-          .map((p) => `${p.persaudaraanNamaWilayah || '-'}${p.persaudaraanKodeWilayah ? ` [${p.persaudaraanKodeWilayah}]` : ''}`)
+          .map((p) => `${p.persaudaraanNamaWilayah || '-'}${p.isFullTanggungan ? ' [Full 100%]' : ''}${p.persaudaraanKodeWilayah ? ` [${p.persaudaraanKodeWilayah}]` : ''}`)
           .join('; ') || '-',
       ])
     );
@@ -1653,6 +1686,20 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
           fields={[
             {
               type: 'segmented',
+              id: 'tk-keaktifan',
+              label: 'Keaktifan Dai',
+              value: statusKeaktifanFilter,
+              defaultValue: 'AKTIF',
+              placement: 'inline',
+              options: [
+                { value: 'AKTIF', label: 'Aktif' },
+                { value: 'ALL', label: 'Semua' },
+                { value: 'NONAKTIF', label: 'Nonaktif' },
+              ],
+              onChange: (v) => setStatusKeaktifanFilter(v as 'AKTIF' | 'ALL' | 'NONAKTIF'),
+            },
+            {
+              type: 'segmented',
               id: 'tk-scope',
               label: 'Periode',
               value: daftarScope,
@@ -1968,9 +2015,15 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                           <td className="py-3 px-3">
                             {s.tanggunganList.length > 0 ? (
                               <div className="space-y-0.5">
-                                <div className="font-bold tabular-nums text-indigo-700 dark:text-indigo-300">
-                                  {formatRupiah(s.totalTanggungan)}
-                                </div>
+                                {s.hasFullTanggungan ? (
+                                  <div className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-extrabold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
+                                    Full 100% Kafalah
+                                  </div>
+                                ) : (
+                                  <div className="font-bold tabular-nums text-indigo-700 dark:text-indigo-300">
+                                    {formatRupiah(s.totalTanggungan)}
+                                  </div>
+                                )}
                                 <div className="text-[10px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
                                   {s.tanggunganList
                                     .map((t) =>
@@ -1979,6 +2032,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                                         : t.pihakPenanggung
                                     )
                                     .join(' · ')}
+                                  {s.hasFullTanggungan && ' · Lajnah Rp 0'}
                                 </div>
                               </div>
                             ) : (
@@ -1990,9 +2044,15 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                           <td className="py-3 px-3">
                             {s.persaudaraanList.length > 0 ? (
                               <div className="space-y-0.5">
-                                <div className="font-bold tabular-nums text-teal-700 dark:text-teal-300">
-                                  {formatRupiah(s.totalPersaudaraan)}
-                                </div>
+                                {s.hasFullPersaudaraan ? (
+                                  <div className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-extrabold bg-teal-500/15 text-teal-700 dark:text-teal-300">
+                                    Full 100% Kafalah
+                                  </div>
+                                ) : (
+                                  <div className="font-bold tabular-nums text-teal-700 dark:text-teal-300">
+                                    {formatRupiah(s.totalPersaudaraan)}
+                                  </div>
+                                )}
                                 <div className="text-[10px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
                                   {s.persaudaraanList
                                     .map((p) =>
@@ -2001,6 +2061,7 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                                         : p.persaudaraanNamaWilayah
                                     )
                                     .join(' · ')}
+                                  {s.hasFullPersaudaraan && ' · Lajnah Rp 0'}
                                 </div>
                               </div>
                             ) : (
@@ -2167,6 +2228,10 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                         {rule.kategori === 'termin' ? (
                           <span className="font-bold text-sky-700 dark:text-sky-300">
                             {rule.terminTanggal || '-'}
+                          </span>
+                        ) : rule.isFullTanggungan ? (
+                          <span className="inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-extrabold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
+                            Full 100%
                           </span>
                         ) : (
                           <span className={`font-bold tabular-nums ${meta.accentText}`}>
@@ -2845,7 +2910,9 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                                 <span className={`font-extrabold tabular-nums ${cat.accentText}`}>
                                   {rule.kategori === 'termin'
                                     ? rule.terminTanggal
-                                    : `${rule.kategori === 'pengurang' ? '-' : rule.kategori === 'penambah' ? '+' : ''}${formatRupiah(rule.nominal)}`}
+                                    : rule.isFullTanggungan
+                                      ? 'Full 100% Kafalah (Lajnah Rp 0)'
+                                      : `${rule.kategori === 'pengurang' ? '-' : rule.kategori === 'penambah' ? '+' : ''}${formatRupiah(rule.nominal)}`}
                                 </span>
                                 <span style={{ color: 'var(--text-muted)' }}>·</span>
                                 <span className="font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
@@ -3135,29 +3202,127 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
 
           {/* 3B. Field Nominal Rupiah (Penambah, Pengurang, Khusus, Tanggungan, Persaudaraan) */}
           {formKategori !== 'termin' && (
-            <div>
-              <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
-                Nominal {CATEGORY_META_MAP[formKategori].label} (Rp) <span className="text-rose-500">*</span>
-              </label>
-              <div className="relative">
-                <span
-                  className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-xs"
-                  style={{ color: 'var(--text-muted)' }}
-                >
-                  Rp
-                </span>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  value={formNominalText}
-                  onChange={(e) => {
-                    const num = parseRupiahInput(e.target.value);
-                    setFormNominalText(num > 0 ? formatRupiahInputValue(num) : '');
+            <div className="space-y-2.5">
+              {(formKategori === 'tanggungan' || formKategori === 'persaudaraan') && (
+                <div>
+                  <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                    Skema Tanggungan <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormIsFullTanggungan(false);
+                        setFormError('');
+                      }}
+                      className="rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer"
+                      style={{
+                        borderColor: !formIsFullTanggungan
+                          ? 'var(--accent-primary)'
+                          : 'var(--border-subtle)',
+                        backgroundColor: !formIsFullTanggungan
+                          ? 'var(--accent-soft)'
+                          : 'var(--bg-surface)',
+                      }}
+                    >
+                      <div
+                        className="font-bold text-xs"
+                        style={{
+                          color: !formIsFullTanggungan
+                            ? 'var(--accent-primary)'
+                            : 'var(--text-primary)',
+                        }}
+                      >
+                        Nominal Tetap (Rp)
+                      </div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        Sebagian nominal; sisa ditanggung Lajnah
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFormIsFullTanggungan(true);
+                        setFormNominalText('');
+                        setFormError('');
+                      }}
+                      className="rounded-xl border px-3 py-2 text-left transition-colors cursor-pointer"
+                      style={{
+                        borderColor: formIsFullTanggungan
+                          ? 'var(--accent-primary)'
+                          : 'var(--border-subtle)',
+                        backgroundColor: formIsFullTanggungan
+                          ? 'var(--accent-soft)'
+                          : 'var(--bg-surface)',
+                      }}
+                    >
+                      <div
+                        className="font-bold text-xs"
+                        style={{
+                          color: formIsFullTanggungan
+                            ? 'var(--accent-primary)'
+                            : 'var(--text-primary)',
+                        }}
+                      >
+                        Full 100% Kafalah
+                      </div>
+                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                        Ditanggung penuh · Lajnah otomatis Rp 0
+                      </div>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {(formKategori === 'tanggungan' || formKategori === 'persaudaraan') &&
+              formIsFullTanggungan ? (
+                <div
+                  className="rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2.5"
+                  style={{
+                    borderColor: 'var(--border-accent)',
+                    backgroundColor: 'var(--accent-soft)',
+                    color: 'var(--text-primary)',
                   }}
-                  placeholder="Contoh: 500.000"
-                  className="input-field w-full pl-9 pr-3 py-2.5 text-sm font-bold tabular-nums"
-                />
-              </div>
+                >
+                  <CheckCircle2
+                    className="h-4 w-4 shrink-0 mt-0.5"
+                    style={{ color: 'var(--accent-primary)' }}
+                  />
+                  <div className="space-y-0.5">
+                    <div className="font-bold" style={{ color: 'var(--accent-primary)' }}>
+                      Tanggungan Penuh 100% Kafalah Aktif
+                    </div>
+                    <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                      Seluruh nominal kafalah Dai/Daiyah pada bulan berjalan akan otomatis menjadi tanggungan pihak penanggung yang dipilih, sehingga <strong>tanggungan Lajnah Dai otomatis menjadi Rp 0</strong>.
+                    </p>
+                  </div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                    Nominal {CATEGORY_META_MAP[formKategori].label} (Rp) <span className="text-rose-500">*</span>
+                  </label>
+                  <div className="relative">
+                    <span
+                      className="absolute left-3 top-1/2 -translate-y-1/2 font-bold text-xs"
+                      style={{ color: 'var(--text-muted)' }}
+                    >
+                      Rp
+                    </span>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      value={formNominalText}
+                      onChange={(e) => {
+                        const num = parseRupiahInput(e.target.value);
+                        setFormNominalText(num > 0 ? formatRupiahInputValue(num) : '');
+                      }}
+                      placeholder="Contoh: 500.000"
+                      className="input-field w-full pl-9 pr-3 py-2.5 text-sm font-bold tabular-nums"
+                    />
+                  </div>
+                </div>
+              )}
             </div>
           )}
 

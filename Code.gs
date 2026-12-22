@@ -213,7 +213,7 @@ var SAPADAI_SHEETS = {
   ],
   TanggunganKafalah: [
     'id', 'daiId', 'namaDai', 'gender', 'kategori',
-    'bulanMulai', 'bulanSelesai', 'nominal', 'terminTanggal',
+    'bulanMulai', 'bulanSelesai', 'nominal', 'isFullTanggungan', 'terminTanggal',
     'pihakPenanggung', 'persaudaraanTingkat', 'persaudaraanKodeWilayah',
     'persaudaraanNamaWilayah', 'persaudaraanProvinsi', 'persaudaraanKabupaten',
     'keterangan', 'status', 'createdAt', 'createdBy', 'updatedAt', 'updatedBy'
@@ -10096,6 +10096,10 @@ function listKafalahTanggungan_() {
       var terminVal = kategoriVal === 'termin'
         ? resolveTerminLabelGas_(rawTermin, cfg.terminOptions)
         : String(rawTermin || '').replace(/^'+/, '').trim();
+      var rawFullVal = idx.isFullTanggungan !== undefined ? row[idx.isFullTanggungan] : '';
+      var fullStr = String(rawFullVal === true ? 'YA' : (rawFullVal || '')).trim().toLowerCase();
+      var isFullVal = (kategoriVal === 'tanggungan' || kategoriVal === 'persaudaraan') &&
+        (rawFullVal === true || fullStr === 'ya' || fullStr === 'yes' || fullStr === 'true' || fullStr === '1' || fullStr === 'full' || fullStr === '100%' || fullStr === 'full 100%');
       items.push({
         id: idVal,
         daiId: daiIdVal,
@@ -10104,7 +10108,8 @@ function listKafalahTanggungan_() {
         kategori: kategoriVal,
         bulanMulai: idx.bulanMulai !== undefined ? formatSheetYmValue_(row[idx.bulanMulai]) : '',
         bulanSelesai: idx.bulanSelesai !== undefined ? formatSheetYmValue_(row[idx.bulanSelesai]) : '',
-        nominal: kategoriVal === 'termin' ? 0 : (idx.nominal !== undefined ? parseRupiahGas_(row[idx.nominal]) : 0),
+        nominal: (kategoriVal === 'termin' || isFullVal) ? 0 : (idx.nominal !== undefined ? parseRupiahGas_(row[idx.nominal]) : 0),
+        isFullTanggungan: isFullVal,
         terminTanggal: terminVal,
         pihakPenanggung: idx.pihakPenanggung !== undefined ? String(row[idx.pihakPenanggung] || '').trim() : '',
         persaudaraanTingkat: idx.persaudaraanTingkat !== undefined ? String(row[idx.persaudaraanTingkat] || '').trim().toUpperCase() : '',
@@ -10267,6 +10272,11 @@ function upsertKafalahTanggungan_(payload) {
         ? resolveTerminLabelGas_(src.terminTanggal, cfg.terminOptions)
         : String(src.terminTanggal || '').replace(/^'+/, '').trim();
 
+      var srcFullRaw = src.isFullTanggungan;
+      var srcFullStr = String(srcFullRaw === true ? 'ya' : (srcFullRaw || '')).trim().toLowerCase();
+      var isFullClean = (kategoriClean === 'tanggungan' || kategoriClean === 'persaudaraan') &&
+        (srcFullRaw === true || srcFullRaw === 1 || srcFullStr === 'ya' || srcFullStr === 'yes' || srcFullStr === 'true' || srcFullStr === '1' || srcFullStr === 'full' || srcFullStr === '100%' || srcFullStr === 'full 100%');
+
       var record = {
         id: "'" + itemId,
         daiId: "'" + daiIdClean,
@@ -10275,7 +10285,8 @@ function upsertKafalahTanggungan_(payload) {
         kategori: kategoriClean,
         bulanMulai: bmClean ? ("'" + bmClean) : '',
         bulanSelesai: bsClean ? ("'" + bsClean) : '',
-        nominal: kategoriClean === 'termin' ? 0 : parseRupiahGas_(src.nominal),
+        nominal: (kategoriClean === 'termin' || isFullClean) ? 0 : parseRupiahGas_(src.nominal),
+        isFullTanggungan: isFullClean ? 'YA' : '',
         terminTanggal: terminClean ? ("'" + terminClean) : '',
         pihakPenanggung: String(src.pihakPenanggung || '').trim(),
         persaudaraanTingkat: String(src.persaudaraanTingkat || '').trim().toUpperCase(),

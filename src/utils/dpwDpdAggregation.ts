@@ -63,10 +63,12 @@ export interface DpwDpdDaiDetailRow {
   provinsi: string;
   kabupaten: string;
   unitPenempatan: string;
-  /** Nominal Tanggungan DPW/DPD langsung dari aturan aktif di Menu Tanggungan Kafalah */
+  /** Nominal Tanggungan DPW/DPD langsung dari aturan aktif di Menu Tanggungan Kafalah (atau 100% kafalah jika Full 100%) */
   tanggunganDpwDpdRp: number;
-  /** Nominal Tanggungan Persaudaraan langsung dari aturan aktif di Menu Tanggungan Kafalah */
+  /** Nominal Tanggungan Persaudaraan langsung dari aturan aktif di Menu Tanggungan Kafalah (atau 100% kafalah jika Full 100%) */
   tanggunganPersaudaraanRp: number;
+  isFullTanggungan: boolean;
+  isFullPersaudaraan: boolean;
   tanggunganPihakLainNames: string[];
   persaudaraanNames: string[];
   /** Evaluasi kinerja efektif sesuai filter (Terverifikasi saja / Semua laporan masuk) */
@@ -442,19 +444,26 @@ export function computeDpwDpdAggregation(params: {
       const statusKeaktifan = String(user.statusKeaktifan || 'Aktif').trim();
       const isAktif = isActiveDaiStatus(statusKeaktifan);
 
-      // Nominal Tanggungan DPW/DPD & Persaudaraan SELALU dibaca langsung dari aturan aktif Menu Tanggungan Kafalah
-      const tanggunganDpwDpdRp = roundToRibuan(
-        calc.tanggunganRulesList.reduce(
-          (sum, rule) => sum + Math.max(0, Number(rule.nominal) || 0),
-          0
-        )
-      );
-      const tanggunganPersaudaraanRp = roundToRibuan(
-        calc.persaudaraanRulesList.reduce(
-          (sum, rule) => sum + Math.max(0, Number(rule.nominal) || 0),
-          0
-        )
-      );
+      // Nominal Tanggungan DPW/DPD & Persaudaraan dibaca dari aturan aktif Menu Tanggungan Kafalah;
+      // jika opsi Full 100% aktif, gunakan hasil kalkulasi 100% total kafalah bulan tersebut.
+      const isFullTanggungan = Boolean(calc.isFullTanggungan);
+      const isFullPersaudaraan = Boolean(calc.isFullPersaudaraan);
+      const tanggunganDpwDpdRp = isFullTanggungan
+        ? calc.tanggunganPihakLain
+        : roundToRibuan(
+            calc.tanggunganRulesList.reduce(
+              (sum, rule) => sum + Math.max(0, Number(rule.nominal) || 0),
+              0
+            )
+          );
+      const tanggunganPersaudaraanRp = isFullPersaudaraan
+        ? calc.tanggunganPersaudaraan
+        : roundToRibuan(
+            calc.persaudaraanRulesList.reduce(
+              (sum, rule) => sum + Math.max(0, Number(rule.nominal) || 0),
+              0
+            )
+          );
 
       const tanggunganPihakLainNames = Array.from(
         new Set(
@@ -502,6 +511,8 @@ export function computeDpwDpdAggregation(params: {
         unitPenempatan,
         tanggunganDpwDpdRp,
         tanggunganPersaudaraanRp,
+        isFullTanggungan,
+        isFullPersaudaraan,
         tanggunganPihakLainNames,
         persaudaraanNames,
         effectiveEvaluation,
@@ -589,11 +600,11 @@ export function computeDpwDpdAggregation(params: {
         totalKafalah += row.calc.totalKafalah;
         jumlahDaiBerkafalah += 1;
       }
-      if (row.tanggunganDpwDpdRp > 0) {
+      if (row.tanggunganDpwDpdRp > 0 || row.isFullTanggungan) {
         totalTanggunganDpwDpd += row.tanggunganDpwDpdRp;
         jumlahDaiTertanggungDpwDpd += 1;
       }
-      if (row.tanggunganPersaudaraanRp > 0) {
+      if (row.tanggunganPersaudaraanRp > 0 || row.isFullPersaudaraan) {
         totalTanggunganPersaudaraan += row.tanggunganPersaudaraanRp;
         jumlahDaiTertanggungPersaudaraan += 1;
       }
@@ -602,15 +613,25 @@ export function computeDpwDpdAggregation(params: {
       totalBelumDisalurkan += Math.max(0, row.calc.kafalahBelumTersalurkan);
 
       // Rincian pihak penanggung dari aturan tanggungan aktif bulan tersebut
-      row.calc.tanggunganRulesList.forEach((rule) => {
-        const label = String(rule.pihakPenanggung || '').trim() || 'DPW / DPD';
-        const nominal = Math.max(0, Number(rule.nominal) || 0);
-        if (nominal <= 0) return;
+      const fullRules = row.calc.tanggunganRulesList.filter((r) => Boolean(r.isFullTanggungan));
+      if (fullRules.length > 0) {
+        const firstFull = fullRules[0];
+        const label = String(firstFull.pihakPenanggung || '').trim() || 'DPW / DPD';
         const entry = pihakMap.get(label) || { totalNominal: 0, daiSet: new Set<string>() };
-        entry.totalNominal += nominal;
+        entry.totalNominal += row.tanggunganDpwDpdRp;
         entry.daiSet.add(row.daiId);
         pihakMap.set(label, entry);
-      });
+      } else {
+        row.calc.tanggunganRulesList.forEach((rule) => {
+          const label = String(rule.pihakPenanggung || '').trim() || 'DPW / DPD';
+          const nominal = Math.max(0, Number(rule.nominal) || 0);
+          if (nominal <= 0) return;
+          const entry = pihakMap.get(label) || { totalNominal: 0, daiSet: new Set<string>() };
+          entry.totalNominal += nominal;
+          entry.daiSet.add(row.daiId);
+          pihakMap.set(label, entry);
+        });
+      }
     });
 
     const pihakPenanggungSummary: DpwDpdPihakSummary[] = Array.from(pihakMap.entries())
@@ -737,7 +758,7 @@ export function computeDpwDpdAggregation(params: {
 
   const totalTanggunganDpwDpd = selectedRows.reduce((s, r) => s + r.tanggunganDpwDpdRp, 0);
   const jumlahDaiTertanggungDpwDpd = selectedRows.filter(
-    (r) => r.tanggunganDpwDpdRp > 0
+    (r) => r.tanggunganDpwDpdRp > 0 || r.isFullTanggungan
   ).length;
   const totalTanggunganPersaudaraan = selectedRows.reduce(
     (s, r) => s + r.tanggunganPersaudaraanRp,

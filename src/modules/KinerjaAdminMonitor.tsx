@@ -42,6 +42,7 @@ import {
   formatIndoDateTimeShort,
   formatPenempatanLabel,
   getCanonicalDaiName,
+  isActiveDaiStatus,
   resolveDaiMonthVerificationStatus,
   splitPhotoUrls,
 } from '../utils/kinerjaHelpers';
@@ -101,6 +102,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
 
   // Filters
   const [selectedMonth, setSelectedMonth] = useState<string>('ALL');
+  const [statusKeaktifanFilter, setStatusKeaktifanFilter] = useState<'AKTIF' | 'ALL' | 'NONAKTIF'>('AKTIF');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [personFilter, setPersonFilter] = useState<'all' | 'reported' | 'unreported'>('all');
 
@@ -142,8 +144,11 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
     const q = searchQuery.trim().toLowerCase();
     const list = reports.filter((r) => {
       if (selectedMonth !== 'ALL' && r.bulan_laporan !== selectedMonth) return false;
-      if (!q) return true;
       const u = userMap.get(String(r.id_pengguna || '').toUpperCase());
+      const isAktif = u ? isActiveDaiStatus(u.statusKeaktifan) : true;
+      if (statusKeaktifanFilter === 'AKTIF' && !isAktif) return false;
+      if (statusKeaktifanFilter === 'NONAKTIF' && isAktif) return false;
+      if (!q) return true;
       const penempatan = formatPenempatanLabel(u).toLowerCase();
       return (
         String(r.nama_dai || '').toLowerCase().includes(q) ||
@@ -198,12 +203,12 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
       if (primary !== 0) return primary;
       return String(a.nama_dai || '').localeCompare(String(b.nama_dai || ''), 'id');
     });
-  }, [reports, selectedMonth, searchQuery, userMap, tableSort, verifikasiList]);
+  }, [reports, selectedMonth, statusKeaktifanFilter, searchQuery, userMap, tableSort, verifikasiList]);
 
   // Flexible pagination (default 20 baris per halaman)
   const reportPagination = useTablePagination(filteredReports, {
     defaultPageSize: 20,
-    resetDeps: [selectedMonth, searchQuery, tableSort?.key || '', tableSort?.dir || ''],
+    resetDeps: [selectedMonth, statusKeaktifanFilter, searchQuery, tableSort?.key || '', tableSort?.dir || ''],
   });
   const paginatedReports = reportPagination.paginatedItems;
 
@@ -239,10 +244,19 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
     const avgJam =
       filteredReports.length > 0 ? Math.round((totalJam / filteredReports.length) * 10) / 10 : 0;
 
+    const scopedDaiPool = scopedUsers.filter((u) => {
+      const isDai = u.role === 'dai' || u.role === 'daiyah';
+      if (!isDai) return false;
+      const isAktif = isActiveDaiStatus(u.statusKeaktifan);
+      if (statusKeaktifanFilter === 'AKTIF' && !isAktif) return false;
+      if (statusKeaktifanFilter === 'NONAKTIF' && isAktif) return false;
+      return true;
+    });
+
     return {
       totalReports: filteredReports.length,
       uniqueReporters: uniqueReporters.size,
-      totalScopedDai: scopedUsers.filter((u) => u.role === 'dai' || u.role === 'daiyah').length || scopedUsers.length,
+      totalScopedDai: scopedDaiPool.length || scopedUsers.length,
       totalKarya,
       totalHt,
       totalHtPeserta,
@@ -252,7 +266,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
       totalKhotbah,
       totalTaklim,
     };
-  }, [filteredReports, scopedUsers]);
+  }, [filteredReports, scopedUsers, statusKeaktifanFilter]);
 
   // Directory of people for Tab Per Orang (merge scopedUsers + any extra reporter IDs)
   const personDirectory = useMemo(() => {
@@ -305,6 +319,9 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
     const q = searchQuery.trim().toLowerCase();
     return Array.from(map.values())
       .filter((entry) => {
+        const isAktif = entry.user ? isActiveDaiStatus(entry.user.statusKeaktifan) : true;
+        if (statusKeaktifanFilter === 'AKTIF' && !isAktif) return false;
+        if (statusKeaktifanFilter === 'NONAKTIF' && isAktif) return false;
         const hasInSelectedMonth =
           selectedMonth === 'ALL'
             ? entry.reports.length > 0
@@ -324,7 +341,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
         if (b.reports.length !== a.reports.length) return b.reports.length - a.reports.length;
         return a.nama.localeCompare(b.nama, 'id');
       });
-  }, [scopedUsers, reports, userMap, searchQuery, selectedMonth, personFilter, role]);
+  }, [scopedUsers, reports, userMap, statusKeaktifanFilter, searchQuery, selectedMonth, personFilter, role]);
 
   const activePerson = useMemo(() => {
     if (personDirectory.length === 0) return null;
@@ -562,6 +579,20 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
           fields={[
             {
               type: 'segmented',
+              id: 'kinerja-mon-keaktifan',
+              label: 'Keaktifan Dai',
+              value: statusKeaktifanFilter,
+              defaultValue: 'AKTIF',
+              placement: 'inline',
+              options: [
+                { value: 'AKTIF', label: 'Aktif' },
+                { value: 'ALL', label: 'Semua' },
+                { value: 'NONAKTIF', label: 'Nonaktif' },
+              ],
+              onChange: (v) => setStatusKeaktifanFilter(v as 'AKTIF' | 'ALL' | 'NONAKTIF'),
+            },
+            {
+              type: 'segmented',
               id: 'kinerja-mon-person',
               label: 'Status Lapor',
               value: personFilter,
@@ -609,6 +640,7 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
           onResetAll={() => {
             setSearchQuery('');
             setSelectedMonth('ALL');
+            setStatusKeaktifanFilter('AKTIF');
             setPersonFilter('all');
           }}
           resetKelompokOnReset

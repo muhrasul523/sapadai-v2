@@ -320,8 +320,10 @@ export interface DaiMonthlyKafalahSummary {
   khususList: KafalahTanggunganRule[];
   tanggunganList: KafalahTanggunganRule[];
   totalTanggungan: number;
+  hasFullTanggungan: boolean;
   persaudaraanList: KafalahTanggunganRule[];
   totalPersaudaraan: number;
+  hasFullPersaudaraan: boolean;
   allActiveRules: KafalahTanggunganRule[];
   hasAnyRule: boolean;
 }
@@ -360,6 +362,8 @@ export function resolveDaiMonthKafalahRules(
 
   const totalPenambah = penambahList.reduce((sum, r) => sum + (Number(r.nominal) || 0), 0);
   const totalPengurang = pengurangList.reduce((sum, r) => sum + (Number(r.nominal) || 0), 0);
+  const hasFullTanggungan = tanggunganList.some((r) => Boolean(r.isFullTanggungan));
+  const hasFullPersaudaraan = persaudaraanList.some((r) => Boolean(r.isFullTanggungan));
   const totalTanggungan = tanggunganList.reduce((sum, r) => sum + (Number(r.nominal) || 0), 0);
   const totalPersaudaraan = persaudaraanList.reduce((sum, r) => sum + (Number(r.nominal) || 0), 0);
 
@@ -374,8 +378,10 @@ export function resolveDaiMonthKafalahRules(
     khususList,
     tanggunganList,
     totalTanggungan,
+    hasFullTanggungan,
     persaudaraanList,
     totalPersaudaraan,
+    hasFullPersaudaraan,
     allActiveRules: active,
     hasAnyRule: active.length > 0,
   };
@@ -476,6 +482,16 @@ export function sanitizeRule(raw: Partial<KafalahTanggunganRule>): KafalahTanggu
     bulanSelesai = bulanMulai;
   }
 
+  const rawFull = (raw as Record<string, unknown>).isFullTanggungan;
+  const parsedFull =
+    rawFull === true ||
+    rawFull === 1 ||
+    ['ya', 'yes', 'true', '1', 'full', '100%', 'full 100%'].includes(
+      String(rawFull || '').trim().toLowerCase()
+    );
+  const isFullTanggungan =
+    parsedFull && (kategori === 'tanggungan' || kategori === 'persaudaraan');
+
   return {
     id: String(raw.id || `TKF-${Date.now()}-${Math.floor(Math.random() * 1000)}`),
     daiId: String(raw.daiId || '').trim(),
@@ -484,7 +500,11 @@ export function sanitizeRule(raw: Partial<KafalahTanggunganRule>): KafalahTanggu
     kategori,
     bulanMulai,
     bulanSelesai,
-    nominal: kategori === 'termin' ? 0 : Math.max(0, Number(raw.nominal) || 0),
+    nominal:
+      kategori === 'termin' || isFullTanggungan
+        ? 0
+        : Math.max(0, Number(raw.nominal) || 0),
+    isFullTanggungan,
     terminTanggal: String(raw.terminTanggal || '').trim(),
     pihakPenanggung: String(raw.pihakPenanggung || '').trim(),
     persaudaraanTingkat:

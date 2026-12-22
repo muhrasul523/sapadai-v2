@@ -1989,6 +1989,7 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
   const [statusFilter, setStatusFilter] = useState<'all' | KinerjaVerifikasiStatus>(
     'Menunggu Verifikasi'
   );
+  const [statusKeaktifanFilter, setStatusKeaktifanFilter] = useState<'AKTIF' | 'ALL' | 'NONAKTIF'>('AKTIF');
   const [wilayahFilters, setWilayahFilters] = useState<string[]>([]);
   const [verifikatorFilter, setVerifikatorFilter] = useState<string>('all');
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -2053,25 +2054,28 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
     );
   }, [assignments, currentUser.id, isSuperAdmin]);
 
-  // Pool Dai aktif sesuai cakupan peran & filter Kelompok Dai (+ pembagian verifikator jika sudah diatur Super Admin)
+  // Pool Dai sesuai cakupan peran, status keaktifan (default Aktif), & pembagian verifikator
   const eligibleDaiUsers = useMemo(() => {
     const source = scopedUsers;
-    const activeDais = source.filter((u) => {
+    const matchedDais = source.filter((u) => {
       if (!u.id) return false;
       const isDai =
         u.role === 'dai' ||
         u.role === 'daiyah' ||
         (Array.isArray(u.roles) && (u.roles.includes('dai') || u.roles.includes('daiyah')));
       if (!isDai) return false;
-      return isActiveDaiStatus(u.statusKeaktifan);
+      const isAktif = isActiveDaiStatus(u.statusKeaktifan);
+      if (statusKeaktifanFilter === 'AKTIF' && !isAktif) return false;
+      if (statusKeaktifanFilter === 'NONAKTIF' && isAktif) return false;
+      return true;
     });
 
     if (!isSuperAdmin && myAssignment && myAssignment.assignedDaiIds.length > 0) {
       const allowed = new Set(myAssignment.assignedDaiIds.map((x) => x.trim().toUpperCase()));
-      return activeDais.filter((u) => allowed.has(u.id.trim().toUpperCase()));
+      return matchedDais.filter((u) => allowed.has(u.id.trim().toUpperCase()));
     }
-    return activeDais;
-  }, [scopedUsers, isSuperAdmin, myAssignment]);
+    return matchedDais;
+  }, [scopedUsers, statusKeaktifanFilter, isSuperAdmin, myAssignment]);
 
   // Latest report per Dai for selectedBulan
   const latestReportByDai = useMemo(() => {
@@ -2236,7 +2240,7 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
 
   const modalTablePagination = useTablePagination(filteredRows, {
     defaultPageSize: 20,
-    resetDeps: [selectedBulan, statusFilter, wilayahFilters.join('|'), verifikatorFilter, searchQuery, sortOrder, tableHeaderSort?.key || '', tableHeaderSort?.dir || ''],
+    resetDeps: [selectedBulan, statusKeaktifanFilter, statusFilter, wilayahFilters.join('|'), verifikatorFilter, searchQuery, sortOrder, tableHeaderSort?.key || '', tableHeaderSort?.dir || ''],
   });
 
   const activeRowIndex = useMemo(() => {
@@ -2421,6 +2425,20 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
           </select>
         }
         fields={[
+          {
+            type: 'segmented',
+            id: 'verif-keaktifan',
+            label: 'Keaktifan Dai',
+            value: statusKeaktifanFilter,
+            defaultValue: 'AKTIF',
+            placement: 'inline',
+            options: [
+              { value: 'AKTIF', label: 'Aktif' },
+              { value: 'ALL', label: 'Semua' },
+              { value: 'NONAKTIF', label: 'Nonaktif' },
+            ],
+            onChange: (v) => setStatusKeaktifanFilter(v as 'AKTIF' | 'ALL' | 'NONAKTIF'),
+          },
           {
             type: 'select',
             id: 'verif-status',

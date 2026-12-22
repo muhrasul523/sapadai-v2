@@ -476,6 +476,8 @@ export interface DaiKafalahCalculationRow {
   tanggunganPihakLain: number;
   tanggunganPersaudaraan: number;
   tanggunganDpp: number;
+  isFullTanggungan: boolean;
+  isFullPersaudaraan: boolean;
   tanggunganRulesList: KafalahTanggunganRule[];
   persaudaraanRulesList: KafalahTanggunganRule[];
 
@@ -715,15 +717,34 @@ export function computeDaiMonthlyKafalah(params: {
   }
 
   // Pembagian Beban Tanggungan: Tanggungan DPW/DPD + DPW/DPD Persaudaraan -> Sisanya Ditanggung Lajnah Dai DPP
-  const tanggunganPihakLain = nilaiTersembunyiBelumVerifikasi
-    ? 0
-    : roundToRibuan(tanggunganSummary.totalTanggungan);
-  const tanggunganPersaudaraan = nilaiTersembunyiBelumVerifikasi
-    ? 0
-    : roundToRibuan(tanggunganSummary.totalPersaudaraan);
-  const tanggunganDpp = nilaiTersembunyiBelumVerifikasi
-    ? 0
-    : roundToRibuan(Math.max(0, totalKafalah - tanggunganPihakLain - tanggunganPersaudaraan));
+  // Jika ada aturan Full 100% Kafalah, pihak penanggung menanggung 100% total kafalah sehingga Tanggungan Lajnah otomatis Rp 0.
+  const isFullTanggungan = tanggunganSummary.hasFullTanggungan;
+  const isFullPersaudaraan = tanggunganSummary.hasFullPersaudaraan;
+  let tanggunganPihakLain = 0;
+  let tanggunganPersaudaraan = 0;
+  let tanggunganDpp = 0;
+
+  if (!nilaiTersembunyiBelumVerifikasi) {
+    if (isFullTanggungan) {
+      tanggunganPersaudaraan = roundToRibuan(
+        Math.min(totalKafalah, tanggunganSummary.totalPersaudaraan)
+      );
+      tanggunganPihakLain = roundToRibuan(Math.max(0, totalKafalah - tanggunganPersaudaraan));
+      tanggunganDpp = 0;
+    } else if (isFullPersaudaraan) {
+      tanggunganPihakLain = roundToRibuan(
+        Math.min(totalKafalah, tanggunganSummary.totalTanggungan)
+      );
+      tanggunganPersaudaraan = roundToRibuan(Math.max(0, totalKafalah - tanggunganPihakLain));
+      tanggunganDpp = 0;
+    } else {
+      tanggunganPihakLain = roundToRibuan(tanggunganSummary.totalTanggungan);
+      tanggunganPersaudaraan = roundToRibuan(tanggunganSummary.totalPersaudaraan);
+      tanggunganDpp = roundToRibuan(
+        Math.max(0, totalKafalah - tanggunganPihakLain - tanggunganPersaudaraan)
+      );
+    }
+  }
 
   // Penyaluran Kafalah: utamakan rincian dari Sheet 22_Penyaluran_Kafalah, fallback ke catatan lama 10_Kafalah
   const daiIdUpper = String(user.id || '').trim().toUpperCase();
@@ -858,6 +879,8 @@ export function computeDaiMonthlyKafalah(params: {
     tanggunganPihakLain,
     tanggunganPersaudaraan,
     tanggunganDpp,
+    isFullTanggungan,
+    isFullPersaudaraan,
     tanggunganRulesList: tanggunganSummary.tanggunganList,
     persaudaraanRulesList: tanggunganSummary.persaudaraanList,
     kafalahDisalurkan,

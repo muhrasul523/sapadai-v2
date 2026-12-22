@@ -70,6 +70,7 @@ import {
   formatScoreId,
   getLevelColorClasses,
 } from '../utils/kinerjaScoring';
+import { isActiveDaiStatus } from '../utils/kinerjaHelpers';
 
 interface RekapDpwDpdModuleProps {
   role: AuthRole;
@@ -247,6 +248,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
   const [trendRange, setTrendRange] = useState<'ALL' | '3' | '6' | '12'>('6');
   const [showOverviewPanel, setShowOverviewPanel] = useState<'trend' | 'indikator'>('trend');
   const [reportScope, setReportScope] = useState<'VERIFIED' | 'ALL_REPORTS'>('VERIFIED');
+  const [statusKeaktifanFilter, setStatusKeaktifanFilter] = useState<'AKTIF' | 'ALL' | 'NONAKTIF'>('AKTIF');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [onlyWithTanggungan, setOnlyWithTanggungan] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -288,10 +290,13 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
 
   const filteredUsers = useMemo(() => {
     return (scopedUsers || []).filter((u) => {
+      const isAktif = isActiveDaiStatus(u.statusKeaktifan);
+      if (statusKeaktifanFilter === 'AKTIF' && !isAktif) return false;
+      if (statusKeaktifanFilter === 'NONAKTIF' && isAktif) return false;
       if (isSuperAdmin && genderFilter !== 'ALL' && u.gender !== genderFilter) return false;
       return true;
     });
-  }, [scopedUsers, isSuperAdmin, genderFilter]);
+  }, [scopedUsers, statusKeaktifanFilter, isSuperAdmin, genderFilter]);
 
   const aggregation = useMemo(
     () =>
@@ -451,15 +456,15 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
   // Pagination hooks
   const dpwPagination = useTablePagination(filteredDpwRows, {
     defaultPageSize: 15,
-    resetDeps: [effectiveSelectedYm, searchQuery, genderFilter, onlyWithTanggungan, dpwSort.key, dpwSort.dir],
+    resetDeps: [effectiveSelectedYm, searchQuery, statusKeaktifanFilter, genderFilter, onlyWithTanggungan, dpwSort.key, dpwSort.dir],
   });
   const dpdFlatPagination = useTablePagination(filteredDpdRows, {
     defaultPageSize: 20,
-    resetDeps: [effectiveSelectedYm, searchQuery, genderFilter, dpdProvinceFilter, onlyWithTanggungan, dpdSort.key, dpdSort.dir],
+    resetDeps: [effectiveSelectedYm, searchQuery, statusKeaktifanFilter, genderFilter, dpdProvinceFilter, onlyWithTanggungan, dpdSort.key, dpdSort.dir],
   });
   const dpdGroupPagination = useTablePagination(groupedDpdByProvince, {
     defaultPageSize: 10,
-    resetDeps: [effectiveSelectedYm, searchQuery, genderFilter, dpdProvinceFilter, onlyWithTanggungan],
+    resetDeps: [effectiveSelectedYm, searchQuery, statusKeaktifanFilter, genderFilter, dpdProvinceFilter, onlyWithTanggungan],
   });
 
   const provinceOptions = useMemo(
@@ -473,6 +478,20 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
   // FilterBar config
   const filterFields: UnifiedFilterField[] = useMemo(() => {
     const fields: UnifiedFilterField[] = [
+      {
+        type: 'segmented',
+        id: 'keaktifan_dai',
+        label: 'Keaktifan Dai',
+        value: statusKeaktifanFilter,
+        defaultValue: 'AKTIF',
+        options: [
+          { value: 'AKTIF', label: 'Aktif' },
+          { value: 'ALL', label: 'Semua' },
+          { value: 'NONAKTIF', label: 'Nonaktif' },
+        ],
+        onChange: (val) => setStatusKeaktifanFilter(val as 'AKTIF' | 'ALL' | 'NONAKTIF'),
+        placement: 'inline',
+      },
       {
         type: 'select',
         id: 'periode_bulan',
@@ -563,6 +582,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
 
     return fields;
   }, [
+    statusKeaktifanFilter,
     effectiveSelectedYm,
     defaultReportYm,
     availableMonthsDesc,
@@ -708,7 +728,12 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
           'Status Laporan': d.calc.hasReport ? d.calc.verifikasiStatus : 'Belum Melapor',
           'Nilai Kinerja': d.effectiveNilaiKinerja,
           'Level Kinerja': d.levelNama,
-          'Pihak Penanggung DPW/DPD': d.tanggunganPihakLainNames.join(', ') || '-',
+          'Pihak Penanggung DPW/DPD':
+            d.tanggunganPihakLainNames.length > 0
+              ? `${d.tanggunganPihakLainNames.join(', ')}${d.isFullTanggungan ? ' (Full 100%)' : ''}`
+              : d.isFullTanggungan
+                ? 'Full 100%'
+                : '-',
           'Tanggungan DPW/DPD (Rp)': d.tanggunganDpwDpdRp,
           'Tanggungan Persaudaraan (Rp)': d.tanggunganPersaudaraanRp,
           'Tanggungan Lajnah Dai (Rp)': d.calc.tanggunganDpp,
@@ -767,7 +792,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
     return detailState.region.daiList.filter((d) => {
       if (modalDaiFilter === 'AKTIF' && !d.isAktif) return false;
       if (modalDaiFilter === 'NONAKTIF' && d.isAktif) return false;
-      if (modalDaiFilter === 'TERTANGGUNG' && d.tanggunganDpwDpdRp <= 0) return false;
+      if (modalDaiFilter === 'TERTANGGUNG' && d.tanggunganDpwDpdRp <= 0 && !d.isFullTanggungan) return false;
       if (modalDaiFilter === 'MELAPOR' && !d.calc.hasReport) return false;
       if (!q) return true;
       return (
@@ -782,6 +807,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
 
   const resetAllFilters = () => {
     setSearchQuery('');
+    setStatusKeaktifanFilter('AKTIF');
     setGenderFilter('ALL');
     setDpdProvinceFilter('ALL');
     setOnlyWithTanggungan(false);
@@ -2119,21 +2145,27 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
                                     className="text-xs font-extrabold tabular-nums"
                                     style={{
                                       color:
-                                        d.tanggunganDpwDpdRp > 0
+                                        d.tanggunganDpwDpdRp > 0 || d.isFullTanggungan
                                           ? 'var(--accent-primary)'
                                           : 'var(--text-muted)',
                                     }}
                                   >
                                     {formatRupiah(d.tanggunganDpwDpdRp)}
                                   </div>
+                                  {d.isFullTanggungan && (
+                                    <span className="inline-flex rounded px-1.5 py-0.5 text-[9px] font-extrabold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300 mt-0.5">
+                                      Full 100%
+                                    </span>
+                                  )}
                                   {d.tanggunganPihakLainNames.length > 0 && (
                                     <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
                                       {d.tanggunganPihakLainNames.join(', ')}
                                     </div>
                                   )}
-                                  {d.tanggunganPersaudaraanRp > 0 && (
+                                  {(d.tanggunganPersaudaraanRp > 0 || d.isFullPersaudaraan) && (
                                     <div className="text-[10px] tabular-nums" style={{ color: '#0284c7' }}>
                                       Persaudaraan: {formatRupiah(d.tanggunganPersaudaraanRp)}
+                                      {d.isFullPersaudaraan ? ' (Full 100%)' : ''}
                                     </div>
                                   )}
                                 </td>

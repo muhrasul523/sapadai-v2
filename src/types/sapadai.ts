@@ -761,8 +761,10 @@ export interface KafalahTanggunganRule {
   bulanMulai: string;
   /** Format YYYY-MM atau '' (kosong berarti berlaku seterusnya mulai bulanMulai) */
   bulanSelesai: string;
-  /** Nominal dalam Rupiah (untuk termin bernilai 0) */
+  /** Nominal dalam Rupiah (untuk termin atau tanggungan full 100% bernilai 0) */
   nominal: number;
+  /** Jika true (khusus kategori tanggungan/persaudaraan), pihak penanggung menanggung 100% total kafalah sehingga tanggungan Lajnah Dai otomatis Rp 0 */
+  isFullTanggungan?: boolean;
   /** Khusus kategori termin: tanggal/jadwal pencairan, contoh 'Tanggal 5' */
   terminTanggal?: string;
   /** Khusus kategori tanggungan: pihak penanggung, contoh 'DPW', 'DPD', 'Ponpes', 'Sekolah', 'Rumah Quran' */
