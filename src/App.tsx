@@ -983,9 +983,10 @@ export default function App() {
   };
 
   const handleBatchUpdateBerkahMobile = async (
-    entries: { daiId: string; rekeningBerkahMobile: string }[]
+    entries: { daiId: string; rekeningBerkahMobile: string }[],
+    options?: { label?: string; clearAll?: boolean }
   ) => {
-    const res = await apiService.batchUpdateBerkahMobile(entries);
+    const res = await apiService.batchUpdateBerkahMobile(entries, options);
     setSnapshot(res.snapshot);
     return {
       updated: res.updated,

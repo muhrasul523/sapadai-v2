@@ -4265,7 +4265,8 @@ function batchUpdateBerkahMobile_(payload) {
   lock.waitLock(25000);
   try {
     var rows = Array.isArray(payload.rows) ? payload.rows : [];
-    if (rows.length === 0) return { ok: true, updated: 0, added: 0 };
+    var clearAll = Boolean(payload && payload.clearAll);
+    if (!clearAll && rows.length === 0) return { ok: true, updated: 0, added: 0, cleared: 0 };
 
     var ss = getSpreadsheet_();
     var profSheet = ensureSheetWithHeaders_(ss, 'Update_Profil', SAPADAI_SHEETS.Update_Profil);
@@ -4276,29 +4277,59 @@ function batchUpdateBerkahMobile_(payload) {
       return { ok: false, error: 'Kolom dai_id atau rekening_berkah_mobile tidak ditemukan di Sheet Update_Profil.' };
     }
 
-    var profRowMap = {};
     var lastProfRow = profSheet.getLastRow();
+    var profRowsMap = {};
+    var profBerkahColVals = [];
+    var profDirty = false;
+
     if (lastProfRow >= 2) {
       var profIds = profSheet.getRange(2, idCol + 1, lastProfRow - 1, 1).getValues();
+      profBerkahColVals = profSheet.getRange(2, berkahCol + 1, lastProfRow - 1, 1).getValues();
       for (var i = 0; i < profIds.length; i++) {
         var key = String(profIds[i][0] || '').trim().toUpperCase();
-        if (key) profRowMap[key] = i + 2;
+        if (key) {
+          if (!profRowsMap[key]) profRowsMap[key] = [];
+          profRowsMap[key].push(i);
+        }
+        if (clearAll && String(profBerkahColVals[i][0] || '').trim() !== '') {
+          profBerkahColVals[i][0] = '';
+          profDirty = true;
+        }
       }
     }
 
-    // Baca SDM untuk sinkronisasi nama & profilJson bila ada
+    // Baca SDM untuk sinkronisasi nama & profilJson secara massal (cepat & aman)
     var sdmSheet = ensureSheetWithHeaders_(ss, 'SDM', SAPADAI_SHEETS.SDM);
     var sdmHm = getHeaderMap_(sdmSheet);
+    var lastSdmRow = sdmSheet.getLastRow();
     var sdmInfoMap = {};
-    if (sdmSheet.getLastRow() >= 2 && sdmHm.map.id !== undefined) {
-      var sdmVals = sdmSheet.getRange(2, 1, sdmSheet.getLastRow() - 1, sdmHm.headers.length).getValues();
+    var sdmProfilJsonColVals = [];
+    var sdmDirty = false;
+    var hasSdmProfilCol = sdmHm.map.profilJson !== undefined;
+
+    if (lastSdmRow >= 2 && sdmHm.map.id !== undefined) {
+      var sdmVals = sdmSheet.getRange(2, 1, lastSdmRow - 1, sdmHm.headers.length).getValues();
       for (var s = 0; s < sdmVals.length; s++) {
         var sid = String(sdmVals[s][sdmHm.map.id] || '').trim().toUpperCase();
+        var rawJson = hasSdmProfilCol ? String(sdmVals[s][sdmHm.map.profilJson] || '') : '';
+        if (hasSdmProfilCol) {
+          if (clearAll && rawJson) {
+            try {
+              var pClear = JSON.parse(rawJson);
+              if (pClear && pClear.rekeningBerkahMobile) {
+                pClear.rekeningBerkahMobile = '';
+                rawJson = JSON.stringify(pClear);
+                sdmDirty = true;
+              }
+            } catch (eClear) {}
+          }
+          sdmProfilJsonColVals.push([rawJson]);
+        }
         if (sid) {
           sdmInfoMap[sid] = {
-            rowIdx: s + 2,
+            arrIdx: s,
             nama: sdmHm.map.namaLengkap !== undefined ? String(sdmVals[s][sdmHm.map.namaLengkap] || '') : '',
-            profilJson: sdmHm.map.profilJson !== undefined ? String(sdmVals[s][sdmHm.map.profilJson] || '') : ''
+            profilJson: rawJson
           };
         }
       }
@@ -4307,7 +4338,9 @@ function batchUpdateBerkahMobile_(payload) {
     var tsNow = Utilities.formatDate(new Date(), 'Asia/Makassar', 'dd/MM/yyyy HH:mm:ss');
     var updated = 0;
     var added = 0;
+    var cleared = 0;
     var toAppend = [];
+    var appendedIndexMap = {};
 
     rows.forEach(function(item) {
       var did = String(item.dai_id || item.daiId || item.id || '').trim().toUpperCase();
@@ -4315,10 +4348,18 @@ function batchUpdateBerkahMobile_(payload) {
       var cleanRek = String(item.rekening_berkah_mobile || item.rekeningBerkahMobile || '').replace(/\D/g, '');
       var cellVal = cleanRek ? asSheetTextDigits_(cleanRek) : '';
 
-      if (profRowMap[did]) {
-        profSheet.getRange(profRowMap[did], berkahCol + 1).setValue(cellVal);
-        updated++;
-      } else {
+      if (profRowsMap[did] && profRowsMap[did].length > 0) {
+        profRowsMap[did].forEach(function(arrIdx) {
+          profBerkahColVals[arrIdx][0] = cellVal;
+          profDirty = true;
+        });
+        if (cleanRek) updated++;
+        else cleared++;
+      } else if (appendedIndexMap[did] !== undefined) {
+        toAppend[appendedIndexMap[did]][berkahCol] = cellVal;
+        if (cleanRek) updated++;
+        else cleared++;
+      } else if (cleanRek) {
         var sdmRef = sdmInfoMap[did];
         var newRowArr = profHm.headers.map(function(h) {
           var k = String(h || '').trim();
@@ -4328,26 +4369,39 @@ function batchUpdateBerkahMobile_(payload) {
           if (k === 'rekening_berkah_mobile') return cellVal;
           return '';
         });
+        appendedIndexMap[did] = toAppend.length;
         toAppend.push(newRowArr);
-        profRowMap[did] = lastProfRow + toAppend.length;
         added++;
+      } else {
+        cleared++;
       }
 
       // Sinkronkan juga ke profilJson di Sheet SDM bila baris SDM ditemukan
       var sInfo = sdmInfoMap[did];
-      if (sInfo && sdmHm.map.profilJson !== undefined) {
+      if (sInfo && hasSdmProfilCol) {
         var pObj = {};
         try { pObj = sInfo.profilJson ? JSON.parse(sInfo.profilJson) : {}; } catch (e) { pObj = {}; }
         pObj.rekeningBerkahMobile = cleanRek;
-        sdmSheet.getRange(sInfo.rowIdx, sdmHm.map.profilJson + 1).setValue(JSON.stringify(pObj));
+        var nextJson = JSON.stringify(pObj);
+        sInfo.profilJson = nextJson;
+        sdmProfilJsonColVals[sInfo.arrIdx][0] = nextJson;
+        sdmDirty = true;
       }
     });
+
+    if (profDirty && profBerkahColVals.length > 0) {
+      profSheet.getRange(2, berkahCol + 1, profBerkahColVals.length, 1).setValues(profBerkahColVals);
+    }
 
     if (toAppend.length > 0) {
       profSheet.getRange(profSheet.getLastRow() + 1, 1, toAppend.length, profHm.headers.length).setValues(toAppend);
     }
 
-    return { ok: true, updated: updated, added: added, timestamp: nowWita_() };
+    if (sdmDirty && hasSdmProfilCol && sdmProfilJsonColVals.length > 0) {
+      sdmSheet.getRange(2, sdmHm.map.profilJson + 1, sdmProfilJsonColVals.length, 1).setValues(sdmProfilJsonColVals);
+    }
+
+    return { ok: true, updated: updated, added: added, cleared: cleared, timestamp: nowWita_() };
   } finally {
     lock.releaseLock();
   }

@@ -3024,10 +3024,11 @@ export const apiService = {
   },
 
   /**
-   * Pembaruan khusus Rekening Berkah Mobile (satuan maupun massal) oleh Super Admin.
+   * Pembaruan & penghapusan khusus Rekening Berkah Mobile (satuan maupun massal) oleh Pengelola.
    */
   async batchUpdateBerkahMobile(
-    entries: { daiId: string; rekeningBerkahMobile: string }[]
+    entries: { daiId: string; rekeningBerkahMobile: string }[],
+    options?: { label?: string; clearAll?: boolean }
   ): Promise<{
     snapshot: SapadaiStateSnapshot;
     updated: number;
@@ -3036,50 +3037,95 @@ export const apiService = {
     error?: string;
   }> {
     const snap = this.loadLocalSnapshot();
+    const guard = this.checkMaintenanceWriteBlocked('batchUpdateBerkahMobile');
+    if (guard.blocked) {
+      return {
+        snapshot: snap,
+        updated: 0,
+        notFound: 0,
+        synced: false,
+        error: guard.error,
+      };
+    }
+
     const byId = new Map<string, number>();
     snap.users.forEach((u, i) => byId.set(u.id.trim().toUpperCase(), i));
 
     let updated = 0;
     let notFound = 0;
     const cleanedRows: { dai_id: string; rekening_berkah_mobile: string }[] = [];
+    const seenDai = new Set<string>();
 
-    for (const item of entries) {
-      const cleanId = String(item.daiId || '').trim().toUpperCase();
-      if (!cleanId) continue;
-      const cleanRek = String(item.rekeningBerkahMobile || '').replace(/\D/g, '');
-      const idx = byId.get(cleanId);
-      if (idx === undefined) {
-        notFound++;
-        continue;
+    if (options?.clearAll) {
+      for (let i = 0; i < snap.users.length; i++) {
+        const existing = snap.users[i];
+        const prevRek = String(existing.profil?.rekeningBerkahMobile || '').replace(/\D/g, '');
+        if (!prevRek) continue;
+        snap.users[i] = {
+          ...existing,
+          profil: {
+            ...existing.profil,
+            rekeningBerkahMobile: '',
+          },
+        };
+        cleanedRows.push({
+          dai_id: existing.id,
+          rekening_berkah_mobile: '',
+        });
+        updated++;
       }
-      const existing = snap.users[idx];
-      snap.users[idx] = {
-        ...existing,
-        profil: {
-          ...existing.profil,
-          rekeningBerkahMobile: cleanRek,
-        },
-      };
-      cleanedRows.push({
-        dai_id: existing.id,
-        rekening_berkah_mobile: cleanRek,
-      });
-      updated++;
+    } else {
+      for (const item of entries) {
+        const cleanId = String(item.daiId || '').trim().toUpperCase();
+        if (!cleanId) continue;
+        const cleanRek = String(item.rekeningBerkahMobile || '').replace(/\D/g, '');
+        const idx = byId.get(cleanId);
+        if (idx === undefined) {
+          notFound++;
+          continue;
+        }
+        const existing = snap.users[idx];
+        snap.users[idx] = {
+          ...existing,
+          profil: {
+            ...existing.profil,
+            rekeningBerkahMobile: cleanRek,
+          },
+        };
+        if (seenDai.has(cleanId)) {
+          const prevIdx = cleanedRows.findIndex((r) => r.dai_id.trim().toUpperCase() === cleanId);
+          if (prevIdx >= 0) cleanedRows[prevIdx].rekening_berkah_mobile = cleanRek;
+        } else {
+          seenDai.add(cleanId);
+          cleanedRows.push({
+            dai_id: existing.id,
+            rekening_berkah_mobile: cleanRek,
+          });
+          updated++;
+        }
+      }
     }
 
     this.saveLocalSnapshot(snap);
 
     const cfg = this.getConfig();
-    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim() && cleanedRows.length > 0) {
-      const res = await this.postToGasIfEnabled('batchUpdateBerkahMobile', {
-        rows: cleanedRows,
-      });
+    if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim() && (cleanedRows.length > 0 || options?.clearAll)) {
+      const queued = this.enqueueGasWrite(
+        'batchUpdateBerkahMobile',
+        {
+          rows: cleanedRows,
+          clearAll: Boolean(options?.clearAll),
+        },
+        {
+          label: options?.label || `Rekening Berkah (${cleanedRows.length} data)`,
+        }
+      );
       return {
         snapshot: snap,
         updated,
         notFound,
-        synced: res.ok,
-        error: res.ok ? undefined : res.error || 'Data belum berhasil disimpan. Silakan coba lagi.',
+        synced: queued.ok,
+        error: queued.ok ? undefined : queued.error || 'Data belum berhasil disimpan. Silakan coba lagi.',
       };
     }
 
