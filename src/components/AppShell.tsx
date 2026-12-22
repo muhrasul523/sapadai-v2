@@ -215,13 +215,6 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     groupId: 'kinerja_layanan',
   },
   {
-    key: 'rekap_dpw_dpd',
-    label: 'Rekap DPW & DPD',
-    icon: Building2,
-    roles: ['super_admin', 'admin', 'admin_muslimah'],
-    groupId: 'kinerja_layanan',
-  },
-  {
     key: 'perizinan',
     label: 'Perizinan',
     icon: CalendarClock,
@@ -247,6 +240,13 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     label: 'Narahubung',
     icon: PhoneCall,
     roles: ['super_admin', 'admin', 'admin_muslimah', 'dai', 'daiyah'],
+    groupId: 'kinerja_layanan',
+  },
+  {
+    key: 'rekap_dpw_dpd',
+    label: 'Rekap DPW & DPD',
+    icon: Building2,
+    roles: ['super_admin', 'admin', 'admin_muslimah'],
     groupId: 'kinerja_layanan',
   },
   {

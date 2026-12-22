@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   Bar,
@@ -67,7 +67,6 @@ import {
   normalizeYearMonth,
 } from '../utils/kafalahTanggunganHelpers';
 import {
-  buildTrendMonthsFromOct2026,
   formatScoreId,
   getLevelColorClasses,
 } from '../utils/kinerjaScoring';
@@ -161,59 +160,93 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
   const isSuperAdmin = role === 'super_admin';
   const terms = getGenderTerms(role);
 
-  // Daftar bulan tersedia mulai Oktober 2026 ke depan
+  // Daftar bulan tersedia HANYA dari bulan yang benar-benar memiliki data laporan kinerja / kafalah / penyaluran
+  // (sama persis dengan menu Kafalah agar tidak pernah otomatis melompat ke bulan masa depan kosong seperti Oktober 2027)
   const availableMonthsAsc = useMemo(() => {
-    const set = new Set<string>(['2026-10']);
-    const curYm = getCurrentYearMonth();
-    if (curYm >= '2026-10') set.add(curYm);
-    const initBulanLabels = [
-      ...(kinerjaInit?.bulan || []),
-      ...(kinerjaInit?.allBulan || []).map((b) => b.nama_bulan),
-    ];
-    initBulanLabels.forEach((b) => {
-      const ym = bulanLaporanToYearMonth(b);
-      if (ym && ym >= '2026-10') set.add(ym);
-    });
+    const set = new Set<string>();
     (reports || []).forEach((r) => {
       const ym = bulanLaporanToYearMonth(r.bulan_laporan);
       if (ym && ym >= '2026-10') set.add(ym);
     });
-    (tanggunganRules || []).forEach((r) => {
-      const s = normalizeYearMonth(r.bulanMulai);
-      const e = normalizeYearMonth(r.bulanSelesai);
-      if (s && s >= '2026-10') set.add(s);
-      if (e && e >= '2026-10') set.add(e);
+    (kafalahRecords || []).forEach((rec) => {
+      if (Number(rec.totalDiterima) > 0) {
+        const ym = normalizeYearMonth(rec.periodeBulan);
+        if (ym && ym >= '2026-10') set.add(ym);
+      }
     });
     (disbursements || []).forEach((d) => {
-      const ym = normalizeYearMonth(d.bulan);
-      if (ym && ym >= '2026-10') set.add(ym);
+      if (Number(d.nominal) !== 0) {
+        const ym = normalizeYearMonth(d.bulan);
+        if (ym && ym >= '2026-10') set.add(ym);
+      }
     });
-    buildTrendMonthsFromOct2026(initBulanLabels, reports || []).forEach((m) => {
-      const ym = bulanLaporanToYearMonth(m.label);
-      if (ym && ym >= '2026-10') set.add(ym);
-    });
+    const curYm = getCurrentYearMonth();
+    if (curYm >= '2026-10') {
+      set.add(curYm);
+    }
+    if (set.size === 0) {
+      set.add('2026-10');
+    }
     return Array.from(set).sort((a, b) => a.localeCompare(b));
-  }, [kinerjaInit?.bulan, kinerjaInit?.allBulan, reports, tanggunganRules, disbursements]);
+  }, [reports, kafalahRecords, disbursements]);
 
   const availableMonthsDesc = useMemo(
     () => [...availableMonthsAsc].reverse(),
     [availableMonthsAsc]
   );
 
-  const [selectedYm, setSelectedYm] = useState<string>(() => {
-    const cur = getCurrentYearMonth();
-    if (availableMonthsAsc.includes(cur)) return cur;
+  // Bulan default: utamakan bulan TERBARU yang sudah memiliki laporan terverifikasi (Diterima),
+  // jika belum ada maka bulan terbaru yang memiliki laporan masuk
+  const defaultReportYm = useMemo(() => {
+    const verifiedMonths = new Set<string>();
+    (verifikasiList || []).forEach((v) => {
+      if (String(v.status || '').trim().toLowerCase() === 'diterima') {
+        const ym = bulanLaporanToYearMonth(v.bulan_laporan);
+        if (ym && ym >= '2026-10') verifiedMonths.add(ym);
+      }
+    });
+    const verifiedDesc = Array.from(verifiedMonths)
+      .filter((ym) => availableMonthsAsc.includes(ym))
+      .sort((a, b) => b.localeCompare(a));
+    if (verifiedDesc.length > 0) {
+      return verifiedDesc[0];
+    }
+
+    const reportMonths = new Set<string>();
+    (reports || []).forEach((r) => {
+      const ym = bulanLaporanToYearMonth(r.bulan_laporan);
+      if (ym && ym >= '2026-10') reportMonths.add(ym);
+    });
+    const reportsDesc = Array.from(reportMonths).sort((a, b) => b.localeCompare(a));
+    if (reportsDesc.length > 0) {
+      return reportsDesc[0];
+    }
     return availableMonthsDesc[0] || '2026-10';
-  });
+  }, [verifikasiList, reports, availableMonthsAsc, availableMonthsDesc]);
+
+  const [selectedYm, setSelectedYm] = useState<string>(defaultReportYm);
+  const [hasUserPickedMonth, setHasUserPickedMonth] = useState(false);
+
+  useEffect(() => {
+    if (!availableMonthsAsc.includes(selectedYm)) {
+      setSelectedYm(defaultReportYm);
+      setHasUserPickedMonth(false);
+      return;
+    }
+    if (!hasUserPickedMonth && defaultReportYm && selectedYm !== defaultReportYm) {
+      setSelectedYm(defaultReportYm);
+    }
+  }, [availableMonthsAsc, defaultReportYm, hasUserPickedMonth, selectedYm]);
 
   const effectiveSelectedYm = availableMonthsAsc.includes(selectedYm)
     ? selectedYm
-    : availableMonthsDesc[0] || '2026-10';
+    : defaultReportYm;
 
   const [activeTab, setActiveTab] = useState<'dpw' | 'dpd'>('dpw');
   const [dpdViewMode, setDpdViewMode] = useState<'grouped' | 'flat'>('grouped');
   const [trendRange, setTrendRange] = useState<'ALL' | '3' | '6' | '12'>('6');
   const [showOverviewPanel, setShowOverviewPanel] = useState<'trend' | 'indikator'>('trend');
+  const [reportScope, setReportScope] = useState<'VERIFIED' | 'ALL_REPORTS'>('VERIFIED');
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [onlyWithTanggungan, setOnlyWithTanggungan] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
@@ -275,6 +308,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         kafalahRecords,
         disbursements,
         quotaCutiSemester,
+        verifiedOnly: reportScope === 'VERIFIED',
       }),
     [
       filteredUsers,
@@ -289,6 +323,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
       kafalahRecords,
       disbursements,
       quotaCutiSemester,
+      reportScope,
     ]
   );
 
@@ -443,14 +478,30 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         id: 'periode_bulan',
         label: 'Periode Bulan',
         value: effectiveSelectedYm,
-        defaultValue: availableMonthsDesc[0] || '2026-10',
+        defaultValue: defaultReportYm,
         options: availableMonthsDesc.map((ym) => ({
           value: ym,
           label: formatYearMonthId(ym),
         })),
-        onChange: (val) => setSelectedYm(val),
+        onChange: (val) => {
+          setHasUserPickedMonth(true);
+          setSelectedYm(val);
+        },
         placement: 'inline',
         minWidthClass: 'min-w-[165px]',
+      },
+      {
+        type: 'segmented',
+        id: 'cakupan_laporan',
+        label: 'Cakupan Laporan Kinerja',
+        value: reportScope,
+        defaultValue: 'VERIFIED',
+        options: [
+          { value: 'VERIFIED', label: 'Terverifikasi (Diterima)' },
+          { value: 'ALL_REPORTS', label: 'Semua Laporan Masuk' },
+        ],
+        onChange: (val) => setReportScope(val as 'VERIFIED' | 'ALL_REPORTS'),
+        placement: 'popover',
       },
       {
         type: 'select',
@@ -513,7 +564,9 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
     return fields;
   }, [
     effectiveSelectedYm,
+    defaultReportYm,
     availableMonthsDesc,
+    reportScope,
     trendRange,
     activeTab,
     dpdProvinceFilter,
@@ -653,17 +706,17 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
           'Unit Penempatan': d.unitPenempatan || '-',
           'Status Keaktifan': d.statusKeaktifan,
           'Status Laporan': d.calc.hasReport ? d.calc.verifikasiStatus : 'Belum Melapor',
-          'Nilai Kinerja': d.calc.nilaiKinerja,
+          'Nilai Kinerja': d.effectiveNilaiKinerja,
           'Level Kinerja': d.levelNama,
           'Pihak Penanggung DPW/DPD': d.tanggunganPihakLainNames.join(', ') || '-',
-          'Tanggungan DPW/DPD (Rp)': d.calc.tanggunganPihakLain,
-          'Tanggungan Persaudaraan (Rp)': d.calc.tanggunganPersaudaraan,
+          'Tanggungan DPW/DPD (Rp)': d.tanggunganDpwDpdRp,
+          'Tanggungan Persaudaraan (Rp)': d.tanggunganPersaudaraanRp,
           'Tanggungan Lajnah Dai (Rp)': d.calc.tanggunganDpp,
           'Total Kafalah (Rp)': d.calc.totalKafalah,
           'Sudah Disalurkan (Rp)': d.calc.kafalahDisalurkan,
           'Sisa Belum Disalurkan (Rp)': d.calc.kafalahBelumTersalurkan,
         };
-        d.calc.evaluation?.indicatorBreakdown.forEach((b) => {
+        d.effectiveEvaluation?.indicatorBreakdown.forEach((b) => {
           if (!b.aktif) return;
           base[`${b.label} (${b.satuan})`] = b.aktual;
         });
@@ -714,7 +767,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
     return detailState.region.daiList.filter((d) => {
       if (modalDaiFilter === 'AKTIF' && !d.isAktif) return false;
       if (modalDaiFilter === 'NONAKTIF' && d.isAktif) return false;
-      if (modalDaiFilter === 'TERTANGGUNG' && d.calc.tanggunganPihakLain <= 0) return false;
+      if (modalDaiFilter === 'TERTANGGUNG' && d.tanggunganDpwDpdRp <= 0) return false;
       if (modalDaiFilter === 'MELAPOR' && !d.calc.hasReport) return false;
       if (!q) return true;
       return (
@@ -732,7 +785,10 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
     setGenderFilter('ALL');
     setDpdProvinceFilter('ALL');
     setOnlyWithTanggungan(false);
+    setReportScope('VERIFIED');
     setTrendRange('6');
+    setHasUserPickedMonth(false);
+    setSelectedYm(defaultReportYm);
   };
 
   const renderRegionRowCells = (row: DpwDpdRegionSummary, showProvinceSub = false) => (
@@ -2013,7 +2069,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
                         modalFilteredDaiList.map((d) => {
                           const isExpanded = Boolean(expandedDaiIds[d.daiId]);
                           const activeInds =
-                            d.calc.evaluation?.indicatorBreakdown.filter((b) => b.aktif) || [];
+                            d.effectiveEvaluation?.indicatorBreakdown.filter((b) => b.aktif) || [];
                           return (
                             <React.Fragment key={d.daiId}>
                               <tr className="hover:bg-black/[0.02] dark:hover:bg-white/[0.02]">
@@ -2045,15 +2101,15 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
                                 </td>
                                 <td className="px-3 py-2.5 align-top text-center">
                                   <div className="text-xs font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                                    {d.calc.evaluation ? formatScoreId(d.calc.nilaiKinerja) : '-'}
+                                    {d.effectiveEvaluation ? formatScoreId(d.effectiveNilaiKinerja) : '-'}
                                   </div>
-                                  {d.calc.evaluation && (() => {
-                                    const lvlCls = getLevelColorClasses(d.calc.evaluation.level.color);
+                                  {d.effectiveEvaluation && (() => {
+                                    const lvlCls = getLevelColorClasses(d.effectiveEvaluation.level.color);
                                     return (
                                       <span
                                         className={`mt-0.5 inline-flex rounded px-1.5 py-0.5 text-[9px] font-bold border ${lvlCls.bg} ${lvlCls.text} ${lvlCls.border}`}
                                       >
-                                        {d.calc.evaluation.level.nama.split('—')[0].trim()}
+                                        {d.effectiveEvaluation.level.nama.split('—')[0].trim()}
                                       </span>
                                     );
                                   })()}
@@ -2063,21 +2119,21 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
                                     className="text-xs font-extrabold tabular-nums"
                                     style={{
                                       color:
-                                        d.calc.tanggunganPihakLain > 0
+                                        d.tanggunganDpwDpdRp > 0
                                           ? 'var(--accent-primary)'
                                           : 'var(--text-muted)',
                                     }}
                                   >
-                                    {formatRupiah(d.calc.tanggunganPihakLain)}
+                                    {formatRupiah(d.tanggunganDpwDpdRp)}
                                   </div>
                                   {d.tanggunganPihakLainNames.length > 0 && (
                                     <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
                                       {d.tanggunganPihakLainNames.join(', ')}
                                     </div>
                                   )}
-                                  {d.calc.tanggunganPersaudaraan > 0 && (
+                                  {d.tanggunganPersaudaraanRp > 0 && (
                                     <div className="text-[10px] tabular-nums" style={{ color: '#0284c7' }}>
-                                      Persaudaraan: {formatRupiah(d.calc.tanggunganPersaudaraan)}
+                                      Persaudaraan: {formatRupiah(d.tanggunganPersaudaraanRp)}
                                     </div>
                                   )}
                                 </td>

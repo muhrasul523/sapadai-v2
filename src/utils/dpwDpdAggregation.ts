@@ -9,6 +9,7 @@ import type {
   PlacementHistoryItem,
   UserAccount,
 } from '../types/sapadai';
+import { roundToRibuan } from './formatters';
 import {
   buildLatestReportMaps,
   computeDaiMonthlyKafalah,
@@ -16,7 +17,11 @@ import {
 } from './kafalahCalculation';
 import { formatYearMonthId } from './kafalahTanggunganHelpers';
 import { isActiveDaiStatus } from './kinerjaHelpers';
-import { normalizeKinerjaScoringConfig } from './kinerjaScoring';
+import {
+  evaluateKinerjaReport,
+  normalizeKinerjaScoringConfig,
+  type KinerjaEvaluationResult,
+} from './kinerjaScoring';
 
 const SHORT_MONTHS_ID = [
   'Jan',
@@ -58,8 +63,15 @@ export interface DpwDpdDaiDetailRow {
   provinsi: string;
   kabupaten: string;
   unitPenempatan: string;
+  /** Nominal Tanggungan DPW/DPD langsung dari aturan aktif di Menu Tanggungan Kafalah */
+  tanggunganDpwDpdRp: number;
+  /** Nominal Tanggungan Persaudaraan langsung dari aturan aktif di Menu Tanggungan Kafalah */
+  tanggunganPersaudaraanRp: number;
   tanggunganPihakLainNames: string[];
   persaudaraanNames: string[];
+  /** Evaluasi kinerja efektif sesuai filter (Terverifikasi saja / Semua laporan masuk) */
+  effectiveEvaluation: KinerjaEvaluationResult | null;
+  effectiveNilaiKinerja: number;
   levelNama: string;
   levelColor: string;
   calc: DaiKafalahCalculationRow;
@@ -257,7 +269,7 @@ function buildIndicatorAndKaryaBreakdown(
   });
 
   daiList.forEach((row) => {
-    const evalRes = row.calc.evaluation;
+    const evalRes = row.effectiveEvaluation;
     if (!evalRes) return;
     evalRes.indicatorBreakdown.forEach((b) => {
       if (!b.aktif) return;
@@ -330,16 +342,16 @@ function summarizeMonthSlice(ym: string, items: DpwDpdDaiDetailRow[]): DpwDpdTre
     if (item.isAktif) daiAktif += 1;
     if (item.calc.hasReport) daiMelapor += 1;
     if (item.calc.verifikasiStatus === 'Diterima') daiTerverifikasi += 1;
-    if (item.calc.evaluation && !item.calc.nilaiTersembunyiBelumVerifikasi) {
-      kinerjaSum += item.calc.nilaiKinerja;
+    if (item.effectiveEvaluation) {
+      kinerjaSum += item.effectiveNilaiKinerja;
       kinerjaCount += 1;
     }
     if (item.calc.totalKafalah > 0) {
       totalKafalah += item.calc.totalKafalah;
       kafalahCount += 1;
     }
-    totalTanggunganDpwDpd += item.calc.tanggunganPihakLain;
-    totalTanggunganPersaudaraan += item.calc.tanggunganPersaudaraan;
+    totalTanggunganDpwDpd += item.tanggunganDpwDpdRp;
+    totalTanggunganPersaudaraan += item.tanggunganPersaudaraanRp;
     totalTanggunganLajnah += item.calc.tanggunganDpp;
     totalDisalurkan += Math.max(0, item.calc.kafalahDisalurkan);
   });
@@ -375,6 +387,7 @@ export function computeDpwDpdAggregation(params: {
   kafalahRecords: KafalahRecord[];
   disbursements: KafalahPenyaluranItem[];
   quotaCutiSemester: number;
+  verifiedOnly?: boolean;
 }): DpwDpdAggregationResult {
   const {
     users,
@@ -389,8 +402,10 @@ export function computeDpwDpdAggregation(params: {
     kafalahRecords,
     disbursements,
     quotaCutiSemester,
+    verifiedOnly = true,
   } = params;
 
+  const normalizedScoringCfg = normalizeKinerjaScoringConfig(scoringConfig);
   const reportMaps = buildLatestReportMaps(reports);
 
   // Pastikan selectedYm masuk ke daftar bulan yang dihitung
@@ -427,6 +442,20 @@ export function computeDpwDpdAggregation(params: {
       const statusKeaktifan = String(user.statusKeaktifan || 'Aktif').trim();
       const isAktif = isActiveDaiStatus(statusKeaktifan);
 
+      // Nominal Tanggungan DPW/DPD & Persaudaraan SELALU dibaca langsung dari aturan aktif Menu Tanggungan Kafalah
+      const tanggunganDpwDpdRp = roundToRibuan(
+        calc.tanggunganRulesList.reduce(
+          (sum, rule) => sum + Math.max(0, Number(rule.nominal) || 0),
+          0
+        )
+      );
+      const tanggunganPersaudaraanRp = roundToRibuan(
+        calc.persaudaraanRulesList.reduce(
+          (sum, rule) => sum + Math.max(0, Number(rule.nominal) || 0),
+          0
+        )
+      );
+
       const tanggunganPihakLainNames = Array.from(
         new Set(
           calc.tanggunganRulesList
@@ -442,6 +471,26 @@ export function computeDpwDpdAggregation(params: {
         )
       );
 
+      // Evaluasi Kinerja: jika verifiedOnly = true, fokus ke laporan berstatus Diterima;
+      // jika verifiedOnly = false, semua laporan masuk ikut dihitung capaian indikator & nilainya
+      let effectiveEvaluation: KinerjaEvaluationResult | null = null;
+      if (verifiedOnly) {
+        if (calc.verifikasiStatus === 'Diterima' && reportForMonth) {
+          effectiveEvaluation =
+            calc.evaluation ||
+            evaluateKinerjaReport(reportForMonth, normalizedScoringCfg, user.gender, {
+              forceCapAt100: true,
+            });
+        }
+      } else if (reportForMonth) {
+        effectiveEvaluation =
+          calc.evaluation ||
+          evaluateKinerjaReport(reportForMonth, normalizedScoringCfg, user.gender, {
+            forceCapAt100: true,
+          });
+      }
+      const effectiveNilaiKinerja = effectiveEvaluation ? effectiveEvaluation.totalNilai : 0;
+
       return {
         daiId: calc.daiId,
         namaDai: calc.namaDai,
@@ -451,10 +500,14 @@ export function computeDpwDpdAggregation(params: {
         provinsi,
         kabupaten,
         unitPenempatan,
+        tanggunganDpwDpdRp,
+        tanggunganPersaudaraanRp,
         tanggunganPihakLainNames,
         persaudaraanNames,
-        levelNama: calc.evaluation?.level?.nama || '-',
-        levelColor: calc.evaluation?.level?.color || 'slate',
+        effectiveEvaluation,
+        effectiveNilaiKinerja,
+        levelNama: effectiveEvaluation?.level?.nama || '-',
+        levelColor: effectiveEvaluation?.level?.color || 'slate',
         calc,
       };
     });
@@ -528,20 +581,20 @@ export function computeDpwDpdAggregation(params: {
       if (row.isAktif) daiAktif += 1;
       if (row.calc.hasReport) daiMelapor += 1;
       if (row.calc.verifikasiStatus === 'Diterima') daiTerverifikasi += 1;
-      if (row.calc.evaluation && !row.calc.nilaiTersembunyiBelumVerifikasi) {
-        kinerjaSum += row.calc.nilaiKinerja;
+      if (row.effectiveEvaluation) {
+        kinerjaSum += row.effectiveNilaiKinerja;
         jumlahDaiDinilai += 1;
       }
       if (row.calc.totalKafalah > 0) {
         totalKafalah += row.calc.totalKafalah;
         jumlahDaiBerkafalah += 1;
       }
-      if (row.calc.tanggunganPihakLain > 0) {
-        totalTanggunganDpwDpd += row.calc.tanggunganPihakLain;
+      if (row.tanggunganDpwDpdRp > 0) {
+        totalTanggunganDpwDpd += row.tanggunganDpwDpdRp;
         jumlahDaiTertanggungDpwDpd += 1;
       }
-      if (row.calc.tanggunganPersaudaraan > 0) {
-        totalTanggunganPersaudaraan += row.calc.tanggunganPersaudaraan;
+      if (row.tanggunganPersaudaraanRp > 0) {
+        totalTanggunganPersaudaraan += row.tanggunganPersaudaraanRp;
         jumlahDaiTertanggungPersaudaraan += 1;
       }
       totalTanggunganLajnah += row.calc.tanggunganDpp;
@@ -682,12 +735,12 @@ export function computeDpwDpdAggregation(params: {
   const { indicators: globalIndicators, karyaUnggulan: globalKaryaUnggulan } =
     buildIndicatorAndKaryaBreakdown(selectedRows, scoringConfig);
 
-  const totalTanggunganDpwDpd = selectedRows.reduce((s, r) => s + r.calc.tanggunganPihakLain, 0);
+  const totalTanggunganDpwDpd = selectedRows.reduce((s, r) => s + r.tanggunganDpwDpdRp, 0);
   const jumlahDaiTertanggungDpwDpd = selectedRows.filter(
-    (r) => r.calc.tanggunganPihakLain > 0
+    (r) => r.tanggunganDpwDpdRp > 0
   ).length;
   const totalTanggunganPersaudaraan = selectedRows.reduce(
-    (s, r) => s + r.calc.tanggunganPersaudaraan,
+    (s, r) => s + r.tanggunganPersaudaraanRp,
     0
   );
   const totalTanggunganLajnah = selectedRows.reduce((s, r) => s + r.calc.tanggunganDpp, 0);
