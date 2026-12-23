@@ -50,6 +50,38 @@ export function formatNumberId(value: number | string | null | undefined, maxDec
 }
 
 /**
+ * Membersihkan input bilangan bulat non-negatif:
+ * - Hanya menerima angka 0-9
+ * - Membolehkan string kosong "" agar bisa Select All + hapus dengan leluasa
+ * - Membolehkan "0"
+ * - Otomatis menghilangkan angka 0 di depan bila lebih dari 1 digit ("012" -> "12", "00" -> "0")
+ */
+export function sanitizeWholeNumberText(raw: string): string {
+  const digits = String(raw ?? '').replace(/[^0-9]/g, '');
+  if (!digits) return '';
+  if (/^0+$/.test(digits)) return '0';
+  return digits.replace(/^0+/, '');
+}
+
+/**
+ * Membersihkan input angka desimal non-negatif (mengizinkan titik atau koma sebagai pemisah desimal):
+ * - Membolehkan "" dan "0" dan "0.5"
+ * - Otomatis menghilangkan angka 0 berlebih di depan bagian bulat ("012.5" -> "12.5", "00.5" -> "0.5")
+ */
+export function sanitizeDecimalNumberText(raw: string): string {
+  const s = String(raw ?? '').replace(/,/g, '.').replace(/[^0-9.]/g, '');
+  if (!s) return '';
+  const dotIdx = s.indexOf('.');
+  if (dotIdx === -1) {
+    return sanitizeWholeNumberText(s);
+  }
+  const intRaw = s.slice(0, dotIdx);
+  const fracRaw = s.slice(dotIdx + 1).replace(/\./g, '');
+  const intClean = intRaw === '' ? '0' : sanitizeWholeNumberText(intRaw);
+  return `${intClean}.${fracRaw}`;
+}
+
+/**
  * Format tampilan input nominal (#.###) saat diketik di form input teks numerik.
  */
 export function formatNumericInputDisplay(amount: number): string {
@@ -61,7 +93,7 @@ export function formatNumericInputDisplay(amount: number): string {
  * Parsing string input angka bertitik (#.###) menjadi number bersih.
  */
 export function parseNumericInputValue(raw: string): number {
-  const digits = String(raw || '').replace(/[^0-9]/g, '');
+  const digits = sanitizeWholeNumberText(raw);
   if (!digits) return 0;
   const n = Number(digits);
   return Number.isFinite(n) ? Math.max(0, n) : 0;
@@ -84,7 +116,7 @@ export function parseSignedNumericInputValue(raw: string): number {
   const s = String(raw || '').trim();
   if (!s) return 0;
   const isNeg = s.startsWith('-') || (s.startsWith('(') && s.endsWith(')'));
-  const digits = s.replace(/[^0-9]/g, '');
+  const digits = sanitizeWholeNumberText(s);
   if (!digits) return 0;
   const n = Number(digits);
   if (!Number.isFinite(n)) return 0;

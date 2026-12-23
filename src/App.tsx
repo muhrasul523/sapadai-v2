@@ -6,6 +6,8 @@ import { LoginModal } from './components/LoginModal';
 import {
   MaintenanceBanner,
   MaintenanceFullScreenGate,
+  isMaintenanceEffectiveActive,
+  parseWitaDateTimeMs,
 } from './components/MaintenanceNotice';
 import { BackgroundSyncIndicator } from './components/BackgroundSyncIndicator';
 import { OfflineIndicator } from './components/PWAInstallControl';
@@ -1330,17 +1332,61 @@ export default function App() {
   const isSuperAdminSession =
     session.role === 'super_admin' ||
     currentUser.id.trim().toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
+  const isMaintenanceActiveNow = isMaintenanceEffectiveActive(maintenanceConfig);
   const isMaintenanceBlockLoginForUser = Boolean(
-    maintenanceConfig.enabled &&
+    isMaintenanceActiveNow &&
       maintenanceConfig.mode === 'block_login' &&
       !isSuperAdminSession
   );
   const isMaintenanceReadOnlyForUser = Boolean(
-    maintenanceConfig.enabled &&
+    isMaintenanceActiveNow &&
       maintenanceConfig.mode === 'read_only' &&
       !isSuperAdminSession
   );
   const isWriteLockedNonSuper = isInactiveDaiAccount || isMaintenanceReadOnlyForUser;
+
+  // Jika opsi "Langsung Terbuka Otomatis" dipilih, lepaskan mode pemeliharaan otomatis tepat saat waktu estimasi habis
+  useEffect(() => {
+    if (
+      !maintenanceConfig.enabled ||
+      !maintenanceConfig.estimatedEndAt ||
+      maintenanceConfig.afterEstimateAction !== 'auto_open'
+    ) {
+      return;
+    }
+    const targetMs = parseWitaDateTimeMs(maintenanceConfig.estimatedEndAt);
+    if (targetMs === null) return;
+
+    const releaseNow = () => {
+      setMaintenanceConfig((prev) =>
+        prev.enabled ? { ...prev, enabled: false } : prev
+      );
+      showToast('Pemeliharaan telah selesai. Aplikasi kini beroperasi normal kembali.');
+      void apiService.getMaintenanceConfig().then((res) => {
+        if (res.config) setMaintenanceConfig(res.config);
+      });
+    };
+
+    const remainingMs = targetMs - Date.now();
+    if (remainingMs <= 0) {
+      releaseNow();
+      return;
+    }
+
+    const waitMs = Math.min(remainingMs + 250, 2147483647);
+    const timer = window.setTimeout(() => {
+      if (Date.now() >= targetMs) {
+        releaseNow();
+      }
+    }, waitMs);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    maintenanceConfig.enabled,
+    maintenanceConfig.estimatedEndAt,
+    maintenanceConfig.afterEstimateAction,
+    showToast,
+  ]);
 
   const handleRefreshMaintenanceStatus = useCallback(async () => {
     setCheckingMaintenance(true);
@@ -1348,10 +1394,10 @@ export default function App() {
       const res = await apiService.getMaintenanceConfig();
       if (res.config) {
         setMaintenanceConfig(res.config);
-        if (!res.config.enabled) {
+        if (!isMaintenanceEffectiveActive(res.config)) {
           showToast('Pemeliharaan telah selesai. Aplikasi kini beroperasi normal kembali.');
         } else {
-          showToast('Mode pemeliharaan masih berlangsung. Silakan periksa kembali beberapa saat lagi.');
+          showToast('Mode pemeliharaan masih berlangsung. Mohon tunggu hingga layanan kembali normal.');
         }
       }
     } finally {
@@ -1367,11 +1413,17 @@ export default function App() {
       });
       setMaintenanceConfig(res.config);
       if (res.ok) {
+        const autoSuffix =
+          res.config.enabled && res.config.estimatedEndAt
+            ? res.config.afterEstimateAction === 'auto_open'
+              ? ' (otomatis terbuka saat estimasi selesai).'
+              : ' (tetap terkunci hingga dimatikan manual).'
+            : '.';
         showToast(
           res.config.enabled
             ? res.config.mode === 'block_login'
-              ? 'Mode Pemeliharaan aktif: akses masuk ditutup sementara untuk pengguna.'
-              : 'Mode Pemeliharaan aktif: pengguna masuk dalam mode baca saja.'
+              ? `Mode Pemeliharaan aktif: akses masuk ditutup sementara untuk pengguna${autoSuffix}`
+              : `Mode Pemeliharaan aktif: pengguna masuk dalam mode baca saja${autoSuffix}`
             : 'Mode Pemeliharaan dimatikan. Aplikasi kembali beroperasi normal.'
         );
         return true;
@@ -2207,7 +2259,7 @@ export default function App() {
                   pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}
                   direction={slideDir}
                 >
-                  {maintenanceConfig.enabled && isSuperAdminSession && (
+                  {isMaintenanceActiveNow && isSuperAdminSession && (
                     <div className="mb-4">
                       <MaintenanceBanner
                         config={maintenanceConfig}

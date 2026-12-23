@@ -25,7 +25,10 @@ import {
 } from 'lucide-react';
 import { SortableHeader, type SortDirection } from '../components/DataTableControls';
 import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
-import { MaintenanceBanner } from '../components/MaintenanceNotice';
+import {
+  MaintenanceBanner,
+  isMaintenanceEffectiveActive,
+} from '../components/MaintenanceNotice';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { SmartLoader } from '../components/SmartLoader';
 import type {
@@ -334,7 +337,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
       </div>
 
       {/* Notifikasi Mode Pemeliharaan (Baca Saja + Countdown) di Beranda */}
-      {maintenanceConfig?.enabled && role !== 'super_admin' && (
+      {isMaintenanceEffectiveActive(maintenanceConfig) && maintenanceConfig && role !== 'super_admin' && (
         <MaintenanceBanner
           config={maintenanceConfig}
           variant="beranda"

@@ -52,6 +52,7 @@ import {
   type SortDirection,
 } from '../components/DataTableControls';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
+import { NumericInput } from '../components/NumericInput';
 import { SmartLoader } from '../components/SmartLoader';
 import { KafalahTrendView } from './KafalahTrendView';
 import type {
@@ -70,9 +71,7 @@ import type {
 import {
   formatDateId,
   formatNumberId,
-  formatNumericInputDisplay,
   formatRupiah,
-  parseNumericInputValue,
   roundToRibuan,
 } from '../utils/formatters';
 import { getGenderTerms } from '../utils/genderLabels';
@@ -961,11 +960,12 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
               <span className="text-sm font-extrabold" style={{ color: 'var(--text-muted)' }}>
                 Rp
               </span>
-              <input
-                type="text"
-                inputMode="numeric"
-                value={formatNumericInputDisplay(capDraftRp)}
-                onChange={(e) => setCapDraftRp(parseNumericInputValue(e.target.value))}
+              <NumericInput
+                min={0}
+                emptyFallback={0}
+                formatThousands
+                value={capDraftRp}
+                onValueChange={setCapDraftRp}
                 placeholder="3.500.000"
                 className="input-field w-full py-2.5 px-3 text-base font-extrabold tabular-nums text-right"
               />

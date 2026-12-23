@@ -40,6 +40,7 @@ import {
   useDataTable,
 } from '../components/DataTableControls';
 import { ImageCropperModal } from '../components/ImageCropperModal';
+import { NumericInput } from '../components/NumericInput';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
@@ -1576,14 +1577,12 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                       <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                         Jumlah Anak dari Pasangan Ini
                       </label>
-                      <input
-                        type="number"
+                      <NumericInput
                         min={0}
                         max={25}
+                        emptyFallback={0}
                         value={spouse.anak}
-                        onChange={(e) =>
-                          updateSpouseField(idx, 'anak', Math.max(0, Number(e.target.value || 0)))
-                        }
+                        onValueChange={(val) => updateSpouseField(idx, 'anak', val)}
                         className="input-field w-full px-3 py-2 text-xs tabular-nums"
                       />
                     </div>

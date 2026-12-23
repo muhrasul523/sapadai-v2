@@ -9693,9 +9693,20 @@ function getDefaultMaintenanceConfig_() {
     title: 'Aplikasi Sedang dalam Pemeliharaan',
     message: 'Mohon maaf atas ketidaknyamanannya. Saat ini sedang dilakukan peningkatan layanan agar aplikasi semakin nyaman digunakan.',
     estimatedEndAt: '',
+    afterEstimateAction: 'keep_locked',
     updatedAt: '',
     updatedBy: ''
   };
+}
+
+function parseWitaDateTimeMs_(val) {
+  var clean = String(val || '').trim();
+  if (!clean) return null;
+  var m = clean.match(/^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/);
+  if (!m) return null;
+  var iso = m[1] + '-' + m[2] + '-' + m[3] + 'T' + m[4] + ':' + m[5] + ':' + (m[6] || '00') + '+08:00';
+  var ms = Date.parse(iso);
+  return isNaN(ms) ? null : ms;
 }
 
 function normalizeMaintenanceConfig_(raw) {
@@ -9708,12 +9719,16 @@ function normalizeMaintenanceConfig_(raw) {
   if (estimatedEndAt && !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(estimatedEndAt)) {
     estimatedEndAt = '';
   }
+  var afterEstimateAction = String(src.afterEstimateAction || def.afterEstimateAction).trim().toLowerCase() === 'auto_open'
+    ? 'auto_open'
+    : 'keep_locked';
   return {
     enabled: Boolean(src.enabled),
     mode: mode,
     title: title || def.title,
     message: message || def.message,
     estimatedEndAt: estimatedEndAt,
+    afterEstimateAction: afterEstimateAction,
     updatedAt: String(src.updatedAt || ''),
     updatedBy: String(src.updatedBy || '')
   };
@@ -9725,7 +9740,10 @@ function buildMaintenanceSummary_(cfg) {
   var modeLabel = c.mode === 'block_login'
     ? 'Tutup Akses Login (Pengguna tidak dapat masuk)'
     : 'Mode Baca Saja (Boleh masuk, tidak dapat mengisi/mengubah data)';
-  var estLabel = c.estimatedEndAt ? (' | Estimasi selesai: ' + c.estimatedEndAt.replace('T', ' ') + ' WITA') : ' | Tanpa estimasi waktu';
+  var actionLabel = c.afterEstimateAction === 'auto_open' ? 'Otomatis terbuka saat waktu habis' : 'Tetap terkunci hingga dimatikan manual';
+  var estLabel = c.estimatedEndAt
+    ? (' | Estimasi selesai: ' + c.estimatedEndAt.replace('T', ' ') + ' WITA (' + actionLabel + ')')
+    : ' | Tanpa estimasi waktu';
   return 'AKTIF — ' + modeLabel + estLabel;
 }
 
@@ -9733,7 +9751,10 @@ function buildMaintenanceBlockError_(cfg) {
   var c = normalizeMaintenanceConfig_(cfg);
   var base = (c.title ? c.title + '. ' : '') + (c.message || 'Aplikasi sedang dalam pemeliharaan sementara.');
   if (c.estimatedEndAt) {
-    base += ' Perkiraan selesai: ' + c.estimatedEndAt.replace('T', ' ') + ' WITA.';
+    var targetMs = parseWitaDateTimeMs_(c.estimatedEndAt);
+    if (!targetMs || Date.now() < targetMs) {
+      base += ' Perkiraan selesai: ' + c.estimatedEndAt.replace('T', ' ') + ' WITA.';
+    }
   }
   return base;
 }
@@ -9753,9 +9774,48 @@ function getMaintenanceConfig_() {
         } catch (eSyncProp) {}
       }
     }
+    var cfg = normalizeMaintenanceConfig_(parsed);
+
+    // Jika opsi "auto_open" aktif dan waktu estimasi WITA sudah terlewati, matikan pemeliharaan otomatis
+    if (cfg.enabled && cfg.estimatedEndAt && cfg.afterEstimateAction === 'auto_open') {
+      var targetMs = parseWitaDateTimeMs_(cfg.estimatedEndAt);
+      if (targetMs !== null && Date.now() >= targetMs) {
+        var nowStr = nowWita_();
+        cfg = normalizeMaintenanceConfig_(Object.assign({}, cfg, {
+          enabled: false,
+          updatedAt: nowStr,
+          updatedBy: 'Otomatis (Estimasi Selesai)'
+        }));
+        try {
+          PropertiesService.getScriptProperties().setProperty('SAPADAI_MAINTENANCE_CONFIG_JSON', JSON.stringify(cfg));
+        } catch (eAutoProp) {}
+        try {
+          upsertSettingRowsToSheet_([{
+            kode: 'MAINTENANCE_CONFIG',
+            menu: 'Pengaturan',
+            nama_pengaturan: 'Mode Pemeliharaan Aplikasi (Maintenance Mode)',
+            ringkasan_nilai: buildMaintenanceSummary_(cfg),
+            nilai_json: JSON.stringify(cfg),
+            diperbarui_pada: nowStr,
+            diperbarui_oleh: 'Otomatis (Estimasi Selesai)'
+          }]);
+          logActivity_({
+            actorId: 'SYSTEM',
+            actorName: 'Sistem Otomatis',
+            actorRole: 'super_admin',
+            module: 'Pengaturan',
+            action: 'EDIT',
+            targetId: 'MAINTENANCE_CONFIG',
+            summary: 'Mode Pemeliharaan berakhir otomatis sesuai waktu estimasi selesai.',
+            status: 'BERHASIL'
+          });
+        } catch (eAutoSheet) {}
+      }
+    }
+
     return {
       ok: true,
-      config: normalizeMaintenanceConfig_(parsed),
+      config: cfg,
       savedToSheet: '13_Pengaturan',
       timestamp: nowWita_()
     };

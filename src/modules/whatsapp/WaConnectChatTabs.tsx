@@ -37,6 +37,7 @@ import {
   X,
 } from 'lucide-react';
 import { AppModal } from '../../components/AppModal';
+import { NumericInput } from '../../components/NumericInput';
 import { apiService } from '../../services/apiService';
 import type {
   AuthRole,
@@ -3346,12 +3347,12 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
                     <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                       Jeda Pesan Min (dtk)
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={2}
                       max={60}
+                      emptyFallback={4}
                       value={bcMinDelay}
-                      onChange={(e) => setBcMinDelay(Number(e.target.value) || 4)}
+                      onValueChange={setBcMinDelay}
                       className="input-field w-full text-xs tabular-nums"
                     />
                   </div>
@@ -3359,12 +3360,12 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
                     <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                       Jeda Pesan Max (dtk)
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={2}
                       max={120}
+                      emptyFallback={9}
                       value={bcMaxDelay}
-                      onChange={(e) => setBcMaxDelay(Number(e.target.value) || 9)}
+                      onValueChange={setBcMaxDelay}
                       className="input-field w-full text-xs tabular-nums"
                     />
                   </div>
@@ -3372,12 +3373,12 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
                     <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                       Pesan / Batch
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={1}
                       max={30}
+                      emptyFallback={8}
                       value={bcBatchSize}
-                      onChange={(e) => setBcBatchSize(Number(e.target.value) || 8)}
+                      onValueChange={setBcBatchSize}
                       className="input-field w-full text-xs tabular-nums"
                     />
                   </div>
@@ -3385,12 +3386,12 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
                     <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                       Jeda Antar Batch (dtk)
                     </label>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={3}
                       max={300}
+                      emptyFallback={25}
                       value={bcBatchPause}
-                      onChange={(e) => setBcBatchPause(Number(e.target.value) || 25)}
+                      onValueChange={setBcBatchPause}
                       className="input-field w-full text-xs tabular-nums"
                     />
                   </div>

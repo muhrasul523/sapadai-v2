@@ -20,7 +20,7 @@ import {
   type UserAccount,
   type UserRole,
 } from '../types/sapadai';
-import { formatDateId, formatPeriodLabel } from '../utils/formatters';
+import { formatDateId, formatPeriodLabel, sanitizeWholeNumberText } from '../utils/formatters';
 import { StatusText } from './DashboardModule';
 
 /* ============================================================================
@@ -755,11 +755,18 @@ export const ReportStatusView: React.FC<ReportStatusProps> = ({
                       Nilai Kinerja (0 – 100)
                     </label>
                     <input
-                      type="number"
-                      min={0}
-                      max={100}
+                      type="text"
+                      inputMode="numeric"
                       value={reviewScore}
-                      onChange={(e) => setReviewScore(e.target.value)}
+                      onChange={(e) => {
+                        const clean = sanitizeWholeNumberText(e.target.value);
+                        if (clean === '') {
+                          setReviewScore('');
+                          return;
+                        }
+                        const num = Math.min(100, Number(clean));
+                        setReviewScore(String(num));
+                      }}
                       className="input-field w-full px-3 py-2 text-xs tabular-nums"
                       required
                     />

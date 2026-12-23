@@ -35,7 +35,10 @@ import {
 } from '../utils/formatters';
 import { getDirectDriveLink } from '../utils/profileHelpers';
 import { BrandMark } from './BrandMark';
-import { MaintenanceBanner } from './MaintenanceNotice';
+import {
+  MaintenanceBanner,
+  isMaintenanceEffectiveActive,
+} from './MaintenanceNotice';
 import { PWAInstallControl } from './PWAInstallControl';
 import { SmartLoader } from './SmartLoader';
 import { ThemeControls } from './ThemeControls';
@@ -243,7 +246,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
       </header>
 
       <main className="flex-1">
-        {maintenanceConfig?.enabled && (
+        {isMaintenanceEffectiveActive(maintenanceConfig) && maintenanceConfig && (
           <div className="mx-auto max-w-6xl px-4 sm:px-8 pt-6">
             <MaintenanceBanner
               config={maintenanceConfig}

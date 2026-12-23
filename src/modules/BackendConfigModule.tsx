@@ -4,6 +4,7 @@ import {
   ArrowRight,
   Check,
   CheckCircle2,
+  Clock,
   Code2,
   Copy,
   Database,
@@ -34,12 +35,17 @@ import {
   Wrench,
   XCircle,
 } from 'lucide-react';
+import { AppModal } from '../components/AppModal';
 import { BrandMark } from '../components/BrandMark';
 import {
   DEFAULT_MAINTENANCE_CONFIG,
   MaintenanceBanner,
+  formatWitaEstimateLabel,
+  isMaintenanceEffectiveActive,
   normalizeMaintenanceConfig,
+  parseWitaDateTimeMs,
 } from '../components/MaintenanceNotice';
+import { NumericInput } from '../components/NumericInput';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
 import { SmoothTabPanel } from '../components/SmoothTransition';
@@ -192,6 +198,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     normalizeMaintenanceConfig(maintenanceConfig)
   );
   const [maintenanceSaveState, setMaintenanceSaveState] = useState<SaveVisualState>('idle');
+  const [maintenanceConfirmOpen, setMaintenanceConfirmOpen] = useState(false);
 
   useEffect(() => {
     setDraftMaintenance(normalizeMaintenanceConfig(maintenanceConfig));
@@ -225,16 +232,27 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     }));
   };
 
-  const handleSaveMaintenance = async () => {
+  const executeSaveMaintenance = async (cfgToSave: MaintenanceConfig) => {
     if (!onSaveMaintenanceConfig) return;
     setMaintenanceSaveState('saving');
-    const ok = await onSaveMaintenanceConfig(normalizeMaintenanceConfig(draftMaintenance));
+    const ok = await onSaveMaintenanceConfig(normalizeMaintenanceConfig(cfgToSave));
     if (ok) {
       setMaintenanceSaveState('saved');
       window.setTimeout(() => setMaintenanceSaveState('idle'), 2000);
     } else {
       setMaintenanceSaveState('idle');
     }
+  };
+
+  const handleSaveMaintenance = async () => {
+    if (!onSaveMaintenanceConfig) return;
+    const normalizedDraft = normalizeMaintenanceConfig(draftMaintenance);
+    // Jika mode pemeliharaan aktif dan waktu estimasi diterapkan, tanyakan konfirmasi sebelum menyimpan
+    if (normalizedDraft.enabled && normalizedDraft.estimatedEndAt) {
+      setMaintenanceConfirmOpen(true);
+      return;
+    }
+    await executeSaveMaintenance(normalizedDraft);
   };
 
   // Super Admin: Kelola Folder Penyimpanan Google Drive
@@ -776,7 +794,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       >
         {[
           { id: 'kinerja_kafalah' as const, label: 'Kinerja & Kafalah', icon: Wallet },
-          { id: 'maintenance' as const, label: 'Mode Pemeliharaan', icon: Wrench, badge: maintenanceConfig.enabled ? 'AKTIF' : undefined },
+          { id: 'maintenance' as const, label: 'Mode Pemeliharaan', icon: Wrench, badge: isMaintenanceEffectiveActive(maintenanceConfig) ? 'AKTIF' : undefined },
           { id: 'ui_experience' as const, label: 'Tema, Font & Efek Tampilan', icon: Sparkles },
           { id: 'branding' as const, label: 'Identitas & Logo', icon: Palette },
           { id: 'drive' as const, label: 'Folder Drive', icon: FolderOpen },
@@ -1076,6 +1094,65 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                       ))}
                     </div>
                   </div>
+                  {draftMaintenance.estimatedEndAt && (
+                    <div
+                      className="rounded-xl border p-3 space-y-2"
+                      style={{
+                        backgroundColor: 'var(--bg-surface-muted)',
+                        borderColor: 'var(--border-subtle)',
+                      }}
+                    >
+                      <div className="text-[11px] font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                        Saat Waktu Estimasi Habis:
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftMaintenance((prev) => ({
+                              ...prev,
+                              afterEstimateAction: 'auto_open',
+                            }))
+                          }
+                          className={`text-left rounded-xl border px-3 py-2 text-xs transition-all cursor-pointer ${
+                            draftMaintenance.afterEstimateAction === 'auto_open'
+                              ? 'border-emerald-500 bg-emerald-50/90 text-emerald-950 font-bold'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <Unlock className="w-3.5 h-3.5 shrink-0 text-emerald-600" />
+                            <span>Terbuka Otomatis</span>
+                          </div>
+                          <p className="text-[10px] font-normal text-slate-600 mt-0.5 leading-snug">
+                            Pemeliharaan langsung selesai saat waktu habis.
+                          </p>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setDraftMaintenance((prev) => ({
+                              ...prev,
+                              afterEstimateAction: 'keep_locked',
+                            }))
+                          }
+                          className={`text-left rounded-xl border px-3 py-2 text-xs transition-all cursor-pointer ${
+                            draftMaintenance.afterEstimateAction !== 'auto_open'
+                              ? 'border-amber-500 bg-amber-50/90 text-amber-950 font-bold'
+                              : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                          }`}
+                        >
+                          <div className="flex items-center gap-1.5">
+                            <Lock className="w-3.5 h-3.5 shrink-0 text-amber-600" />
+                            <span>Tetap Lanjut Terkunci</span>
+                          </div>
+                          <p className="text-[10px] font-normal text-slate-600 mt-0.5 leading-snug">
+                            Tetap maintenance sampai Anda matikan manual.
+                          </p>
+                        </button>
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
 
@@ -1087,6 +1164,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                 <MaintenanceBanner
                   config={{ ...draftMaintenance, enabled: true }}
                   variant="beranda"
+                  isPreview
                 />
               </div>
 
@@ -1989,16 +2067,15 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                 <div className="flex items-center gap-2">
                   <label className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
                     <span>Lebar</span>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={400}
                       max={2400}
-                      step={10}
+                      emptyFallback={1200}
                       value={draftBranding.ogImageWidth ?? 1200}
-                      onChange={(e) =>
+                      onValueChange={(val) =>
                         setDraftBranding((b) => ({
                           ...b,
-                          ogImageWidth: Number(e.target.value) || 1200,
+                          ogImageWidth: val,
                         }))
                       }
                       className="w-20 rounded-lg border px-2 py-1 font-mono-code text-xs tabular-nums"
@@ -2008,16 +2085,15 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                   <span className="text-xs font-bold" style={{ color: 'var(--text-muted)' }}>×</span>
                   <label className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: 'var(--text-secondary)' }}>
                     <span>Tinggi</span>
-                    <input
-                      type="number"
+                    <NumericInput
                       min={300}
                       max={2400}
-                      step={10}
+                      emptyFallback={630}
                       value={draftBranding.ogImageHeight ?? 630}
-                      onChange={(e) =>
+                      onValueChange={(val) =>
                         setDraftBranding((b) => ({
                           ...b,
-                          ogImageHeight: Number(e.target.value) || 630,
+                          ogImageHeight: val,
                         }))
                       }
                       className="w-20 rounded-lg border px-2 py-1 font-mono-code text-xs tabular-nums"
@@ -2402,13 +2478,13 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                       <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
                         Token (Menit)
                       </label>
-                      <input
-                        type="number"
+                      <NumericInput
                         min={1}
                         max={15}
+                        emptyFallback={5}
                         value={gateway.passwordTokenTtlMinutes}
-                        onChange={(e) =>
-                          setGateway((g) => ({ ...g, passwordTokenTtlMinutes: Number(e.target.value) || 5 }))
+                        onValueChange={(val) =>
+                          setGateway((g) => ({ ...g, passwordTokenTtlMinutes: val }))
                         }
                         className="w-full rounded-xl border px-3 py-2.5 tabular-nums font-bold"
                         style={inputStyle}
@@ -2687,6 +2763,151 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
           </div>
         )}
       </SmoothTabPanel>
+
+      {/* Modal Konfirmasi Sebelum Simpan Saat Estimasi Pemeliharaan Diterapkan */}
+      <AppModal
+        open={maintenanceConfirmOpen}
+        onClose={() => setMaintenanceConfirmOpen(false)}
+        maxWidthClass="max-w-lg"
+        title="Konfirmasi Waktu Estimasi Pemeliharaan"
+        subtitle="Pilih tindakan aplikasi saat hitung mundur estimasi selesai."
+        footer={
+          <>
+            <button
+              type="button"
+              onClick={() => setMaintenanceConfirmOpen(false)}
+              className="btn-secondary text-xs px-4 py-2"
+            >
+              Batal
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMaintenanceConfirmOpen(false);
+                void executeSaveMaintenance(draftMaintenance);
+              }}
+              className="btn-primary text-xs px-4 py-2"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>Konfirmasi &amp; Simpan</span>
+            </button>
+          </>
+        }
+      >
+        <div className="space-y-4">
+          <div
+            className="rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2.5"
+            style={{
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <Clock className="w-4 h-4 shrink-0 mt-0.5" style={{ color: 'var(--accent-primary)' }} />
+            <div>
+              <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                Estimasi selesai: {formatWitaEstimateLabel(draftMaintenance.estimatedEndAt)}
+              </div>
+              <div className="mt-0.5">
+                Mode: <strong>{draftMaintenance.mode === 'block_login' ? 'Tutup Akses Login' : 'Mode Baca Saja'}</strong>
+              </div>
+            </div>
+          </div>
+
+          <div className="space-y-2.5">
+            <p className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+              Jika waktu estimasi habis, apakah aplikasi langsung terbuka otomatis atau tetap lanjut terkunci?
+            </p>
+
+            <button
+              type="button"
+              onClick={() =>
+                setDraftMaintenance((prev) => ({ ...prev, afterEstimateAction: 'auto_open' }))
+              }
+              className={`w-full text-left rounded-2xl border-2 p-3.5 transition-all cursor-pointer ${
+                draftMaintenance.afterEstimateAction === 'auto_open'
+                  ? 'border-emerald-500 bg-emerald-50/80 shadow-xs'
+                  : 'border-slate-200 hover:border-slate-300 bg-white'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    draftMaintenance.afterEstimateAction === 'auto_open'
+                      ? 'bg-emerald-600 text-white'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <Unlock className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs sm:text-sm font-extrabold text-slate-900">
+                      1. Langsung Terbuka Otomatis
+                    </span>
+                    {draftMaintenance.afterEstimateAction === 'auto_open' && (
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                    Begitu waktu estimasi habis, mode pemeliharaan langsung berhenti otomatis dan seluruh pengguna dapat kembali masuk serta menggunakan aplikasi seperti biasa.
+                  </p>
+                </div>
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setDraftMaintenance((prev) => ({ ...prev, afterEstimateAction: 'keep_locked' }))
+              }
+              className={`w-full text-left rounded-2xl border-2 p-3.5 transition-all cursor-pointer ${
+                draftMaintenance.afterEstimateAction !== 'auto_open'
+                  ? 'border-amber-500 bg-amber-50/80 shadow-xs'
+                  : 'border-slate-200 hover:border-slate-300 bg-white'
+              }`}
+            >
+              <div className="flex items-start gap-3">
+                <div
+                  className={`w-9 h-9 rounded-xl flex items-center justify-center shrink-0 ${
+                    draftMaintenance.afterEstimateAction !== 'auto_open'
+                      ? 'bg-amber-500 text-white'
+                      : 'bg-slate-100 text-slate-600'
+                  }`}
+                >
+                  <Lock className="w-4 h-4" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs sm:text-sm font-extrabold text-slate-900">
+                      2. Tetap Lanjut Terkunci
+                    </span>
+                    {draftMaintenance.afterEstimateAction !== 'auto_open' && (
+                      <CheckCircle2 className="w-4 h-4 text-amber-600 shrink-0" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-slate-600 mt-0.5 leading-relaxed">
+                    Aplikasi tetap dalam mode pemeliharaan hingga Anda mematikannya secara manual. Jika waktu estimasi lewat, halaman masuk hanya menampilkan informasi umum bahwa pemeliharaan masih berlangsung.
+                  </p>
+                </div>
+              </div>
+            </button>
+
+            {draftMaintenance.afterEstimateAction === 'auto_open' &&
+              (() => {
+                const tMs = parseWitaDateTimeMs(draftMaintenance.estimatedEndAt);
+                return tMs !== null && tMs <= Date.now();
+              })() && (
+                <div className="rounded-xl border border-amber-300 bg-amber-50 px-3 py-2 text-[11px] text-amber-900 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-amber-600" />
+                  <span>
+                    Perhatian: Waktu estimasi yang dipilih sudah terlewat. Jika memilih <strong>Langsung Terbuka Otomatis</strong>, mode pemeliharaan akan segera berakhir otomatis.
+                  </span>
+                </div>
+              )}
+          </div>
+        </div>
+      </AppModal>
     </div>
   );
 };

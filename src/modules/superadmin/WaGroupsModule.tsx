@@ -20,6 +20,7 @@ import {
   X,
 } from 'lucide-react';
 import { SortableHeader, type SortDirection } from '../../components/DataTableControls';
+import { NumericInput } from '../../components/NumericInput';
 import {
   downloadContactsTemplateXlsx,
   exportRowsToXlsx,
@@ -933,34 +934,34 @@ export const WaGroupsModule: React.FC<WaGroupsModuleProps> = ({
               <div className="grid grid-cols-3 gap-3">
                 <div>
                   <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Ukuran Batch</label>
-                  <input
-                    type="number"
+                  <NumericInput
                     min={1}
                     max={10}
+                    emptyFallback={3}
                     value={batchSize}
-                    onChange={(e) => setBatchSize(Number(e.target.value))}
+                    onValueChange={setBatchSize}
                     className="input-field w-full px-3 py-2 tabular-nums"
                   />
                 </div>
                 <div>
                   <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Jeda Min (dtk)</label>
-                  <input
-                    type="number"
+                  <NumericInput
                     min={1}
                     max={60}
+                    emptyFallback={5}
                     value={delayMinSec}
-                    onChange={(e) => setDelayMinSec(Number(e.target.value))}
+                    onValueChange={setDelayMinSec}
                     className="input-field w-full px-3 py-2 tabular-nums"
                   />
                 </div>
                 <div>
                   <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>Jeda Maks (dtk)</label>
-                  <input
-                    type="number"
+                  <NumericInput
                     min={1}
                     max={90}
+                    emptyFallback={10}
                     value={delayMaxSec}
-                    onChange={(e) => setDelayMaxSec(Number(e.target.value))}
+                    onValueChange={setDelayMaxSec}
                     className="input-field w-full px-3 py-2 tabular-nums"
                   />
                 </div>

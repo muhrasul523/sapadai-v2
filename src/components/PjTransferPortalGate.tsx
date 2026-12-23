@@ -19,7 +19,10 @@ import type {
   UserRole,
 } from '../types/sapadai';
 import { BrandMark } from './BrandMark';
-import { MaintenanceBanner } from './MaintenanceNotice';
+import {
+  MaintenanceBanner,
+  isMaintenanceEffectiveActive,
+} from './MaintenanceNotice';
 import { SmartLoader } from './SmartLoader';
 
 interface PjTransferPortalGateProps {
@@ -55,8 +58,9 @@ export const PjTransferPortalGate: React.FC<PjTransferPortalGateProps> = ({
   const [authenticating, setAuthenticating] = useState(false);
   const [errorMsg, setErrorMsg] = useState('');
 
+  const isMaintenanceActive = isMaintenanceEffectiveActive(maintenanceConfig);
   const isMaintenanceBlockLogin = Boolean(
-    maintenanceConfig?.enabled && maintenanceConfig.mode === 'block_login'
+    isMaintenanceActive && maintenanceConfig?.mode === 'block_login'
   );
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -179,7 +183,7 @@ export const PjTransferPortalGate: React.FC<PjTransferPortalGateProps> = ({
             </p>
           </div>
 
-          {maintenanceConfig?.enabled && (
+          {isMaintenanceActive && maintenanceConfig && (
             <MaintenanceBanner
               config={maintenanceConfig}
               variant="login"

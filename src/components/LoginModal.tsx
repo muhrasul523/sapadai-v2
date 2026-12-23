@@ -34,7 +34,10 @@ import type {
 } from '../types/sapadai';
 import { normalizeWhatsApp, roleLabel } from '../utils/formatters';
 import { AppModal } from './AppModal';
-import { MaintenanceBanner } from './MaintenanceNotice';
+import {
+  MaintenanceBanner,
+  isMaintenanceEffectiveActive,
+} from './MaintenanceNotice';
 import { SmartLoader } from './SmartLoader';
 import { BrandMark, SyariAvatar } from './BrandMark';
 import { SelfServiceAccountPortal } from './SelfServiceAccountPortal';
@@ -186,10 +189,10 @@ export const LoginModal: React.FC<LoginModalProps> = ({
     }
   };
 
+  const isMaintenanceAny = isMaintenanceEffectiveActive(maintenanceConfig);
   const isMaintenanceBlockLogin = Boolean(
-    maintenanceConfig?.enabled && maintenanceConfig.mode === 'block_login'
+    isMaintenanceAny && maintenanceConfig?.mode === 'block_login'
   );
-  const isMaintenanceAny = Boolean(maintenanceConfig?.enabled);
 
   const visibleLoginHistory = isMaintenanceBlockLogin
     ? loginHistory.filter(
@@ -239,7 +242,7 @@ export const LoginModal: React.FC<LoginModalProps> = ({
       }
     >
       <div>
-        {maintenanceConfig?.enabled && (
+        {isMaintenanceAny && maintenanceConfig && (
           <div className="mb-4">
             <MaintenanceBanner
               config={maintenanceConfig}

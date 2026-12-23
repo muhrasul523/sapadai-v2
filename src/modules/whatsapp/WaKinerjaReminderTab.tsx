@@ -19,6 +19,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { AppModal } from '../../components/AppModal';
+import { NumericInput } from '../../components/NumericInput';
 import { SmartLoader } from '../../components/SmartLoader';
 import { apiService } from '../../services/apiService';
 import type {
@@ -356,13 +357,12 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
               <label className="block font-semibold mb-1 text-[11px]" style={{ color: 'var(--text-primary)' }}>
                 Mulai Tanggal
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={1}
                 max={28}
+                emptyFallback={1}
                 value={rem.startDay}
-                onChange={(e) => {
-                  const v = Math.max(1, Math.min(28, Number(e.target.value) || 1));
+                onValueChange={(v) => {
                   updateRem({ startDay: v, endDay: Math.max(v, rem.endDay) });
                 }}
                 className="w-full rounded-xl border px-3 py-2 font-mono-code font-bold tabular-nums"
@@ -373,13 +373,12 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
               <label className="block font-semibold mb-1 text-[11px]" style={{ color: 'var(--text-primary)' }}>
                 Sampai Tanggal
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={rem.startDay}
                 max={31}
+                emptyFallback={Math.max(rem.startDay, 5)}
                 value={rem.endDay}
-                onChange={(e) => {
-                  const v = Math.max(rem.startDay, Math.min(31, Number(e.target.value) || 5));
+                onValueChange={(v) => {
                   updateRem({ endDay: v });
                 }}
                 className="w-full rounded-xl border px-3 py-2 font-mono-code font-bold tabular-nums"

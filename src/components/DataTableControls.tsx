@@ -9,6 +9,7 @@ import {
   ChevronsRight,
 } from 'lucide-react';
 import { SmartLoader } from './SmartLoader';
+import { sanitizeWholeNumberText } from '../utils/formatters';
 
 export type PageSizeOption = number | 'ALL';
 export type SortDirection = 'asc' | 'desc';
@@ -417,7 +418,7 @@ export const TablePagination: React.FC<TablePaginationProps> = ({
               type="text"
               inputMode="numeric"
               value={manualInput}
-              onChange={(e) => setManualInput(e.target.value.replace(/[^0-9]/g, '').slice(0, 4))}
+              onChange={(e) => setManualInput(sanitizeWholeNumberText(e.target.value).slice(0, 4))}
               onBlur={applyManualSize}
               placeholder="Isi..."
               title="Ketik jumlah baris manual lalu tekan Enter"

@@ -39,6 +39,7 @@ import {
 } from '../components/DataTableControls';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
+import { PenyaluranAjuanTab } from './PenyaluranAjuanTab';
 import type {
   AuthRole,
   KafalahPenyaluranItem,
@@ -59,6 +60,7 @@ import {
   formatRupiah,
   formatSignedNumericInputDisplay,
   parseSignedNumericInputValue,
+  sanitizeWholeNumberText,
 } from '../utils/formatters';
 import {
   buildLatestReportMaps,
@@ -424,6 +426,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
     return Array.from(set).sort((a, b) => b.localeCompare(a));
   }, [reports, disbursements, tanggunganRules]);
 
+  const [activeTab, setActiveTab] = useState<'rekap' | 'ajuan'>('rekap');
   const [selectedMonth, setSelectedMonth] = useState<string>(() => availableMonths[0] || getCurrentYm());
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>('SEMUA');
@@ -1137,7 +1140,9 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
           'rekeningberkah',
           'rekeningberkahmobile',
           'norekeningberkah',
+          'norekberkah',
           'norekening',
+          'norek',
           'rekening',
           'berkahmobile',
         ]);
@@ -1615,6 +1620,81 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
         </div>
       </div>
 
+      {/* Tab Switcher: Rekap & Penyaluran vs Ajukan Penyaluran (Excel) */}
+      <div
+        className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border p-1.5"
+        style={{
+          backgroundColor: 'var(--bg-surface)',
+          borderColor: 'var(--border-subtle)',
+        }}
+      >
+        <div className="flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setActiveTab('rekap')}
+            className="inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-all cursor-pointer"
+            style={
+              activeTab === 'rekap'
+                ? {
+                    backgroundColor: 'var(--accent-primary)',
+                    color: '#ffffff',
+                  }
+                : {
+                    backgroundColor: 'transparent',
+                    color: 'var(--text-secondary)',
+                  }
+            }
+          >
+            <ListChecks className="h-3.5 w-3.5" />
+            <span>Rekap &amp; Penyaluran</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('ajuan')}
+            className="inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-all cursor-pointer"
+            style={
+              activeTab === 'ajuan'
+                ? {
+                    backgroundColor: 'var(--accent-primary)',
+                    color: '#ffffff',
+                  }
+                : {
+                    backgroundColor: 'transparent',
+                    color: 'var(--text-secondary)',
+                  }
+            }
+          >
+            <FileSpreadsheet className="h-3.5 w-3.5" />
+            <span>Ajukan Penyaluran (Unduh Excel)</span>
+          </button>
+        </div>
+
+        <div className="hidden md:flex items-center gap-1.5 pr-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          <Info className="h-3.5 w-3.5 shrink-0" />
+          <span>
+            {activeTab === 'ajuan'
+              ? 'Mode ajuan hanya mengunduh file Excel; fiksasi tetap melalui Impor Massal.'
+              : 'Rekap bulanan & pencatatan transaksi penyaluran kafalah.'}
+          </span>
+        </div>
+      </div>
+
+      {activeTab === 'ajuan' && (
+        <PenyaluranAjuanTab
+          selectedMonth={selectedMonth}
+          availableMonths={availableMonths}
+          onChangeMonth={setSelectedMonth}
+          onStepMonth={(delta) => setSelectedMonth((m) => stepYearMonth(m, delta))}
+          rows={calculatedRows}
+          kelompokList={kelompokList}
+          canFilterBothGenders={canFilterBothGenders}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'rekap' && (
+        <>
       {/* KPI Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
         <div className="surface-card p-4 space-y-1.5">
@@ -2196,6 +2276,8 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
           itemLabel="Dai/Daiyah"
         />
       </div>
+        </>
+      )}
 
       {/* Modal Input / Edit Penyaluran Satuan */}
       <AppModal
@@ -2532,12 +2614,22 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                 onChange={(e) => {
                   const raw = e.target.value.trim();
                   setFormAnomalyConfirmed(false);
-                  if (raw === '-') {
-                    setFormNominalDisplay('-');
+                  if (raw === '' || raw === '-') {
+                    setFormNominalDisplay(raw);
                     return;
                   }
-                  const num = parseSignedNumericInputValue(raw);
-                  setFormNominalDisplay(num !== 0 ? formatSignedNumericInputDisplay(num) : '');
+                  const isNeg = raw.startsWith('-');
+                  const digits = sanitizeWholeNumberText(raw);
+                  if (digits === '') {
+                    setFormNominalDisplay(isNeg ? '-' : '');
+                    return;
+                  }
+                  if (digits === '0') {
+                    setFormNominalDisplay(isNeg ? '-0' : '0');
+                    return;
+                  }
+                  const num = Number(digits) * (isNeg ? -1 : 1);
+                  setFormNominalDisplay(formatSignedNumericInputDisplay(num));
                 }}
                 placeholder="1.500.000 atau -200.000 untuk pengembalian"
                 className="w-full rounded-xl border pl-9 pr-3 py-2.5 text-sm font-bold tabular-nums"

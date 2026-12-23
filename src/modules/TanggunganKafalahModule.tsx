@@ -55,7 +55,12 @@ import type {
   TerminOptionItem,
   UserAccount,
 } from '../types/sapadai';
-import { exportToCSV, formatNumberId, formatRupiah } from '../utils/formatters';
+import {
+  exportToCSV,
+  formatNumberId,
+  formatRupiah,
+  sanitizeWholeNumberText,
+} from '../utils/formatters';
 import {
   CATEGORY_META_MAP,
   KAFALAH_TANGGUNGAN_CATEGORIES,
@@ -3501,8 +3506,16 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                       inputMode="numeric"
                       value={formNominalText}
                       onChange={(e) => {
-                        const num = parseRupiahInput(e.target.value);
-                        setFormNominalText(num > 0 ? formatRupiahInputValue(num) : '');
+                        const clean = sanitizeWholeNumberText(e.target.value);
+                        if (clean === '') {
+                          setFormNominalText('');
+                          return;
+                        }
+                        if (clean === '0') {
+                          setFormNominalText('0');
+                          return;
+                        }
+                        setFormNominalText(formatRupiahInputValue(Number(clean)));
                       }}
                       placeholder="Contoh: 500.000"
                       className="input-field w-full pl-9 pr-3 py-2.5 text-sm font-bold tabular-nums"

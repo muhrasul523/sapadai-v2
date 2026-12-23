@@ -33,6 +33,7 @@ import {
   X,
 } from 'lucide-react';
 import { KinerjaScheduleBanner } from '../components/KinerjaScheduleBanner';
+import { NumericInput } from '../components/NumericInput';
 import { SmartLoader } from '../components/SmartLoader';
 import { apiService } from '../services/apiService';
 import type {
@@ -1617,15 +1618,15 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
                     Tanggal Mulai (1–31)
                   </label>
-                  <input
-                    type="number"
+                  <NumericInput
                     min={1}
                     max={31}
+                    emptyFallback={1}
                     value={editConfig.rutinTanggalMulai ?? 1}
-                    onChange={(e) =>
+                    onValueChange={(val) =>
                       setEditConfig((prev) => ({
                         ...prev,
-                        rutinTanggalMulai: Math.max(1, Math.min(31, Number(e.target.value) || 1)),
+                        rutinTanggalMulai: val,
                       }))
                     }
                     className="input-field text-xs tabular-nums"
@@ -1648,15 +1649,15 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   <label className="block text-xs font-semibold mb-1.5" style={{ color: 'var(--text-primary)' }}>
                     Tanggal Selesai (1–31)
                   </label>
-                  <input
-                    type="number"
+                  <NumericInput
                     min={1}
                     max={31}
+                    emptyFallback={5}
                     value={editConfig.rutinTanggalSelesai ?? 5}
-                    onChange={(e) =>
+                    onValueChange={(val) =>
                       setEditConfig((prev) => ({
                         ...prev,
-                        rutinTanggalSelesai: Math.max(1, Math.min(31, Number(e.target.value) || 5)),
+                        rutinTanggalSelesai: val,
                       }))
                     }
                     className="input-field text-xs tabular-nums"
@@ -2095,14 +2096,13 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
                   >
                     Minimal Karakter Uraian:
                   </label>
-                  <input
+                  <NumericInput
                     id="min-uraian-chars-input"
-                    type="number"
                     min={0}
                     max={2000}
+                    emptyFallback={0}
                     value={editConfig.min_uraian_chars ?? DEFAULT_MIN_URAIAN_CHARS}
-                    onChange={(e) => {
-                      const val = Math.max(0, Math.min(2000, Math.floor(Number(e.target.value) || 0)));
+                    onValueChange={(val) => {
                       setEditConfig((prev) => ({ ...prev, min_uraian_chars: val }));
                     }}
                     className="input-field w-24 text-xs text-center font-bold tabular-nums"

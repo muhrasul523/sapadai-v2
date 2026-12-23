@@ -249,6 +249,7 @@ export interface ProfileSaveExtras {
 }
 
 export type MaintenanceModeType = 'block_login' | 'read_only';
+export type MaintenanceAfterEstimateAction = 'keep_locked' | 'auto_open';
 
 export interface MaintenanceConfig {
   enabled: boolean;
@@ -256,6 +257,7 @@ export interface MaintenanceConfig {
   title: string;
   message: string;
   estimatedEndAt: string; // Format YYYY-MM-DDTHH:mm (WITA) atau kosong ''
+  afterEstimateAction?: MaintenanceAfterEstimateAction; // 'keep_locked' (default) | 'auto_open'
   updatedAt?: string;
   updatedBy?: string;
 }

@@ -11,6 +11,7 @@ import {
   Trash2,
 } from 'lucide-react';
 import { SortableHeader, type SortDirection } from '../../components/DataTableControls';
+import { NumericInput } from '../../components/NumericInput';
 import { getNowWitaString } from '../../services/superAdminService';
 import type {
   BotChatLog,
@@ -620,12 +621,12 @@ export const QuotaApiKeyModule: React.FC<QuotaApiKeyModuleProps> = ({
               <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
                 Prioritas
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={1}
                 max={50}
+                emptyFallback={1}
                 value={priority}
-                onChange={(e) => setPriority(Number(e.target.value))}
+                onValueChange={setPriority}
                 className="w-full rounded-xl border px-3 py-2 tabular-nums"
                 style={{
                   backgroundColor: 'var(--bg-surface-muted)',
@@ -659,11 +660,11 @@ export const QuotaApiKeyModule: React.FC<QuotaApiKeyModuleProps> = ({
               <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
                 Limit Harian
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={100}
+                emptyFallback={1000}
                 value={dailyLimit}
-                onChange={(e) => setDailyLimit(Number(e.target.value))}
+                onValueChange={setDailyLimit}
                 className="w-full rounded-xl border px-3 py-2 tabular-nums"
                 style={{
                   backgroundColor: 'var(--bg-surface-muted)',

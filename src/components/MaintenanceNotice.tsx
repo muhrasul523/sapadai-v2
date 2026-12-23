@@ -20,6 +20,7 @@ export const DEFAULT_MAINTENANCE_CONFIG: MaintenanceConfig = {
   message:
     'Mohon maaf atas ketidaknyamanannya. Saat ini sedang dilakukan peningkatan layanan agar aplikasi semakin nyaman digunakan.',
   estimatedEndAt: '',
+  afterEstimateAction: 'keep_locked',
   updatedAt: '',
   updatedBy: '',
 };
@@ -33,6 +34,8 @@ export function normalizeMaintenanceConfig(
   const estimatedEndAt = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2})?$/.test(estRaw)
     ? estRaw.slice(0, 16)
     : '';
+  const afterEstimateAction =
+    src.afterEstimateAction === 'auto_open' ? 'auto_open' : 'keep_locked';
   return {
     enabled: Boolean(src.enabled),
     mode,
@@ -41,9 +44,29 @@ export function normalizeMaintenanceConfig(
     message:
       String(src.message ?? '').trim() || DEFAULT_MAINTENANCE_CONFIG.message,
     estimatedEndAt,
+    afterEstimateAction,
     updatedAt: String(src.updatedAt || ''),
     updatedBy: String(src.updatedBy || ''),
   };
+}
+
+/**
+ * Mengembalikan true jika mode pemeliharaan sedang benar-benar aktif saat ini.
+ * Jika opsi `afterEstimateAction === 'auto_open'` dan waktu estimasi WITA sudah terlewati,
+ * aplikasi otomatis dianggap tidak lagi dalam pemeliharaan.
+ */
+export function isMaintenanceEffectiveActive(
+  config?: Partial<MaintenanceConfig> | null,
+  nowMs: number = Date.now()
+): boolean {
+  if (!config || !config.enabled) return false;
+  if (config.estimatedEndAt && config.afterEstimateAction === 'auto_open') {
+    const targetMs = parseWitaDateTimeMs(config.estimatedEndAt);
+    if (targetMs !== null && nowMs >= targetMs) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /**
@@ -186,8 +209,8 @@ export const MaintenanceCountdown: React.FC<MaintenanceCountdownProps> = ({
       >
         <Clock className="w-4 h-4 shrink-0" />
         <span>
-          Estimasi waktu selesai telah tercapai. Silakan muat ulang atau periksa
-          status terbaru secara berkala.
+          Pemeliharaan sistem masih berlangsung. Mohon kesabarannya hingga
+          layanan kembali normal.
         </span>
       </div>
     );
@@ -243,6 +266,7 @@ export const MaintenanceCountdown: React.FC<MaintenanceCountdownProps> = ({
 interface MaintenanceBannerProps {
   config: MaintenanceConfig;
   variant?: 'beranda' | 'compact' | 'landing' | 'login' | 'super_admin_notice';
+  isPreview?: boolean;
   onManageClick?: () => void;
   onRefreshStatus?: () => void;
   checkingStatus?: boolean;
@@ -251,13 +275,22 @@ interface MaintenanceBannerProps {
 export const MaintenanceBanner: React.FC<MaintenanceBannerProps> = ({
   config,
   variant = 'beranda',
+  isPreview = false,
   onManageClick,
   onRefreshStatus,
   checkingStatus = false,
 }) => {
-  if (!config.enabled) return null;
+  const effectiveActive = isPreview ? config.enabled : isMaintenanceEffectiveActive(config);
+  const estTargetMs = useMemo(
+    () => parseWitaDateTimeMs(config.estimatedEndAt),
+    [config.estimatedEndAt]
+  );
+  const isEstimateExpired = estTargetMs !== null && Date.now() >= estTargetMs;
+
+  if (!effectiveActive) return null;
 
   const isBlockLogin = config.mode === 'block_login';
+  const isAutoOpen = config.afterEstimateAction === 'auto_open';
 
   if (variant === 'super_admin_notice') {
     return (
@@ -276,12 +309,19 @@ export const MaintenanceBanner: React.FC<MaintenanceBannerProps> = ({
                   ? 'Tutup Akses Login'
                   : 'Mode Baca Saja'}
               </span>
+              {config.estimatedEndAt && (
+                <span className="inline-flex items-center gap-1 text-[11px] font-bold px-2 py-0.5 rounded-full bg-white text-indigo-800 border border-indigo-200">
+                  {isAutoOpen ? 'Otomatis Terbuka Saat Waktu Habis' : 'Tetap Terkunci Hingga Dimatikan'}
+                </span>
+              )}
             </div>
             <p className="text-xs text-indigo-900/85 mt-0.5 leading-relaxed">
               Anda tetap dapat mengelola aplikasi penuh sebagai Super Admin.
               Pengguna lain sedang melihat pemberitahuan pemeliharaan.
               {config.estimatedEndAt
-                ? ` Estimasi selesai: ${formatWitaEstimateLabel(config.estimatedEndAt)}.`
+                ? isEstimateExpired
+                  ? ' Waktu estimasi telah lewat dan aplikasi tetap terkunci sesuai pengaturan.'
+                  : ` Estimasi selesai: ${formatWitaEstimateLabel(config.estimatedEndAt)}.`
                 : ''}
             </p>
           </div>
@@ -314,7 +354,7 @@ export const MaintenanceBanner: React.FC<MaintenanceBannerProps> = ({
             <p className="text-[11px] text-amber-900/90 mt-0.5 leading-relaxed">
               Anda tetap dapat melihat data, namun pengisian dan perubahan data
               ditutup sementara.
-              {config.estimatedEndAt
+              {config.estimatedEndAt && !isEstimateExpired
                 ? ` Estimasi selesai: ${formatWitaEstimateLabel(config.estimatedEndAt)}.`
                 : ''}
             </p>

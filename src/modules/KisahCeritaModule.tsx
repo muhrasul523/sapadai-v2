@@ -29,6 +29,7 @@ import {
   type SortDirection,
 } from '../components/DataTableControls';
 import { UnifiedFilterBar, type UnifiedFilterField } from '../components/UnifiedFilterBar';
+import { NumericInput } from '../components/NumericInput';
 import { SmartLoader } from '../components/SmartLoader';
 import { apiService } from '../services/apiService';
 import type {
@@ -1661,16 +1662,12 @@ export const KisahCeritaModule: React.FC<KisahCeritaModuleProps> = ({
                 </p>
               </div>
               <div className="flex items-center gap-2 shrink-0">
-                <input
-                  type="number"
+                <NumericInput
                   min={0}
                   max={2000}
+                  emptyFallback={0}
                   value={draftMinChars}
-                  onChange={(e) =>
-                    setDraftMinChars(
-                      Math.max(0, Math.min(2000, Math.floor(Number(e.target.value) || 0)))
-                    )
-                  }
+                  onValueChange={setDraftMinChars}
                   className="input-field w-24 text-xs text-center font-bold tabular-nums"
                 />
                 <span className="text-xs" style={{ color: 'var(--text-muted)' }}>

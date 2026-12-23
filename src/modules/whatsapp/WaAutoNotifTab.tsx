@@ -24,6 +24,7 @@ import {
   Zap,
 } from 'lucide-react';
 import { AppModal } from '../../components/AppModal';
+import { NumericInput } from '../../components/NumericInput';
 import { SmartLoader } from '../../components/SmartLoader';
 import { apiService } from '../../services/apiService';
 import type {
@@ -543,15 +544,15 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
                 Jeda Request Berulang 1 Orang (detik)
               </label>
               <div className="flex items-center gap-2">
-                <input
-                  type="number"
+                <NumericInput
                   min={5}
                   max={3600}
+                  emptyFallback={60}
                   value={config.samePersonDelaySec}
-                  onChange={(e) =>
+                  onValueChange={(val) =>
                     onChangeConfig({
                       ...config,
-                      samePersonDelaySec: Math.max(5, Number(e.target.value) || 60),
+                      samePersonDelaySec: val,
                     })
                   }
                   className="w-28 rounded-xl border px-3 py-2 font-mono-code font-bold tabular-nums"
@@ -568,15 +569,15 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
                 Jeda Antrean Banyak Dai Bersamaan (detik)
               </label>
               <div className="flex items-center gap-2">
-                <input
-                  type="number"
+                <NumericInput
                   min={5}
                   max={3600}
+                  emptyFallback={120}
                   value={config.crossUserDelaySec}
-                  onChange={(e) =>
+                  onValueChange={(val) =>
                     onChangeConfig({
                       ...config,
-                      crossUserDelaySec: Math.max(5, Number(e.target.value) || 120),
+                      crossUserDelaySec: val,
                     })
                   }
                   className="w-28 rounded-xl border px-3 py-2 font-mono-code font-bold tabular-nums"
@@ -609,15 +610,15 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
               <label className="block font-semibold mb-1 text-[10px]" style={{ color: 'var(--text-secondary)' }}>
                 Jeda Ulang (dtk)
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={15}
                 max={600}
+                emptyFallback={60}
                 value={config.otpCooldownSec}
-                onChange={(e) =>
+                onValueChange={(val) =>
                   onChangeConfig({
                     ...config,
-                    otpCooldownSec: Math.max(15, Number(e.target.value) || 60),
+                    otpCooldownSec: val,
                   })
                 }
                 className="w-full rounded-xl border px-2.5 py-2 font-mono-code font-bold tabular-nums"
@@ -628,15 +629,15 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
               <label className="block font-semibold mb-1 text-[10px]" style={{ color: 'var(--text-secondary)' }}>
                 Maks Permintaan
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={1}
                 max={20}
+                emptyFallback={3}
                 value={config.otpMaxPerWindow}
-                onChange={(e) =>
+                onValueChange={(val) =>
                   onChangeConfig({
                     ...config,
-                    otpMaxPerWindow: Math.max(1, Number(e.target.value) || 3),
+                    otpMaxPerWindow: val,
                   })
                 }
                 className="w-full rounded-xl border px-2.5 py-2 font-mono-code font-bold tabular-nums"
@@ -647,15 +648,15 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
               <label className="block font-semibold mb-1 text-[10px]" style={{ color: 'var(--text-secondary)' }}>
                 Per Rentang (mnt)
               </label>
-              <input
-                type="number"
+              <NumericInput
                 min={5}
                 max={120}
+                emptyFallback={15}
                 value={config.otpWindowMinutes}
-                onChange={(e) =>
+                onValueChange={(val) =>
                   onChangeConfig({
                     ...config,
-                    otpWindowMinutes: Math.max(5, Number(e.target.value) || 15),
+                    otpWindowMinutes: val,
                   })
                 }
                 className="w-full rounded-xl border px-2.5 py-2 font-mono-code font-bold tabular-nums"

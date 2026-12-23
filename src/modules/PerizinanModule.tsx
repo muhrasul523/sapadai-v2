@@ -33,6 +33,7 @@ import {
 import { AppModal } from '../components/AppModal';
 import { SortableHeader, TablePagination, useTablePagination, type SortDirection } from '../components/DataTableControls';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
+import { NumericInput } from '../components/NumericInput';
 import { SmartLoader } from '../components/SmartLoader';
 import type {
   AuthRole,
@@ -1917,12 +1918,12 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                 Jatah Cuti Semesteran (Hari)
               </label>
               <div className="flex items-center gap-2">
-                <input
-                  type="number"
+                <NumericInput
                   min={1}
                   max={90}
+                  emptyFallback={1}
                   value={editQuotaCuti}
-                  onChange={(e) => setEditQuotaCuti(Number(e.target.value))}
+                  onValueChange={setEditQuotaCuti}
                   className="input-field w-28 py-2 px-3 text-sm font-black tabular-nums"
                 />
                 <span className="text-xs font-semibold" style={{ color: 'var(--text-secondary)' }}>

@@ -28,6 +28,7 @@ import {
   type SortDirection,
 } from '../components/DataTableControls';
 import { wilayahService, type WilayahProvinsi } from '../services/wilayahService';
+import { NumericInput } from '../components/NumericInput';
 import { SmartLoader } from '../components/SmartLoader';
 import type {
   KafalahTariffConfig,
@@ -39,9 +40,7 @@ import type {
 } from '../types/sapadai';
 import {
   formatNumberId,
-  formatNumericInputDisplay,
   formatRupiah as formatCurrencyId,
-  parseNumericInputValue,
   roundToRibuan,
 } from '../utils/formatters';
 import { lookupTariffMap, normalizeLookupKey } from '../utils/kafalahCalculation';
@@ -978,13 +977,12 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                           />
                         </td>
                         <td className="py-2.5 px-3 text-center">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={formatNumericInputDisplay(item.target)}
-                            onChange={(e) =>
-                              updateIndicator(idx, { target: parseNumericInputValue(e.target.value) })
-                            }
+                          <NumericInput
+                            min={0}
+                            emptyFallback={0}
+                            formatThousands
+                            value={item.target}
+                            onValueChange={(val) => updateIndicator(idx, { target: val })}
                             className="input-field !w-22 text-center py-1.5 px-2 text-xs font-bold tabular-nums mx-auto"
                           />
                         </td>
@@ -994,15 +992,12 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-center">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={formatNumericInputDisplay(item.prioritas)}
-                            onChange={(e) =>
-                              updateIndicator(idx, {
-                                prioritas: parseNumericInputValue(e.target.value),
-                              })
-                            }
+                          <NumericInput
+                            min={0}
+                            emptyFallback={0}
+                            formatThousands
+                            value={item.prioritas}
+                            onValueChange={(val) => updateIndicator(idx, { prioritas: val })}
                             className="input-field !w-20 text-center py-1.5 px-2 text-xs font-extrabold tabular-nums mx-auto"
                           />
                         </td>
@@ -1151,17 +1146,13 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                           <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
                             Nilai Minimal
                           </label>
-                          <input
-                            type="number"
+                          <NumericInput
+                            allowDecimal
                             min={0}
                             max={100}
-                            step={0.01}
+                            emptyFallback={0}
                             value={lvl.minScore}
-                            onChange={(e) =>
-                              updateLevel(idx, {
-                                minScore: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                              })
-                            }
+                            onValueChange={(val) => updateLevel(idx, { minScore: val })}
                             className="input-field w-full py-1.5 px-2 text-xs font-bold tabular-nums"
                           />
                         </div>
@@ -1169,17 +1160,13 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                           <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
                             Nilai Maksimal
                           </label>
-                          <input
-                            type="number"
+                          <NumericInput
+                            allowDecimal
                             min={0}
                             max={100}
-                            step={0.01}
+                            emptyFallback={0}
                             value={lvl.maxScore}
-                            onChange={(e) =>
-                              updateLevel(idx, {
-                                maxScore: Math.max(0, Math.min(100, Number(e.target.value) || 0)),
-                              })
-                            }
+                            onValueChange={(val) => updateLevel(idx, { maxScore: val })}
                             className="input-field w-full py-1.5 px-2 text-xs font-bold tabular-nums"
                           />
                         </div>
@@ -1274,14 +1261,15 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                     </span>
                   </div>
                   <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={formatNumericInputDisplay(r.aktual)}
-                      onChange={(e) =>
+                    <NumericInput
+                      min={0}
+                      emptyFallback={0}
+                      formatThousands
+                      value={r.aktual}
+                      onValueChange={(val) =>
                         setSimValues((prev) => ({
                           ...prev,
-                          [String(r.key)]: parseNumericInputValue(e.target.value),
+                          [String(r.key)]: val,
                         }))
                       }
                       className="input-field w-full py-1 px-2 text-xs font-bold tabular-nums"
@@ -1371,28 +1359,26 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                           <span className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
                             Rp
                           </span>
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            value={formatNumericInputDisplay(ku.nominalRp)}
-                            onChange={(e) =>
-                              updateKarya(idx, {
-                                nominalRp: parseNumericInputValue(e.target.value),
-                              })
-                            }
+                          <NumericInput
+                            min={0}
+                            emptyFallback={0}
+                            formatThousands
+                            value={ku.nominalRp}
+                            onValueChange={(val) => updateKarya(idx, { nominalRp: val })}
                             className="input-field !w-34 text-right py-1.5 px-2.5 text-xs font-extrabold tabular-nums"
                           />
                         </div>
                       </td>
                       <td className="py-2.5 px-3 text-center">
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          value={formatNumericInputDisplay(qty)}
-                          onChange={(e) =>
+                        <NumericInput
+                          min={0}
+                          emptyFallback={0}
+                          formatThousands
+                          value={qty}
+                          onValueChange={(val) =>
                             setSimKarya((prev) => ({
                               ...prev,
-                              [ku.key]: parseNumericInputValue(e.target.value),
+                              [ku.key]: val,
                             }))
                           }
                           className="input-field !w-18 text-center py-1.5 px-2 text-xs font-bold tabular-nums mx-auto"
@@ -1472,15 +1458,12 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   <span className="text-xs font-bold shrink-0" style={{ color: 'var(--text-muted)' }}>
                     Rp
                   </span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={formatNumericInputDisplay(draft.kafalahTariff.kafalahPokokRp)}
-                    onChange={(e) =>
-                      updateKafalahTariff({
-                        kafalahPokokRp: parseNumericInputValue(e.target.value),
-                      })
-                    }
+                  <NumericInput
+                    min={0}
+                    emptyFallback={0}
+                    formatThousands
+                    value={draft.kafalahTariff.kafalahPokokRp}
+                    onValueChange={(val) => updateKafalahTariff({ kafalahPokokRp: val })}
                     className="input-field w-full py-2 px-3 text-sm font-extrabold tabular-nums text-right"
                   />
                 </div>
@@ -1506,14 +1489,13 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   <span className="text-xs font-bold shrink-0" style={{ color: 'var(--text-muted)' }}>
                     Rp
                   </span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={formatNumericInputDisplay(draft.kafalahTariff.tunjanganKinerjaPerPoinRp)}
-                    onChange={(e) =>
-                      updateKafalahTariff({
-                        tunjanganKinerjaPerPoinRp: parseNumericInputValue(e.target.value),
-                      })
+                  <NumericInput
+                    min={0}
+                    emptyFallback={0}
+                    formatThousands
+                    value={draft.kafalahTariff.tunjanganKinerjaPerPoinRp}
+                    onValueChange={(val) =>
+                      updateKafalahTariff({ tunjanganKinerjaPerPoinRp: val })
                     }
                     className="input-field w-full py-2 px-3 text-sm font-extrabold tabular-nums text-right"
                   />
@@ -1547,15 +1529,12 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   <span className="text-xs font-bold shrink-0" style={{ color: 'var(--text-muted)' }}>
                     Rp
                   </span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={formatNumericInputDisplay(draft.kafalahTariff.tunjanganIstriRp)}
-                    onChange={(e) =>
-                      updateKafalahTariff({
-                        tunjanganIstriRp: parseNumericInputValue(e.target.value),
-                      })
-                    }
+                  <NumericInput
+                    min={0}
+                    emptyFallback={0}
+                    formatThousands
+                    value={draft.kafalahTariff.tunjanganIstriRp}
+                    onValueChange={(val) => updateKafalahTariff({ tunjanganIstriRp: val })}
                     className="input-field w-full py-2 px-3 text-sm font-extrabold tabular-nums text-right"
                   />
                 </div>
@@ -1581,15 +1560,12 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   <span className="text-xs font-bold shrink-0" style={{ color: 'var(--text-muted)' }}>
                     Rp
                   </span>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    value={formatNumericInputDisplay(draft.kafalahTariff.tunjanganAnakRp)}
-                    onChange={(e) =>
-                      updateKafalahTariff({
-                        tunjanganAnakRp: parseNumericInputValue(e.target.value),
-                      })
-                    }
+                  <NumericInput
+                    min={0}
+                    emptyFallback={0}
+                    formatThousands
+                    value={draft.kafalahTariff.tunjanganAnakRp}
+                    onValueChange={(val) => updateKafalahTariff({ tunjanganAnakRp: val })}
                     className="input-field w-full py-2 px-3 text-sm font-extrabold tabular-nums text-right"
                   />
                 </div>
@@ -1630,14 +1606,13 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                     <span className="text-xs font-bold shrink-0" style={{ color: 'var(--text-muted)' }}>
                       Rp
                     </span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={formatNumericInputDisplay(draft.kafalahTariff.batasMaksimalKafalahRp)}
-                      onChange={(e) =>
-                        updateKafalahTariff({
-                          batasMaksimalKafalahRp: parseNumericInputValue(e.target.value),
-                        })
+                    <NumericInput
+                      min={0}
+                      emptyFallback={0}
+                      formatThousands
+                      value={draft.kafalahTariff.batasMaksimalKafalahRp}
+                      onValueChange={(val) =>
+                        updateKafalahTariff({ batasMaksimalKafalahRp: val })
                       }
                       className="input-field w-full py-2 px-3 text-sm font-extrabold tabular-nums text-right"
                     />
@@ -1883,13 +1858,12 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                             <span className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
                               Rp
                             </span>
-                            <input
-                              type="text"
-                              inputMode="numeric"
-                              value={formatNumericInputDisplay(row.nominal)}
-                              onChange={(e) =>
-                                updateAmanahNominal(row.nama, parseNumericInputValue(e.target.value))
-                              }
+                            <NumericInput
+                              min={0}
+                              emptyFallback={0}
+                              formatThousands
+                              value={row.nominal}
+                              onValueChange={(val) => updateAmanahNominal(row.nama, val)}
                               className="input-field !w-36 text-right py-1.5 px-2.5 text-xs font-extrabold tabular-nums"
                             />
                           </div>
@@ -2069,13 +2043,12 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                               <span className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
                                 Rp
                               </span>
-                              <input
-                                type="text"
-                                inputMode="numeric"
-                                value={formatNumericInputDisplay(row.nominal)}
-                                onChange={(e) =>
-                                  updateWilayahNominal(row.nama, parseNumericInputValue(e.target.value))
-                                }
+                              <NumericInput
+                                min={0}
+                                emptyFallback={0}
+                                formatThousands
+                                value={row.nominal}
+                                onValueChange={(val) => updateWilayahNominal(row.nama, val)}
                                 className="input-field !w-36 text-right py-1.5 px-2.5 text-xs font-extrabold tabular-nums"
                               />
                             </div>

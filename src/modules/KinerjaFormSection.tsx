@@ -39,6 +39,7 @@ import type {
   KinerjaVerifikasiRecord,
   UserAccount,
 } from '../types/sapadai';
+import { sanitizeWholeNumberText } from '../utils/formatters';
 import {
   applyEditableTitleCase,
   buildHalaqahQuranRincian,
@@ -2344,7 +2345,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
               inputMode="numeric"
               value={waktuBerkantorJam}
               onChange={(e) => {
-                setWaktuBerkantorJam(e.target.value.replace(/[^0-9]/g, ''));
+                setWaktuBerkantorJam(sanitizeWholeNumberText(e.target.value));
                 clearFieldError('waktu_berkantor_jam');
               }}
               placeholder="Contoh: 40 (isi 0 jika belum ada)"
@@ -2610,7 +2611,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                             placeholder="Contoh: 12"
                             value={row.peserta}
                             onChange={(e) => {
-                              const v = e.target.value.replace(/[^0-9]/g, '');
+                              const v = sanitizeWholeNumberText(e.target.value);
                               setHalaqahTarbiyah((prev) =>
                                 prev.map((x) => {
                                   if (x.id !== row.id) return x;
@@ -2640,7 +2641,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                             placeholder="Contoh: 10"
                             value={row.aktif}
                             onChange={(e) => {
-                              const v = e.target.value.replace(/[^0-9]/g, '');
+                              const v = sanitizeWholeNumberText(e.target.value);
                               const maxP = parseInt(row.peserta || '0', 10);
                               const nextA = v !== '' && parseInt(v, 10) > maxP ? String(maxP) : v;
                               if (v !== '' && parseInt(v, 10) > maxP) {
@@ -2795,7 +2796,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                             placeholder="Contoh: 15"
                             value={row.peserta}
                             onChange={(e) => {
-                              const v = e.target.value.replace(/[^0-9]/g, '');
+                              const v = sanitizeWholeNumberText(e.target.value);
                               setHalaqahQuran((prev) =>
                                 prev.map((x) => {
                                   if (x.id !== row.id) return x;
@@ -2825,7 +2826,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                             placeholder="Contoh: 12"
                             value={row.aktif}
                             onChange={(e) => {
-                              const v = e.target.value.replace(/[^0-9]/g, '');
+                              const v = sanitizeWholeNumberText(e.target.value);
                               const maxP = parseInt(row.peserta || '0', 10);
                               const nextA = v !== '' && parseInt(v, 10) > maxP ? String(maxP) : v;
                               if (v !== '' && parseInt(v, 10) > maxP) {
@@ -2910,7 +2911,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 inputMode="numeric"
                 value={khotbahJumat}
                 onChange={(e) => {
-                  const v = e.target.value.replace(/[^0-9]/g, '');
+                  const v = sanitizeWholeNumberText(e.target.value);
                   setKhotbahJumat(v !== '' && parseInt(v, 10) > 5 ? '5' : v);
                   clearFieldError('khotbah_jumat');
                 }}
@@ -2930,7 +2931,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 inputMode="numeric"
                 value={taklimTablig}
                 onChange={(e) => {
-                  setTaklimTablig(e.target.value.replace(/[^0-9]/g, ''));
+                  setTaklimTablig(sanitizeWholeNumberText(e.target.value));
                   clearFieldError('taklim_tablig');
                 }}
                 placeholder="Contoh: 4 (tulis 0 jika tidak ada)"
@@ -3104,7 +3105,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
                 inputMode="numeric"
                 value={ketidakhadiranTarbiyah}
                 onChange={(e) => {
-                  const v = e.target.value.replace(/[^0-9]/g, '');
+                  const v = sanitizeWholeNumberText(e.target.value);
                   setKetidakhadiranTarbiyah(v !== '' && parseInt(v, 10) > 5 ? '5' : v);
                   clearFieldError('ketidakhadiran_tarbiyah');
                 }}

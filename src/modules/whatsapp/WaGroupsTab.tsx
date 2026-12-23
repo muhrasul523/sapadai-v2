@@ -23,6 +23,7 @@ import {
   Users,
 } from 'lucide-react';
 import { AppModal } from '../../components/AppModal';
+import { NumericInput } from '../../components/NumericInput';
 import { SmartLoader } from '../../components/SmartLoader';
 import { apiService } from '../../services/apiService';
 import type {
@@ -1423,12 +1424,12 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
                 <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                   Orang / Batch
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={1}
                   max={20}
+                  emptyFallback={3}
                   value={addBatchSize}
-                  onChange={(e) => setAddBatchSize(Number(e.target.value) || 3)}
+                  onValueChange={setAddBatchSize}
                   className="input-field w-full text-xs tabular-nums"
                 />
               </div>
@@ -1436,12 +1437,12 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
                 <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                   Jeda Batch Min (dtk)
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={2}
                   max={120}
+                  emptyFallback={6}
                   value={addMinDelay}
-                  onChange={(e) => setAddMinDelay(Number(e.target.value) || 6)}
+                  onValueChange={setAddMinDelay}
                   className="input-field w-full text-xs tabular-nums"
                 />
               </div>
@@ -1449,12 +1450,12 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
                 <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                   Jeda Batch Max (dtk)
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={3}
                   max={240}
+                  emptyFallback={14}
                   value={addMaxDelay}
-                  onChange={(e) => setAddMaxDelay(Number(e.target.value) || 14)}
+                  onValueChange={setAddMaxDelay}
                   className="input-field w-full text-xs tabular-nums"
                 />
               </div>
@@ -1462,12 +1463,12 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
                 <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                   Istirahat Tiap (Batch)
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={0}
                   max={50}
+                  emptyFallback={0}
                   value={addLongPauseEvery}
-                  onChange={(e) => setAddLongPauseEvery(Math.max(0, Number(e.target.value) || 0))}
+                  onValueChange={setAddLongPauseEvery}
                   className="input-field w-full text-xs tabular-nums"
                   title="0 = nonaktifkan istirahat panjang"
                 />
@@ -1476,12 +1477,12 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
                 <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                   Durasi Istirahat (dtk)
                 </label>
-                <input
-                  type="number"
+                <NumericInput
                   min={0}
                   max={600}
+                  emptyFallback={0}
                   value={addLongPauseSec}
-                  onChange={(e) => setAddLongPauseSec(Math.max(0, Number(e.target.value) || 0))}
+                  onValueChange={setAddLongPauseSec}
                   className="input-field w-full text-xs tabular-nums"
                 />
               </div>
@@ -2359,12 +2360,12 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
                   <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                     Orang / Batch
                   </label>
-                  <input
-                    type="number"
+                  <NumericInput
                     min={1}
                     max={20}
+                    emptyFallback={3}
                     value={batchSize}
-                    onChange={(e) => setBatchSize(Number(e.target.value) || 3)}
+                    onValueChange={setBatchSize}
                     className="input-field w-full text-xs tabular-nums"
                   />
                 </div>
@@ -2372,12 +2373,12 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
                   <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                     Jeda Batch Min (dtk)
                   </label>
-                  <input
-                    type="number"
+                  <NumericInput
                     min={3}
                     max={120}
+                    emptyFallback={8}
                     value={minDelaySec}
-                    onChange={(e) => setMinDelaySec(Number(e.target.value) || 8)}
+                    onValueChange={setMinDelaySec}
                     className="input-field w-full text-xs tabular-nums"
                   />
                 </div>
@@ -2385,12 +2386,12 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
                   <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                     Jeda Batch Max (dtk)
                   </label>
-                  <input
-                    type="number"
+                  <NumericInput
                     min={4}
                     max={240}
+                    emptyFallback={16}
                     value={maxDelaySec}
-                    onChange={(e) => setMaxDelaySec(Number(e.target.value) || 16)}
+                    onValueChange={setMaxDelaySec}
                     className="input-field w-full text-xs tabular-nums"
                   />
                 </div>
@@ -2398,12 +2399,12 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
                   <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                     Istirahat Tiap (Batch)
                   </label>
-                  <input
-                    type="number"
+                  <NumericInput
                     min={0}
                     max={50}
+                    emptyFallback={0}
                     value={longPauseEveryBatches}
-                    onChange={(e) => setLongPauseEveryBatches(Math.max(0, Number(e.target.value) || 0))}
+                    onValueChange={setLongPauseEveryBatches}
                     className="input-field w-full text-xs tabular-nums"
                   />
                 </div>
@@ -2411,12 +2412,12 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
                   <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
                     Durasi Istirahat (dtk)
                   </label>
-                  <input
-                    type="number"
+                  <NumericInput
                     min={0}
                     max={600}
+                    emptyFallback={0}
                     value={longPauseSec}
-                    onChange={(e) => setLongPauseSec(Math.max(0, Number(e.target.value) || 0))}
+                    onValueChange={setLongPauseSec}
                     className="input-field w-full text-xs tabular-nums"
                   />
                 </div>

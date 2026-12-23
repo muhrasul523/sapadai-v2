@@ -79,6 +79,7 @@ import {
 import { normalizeKelompokDai } from '../utils/kelompokHelpers';
 import {
   DEFAULT_MAINTENANCE_CONFIG,
+  isMaintenanceEffectiveActive,
   normalizeMaintenanceConfig,
 } from '../components/MaintenanceNotice';
 import {
@@ -879,7 +880,7 @@ export const apiService = {
     // Penjaga cepat sisi perangkat: tolak pengiriman/perubahan data bagi non-Super Admin saat Mode Pemeliharaan aktif
     if (!isSuperAdminActor && !MAINTENANCE_CLIENT_READ_EXEMPT.has(action)) {
       const cachedMaint = loadCachedMaintenanceConfigSafe();
-      if (cachedMaint.enabled) {
+      if (isMaintenanceEffectiveActive(cachedMaint)) {
         return {
           ok: false,
           error:
@@ -943,7 +944,7 @@ export const apiService = {
       sessionActor.userId.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
     if (!isSuperAdminActor && !MAINTENANCE_CLIENT_READ_EXEMPT.has(action)) {
       const cachedMaint = loadCachedMaintenanceConfigSafe();
-      if (cachedMaint.enabled) {
+      if (isMaintenanceEffectiveActive(cachedMaint)) {
         return {
           blocked: true,
           error:
