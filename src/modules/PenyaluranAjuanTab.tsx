@@ -43,6 +43,18 @@ interface PenyaluranAjuanTabProps {
 type NominalMode = 'full' | 'percent' | 'manual';
 type PercentBase = 'sisa' | 'tagihan';
 
+interface PerDaiNominalConfig {
+  mode: NominalMode;
+  percent: number;
+  manualAmount: number;
+}
+
+const DEFAULT_DAI_CONFIG: PerDaiNominalConfig = {
+  mode: 'full',
+  percent: 50,
+  manualAmount: 0,
+};
+
 export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
   selectedMonth,
   availableMonths,
@@ -62,12 +74,9 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
   const [rekeningFilter, setRekeningFilter] = useState<'ALL' | 'ADA' | 'KOSONG'>('ALL');
   const [viewScope, setViewScope] = useState<'ADA_SISA' | 'ALL' | 'SELECTED'>('ADA_SISA');
 
-  // Proposal nominal controls
-  const [nominalMode, setNominalMode] = useState<NominalMode>('full');
-  const [percentValue, setPercentValue] = useState<number>(50);
+  // Opsi perhitungan untuk baris yang menggunakan mode Persen (%)
   const [percentBase, setPercentBase] = useState<PercentBase>('sisa');
   const [roundThousands, setRoundThousands] = useState<boolean>(true);
-  const [manualUniformNominal, setManualUniformNominal] = useState<number>(0);
 
   const defaultKeteranganForMonth = useMemo(
     () => `Ajuan Penyaluran Kafalah ${formatYearMonthId(selectedMonth)}`,
@@ -75,15 +84,15 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
   );
   const [defaultKeterangan, setDefaultKeterangan] = useState<string>(defaultKeteranganForMonth);
 
-  // Selected Dai IDs + per-Dai manual overrides (nominal & keterangan)
+  // Selected Dai IDs + pengaturan nominal & keterangan per Dai
   const [selectedIds, setSelectedIds] = useState<Set<string>>(() => new Set());
-  const [nominalOverrides, setNominalOverrides] = useState<Record<string, number>>({});
+  const [perDaiConfig, setPerDaiConfig] = useState<Record<string, PerDaiNominalConfig>>({});
   const [keteranganOverrides, setKeteranganOverrides] = useState<Record<string, string>>({});
 
-  // Sinkronkan keterangan default & reset override nominal saat bulan berubah
+  // Sinkronkan keterangan default & reset pengaturan nominal per Dai saat bulan berubah
   useEffect(() => {
     setDefaultKeterangan(`Ajuan Penyaluran Kafalah ${formatYearMonthId(selectedMonth)}`);
-    setNominalOverrides({});
+    setPerDaiConfig({});
   }, [selectedMonth]);
 
   // Daftar termin unik dari data bulan ini
@@ -102,30 +111,34 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
     return map;
   }, [rows]);
 
-  // Hitung nominal default untuk 1 Dai berdasarkan mode aktif
-  const computeAutoNominal = (row: DaiKafalahCalculationRow): number => {
-    if (nominalMode === 'full') {
+  const getDaiConfig = (key: string): PerDaiNominalConfig => {
+    return perDaiConfig[key] || DEFAULT_DAI_CONFIG;
+  };
+
+  // Hitung nominal untuk 1 Dai sesuai pengaturan masing-masing Dai
+  const computeNominalForDai = (
+    row: DaiKafalahCalculationRow,
+    cfg: PerDaiNominalConfig
+  ): number => {
+    if (cfg.mode === 'full') {
       return Math.max(0, Math.round(row.kafalahBelumTersalurkan || 0));
     }
-    if (nominalMode === 'percent') {
+    if (cfg.mode === 'percent') {
       const baseAmount =
         percentBase === 'tagihan'
           ? Math.max(0, row.tanggunganDpp || 0)
           : Math.max(0, row.kafalahBelumTersalurkan || 0);
-      const raw = (baseAmount * Math.max(0, Math.min(100, percentValue))) / 100;
+      const pct = Math.max(0, Math.min(100, cfg.percent || 0));
+      const raw = (baseAmount * pct) / 100;
       if (raw <= 0) return 0;
       return roundThousands ? roundToRibuan(raw) : Math.round(raw);
     }
-    // manual
-    return Math.max(0, Math.round(manualUniformNominal || 0));
+    return Math.max(0, Math.round(cfg.manualAmount || 0));
   };
 
   const getEffectiveNominal = (row: DaiKafalahCalculationRow): number => {
     const key = row.daiId.toUpperCase();
-    if (Object.prototype.hasOwnProperty.call(nominalOverrides, key)) {
-      return Math.max(0, Math.round(nominalOverrides[key] || 0));
-    }
-    return computeAutoNominal(row);
+    return computeNominalForDai(row, getDaiConfig(key));
   };
 
   const getEffectiveKeterangan = (row: DaiKafalahCalculationRow): string => {
@@ -135,6 +148,85 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
     }
     return defaultKeterangan;
   };
+
+  const setDaiMode = (row: DaiKafalahCalculationRow, mode: NominalMode) => {
+    const key = row.daiId.toUpperCase();
+    setPerDaiConfig((prev) => {
+      const current = prev[key] || DEFAULT_DAI_CONFIG;
+      let nextManual = current.manualAmount;
+      if (mode === 'manual' && current.mode !== 'manual' && current.manualAmount === 0) {
+        nextManual = computeNominalForDai(row, current);
+      }
+      return {
+        ...prev,
+        [key]: {
+          ...current,
+          mode,
+          manualAmount: nextManual,
+        },
+      };
+    });
+    setSelectedIds((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
+
+  const setDaiPercent = (row: DaiKafalahCalculationRow, percent: number) => {
+    const key = row.daiId.toUpperCase();
+    const clamped = Math.max(0, Math.min(100, percent));
+    setPerDaiConfig((prev) => {
+      const current = prev[key] || DEFAULT_DAI_CONFIG;
+      return {
+        ...prev,
+        [key]: {
+          ...current,
+          mode: 'percent',
+          percent: clamped,
+        },
+      };
+    });
+    setSelectedIds((prev) => {
+      if (prev.has(key)) return prev;
+      const next = new Set(prev);
+      next.add(key);
+      return next;
+    });
+  };
+
+  const setDaiManualAmount = (row: DaiKafalahCalculationRow, manualAmount: number) => {
+    const key = row.daiId.toUpperCase();
+    const safeVal = Math.max(0, Math.round(manualAmount || 0));
+    setPerDaiConfig((prev) => {
+      const current = prev[key] || DEFAULT_DAI_CONFIG;
+      return {
+        ...prev,
+        [key]: {
+          ...current,
+          mode: 'manual',
+          manualAmount: safeVal,
+        },
+      };
+    });
+    if (safeVal > 0) {
+      setSelectedIds((prev) => {
+        if (prev.has(key)) return prev;
+        const next = new Set(prev);
+        next.add(key);
+        return next;
+      });
+    }
+  };
+
+  const customizedModeCount = useMemo(() => {
+    let count = 0;
+    Object.values(perDaiConfig).forEach((cfg) => {
+      if (cfg.mode !== 'full') count++;
+    });
+    return count;
+  }, [perDaiConfig]);
 
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -275,26 +367,29 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
       norek: string;
       nominal: number;
       keterangan: string;
+      mode: NominalMode;
     }[] = [];
     selectedIds.forEach((key) => {
       const row = rowMapById.get(key);
       if (!row) return;
+      const cfg = perDaiConfig[key] || DEFAULT_DAI_CONFIG;
       const norek = normalizeDigitsOnly(row.user.profil?.rekeningBerkahMobile || '');
-      const nominal = getEffectiveNominal(row);
-      const keterangan = getEffectiveKeterangan(row).trim();
-      list.push({ row, norek, nominal, keterangan });
+      const nominal = computeNominalForDai(row, cfg);
+      const keterangan = (
+        Object.prototype.hasOwnProperty.call(keteranganOverrides, key)
+          ? keteranganOverrides[key]
+          : defaultKeterangan
+      ).trim();
+      list.push({ row, norek, nominal, keterangan, mode: cfg.mode });
     });
     list.sort((a, b) => a.row.namaDai.localeCompare(b.row.namaDai, 'id'));
     return list;
   }, [
     selectedIds,
     rowMapById,
-    nominalMode,
-    percentValue,
+    perDaiConfig,
     percentBase,
     roundThousands,
-    manualUniformNominal,
-    nominalOverrides,
     keteranganOverrides,
     defaultKeterangan,
   ]);
@@ -303,19 +398,27 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
     let totalNominal = 0;
     let missingNorekCount = 0;
     let zeroNominalCount = 0;
+    let fullCount = 0;
+    let percentCount = 0;
+    let manualCount = 0;
     for (const item of selectedProposalItems) {
       totalNominal += item.nominal;
       if (!item.norek) missingNorekCount++;
       if (item.nominal <= 0) zeroNominalCount++;
+      if (item.mode === 'full') fullCount++;
+      else if (item.mode === 'percent') percentCount++;
+      else manualCount++;
     }
     return {
       count: selectedProposalItems.length,
       totalNominal,
       missingNorekCount,
       zeroNominalCount,
-      overrideCount: Object.keys(nominalOverrides).length,
+      fullCount,
+      percentCount,
+      manualCount,
     };
-  }, [selectedProposalItems, nominalOverrides]);
+  }, [selectedProposalItems]);
 
   const handleDownloadProposalExcel = () => {
     if (selectedProposalItems.length === 0) {
@@ -360,16 +463,25 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
       }
     }
 
-    const modeLabel =
-      nominalMode === 'full'
-        ? 'Full (100% Sisa Tagihan)'
-        : nominalMode === 'percent'
-          ? `Persen (${percentValue}% dari ${percentBase === 'tagihan' ? 'Tagihan Lajnah' : 'Sisa Tagihan'})`
-          : 'Input Manual';
+    const modeBreakdownParts: string[] = [];
+    if (proposalStats.fullCount > 0) modeBreakdownParts.push(`Full: ${proposalStats.fullCount} Dai`);
+    if (proposalStats.percentCount > 0)
+      modeBreakdownParts.push(`Persen: ${proposalStats.percentCount} Dai`);
+    if (proposalStats.manualCount > 0)
+      modeBreakdownParts.push(`Manual: ${proposalStats.manualCount} Dai`);
 
     const summaryRows = [
       { Informasi: 'Periode Kafalah', Nilai: `${formatYearMonthId(selectedMonth)} (${selectedMonth})` },
-      { Informasi: 'Mode Perhitungan Nominal', Nilai: modeLabel },
+      {
+        Informasi: 'Pengaturan Nominal (Per Dai)',
+        Nilai: modeBreakdownParts.join(' · ') || 'Per Dai',
+      },
+      {
+        Informasi: 'Dasar Hitung Mode Persen',
+        Nilai: `${percentBase === 'tagihan' ? 'Total Tagihan Lajnah' : 'Sisa Belum Disalurkan'}${
+          roundThousands ? ' (dibulatkan ke ribuan terdekat)' : ''
+        }`,
+      },
       { Informasi: 'Jumlah Dai / Daiyah Diajukan', Nilai: selectedProposalItems.length },
       { Informasi: 'Total Nominal Diajukan (Rp)', Nilai: proposalStats.totalNominal },
       { Informasi: 'Belum Memiliki Norek Berkah', Nilai: proposalStats.missingNorekCount },
@@ -408,19 +520,25 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
       >
         <Info className="h-4 w-4 shrink-0 mt-0.5" style={{ color: 'var(--accent-primary)' }} />
         <div className="leading-relaxed">
-          <strong>Mode Pengajuan Penyaluran (Khusus Unduh Excel):</strong> Pilih bulan, centang nama Dai/Daiyah, atur nominal (<em>Full</em>, <em>Persen</em>, atau <em>Manual</em>), lalu unduh file Excel. Data di tab ini <strong>tidak langsung mencatat transaksi penyaluran</strong>—fiksasi tetap dilakukan melalui tombol <strong>Impor Massal</strong> setelah transfer selesai.
+          <strong>Mode Pengajuan Penyaluran (Khusus Unduh Excel):</strong> Pilih bulan, lalu atur nominal langsung <strong>per Dai/Daiyah</strong> di tabel bawah (<em>Full</em>, <em>Persen %</em>, atau <em>Manual Rp</em>), kemudian unduh file Excel. Data di tab ini <strong>tidak langsung mencatat transaksi penyaluran</strong>—fiksasi tetap dilakukan melalui tombol <strong>Impor Massal</strong> setelah transfer selesai.
         </div>
       </div>
 
-      {/* Panel Pengaturan Bulan, Mode Nominal, & Ringkasan Unduh */}
+      {/* Panel Pengaturan Bulan, Keterangan & Ringkasan Unduh */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-3.5">
-        {/* Kiri: Pengaturan Nominal & Keterangan */}
+        {/* Kiri: Bulan, Keterangan Default, dan Opsi Perhitungan Persen */}
         <div className="xl:col-span-8 surface-card p-4 space-y-3.5">
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
+          <div
+            className="flex flex-wrap items-center justify-between gap-2.5 pb-2.5 border-b"
+            style={{ borderColor: 'var(--border-subtle)' }}
+          >
             <div className="flex items-center gap-2">
               <Sparkles className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
-              <h3 className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-primary)' }}>
-                1. Atur Bulan, Nominal Ajuan &amp; Keterangan
+              <h3
+                className="text-xs font-extrabold uppercase tracking-wider"
+                style={{ color: 'var(--text-primary)' }}
+              >
+                1. Atur Bulan, Keterangan &amp; Opsi Perhitungan
               </h3>
             </div>
 
@@ -471,176 +589,80 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
             </div>
           </div>
 
-          {/* 3 Pilihan Mode Nominal */}
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-            {(
-              [
-                {
-                  key: 'full' as const,
-                  title: 'Full (100% Sisa)',
-                  desc: 'Otomatis sesuai sisa tagihan masing-masing Dai',
-                  icon: Wallet,
-                },
-                {
-                  key: 'percent' as const,
-                  title: 'Persen (%)',
-                  desc: 'Hitung sekian persen dari sisa / total tagihan',
-                  icon: Percent,
-                },
-                {
-                  key: 'manual' as const,
-                  title: 'Input Manual (Rp)',
-                  desc: 'Ketik nominal seragam atau atur bebas per Dai',
-                  icon: Banknote,
-                },
-              ]
-            ).map((opt) => {
-              const Icon = opt.icon;
-              const active = nominalMode === opt.key;
-              return (
-                <button
-                  key={opt.key}
-                  type="button"
-                  onClick={() => {
-                    setNominalMode(opt.key);
-                    setNominalOverrides({});
-                  }}
-                  className="rounded-xl border p-2.5 text-left transition-all cursor-pointer"
-                  style={{
-                    borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                    backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
-                  }}
-                >
-                  <div className="flex items-center gap-1.5">
-                    <Icon
-                      className="h-3.5 w-3.5 shrink-0"
-                      style={{ color: active ? 'var(--accent-primary)' : 'var(--text-muted)' }}
-                    />
-                    <span
-                      className="text-xs font-bold"
-                      style={{ color: active ? 'var(--accent-primary)' : 'var(--text-primary)' }}
-                    >
-                      {opt.title}
-                    </span>
-                  </div>
-                  <p className="text-[11px] mt-1 leading-snug" style={{ color: 'var(--text-muted)' }}>
-                    {opt.desc}
-                  </p>
-                </button>
-              );
-            })}
+          {/* Keterangan Default */}
+          <div>
+            <label
+              className="block text-[11px] font-bold mb-1"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              Keterangan Ajuan Default (otomatis terisi di Excel, tetap bisa diedit per baris)
+            </label>
+            <input
+              type="text"
+              value={defaultKeterangan}
+              onChange={(e) => setDefaultKeterangan(e.target.value)}
+              placeholder={`Contoh: Ajuan Penyaluran Kafalah ${formatYearMonthId(selectedMonth)} Tahap 1`}
+              className="input-field w-full text-xs"
+            />
           </div>
 
-          {/* Parameter Sesuai Mode + Keterangan */}
-          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
-            {nominalMode === 'percent' && (
-              <>
-                <div className="sm:col-span-3">
-                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Persentase (%)
-                  </label>
-                  <div className="relative">
-                    <NumericInput
-                      value={percentValue}
-                      min={0}
-                      max={100}
-                      emptyFallback={0}
-                      onValueChange={(v) => {
-                        setPercentValue(v);
-                        setNominalOverrides({});
-                      }}
-                      placeholder="Contoh: 50"
-                      className="input-field w-full pr-7 text-xs font-bold tabular-nums"
-                    />
-                    <span
-                      className="absolute right-2.5 top-1/2 -translate-y-1/2 text-xs font-bold pointer-events-none"
-                      style={{ color: 'var(--text-muted)' }}
-                    >
-                      %
-                    </span>
-                  </div>
-                </div>
-                <div className="sm:col-span-4">
-                  <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                    Dasar Perhitungan
-                  </label>
-                  <select
-                    value={percentBase}
-                    onChange={(e) => {
-                      setPercentBase(e.target.value as PercentBase);
-                      setNominalOverrides({});
-                    }}
-                    className="input-field w-full text-xs font-semibold"
-                  >
-                    <option value="sisa">Dari Sisa Belum Disalurkan</option>
-                    <option value="tagihan">Dari Total Tagihan Lajnah</option>
-                  </select>
-                </div>
-                <div className="sm:col-span-5 flex items-center pb-1.5">
-                  <label className="inline-flex items-center gap-2 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
-                    <input
-                      type="checkbox"
-                      checked={roundThousands}
-                      onChange={(e) => {
-                        setRoundThousands(e.target.checked);
-                        setNominalOverrides({});
-                      }}
-                      className="h-4 w-4 rounded accent-emerald-600 cursor-pointer"
-                    />
-                    <span>Bulatkan ke ribuan terdekat</span>
-                  </label>
-                </div>
-              </>
-            )}
-
-            {nominalMode === 'manual' && (
-              <div className="sm:col-span-5">
-                <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Nominal Seragam (Opsional — atau ubah langsung per Dai di tabel)
-                </label>
-                <div className="relative">
-                  <span
-                    className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold pointer-events-none"
-                    style={{ color: 'var(--text-muted)' }}
-                  >
-                    Rp
-                  </span>
-                  <NumericInput
-                    value={manualUniformNominal}
-                    min={0}
-                    formatThousands
-                    emptyFallback={0}
-                    onValueChange={(v) => {
-                      setManualUniformNominal(v);
-                      setNominalOverrides({});
-                    }}
-                    placeholder="Contoh: 500.000"
-                    className="input-field w-full pl-9 text-xs font-bold tabular-nums"
-                  />
-                </div>
-              </div>
-            )}
-
-            <div className={nominalMode === 'manual' ? 'sm:col-span-7' : 'sm:col-span-12'}>
-              <label className="block text-[11px] font-bold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                Keterangan Ajuan (otomatis terisi di Excel, bisa juga diedit per baris)
-              </label>
-              <input
-                type="text"
-                value={defaultKeterangan}
-                onChange={(e) => setDefaultKeterangan(e.target.value)}
-                placeholder={`Contoh: Ajuan Penyaluran Kafalah ${formatYearMonthId(selectedMonth)} Tahap 1`}
-                className="input-field w-full text-xs"
-              />
+          {/* Opsi Perhitungan untuk baris yang memilih Persen (%) */}
+          <div
+            className="rounded-xl border px-3 py-2.5 flex flex-wrap items-center justify-between gap-3"
+            style={{
+              borderColor: 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface-muted)',
+            }}
+          >
+            <div className="flex flex-wrap items-center gap-2.5">
+              <span
+                className="inline-flex items-center gap-1 text-[11px] font-bold"
+                style={{ color: 'var(--text-secondary)' }}
+              >
+                <Percent className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+                <span>Acuan Mode Persen:</span>
+              </span>
+              <select
+                value={percentBase}
+                onChange={(e) => setPercentBase(e.target.value as PercentBase)}
+                className="input-field py-1 px-2.5 text-xs font-semibold"
+                aria-label="Dasar perhitungan persen"
+              >
+                <option value="sisa">Dari Sisa Belum Disalurkan</option>
+                <option value="tagihan">Dari Total Tagihan Lajnah</option>
+              </select>
             </div>
+
+            <label
+              className="inline-flex items-center gap-2 text-xs cursor-pointer"
+              style={{ color: 'var(--text-secondary)' }}
+            >
+              <input
+                type="checkbox"
+                checked={roundThousands}
+                onChange={(e) => setRoundThousands(e.target.checked)}
+                className="h-4 w-4 rounded accent-emerald-600 cursor-pointer"
+              />
+              <span>Bulatkan hasil persen ke ribuan terdekat</span>
+            </label>
           </div>
+
+          <p className="text-[11px] leading-relaxed" style={{ color: 'var(--text-muted)' }}>
+            Pengaturan nominal dilakukan <strong>masing-masing per Dai</strong> pada kolom{' '}
+            <strong style={{ color: 'var(--text-primary)' }}>Nominal Diajukan</strong> di tabel bawah: pilih{' '}
+            <strong>Full</strong> (100% sisa), <strong>Persen</strong> (isi % khusus Dai tersebut), atau{' '}
+            <strong>Manual</strong> (ketik nominal tertentu).
+          </p>
         </div>
 
         {/* Kanan: Kartu Ringkasan & Tombol Download Excel */}
         <div className="xl:col-span-4 surface-card p-4 flex flex-col justify-between gap-3">
           <div className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">
-              <span className="text-xs font-extrabold uppercase tracking-wider" style={{ color: 'var(--text-primary)' }}>
+              <span
+                className="text-xs font-extrabold uppercase tracking-wider"
+                style={{ color: 'var(--text-primary)' }}
+              >
                 Ringkasan Ajuan Excel
               </span>
               <span
@@ -654,27 +676,73 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
             <div className="grid grid-cols-2 gap-2">
               <div
                 className="rounded-xl border p-2.5"
-                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                }}
               >
                 <div className="text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
                   Dai Dipilih
                 </div>
-                <div className="text-lg font-extrabold tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                <div
+                  className="text-lg font-extrabold tabular-nums mt-0.5"
+                  style={{ color: 'var(--text-primary)' }}
+                >
                   {proposalStats.count.toLocaleString('id-ID')}
                 </div>
               </div>
               <div
                 className="rounded-xl border p-2.5"
-                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                style={{
+                  borderColor: 'var(--border-subtle)',
+                  backgroundColor: 'var(--bg-surface-muted)',
+                }}
               >
                 <div className="text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
                   Total Ajuan
                 </div>
-                <div className="text-base sm:text-lg font-extrabold tabular-nums mt-0.5 text-emerald-700 dark:text-emerald-400 truncate" title={formatRupiah(proposalStats.totalNominal)}>
+                <div
+                  className="text-base sm:text-lg font-extrabold tabular-nums mt-0.5 text-emerald-700 dark:text-emerald-400 truncate"
+                  title={formatRupiah(proposalStats.totalNominal)}
+                >
                   {formatRupiah(proposalStats.totalNominal)}
                 </div>
               </div>
             </div>
+
+            {proposalStats.count > 0 && (
+              <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-bold">
+                {proposalStats.fullCount > 0 && (
+                  <span
+                    className="rounded-md border px-2 py-0.5 tabular-nums"
+                    style={{
+                      borderColor: 'var(--border-subtle)',
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    Full: {proposalStats.fullCount}
+                  </span>
+                )}
+                {proposalStats.percentCount > 0 && (
+                  <span
+                    className="rounded-md border px-2 py-0.5 tabular-nums"
+                    style={{
+                      borderColor: 'var(--accent-primary)',
+                      backgroundColor: 'var(--accent-soft)',
+                      color: 'var(--accent-primary)',
+                    }}
+                  >
+                    Persen: {proposalStats.percentCount}
+                  </span>
+                )}
+                {proposalStats.manualCount > 0 && (
+                  <span className="rounded-md border border-emerald-500/40 bg-emerald-500/10 px-2 py-0.5 tabular-nums text-emerald-700 dark:text-emerald-300">
+                    Manual: {proposalStats.manualCount}
+                  </span>
+                )}
+              </div>
+            )}
 
             {(proposalStats.missingNorekCount > 0 || proposalStats.zeroNominalCount > 0) && (
               <div className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-300 space-y-0.5">
@@ -843,19 +911,19 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
               </button>
             )}
 
-            {proposalStats.overrideCount > 0 && (
+            {customizedModeCount > 0 && (
               <button
                 type="button"
-                onClick={() => setNominalOverrides({})}
+                onClick={() => setPerDaiConfig({})}
                 className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer"
                 style={{
                   borderColor: 'var(--border-subtle)',
                   color: 'var(--text-secondary)',
                 }}
-                title="Kembalikan semua nominal yang diubah manual mengikuti mode aktif"
+                title="Kembalikan pengaturan nominal semua Dai menjadi Full (100% sisa)"
               >
                 <RotateCcw className="h-3 w-3" />
-                <span>Reset Ubah Manual ({proposalStats.overrideCount})</span>
+                <span>Reset Semua ke Full ({customizedModeCount})</span>
               </button>
             )}
           </div>
@@ -872,14 +940,17 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
                 <span>Kosongkan Pilihan ({selectedIds.size})</span>
               </button>
             )}
-            <span className="text-[11px] font-semibold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+            <span
+              className="text-[11px] font-semibold tabular-nums"
+              style={{ color: 'var(--text-muted)' }}
+            >
               Menampilkan {filteredRows.length.toLocaleString('id-ID')} Dai
             </span>
           </div>
         </div>
       </div>
 
-      {/* Tabel Pilih Nama & Nominal Ajuan */}
+      {/* Tabel Pilih Nama & Atur Nominal Per Dai */}
       <div className="surface-card overflow-hidden">
         <div className="overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
@@ -905,18 +976,23 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
                   />
                 </th>
                 <th className="py-3 px-2 w-10 text-center font-bold">No.</th>
-                <th className="py-3 px-3 min-w-[205px] font-bold">Nama &amp; ID Dai</th>
-                <th className="py-3 px-3 min-w-[140px] font-bold">Norek Berkah</th>
+                <th className="py-3 px-3 min-w-[200px] font-bold">Nama &amp; ID Dai</th>
+                <th className="py-3 px-3 min-w-[135px] font-bold">Norek Berkah</th>
                 <th className="py-3 px-3 min-w-[155px] text-right font-bold">Tagihan &amp; Sisa</th>
-                <th className="py-3 px-3 min-w-[185px] font-bold">Nominal Diajukan (Rp)</th>
-                <th className="py-3 px-3 min-w-[210px] font-bold">Keterangan Excel</th>
+                <th className="py-3 px-3 min-w-[270px] font-bold">Nominal Diajukan (Per Dai)</th>
+                <th className="py-3 px-3 min-w-[200px] font-bold">Keterangan Excel</th>
               </tr>
             </thead>
             <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
               {pagination.paginatedItems.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
-                    Tidak ada Dai/Daiyah yang sesuai dengan filter pada bulan {formatYearMonthId(selectedMonth)}.
+                  <td
+                    colSpan={7}
+                    className="py-10 text-center text-xs"
+                    style={{ color: 'var(--text-muted)' }}
+                  >
+                    Tidak ada Dai/Daiyah yang sesuai dengan filter pada bulan{' '}
+                    {formatYearMonthId(selectedMonth)}.
                   </td>
                 </tr>
               ) : (
@@ -924,8 +1000,8 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
                   const key = row.daiId.toUpperCase();
                   const isChecked = selectedIds.has(key);
                   const norek = normalizeDigitsOnly(row.user.profil?.rekeningBerkahMobile || '');
+                  const cfg = getDaiConfig(key);
                   const effNominal = getEffectiveNominal(row);
-                  const isOverridden = Object.prototype.hasOwnProperty.call(nominalOverrides, key);
                   const effKet = getEffectiveKeterangan(row);
 
                   return (
@@ -933,7 +1009,7 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
                       key={row.daiId}
                       style={isChecked ? { backgroundColor: 'var(--accent-soft)' } : undefined}
                     >
-                      <td className="py-2.5 px-3 text-center">
+                      <td className="py-2.5 px-3 text-center align-top pt-3.5">
                         <input
                           type="checkbox"
                           checked={isChecked}
@@ -942,19 +1018,28 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
                           className="h-4 w-4 rounded cursor-pointer accent-emerald-600"
                         />
                       </td>
-                      <td className="py-2.5 px-2 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
+                      <td
+                        className="py-2.5 px-2 text-center align-top pt-3.5 tabular-nums font-semibold"
+                        style={{ color: 'var(--text-muted)' }}
+                      >
                         {pagination.startIndex + idx + 1}
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3 align-top pt-3">
                         <button
                           type="button"
                           onClick={() => toggleRow(row.daiId)}
                           className="text-left cursor-pointer group"
                         >
-                          <div className="font-bold group-hover:underline" style={{ color: 'var(--text-primary)' }}>
+                          <div
+                            className="font-bold group-hover:underline"
+                            style={{ color: 'var(--text-primary)' }}
+                          >
                             {row.namaDai}
                           </div>
-                          <div className="text-[10px] flex flex-wrap items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+                          <div
+                            className="text-[10px] flex flex-wrap items-center gap-1.5 mt-0.5"
+                            style={{ color: 'var(--text-muted)' }}
+                          >
                             <span className="font-mono-code">{row.daiId}</span>
                             {row.terminLabel && (
                               <span className="rounded px-1.5 py-0.2 bg-sky-500/12 text-sky-700 dark:text-sky-300 font-semibold">
@@ -965,7 +1050,7 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
                           </div>
                         </button>
                       </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
+                      <td className="py-2.5 px-3 whitespace-nowrap align-top pt-3.5">
                         {norek ? (
                           <span className="inline-flex items-center gap-1 font-mono-code text-xs font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
                             <CreditCard className="h-3.5 w-3.5 shrink-0" />
@@ -978,58 +1063,146 @@ export const PenyaluranAjuanTab: React.FC<PenyaluranAjuanTabProps> = ({
                           </span>
                         )}
                       </td>
-                      <td className="py-2.5 px-3 text-right whitespace-nowrap tabular-nums">
-                        <div className="font-bold" style={{ color: row.kafalahBelumTersalurkan > 0 ? '#b45309' : 'var(--text-muted)' }}>
+                      <td className="py-2.5 px-3 text-right whitespace-nowrap tabular-nums align-top pt-3">
+                        <div
+                          className="font-bold"
+                          style={{
+                            color: row.kafalahBelumTersalurkan > 0 ? '#b45309' : 'var(--text-muted)',
+                          }}
+                        >
                           Sisa: {formatRupiah(row.kafalahBelumTersalurkan)}
                         </div>
-                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                          Tagihan: {formatRupiah(row.tanggunganDpp)} · Masuk: {formatRupiah(row.kafalahDisalurkan)}
+                        <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          Tagihan: {formatRupiah(row.tanggunganDpp)} · Masuk:{' '}
+                          {formatRupiah(row.kafalahDisalurkan)}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3">
-                        <div className="flex items-center gap-1.5">
-                          <div className="relative flex-1 min-w-[130px]">
-                            <span
-                              className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold pointer-events-none"
-                              style={{ color: 'var(--text-muted)' }}
-                            >
-                              Rp
-                            </span>
-                            <NumericInput
-                              value={effNominal}
-                              min={0}
-                              formatThousands
-                              emptyFallback={0}
-                              onValueChange={(v) => {
-                                setNominalOverrides((prev) => ({ ...prev, [key]: v }));
-                                if (!isChecked && v > 0) {
-                                  setSelectedIds((prev) => new Set(prev).add(key));
-                                }
-                              }}
-                              className="input-field w-full pl-8 pr-2 py-1.5 text-xs font-bold tabular-nums"
-                              aria-label={`Nominal diajukan untuk ${row.namaDai}`}
-                            />
+                      <td className="py-2.5 px-3 align-top">
+                        <div className="space-y-1.5">
+                          {/* Pilihan Mode Nominal khusus Dai ini */}
+                          <div
+                            className="inline-grid grid-cols-3 rounded-lg border p-0.5 gap-0.5 w-full"
+                            style={{
+                              borderColor: 'var(--border-subtle)',
+                              backgroundColor: 'var(--bg-surface-muted)',
+                            }}
+                          >
+                            {(
+                              [
+                                { id: 'full' as const, label: 'Full', icon: Wallet },
+                                { id: 'percent' as const, label: 'Persen', icon: Percent },
+                                { id: 'manual' as const, label: 'Manual', icon: Banknote },
+                              ]
+                            ).map((opt) => {
+                              const Icon = opt.icon;
+                              const isActive = cfg.mode === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => setDaiMode(row, opt.id)}
+                                  className="inline-flex items-center justify-center gap-1 rounded-md px-2 py-1 text-[11px] font-bold transition-all cursor-pointer"
+                                  style={
+                                    isActive
+                                      ? {
+                                          backgroundColor: 'var(--bg-surface)',
+                                          color: 'var(--accent-primary)',
+                                          boxShadow: '0 1px 2px rgba(0,0,0,0.08)',
+                                        }
+                                      : {
+                                          color: 'var(--text-muted)',
+                                        }
+                                  }
+                                >
+                                  <Icon className="h-3 w-3 shrink-0" />
+                                  <span>{opt.label}</span>
+                                </button>
+                              );
+                            })}
                           </div>
-                          {isOverridden && (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setNominalOverrides((prev) => {
-                                  const next = { ...prev };
-                                  delete next[key];
-                                  return next;
-                                })
-                              }
-                              className="p-1.5 rounded-lg border cursor-pointer shrink-0 hover:opacity-80"
-                              style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
-                              title="Kembalikan mengikuti mode otomatis"
+
+                          {/* Nilai Nominal sesuai mode yang dipilih untuk Dai ini */}
+                          {cfg.mode === 'full' && (
+                            <div
+                              className="flex items-center justify-between gap-2 rounded-lg border px-2.5 py-1.5"
+                              style={{
+                                borderColor: 'var(--border-subtle)',
+                                backgroundColor: 'var(--bg-surface)',
+                              }}
                             >
-                              <RotateCcw className="h-3 w-3" />
-                            </button>
+                              <span
+                                className="text-xs font-extrabold tabular-nums"
+                                style={{ color: 'var(--text-primary)' }}
+                              >
+                                {formatRupiah(effNominal)}
+                              </span>
+                              <span
+                                className="text-[10px] font-semibold"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                100% sisa
+                              </span>
+                            </div>
+                          )}
+
+                          {cfg.mode === 'percent' && (
+                            <div className="flex items-center gap-2">
+                              <div className="relative w-24 shrink-0">
+                                <NumericInput
+                                  value={cfg.percent}
+                                  min={0}
+                                  max={100}
+                                  emptyFallback={0}
+                                  onValueChange={(v) => setDaiPercent(row, v)}
+                                  placeholder="50"
+                                  className="input-field w-full pl-2.5 pr-6 py-1.5 text-xs font-bold tabular-nums"
+                                  aria-label={`Persentase nominal untuk ${row.namaDai}`}
+                                />
+                                <span
+                                  className="absolute right-2 top-1/2 -translate-y-1/2 text-[11px] font-bold pointer-events-none"
+                                  style={{ color: 'var(--text-muted)' }}
+                                >
+                                  %
+                                </span>
+                              </div>
+                              <div
+                                className="flex-1 rounded-lg border px-2.5 py-1.5 text-right text-xs font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400 truncate"
+                                style={{
+                                  borderColor: 'var(--border-subtle)',
+                                  backgroundColor: 'var(--bg-surface)',
+                                }}
+                                title={`Hasil ${cfg.percent}% dari ${
+                                  percentBase === 'tagihan' ? 'Tagihan Lajnah' : 'Sisa Tagihan'
+                                }: ${formatRupiah(effNominal)}`}
+                              >
+                                {formatRupiah(effNominal)}
+                              </div>
+                            </div>
+                          )}
+
+                          {cfg.mode === 'manual' && (
+                            <div className="relative">
+                              <span
+                                className="absolute left-2.5 top-1/2 -translate-y-1/2 text-[11px] font-bold pointer-events-none"
+                                style={{ color: 'var(--text-muted)' }}
+                              >
+                                Rp
+                              </span>
+                              <NumericInput
+                                value={cfg.manualAmount}
+                                min={0}
+                                formatThousands
+                                emptyFallback={0}
+                                onValueChange={(v) => setDaiManualAmount(row, v)}
+                                placeholder="Ketik nominal..."
+                                className="input-field w-full pl-8 pr-2.5 py-1.5 text-xs font-bold tabular-nums"
+                                aria-label={`Nominal manual untuk ${row.namaDai}`}
+                              />
+                            </div>
                           )}
                         </div>
                       </td>
-                      <td className="py-2.5 px-3">
+                      <td className="py-2.5 px-3 align-top pt-3">
                         <input
                           type="text"
                           value={effKet}
