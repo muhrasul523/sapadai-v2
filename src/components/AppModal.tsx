@@ -61,7 +61,7 @@ export const AppModal: React.FC<AppModalProps> = ({
     <>
       {!hideHeader && (
         <div
-          className="px-5 py-3.5 border-b flex items-start justify-between gap-3 shrink-0"
+          className="px-4 sm:px-5 py-3 border-b flex items-start justify-between gap-3 shrink-0"
           style={{ borderColor: 'var(--border-subtle)' }}
         >
           <div className="flex items-center gap-3 min-w-0">
@@ -95,11 +95,11 @@ export const AppModal: React.FC<AppModalProps> = ({
         </div>
       )}
 
-      <div className="px-5 py-4 overflow-y-auto flex-1 min-h-0">{children}</div>
+      <div className="px-4 sm:px-5 py-3.5 overflow-y-auto flex-1 min-h-0">{children}</div>
 
       {footer && (
         <div
-          className="px-5 py-3 border-t flex flex-wrap items-center justify-end gap-2 shrink-0"
+          className="px-4 sm:px-5 py-2.5 border-t flex flex-wrap items-center justify-end gap-2 shrink-0"
           style={{
             borderColor: 'var(--border-subtle)',
             backgroundColor: 'var(--bg-popover)',
@@ -119,7 +119,7 @@ export const AppModal: React.FC<AppModalProps> = ({
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.18, ease: SMOOTH_EASE }}
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-3 sm:p-5 backdrop-blur-xs"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-2.5 sm:p-4 backdrop-blur-xs"
           role="dialog"
           aria-modal="true"
           onMouseDown={(e) => {
@@ -131,13 +131,13 @@ export const AppModal: React.FC<AppModalProps> = ({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 10, scale: 0.97 }}
             transition={{ duration: 0.22, ease: SMOOTH_EASE }}
-            className={`surface-card w-full ${maxWidthClass} max-h-[88vh] flex flex-col overflow-hidden shadow-2xl`}
+            className={`surface-card w-full ${maxWidthClass} max-h-[90vh] flex flex-col overflow-hidden shadow-2xl`}
             style={{ backgroundColor: 'var(--bg-popover)' }}
           >
             {onSubmit ? (
               <form
                 onSubmit={onSubmit}
-                className="flex flex-col max-h-[88vh] min-h-0"
+                className="flex flex-col max-h-[90vh] min-h-0"
               >
                 {innerContent}
               </form>

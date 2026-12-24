@@ -32,6 +32,11 @@ import { UnifiedFilterBar, type UnifiedFilterField } from '../components/Unified
 import { NumericInput } from '../components/NumericInput';
 import { SmartLoader } from '../components/SmartLoader';
 import { apiService } from '../services/apiService';
+import {
+  buildKabupatenCodeMap,
+  compareKabupatenByCode,
+  compareProvinsiByCode,
+} from '../services/wilayahService';
 import type {
   AuthRole,
   KinerjaInitData,
@@ -345,26 +350,38 @@ export const KisahCeritaModule: React.FC<KisahCeritaModuleProps> = ({
     }));
   }, [kisahSettings.kategoriKisah, allEntries]);
 
+  const kabupatenCodeMap = useMemo(() => buildKabupatenCodeMap(scopedUsers), [scopedUsers]);
+
   const provinceOptions = useMemo(() => {
     const counts = new Map<string, number>();
     allEntries.forEach((e) => {
       if (e.provinsi) counts.set(e.provinsi, (counts.get(e.provinsi) || 0) + 1);
     });
     return Array.from(counts.entries())
-      .sort((a, b) => a[0].localeCompare(b[0], 'id'))
+      .sort((a, b) => compareProvinsiByCode(a[0], b[0]))
       .map(([value, count]) => ({ value, label: value, count }));
   }, [allEntries]);
 
   const kabupatenOptions = useMemo(() => {
     const counts = new Map<string, number>();
+    const kabProvMap = new Map<string, string>();
     allEntries.forEach((e) => {
       if (selectedProvinces.length > 0 && !selectedProvinces.includes(e.provinsi)) return;
-      if (e.kabupaten) counts.set(e.kabupaten, (counts.get(e.kabupaten) || 0) + 1);
+      if (e.kabupaten) {
+        counts.set(e.kabupaten, (counts.get(e.kabupaten) || 0) + 1);
+        if (e.provinsi && !kabProvMap.has(e.kabupaten)) kabProvMap.set(e.kabupaten, e.provinsi);
+      }
     });
     return Array.from(counts.entries())
-      .sort((a, b) => a[0].localeCompare(b[0], 'id'))
+      .sort((a, b) =>
+        compareKabupatenByCode(a[0], b[0], {
+          provA: kabProvMap.get(a[0]),
+          provB: kabProvMap.get(b[0]),
+          codeMap: kabupatenCodeMap,
+        })
+      )
       .map(([value, count]) => ({ value, label: value, count }));
-  }, [allEntries, selectedProvinces]);
+  }, [allEntries, selectedProvinces, kabupatenCodeMap]);
 
   const yearOptions = useMemo(() => {
     const counts = new Map<string, number>();

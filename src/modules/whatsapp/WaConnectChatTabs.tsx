@@ -39,6 +39,7 @@ import {
 import { AppModal } from '../../components/AppModal';
 import { NumericInput } from '../../components/NumericInput';
 import { apiService } from '../../services/apiService';
+import { sortProvinsiByCode } from '../../services/wilayahService';
 import type {
   AuthRole,
   KelompokDai,
@@ -1818,7 +1819,7 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
     users.forEach((u) => {
       if (u.provinsiPenempatan) set.add(u.provinsiPenempatan);
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b));
+    return sortProvinsiByCode(Array.from(set));
   }, [users]);
 
   const singleOptions = useMemo(() => {

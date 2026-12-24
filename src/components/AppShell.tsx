@@ -1223,7 +1223,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           <MobileInstallBanner />
 
           {/* Active Module Viewport — Dimaksimalkan ~98% lebar layar dengan margin tipis proporsional */}
-          <main className="flex-1 px-2 sm:px-3 lg:px-4 py-3 pb-24 lg:pb-6 w-full max-w-[99%] mx-auto">
+          <main className="flex-1 px-2 sm:px-3 lg:px-4 py-2.5 pb-20 lg:pb-5 w-full max-w-full mx-auto">
             {children}
           </main>
         </div>

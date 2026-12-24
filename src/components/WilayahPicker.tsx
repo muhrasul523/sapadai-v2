@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, MapPin, Search, X } from 'lucide-react';
 import {
+  compareWilayahCode,
   getUnitLocationMode,
   wilayahService,
   type WilayahKecamatan,
@@ -353,11 +354,13 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
 
   const provOptions = useMemo<SearchableOption[]>(() => {
     if (!master) return [];
-    return master.provinsi.map((p) => ({
-      value: p.id,
-      label: p.nama,
-      sublabel: `${p.id} · ${p.pulau}`,
-    }));
+    return [...master.provinsi]
+      .sort((a, b) => compareWilayahCode(a.id, b.id))
+      .map((p) => ({
+        value: p.id,
+        label: p.nama,
+        sublabel: `${p.id} · ${p.pulau}`,
+      }));
   }, [master]);
 
   const kabOptions = useMemo<SearchableOption[]>(() => {
@@ -366,11 +369,13 @@ export const WilayahPicker: React.FC<WilayahPickerProps> = ({
       mode === 'full' && value.provId
         ? master.kabupaten.filter((k) => k.provId === value.provId)
         : master.kabupaten;
-    return list.map((k) => ({
-      value: k.id,
-      label: k.nama,
-      sublabel: `${k.prov} (${k.id})`,
-    }));
+    return [...list]
+      .sort((a, b) => compareWilayahCode(a.id, b.id))
+      .map((k) => ({
+        value: k.id,
+        label: k.nama,
+        sublabel: `${k.prov} (${k.id})`,
+      }));
   }, [master, mode, value.provId]);
 
   // Nationwide Kecamatan Autocomplete options (filtered smoothly on query)

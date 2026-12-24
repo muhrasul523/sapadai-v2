@@ -604,3 +604,318 @@ export function inferUnitFromCodeLevel(
   return gender === 'P' ? 'MWD' : 'DPD';
 }
 
+/* ============================================================================
+   PENGURUTAN WILAYAH BERDASARKAN KODE WILAYAH RESMI (BUKAN ABJAD)
+   Sesuai standar kode wilayah Indonesia / wilayah-master.json (10..70, 11..96)
+   ============================================================================ */
+
+const OFFICIAL_PULAU_CODE_MAP: Record<string, string> = {
+  sumatera: '10',
+  sumatra: '10',
+  jawa: '20',
+  'bali nusa': '30',
+  'bali-nusa': '30',
+  'bali nusa tenggara': '30',
+  'nusa tenggara': '30',
+  kalimantan: '40',
+  sulawesi: '50',
+  maluku: '60',
+  papua: '70',
+  pusat: '99',
+};
+
+const OFFICIAL_PROVINSI_CODE_MAP: Record<string, string> = {
+  aceh: '11',
+  'nanggroe aceh darussalam': '11',
+  nad: '11',
+  'sumatera utara': '12',
+  'sumatra utara': '12',
+  sumut: '12',
+  'sumatera barat': '13',
+  'sumatra barat': '13',
+  sumbar: '13',
+  riau: '14',
+  jambi: '15',
+  'sumatera selatan': '16',
+  'sumatra selatan': '16',
+  sumsel: '16',
+  bengkulu: '17',
+  lampung: '18',
+  'kepulauan bangka belitung': '19',
+  'kep bangka belitung': '19',
+  'bangka belitung': '19',
+  babel: '19',
+  'kepulauan riau': '21',
+  'kep riau': '21',
+  kepri: '21',
+  'dki jakarta': '31',
+  jakarta: '31',
+  'jawa barat': '32',
+  jabar: '32',
+  'jawa tengah': '33',
+  jateng: '33',
+  'di yogyakarta': '34',
+  'd i yogyakarta': '34',
+  'daerah istimewa yogyakarta': '34',
+  yogyakarta: '34',
+  diy: '34',
+  'jawa timur': '35',
+  jatim: '35',
+  banten: '36',
+  bali: '51',
+  'nusa tenggara barat': '52',
+  ntb: '52',
+  'nusa tenggara timur': '53',
+  ntt: '53',
+  'kalimantan barat': '61',
+  kalbar: '61',
+  'kalimantan tengah': '62',
+  kalteng: '62',
+  'kalimantan selatan': '63',
+  kalsel: '63',
+  'kalimantan timur': '64',
+  kaltim: '64',
+  'kalimantan utara': '65',
+  kaltara: '65',
+  'sulawesi utara': '71',
+  sulut: '71',
+  'sulawesi tengah': '72',
+  sulteng: '72',
+  'sulawesi selatan': '73',
+  sulsel: '73',
+  'sulawesi tenggara': '74',
+  sultra: '74',
+  gorontalo: '75',
+  'sulawesi barat': '76',
+  sulbar: '76',
+  maluku: '81',
+  'maluku utara': '82',
+  malut: '82',
+  papua: '91',
+  'papua barat': '92',
+  'papua selatan': '93',
+  'papua tengah': '94',
+  'papua pegunungan': '95',
+  'papua barat daya': '96',
+  pusat: '99',
+  dpp: '99',
+  mwp: '99',
+  'kantor pusat': '99',
+};
+
+function normalizeRegionLookupKey(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/^(prov\.?|provinsi|dpw|mww)\s+/i, '')
+    .replace(/[.,()\-_/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeKabLookupKey(raw: string): string {
+  return String(raw || '')
+    .toLowerCase()
+    .replace(/^(kab\.?|kabupaten|kota\s+adm\.?|kota|dpd|mwd)\s+/i, '')
+    .replace(/[.,()\-_/]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** Bandingkan 2 kode wilayah numerik bertitik (misal: "11.01" vs "73.71" vs "99.99") */
+export function compareWilayahCode(codeA: string, codeB: string): number {
+  const a = String(codeA || '').trim();
+  const b = String(codeB || '').trim();
+  if (!a && !b) return 0;
+  if (!a) return 1;
+  if (!b) return -1;
+  const partsA = a.split('.').map((p) => Number.parseInt(p, 10));
+  const partsB = b.split('.').map((p) => Number.parseInt(p, 10));
+  const maxLen = Math.max(partsA.length, partsB.length);
+  for (let i = 0; i < maxLen; i++) {
+    const va = Number.isFinite(partsA[i]) ? partsA[i] : 0;
+    const vb = Number.isFinite(partsB[i]) ? partsB[i] : 0;
+    if (va !== vb) return va - vb;
+  }
+  return a.localeCompare(b, 'id', { numeric: true });
+}
+
+/** Ambil kode Pulau resmi ("10".."70", atau "999" jika tidak dikenali) */
+export function getPulauCode(name: string): string {
+  const norm = normalizeRegionLookupKey(name);
+  if (!norm || norm === 'lainnya' || norm === 'belum diatur' || norm === 'belum diisi') return '999';
+  if (OFFICIAL_PULAU_CODE_MAP[norm]) return OFFICIAL_PULAU_CODE_MAP[norm];
+  if (cachedMaster) {
+    const found = cachedMaster.pulau.find((p) => normalizeRegionLookupKey(p.nama) === norm);
+    if (found?.id) return found.id;
+  }
+  return '998';
+}
+
+export function comparePulauByCode(a: string, b: string): number {
+  const ca = getPulauCode(a);
+  const cb = getPulauCode(b);
+  const cmp = compareWilayahCode(ca, cb);
+  return cmp !== 0 ? cmp : String(a || '').localeCompare(String(b || ''), 'id');
+}
+
+export function sortPulauByCode(list: string[]): string[] {
+  return [...list].sort(comparePulauByCode);
+}
+
+/** Ambil kode Provinsi resmi ("11".."96", "99" Pusat, atau "999" jika tidak dikenali) */
+export function getProvinsiCode(name: string): string {
+  const raw = String(name || '').trim();
+  if (!raw) return '999';
+  const norm = normalizeRegionLookupKey(raw);
+  if (
+    !norm ||
+    norm === 'lainnya' ||
+    norm === 'belum diatur' ||
+    norm === 'belum diisi' ||
+    norm === 'tanpa provinsi'
+  ) {
+    return '999';
+  }
+  if (OFFICIAL_PROVINSI_CODE_MAP[norm]) return OFFICIAL_PROVINSI_CODE_MAP[norm];
+  if (cachedMaster) {
+    const found = cachedMaster.provinsi.find((p) => normalizeRegionLookupKey(p.nama) === norm);
+    if (found?.id) return found.id;
+  }
+  // Jika pengguna menuliskan kode di depan nama (misal "73 Sulawesi Selatan")
+  const leadingCode = raw.match(/^(\d{2})(?:\b|\.)/);
+  if (leadingCode) return leadingCode[1];
+  return '998';
+}
+
+export function compareProvinsiByCode(a: string, b: string): number {
+  const ca = getProvinsiCode(a);
+  const cb = getProvinsiCode(b);
+  const cmp = compareWilayahCode(ca, cb);
+  return cmp !== 0 ? cmp : String(a || '').localeCompare(String(b || ''), 'id');
+}
+
+export function sortProvinsiByCode(list: string[]): string[] {
+  return [...list].sort(compareProvinsiByCode);
+}
+
+/**
+ * Bangun peta kode Kabupaten/Kota dari daftar akun pengguna (memanfaatkan field `idWilayah`)
+ * agar pengurutan Kabupaten tetap akurat sesuai kode wilayah meskipun master JSON belum dimuat.
+ */
+export function buildKabupatenCodeMap(
+  users: Array<Pick<UserAccount, 'idWilayah' | 'kabupatenPenempatan' | 'provinsiPenempatan'>>
+): Map<string, string> {
+  const map = new Map<string, string>();
+  for (const u of users) {
+    const kab = String(u.kabupatenPenempatan || '').trim();
+    if (!kab) continue;
+    const parsed = parseWilayahCodeInput(u.idWilayah || '');
+    const code = parsed.kabId || (parsed.provId ? `${parsed.provId}.99` : '');
+    if (!code) continue;
+    const normKab = normalizeKabLookupKey(kab);
+    const exactKab = kab.toLowerCase();
+    const provNorm = normalizeRegionLookupKey(u.provinsiPenempatan || '');
+    if (provNorm) {
+      map.set(`${provNorm}::${exactKab}`, code);
+      if (normKab) map.set(`${provNorm}::${normKab}`, code);
+    }
+    if (!map.has(exactKab)) map.set(exactKab, code);
+    if (normKab && !map.has(normKab)) map.set(normKab, code);
+  }
+  return map;
+}
+
+/** Ambil kode Kabupaten/Kota resmi ("11.01".."96.71", atau fallback kode provinsi + ".99") */
+export function getKabupatenCode(
+  kabName: string,
+  provName?: string,
+  userCodeMap?: Map<string, string>
+): string {
+  const rawKab = String(kabName || '').trim();
+  if (!rawKab) return '999.99';
+  const exactKab = rawKab.toLowerCase();
+  const normKab = normalizeKabLookupKey(rawKab);
+  if (
+    !normKab ||
+    normKab === 'lainnya' ||
+    normKab === 'belum diatur' ||
+    normKab === 'belum diisi'
+  ) {
+    const pCode = provName ? getProvinsiCode(provName) : '999';
+    return `${pCode}.99`;
+  }
+
+  const provNorm = provName ? normalizeRegionLookupKey(provName) : '';
+  const provCode = provName ? getProvinsiCode(provName) : '';
+
+  // 1. Cek cached wilayah-master.json (sumber kode Kemendagri terlengkap)
+  if (cachedMaster) {
+    const candidates = provCode && provCode !== '998' && provCode !== '999'
+      ? cachedMaster.kabupaten.filter((k) => k.provId === provCode)
+      : cachedMaster.kabupaten;
+    const exactHit = candidates.find((k) => k.nama.toLowerCase() === exactKab);
+    if (exactHit?.id) return exactHit.id;
+    const normHit = candidates.find((k) => normalizeKabLookupKey(k.nama) === normKab);
+    if (normHit?.id) return normHit.id;
+  }
+
+  // 2. Cek peta kode dari data pengguna (idWilayah)
+  if (userCodeMap) {
+    if (provNorm) {
+      const hitExact = userCodeMap.get(`${provNorm}::${exactKab}`);
+      if (hitExact) return hitExact;
+      const hitNorm = userCodeMap.get(`${provNorm}::${normKab}`);
+      if (hitNorm) return hitNorm;
+    }
+    const directExact = userCodeMap.get(exactKab);
+    if (directExact) return directExact;
+    const directNorm = userCodeMap.get(normKab);
+    if (directNorm) return directNorm;
+  }
+
+  // 3. Fallback ke kode provinsi jika tersedia
+  if (provCode && provCode !== '998' && provCode !== '999') {
+    return `${provCode}.98`;
+  }
+  return '998.98';
+}
+
+export function compareKabupatenByCode(
+  aName: string,
+  bName: string,
+  opts?: { provA?: string; provB?: string; codeMap?: Map<string, string> }
+): number {
+  const ca = getKabupatenCode(aName, opts?.provA, opts?.codeMap);
+  const cb = getKabupatenCode(bName, opts?.provB, opts?.codeMap);
+  const cmp = compareWilayahCode(ca, cb);
+  return cmp !== 0 ? cmp : String(aName || '').localeCompare(String(bName || ''), 'id');
+}
+
+export function sortKabupatenByCode(
+  list: string[],
+  codeMap?: Map<string, string>
+): string[] {
+  return [...list].sort((a, b) => compareKabupatenByCode(a, b, { codeMap }));
+}
+
+/** Pembanding fleksibel untuk nama wilayah (bisa berupa Provinsi, Kabupaten, atau Pulau) */
+export function compareWilayahNameByCode(
+  a: string,
+  b: string,
+  codeMap?: Map<string, string>
+): number {
+  const pa = getProvinsiCode(a);
+  const pb = getProvinsiCode(b);
+  const aIsProv = pa !== '998' && pa !== '999';
+  const bIsProv = pb !== '998' && pb !== '999';
+  if (aIsProv || bIsProv) {
+    const cmp = compareWilayahCode(pa, pb);
+    if (cmp !== 0) return cmp;
+  }
+  const ka = getKabupatenCode(a, undefined, codeMap);
+  const kb = getKabupatenCode(b, undefined, codeMap);
+  const cmpKab = compareWilayahCode(ka, kb);
+  return cmpKab !== 0 ? cmpKab : String(a || '').localeCompare(String(b || ''), 'id');
+}
+
+

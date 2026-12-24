@@ -41,6 +41,7 @@ import {
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
 import { PenyaluranAjuanTab } from './PenyaluranAjuanTab';
+import { sortProvinsiByCode } from '../services/wilayahService';
 import type {
   AuthRole,
   KafalahPenyaluranItem,
@@ -563,7 +564,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
     calculatedRows.forEach((r) => {
       if (r.provinsiPenempatan) set.add(r.provinsiPenempatan);
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+    return sortProvinsiByCode(Array.from(set));
   }, [calculatedRows]);
 
   // Filter rows
@@ -2250,7 +2251,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                   onToggle={handleToggleSort}
                   align="center"
                 />
-                <th className="py-3 px-4 text-right font-semibold whitespace-nowrap">Aksi</th>
+                <th className="py-3 px-3 text-center font-semibold whitespace-nowrap w-[220px]">Aksi</th>
               </tr>
             </thead>
             <tbody>
@@ -2404,25 +2405,25 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                           </span>
                         </div>
                       </td>
-                      <td className="py-3 px-4 text-right whitespace-nowrap">
-                        <div className="inline-flex items-center justify-end gap-1.5">
+                      <td className="py-2.5 px-3 text-center whitespace-nowrap">
+                        <div className="inline-grid grid-cols-[96px_96px] items-center gap-1.5">
                           <button
                             type="button"
                             onClick={() => openNewDisbursementModal(row)}
-                            className="inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold cursor-pointer transition-colors"
+                            className="inline-flex w-full items-center justify-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold cursor-pointer transition-colors whitespace-nowrap"
                             style={{
                               backgroundColor: 'var(--accent-primary)',
                               color: '#ffffff',
                             }}
                             title="Catat Penyaluran Kafalah"
                           >
-                            <Plus className="h-3 w-3" />
+                            <Plus className="h-3 w-3 shrink-0" />
                             <span>Salurkan</span>
                           </button>
                           <button
                             type="button"
                             onClick={() => setDetailDaiId(row.daiId)}
-                            className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1.5 text-[11px] font-semibold cursor-pointer transition-colors hover:opacity-85"
+                            className="inline-flex w-full items-center justify-center gap-1.5 rounded-lg border px-2 py-1.5 text-[11px] font-semibold cursor-pointer transition-colors hover:opacity-85 whitespace-nowrap"
                             style={{
                               backgroundColor: 'var(--bg-surface)',
                               borderColor: 'var(--border-subtle)',
@@ -2433,7 +2434,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                             <span>Rincian</span>
                             {row.disbursementItems.length > 0 && (
                               <span
-                                className="px-1.5 py-0.2 rounded text-[10px] font-bold tabular-nums"
+                                className="inline-flex items-center justify-center min-w-[18px] px-1 py-0.2 rounded text-[10px] font-bold tabular-nums"
                                 style={{
                                   backgroundColor: 'var(--accent-primary-soft)',
                                   color: 'var(--accent-primary)',

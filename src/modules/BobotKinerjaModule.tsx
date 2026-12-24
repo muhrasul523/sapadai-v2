@@ -27,7 +27,13 @@ import {
   useTablePagination,
   type SortDirection,
 } from '../components/DataTableControls';
-import { wilayahService, type WilayahProvinsi } from '../services/wilayahService';
+import {
+  compareProvinsiByCode,
+  comparePulauByCode,
+  sortPulauByCode,
+  wilayahService,
+  type WilayahProvinsi,
+} from '../services/wilayahService';
 import { NumericInput } from '../components/NumericInput';
 import { SmartLoader } from '../components/SmartLoader';
 import type {
@@ -576,8 +582,8 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
     });
 
     const configuredCount = allList.filter((r) => r.nominal > 0).length;
-    const uniquePulau = Array.from(new Set(allList.map((r) => r.pulau).filter(Boolean))).sort((a, b) =>
-      a.localeCompare(b, 'id')
+    const uniquePulau = sortPulauByCode(
+      Array.from(new Set(allList.map((r) => r.pulau).filter(Boolean)))
     );
 
     const q = wilayahSearch.trim().toLowerCase();
@@ -598,14 +604,14 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
       const factor = wilayahSort.dir === 'asc' ? 1 : -1;
       filtered.sort((a, b) => {
         let cmp = 0;
-        if (wilayahSort.key === 'nama') cmp = a.nama.localeCompare(b.nama, 'id', { sensitivity: 'base' });
-        else if (wilayahSort.key === 'pulau') cmp = a.pulau.localeCompare(b.pulau, 'id', { sensitivity: 'base' });
+        if (wilayahSort.key === 'nama') cmp = compareProvinsiByCode(a.nama, b.nama);
+        else if (wilayahSort.key === 'pulau') cmp = comparePulauByCode(a.pulau, b.pulau);
         else if (wilayahSort.key === 'jmlSdm') cmp = a.jmlSdm - b.jmlSdm;
         else if (wilayahSort.key === 'nominal') cmp = a.nominal - b.nominal;
-        return cmp !== 0 ? cmp * factor : a.nama.localeCompare(b.nama, 'id');
+        return cmp !== 0 ? cmp * factor : compareProvinsiByCode(a.nama, b.nama);
       });
     } else {
-      filtered.sort((a, b) => a.nama.localeCompare(b.nama, 'id'));
+      filtered.sort((a, b) => compareProvinsiByCode(a.nama, b.nama));
     }
 
     return {
@@ -1029,11 +1035,11 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                     );
                   })}
                 </tbody>
-                <tfoot>
+                <tfoot className="sticky bottom-0 z-20">
                   <tr
                     className="border-t-2 font-extrabold"
                     style={{
-                      backgroundColor: 'var(--accent-soft)',
+                      backgroundColor: 'color-mix(in srgb, var(--accent-primary) 11%, var(--bg-popover))',
                       borderColor: 'var(--accent-primary)',
                       color: 'var(--text-primary)',
                     }}
@@ -1391,12 +1397,12 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
                   );
                 })}
               </tbody>
-              <tfoot>
+              <tfoot className="sticky bottom-0 z-20">
                 <tr
                   className="border-t-2 font-extrabold"
                   style={{
-                    backgroundColor: 'rgba(245,158,11,0.10)',
-                    borderColor: 'rgba(245,158,11,0.45)',
+                    backgroundColor: 'color-mix(in srgb, #f59e0b 14%, var(--bg-popover))',
+                    borderColor: 'rgba(245,158,11,0.55)',
                     color: 'var(--text-primary)',
                   }}
                 >

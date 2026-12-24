@@ -1333,7 +1333,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
               role="dialog"
               aria-modal="true"
               aria-label="Filter Data Lanjutan"
-              className="ufb-modal-card w-full max-w-2xl rounded-2xl border shadow-2xl flex flex-col max-h-[86vh]"
+              className="ufb-modal-card w-full max-w-2xl rounded-2xl border shadow-2xl flex flex-col max-h-[90vh]"
               style={{
                 backgroundColor: 'var(--bg-popover, var(--bg-surface))',
                 borderColor: 'var(--border-subtle)',
@@ -1342,7 +1342,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
             >
               {/* Modal Header */}
               <div
-                className="px-5 py-3.5 border-b flex items-center justify-between gap-3 shrink-0"
+                className="px-4 sm:px-5 py-3 border-b flex items-center justify-between gap-3 shrink-0"
                 style={{ borderColor: 'var(--border-subtle)' }}
               >
                 <div className="flex items-center gap-2.5 min-w-0">
@@ -1378,168 +1378,197 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                 </button>
               </div>
 
-              {/* Modal Body — Rapi 2 Kolom + Multi-Select berbentuk Dropdown Checklist */}
-              <div className="p-5 overflow-y-auto space-y-4">
-                {nonMultiModalFields.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    {nonMultiModalFields.map((field) => {
-                      if (field.type === 'segmented') {
-                        return (
-                          <div key={field.id} className="space-y-1.5">
-                            <label
-                              className="block text-[11px] font-bold tracking-wide"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              {field.label}
-                            </label>
-                            <div
-                              className="flex flex-wrap items-center gap-1 rounded-lg border p-1"
-                              style={{
-                                backgroundColor: 'var(--bg-surface-muted)',
-                                borderColor: 'var(--border-subtle)',
-                              }}
-                            >
-                              {field.options.map((opt) => {
-                                const active = field.value === opt.value;
-                                return (
-                                  <button
-                                    key={opt.value}
-                                    type="button"
-                                    onClick={() => field.onChange(opt.value)}
-                                    className="flex-1 min-w-fit px-2.5 py-1.5 rounded-md text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap"
-                                    style={{
-                                      backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
-                                      color: active
-                                        ? 'var(--accent-on-primary, #ffffff)'
-                                        : 'var(--text-secondary)',
-                                    }}
-                                  >
-                                    {opt.label}
-                                    {typeof opt.count === 'number' && (
-                                      <span className="ml-1 opacity-75 tabular-nums">({opt.count})</span>
-                                    )}
-                                  </button>
-                                );
-                              })}
-                            </div>
-                          </div>
-                        );
-                      }
+              {/* Modal Body — Tata letak padat & proporsional tanpa ruang kosong berlebih */}
+              <div className="p-4 sm:p-5 overflow-y-auto space-y-3.5">
+                {nonMultiModalFields.length > 0 && (() => {
+                  const fullWidthFields = nonMultiModalFields.filter(
+                    (f) => f.type === 'segmented' && f.options.length > 4
+                  );
+                  const compactFields = nonMultiModalFields.filter(
+                    (f) => !(f.type === 'segmented' && f.options.length > 4)
+                  );
+                  const orderedModalFields = [
+                    ...compactFields.map((field, idx) => ({
+                      field,
+                      fullSpan:
+                        compactFields.length % 2 === 1 && idx === compactFields.length - 1,
+                    })),
+                    ...fullWidthFields.map((field) => ({
+                      field,
+                      fullSpan: true,
+                    })),
+                  ];
 
-                      if (field.type === 'select') {
-                        const active = isFieldActive(field);
-                        return (
-                          <div key={field.id} className="space-y-1.5">
-                            <label
-                              htmlFor={`ufb-modal-${field.id}`}
-                              className="block text-[11px] font-bold tracking-wide"
-                              style={{ color: 'var(--text-secondary)' }}
-                            >
-                              {field.label}
-                            </label>
-                            <SearchableSelectDropdown
-                              id={`ufb-modal-${field.id}`}
-                              ariaLabel={field.label}
-                              value={field.value}
-                              options={field.options}
-                              onChange={field.onChange}
-                              isActive={active}
-                              placeholder={field.placeholder || `Ketik cari ${field.label.toLowerCase()}...`}
-                            />
-                          </div>
-                        );
-                      }
+                  return (
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                      {orderedModalFields.map(({ field, fullSpan }) => {
+                        const spanClass = fullSpan ? 'sm:col-span-2' : '';
 
-                      if (field.type === 'switch') {
-                        return (
-                          <div key={field.id} className="space-y-1.5 flex flex-col justify-end">
-                            <button
-                              type="button"
-                              role="switch"
-                              aria-checked={field.checked}
-                              onClick={() => field.onChange(!field.checked)}
-                              className="w-full flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-all duration-150 cursor-pointer"
-                              style={{
-                                minHeight: '42px',
-                                backgroundColor: field.checked
-                                  ? 'var(--accent-soft)'
-                                  : 'var(--bg-surface-muted)',
-                                borderColor: field.checked
-                                  ? 'var(--accent-primary)'
-                                  : 'var(--border-subtle)',
-                              }}
-                            >
-                              <div className="min-w-0">
-                                <div
-                                  className="text-xs font-semibold truncate"
-                                  style={{ color: 'var(--text-primary)' }}
-                                >
-                                  {field.label}
-                                </div>
-                                {field.description && (
-                                  <div
-                                    className="text-[11px] truncate"
-                                    style={{ color: 'var(--text-muted)' }}
-                                  >
-                                    {field.description}
-                                  </div>
-                                )}
-                              </div>
-                              <span
-                                className="relative inline-flex h-5 w-9 items-center rounded-full transition-colors duration-150 shrink-0"
+                        if (field.type === 'segmented') {
+                          return (
+                            <div key={field.id} className={`space-y-1.5 ${spanClass}`}>
+                              <label
+                                className="block text-[11px] font-bold tracking-wide"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {field.label}
+                              </label>
+                              <div
+                                className="flex flex-wrap items-center gap-1 rounded-lg border p-1"
                                 style={{
+                                  backgroundColor: 'var(--bg-surface-muted)',
+                                  borderColor: 'var(--border-subtle)',
+                                }}
+                              >
+                                {field.options.map((opt) => {
+                                  const active = field.value === opt.value;
+                                  return (
+                                    <button
+                                      key={opt.value}
+                                      type="button"
+                                      onClick={() => field.onChange(opt.value)}
+                                      className="flex-1 min-w-fit px-2.5 py-1.5 rounded-md text-xs font-semibold transition-all duration-150 cursor-pointer whitespace-nowrap"
+                                      style={{
+                                        backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
+                                        color: active
+                                          ? 'var(--accent-on-primary, #ffffff)'
+                                          : 'var(--text-secondary)',
+                                      }}
+                                    >
+                                      {opt.label}
+                                      {typeof opt.count === 'number' && (
+                                        <span className="ml-1 opacity-75 tabular-nums">({opt.count})</span>
+                                      )}
+                                    </button>
+                                  );
+                                })}
+                              </div>
+                            </div>
+                          );
+                        }
+
+                        if (field.type === 'select') {
+                          const active = isFieldActive(field);
+                          return (
+                            <div key={field.id} className={`space-y-1.5 ${spanClass}`}>
+                              <label
+                                htmlFor={`ufb-modal-${field.id}`}
+                                className="block text-[11px] font-bold tracking-wide"
+                                style={{ color: 'var(--text-secondary)' }}
+                              >
+                                {field.label}
+                              </label>
+                              <SearchableSelectDropdown
+                                id={`ufb-modal-${field.id}`}
+                                ariaLabel={field.label}
+                                value={field.value}
+                                options={field.options}
+                                onChange={field.onChange}
+                                isActive={active}
+                                placeholder={field.placeholder || `Ketik cari ${field.label.toLowerCase()}...`}
+                              />
+                            </div>
+                          );
+                        }
+
+                        if (field.type === 'switch') {
+                          return (
+                            <div key={field.id} className={`space-y-1.5 flex flex-col justify-end ${spanClass}`}>
+                              <button
+                                type="button"
+                                role="switch"
+                                aria-checked={field.checked}
+                                onClick={() => field.onChange(!field.checked)}
+                                className="w-full flex items-center justify-between gap-3 rounded-lg border px-3 py-2 text-left transition-all duration-150 cursor-pointer"
+                                style={{
+                                  minHeight: '42px',
                                   backgroundColor: field.checked
+                                    ? 'var(--accent-soft)'
+                                    : 'var(--bg-surface-muted)',
+                                  borderColor: field.checked
                                     ? 'var(--accent-primary)'
                                     : 'var(--border-subtle)',
                                 }}
                               >
+                                <div className="min-w-0">
+                                  <div
+                                    className="text-xs font-semibold truncate"
+                                    style={{ color: 'var(--text-primary)' }}
+                                  >
+                                    {field.label}
+                                  </div>
+                                  {field.description && (
+                                    <div
+                                      className="text-[11px] truncate"
+                                      style={{ color: 'var(--text-muted)' }}
+                                    >
+                                      {field.description}
+                                    </div>
+                                  )}
+                                </div>
                                 <span
-                                  className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
-                                    field.checked ? 'translate-x-4.5' : 'translate-x-0.5'
-                                  }`}
-                                />
-                              </span>
-                            </button>
-                          </div>
-                        );
-                      }
+                                  className="relative inline-flex h-5 w-9 items-center rounded-full transition-colors duration-150 shrink-0"
+                                  style={{
+                                    backgroundColor: field.checked
+                                      ? 'var(--accent-primary)'
+                                      : 'var(--border-subtle)',
+                                  }}
+                                >
+                                  <span
+                                    className={`inline-block h-3.5 w-3.5 rounded-full bg-white shadow-sm transition-transform duration-150 ${
+                                      field.checked ? 'translate-x-4.5' : 'translate-x-0.5'
+                                    }`}
+                                  />
+                                </span>
+                              </button>
+                            </div>
+                          );
+                        }
 
-                      return null;
-                    })}
-                  </div>
-                )}
+                        return null;
+                      })}
+                    </div>
+                  );
+                })()}
 
                 {/* Pilihan Ganda — Berbentuk Dropdown Checklist Ringkas */}
                 {multiModalFields.length > 0 && (
                   <div
-                    className={`grid grid-cols-1 sm:grid-cols-2 gap-4 ${
-                      nonMultiModalFields.length > 0 ? 'pt-3.5 border-t' : ''
+                    className={`grid grid-cols-1 sm:grid-cols-2 gap-3.5 ${
+                      nonMultiModalFields.length > 0 ? 'pt-3 border-t' : ''
                     }`}
                     style={{ borderColor: 'var(--border-subtle)' }}
                   >
-                    {multiModalFields.map((field) => (
-                      <MultiSelectDropdownControl
-                        key={field.id}
-                        field={field}
-                        isOpen={openDropdownId === field.id}
-                        onToggleOpen={() =>
-                          setOpenDropdownId((prev) => (prev === field.id ? null : field.id))
-                        }
-                        onClose={() =>
-                          setOpenDropdownId((prev) => (prev === field.id ? null : prev))
-                        }
-                      />
-                    ))}
+                    {multiModalFields.map((field, idx) => {
+                      const isTrailingOdd =
+                        multiModalFields.length % 2 === 1 && idx === multiModalFields.length - 1;
+                      return (
+                        <div key={field.id} className={isTrailingOdd ? 'sm:col-span-2' : ''}>
+                          <MultiSelectDropdownControl
+                            field={field}
+                            isOpen={openDropdownId === field.id}
+                            onToggleOpen={() =>
+                              setOpenDropdownId((prev) => (prev === field.id ? null : field.id))
+                            }
+                            onClose={() =>
+                              setOpenDropdownId((prev) => (prev === field.id ? null : prev))
+                            }
+                          />
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
 
-                {/* Extra bottom padding so dropdowns near bottom of modal have room */}
-                {multiModalFields.length > 0 && <div className="h-12" aria-hidden="true" />}
+                {/* Ruang ekstra hanya muncul saat dropdown pilihan ganda sedang terbuka */}
+                {multiModalFields.length > 0 && openDropdownId && (
+                  <div className="h-40" aria-hidden="true" />
+                )}
               </div>
 
               {/* Modal Footer */}
               <div
-                className="px-5 py-3 border-t flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 rounded-b-2xl"
+                className="px-4 sm:px-5 py-2.5 border-t flex flex-wrap items-center justify-between gap-2 text-xs shrink-0 rounded-b-2xl"
                 style={{
                   borderColor: 'var(--border-subtle)',
                   backgroundColor: 'var(--bg-surface-muted)',
@@ -1566,7 +1595,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                     <button
                       type="button"
                       onClick={() => modalFields.forEach((f) => clearField(f))}
-                      className="btn-secondary !min-h-0 h-9 px-3 text-xs"
+                      className="btn-secondary !min-h-0 h-8 px-3 text-xs"
                     >
                       <RotateCcw className="h-3.5 w-3.5" />
                       Reset Filter
@@ -1575,7 +1604,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                   <button
                     type="button"
                     onClick={() => setModalOpen(false)}
-                    className="btn-primary !min-h-0 h-9 px-4 text-xs"
+                    className="btn-primary !min-h-0 h-8 px-4 text-xs"
                   >
                     Selesai
                   </button>

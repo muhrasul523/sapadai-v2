@@ -45,7 +45,7 @@ import {
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { SearchableSelect, type SearchableOption } from '../components/WilayahPicker';
-import { wilayahService, type WilayahMaster } from '../services/wilayahService';
+import { sortProvinsiByCode, wilayahService, type WilayahMaster } from '../services/wilayahService';
 import type {
   AuthRole,
   KafalahTanggunganCategory,
@@ -384,14 +384,14 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
     });
   }, [rules, isAdminIkhwan, isAdminMuslimah]);
 
-  // Opsi filter wilayah provinsi
+  // Opsi filter wilayah provinsi (diurutkan berdasarkan kode wilayah resmi)
   const wilayahOptions = useMemo(() => {
     const set = new Set<string>();
     directoryDai.forEach((u) => {
       const p = (u.provinsiPenempatan || '').trim();
       if (p) set.add(p);
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+    return sortProvinsiByCode(Array.from(set));
   }, [directoryDai]);
 
   // Matriks Rekap Bulanan per Dai

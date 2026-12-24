@@ -35,6 +35,7 @@ import { SortableHeader, TablePagination, useTablePagination, type SortDirection
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { NumericInput } from '../components/NumericInput';
 import { SmartLoader } from '../components/SmartLoader';
+import { sortProvinsiByCode } from '../services/wilayahService';
 import type {
   AuthRole,
   LeaveConfig,
@@ -352,7 +353,7 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
     scopedUsers.forEach((u) => {
       if (u.provinsiPenempatan) s.add(u.provinsiPenempatan);
     });
-    return Array.from(s).sort((a, b) => a.localeCompare(b, 'id'));
+    return sortProvinsiByCode(Array.from(s));
   }, [scopedUsers]);
 
   // Saldo semester Dai yang sedang login

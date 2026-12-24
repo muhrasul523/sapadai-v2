@@ -45,6 +45,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
+import { sortProvinsiByCode } from '../services/wilayahService';
 import {
   SortableHeader,
   TablePagination,
@@ -511,7 +512,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     allMonthRows.forEach((r) => {
       if (r.provinsiPenempatan) set.add(r.provinsiPenempatan);
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+    return sortProvinsiByCode(Array.from(set));
   }, [allMonthRows]);
 
   const terminOptions = useMemo(() => {
@@ -1517,11 +1518,11 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                             </tr>
                           ))}
                       </tbody>
-                      <tfoot>
+                      <tfoot className="sticky bottom-0 z-20">
                         <tr
                           className="border-t font-extrabold"
                           style={{
-                            backgroundColor: 'var(--bg-surface-muted)',
+                            backgroundColor: 'var(--bg-popover-muted)',
                             borderColor: 'var(--border-subtle)',
                           }}
                         >
@@ -3426,20 +3427,20 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                 )}
               </tbody>
               {filteredRows.length > 0 && (
-                <tfoot>
+                <tfoot className="sticky bottom-0 z-20">
                   <tr
                     className="border-t-2 font-extrabold"
                     style={{
-                      backgroundColor: 'var(--accent-soft)',
+                      backgroundColor: 'color-mix(in srgb, var(--accent-primary) 11%, var(--bg-popover))',
                       borderColor: 'var(--accent-primary)',
                       color: 'var(--text-primary)',
                     }}
                   >
                     <td
-                      className="py-3 px-3 whitespace-nowrap sticky left-0 z-20 border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                      className="py-3 px-3 whitespace-nowrap sticky left-0 z-30 border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.12)]"
                       colSpan={2}
                       style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
+                        backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-popover))',
                         borderColor: 'var(--border-subtle)',
                       }}
                     >

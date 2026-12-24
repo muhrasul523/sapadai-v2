@@ -26,6 +26,7 @@ import {
   type SortDirection,
 } from '../components/DataTableControls';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
+import { sortProvinsiByCode } from '../services/wilayahService';
 import type {
   AuthRole,
   KafalahRecord,
@@ -195,7 +196,7 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
       const p = String(h.provinsi || '').trim();
       if (p) set.add(p);
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+    return sortProvinsiByCode(Array.from(set));
   }, [candidateUsers, placementHistory]);
 
   // Hitung matriks kafalah per Dai x Bulan
@@ -1012,20 +1013,20 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
                 )}
               </tbody>
               {filteredAndSorted.length > 0 && (
-                <tfoot>
+                <tfoot className="sticky bottom-0 z-20">
                   <tr
                     className="border-t-2 font-extrabold"
                     style={{
-                      backgroundColor: 'var(--accent-soft)',
+                      backgroundColor: 'color-mix(in srgb, var(--accent-primary) 11%, var(--bg-popover))',
                       borderColor: 'var(--accent-primary)',
                       color: 'var(--text-primary)',
                     }}
                   >
                     <td
                       colSpan={2}
-                      className="py-3 px-3 whitespace-nowrap sticky left-0 z-20 border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.08)]"
+                      className="py-3 px-3 whitespace-nowrap sticky left-0 z-30 border-r shadow-[2px_0_6px_-2px_rgba(0,0,0,0.12)]"
                       style={{
-                        backgroundColor: 'var(--bg-surface-muted)',
+                        backgroundColor: 'color-mix(in srgb, var(--accent-primary) 15%, var(--bg-popover))',
                         borderColor: 'var(--border-subtle)',
                       }}
                     >

@@ -39,6 +39,11 @@ import {
 } from '../components/DataTableControls';
 import { SmartLoader } from '../components/SmartLoader';
 import { UnifiedFilterBar, type UnifiedFilterField } from '../components/UnifiedFilterBar';
+import {
+  buildKabupatenCodeMap,
+  compareKabupatenByCode,
+  compareProvinsiByCode,
+} from '../services/wilayahService';
 import type {
   AuthRole,
   KafalahPenyaluranItem,
@@ -350,17 +355,18 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
       );
     });
 
+    const kabCodeMap = buildKabupatenCodeMap(scopedUsers);
     const dir = dpwSort.dir === 'asc' ? 1 : -1;
     return [...list].sort((a, b) => {
       switch (dpwSort.key) {
         case 'provinsi':
-          return a.provinsi.localeCompare(b.provinsi, 'id') * dir;
+          return compareProvinsiByCode(a.provinsi, b.provinsi) * dir;
         case 'jumlahDpd':
           return (a.jumlahDpd - b.jumlahDpd) * dir;
         case 'totalDai':
           return (a.totalDai - b.totalDai) * dir;
         case 'daiAktif':
-          return (a.daiAktif - b.daiAktif) * dir || a.provinsi.localeCompare(b.provinsi, 'id');
+          return (a.daiAktif - b.daiAktif) * dir || compareProvinsiByCode(a.provinsi, b.provinsi);
         case 'tanggungan':
           return (a.totalTanggunganDpwDpd - b.totalTanggunganDpwDpd) * dir;
         case 'kinerja':
@@ -370,10 +376,12 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         case 'totalKafalah':
           return (a.totalKafalah - b.totalKafalah) * dir;
         default:
-          return (a.daiAktif - b.daiAktif) * dir;
+          return (a.daiAktif - b.daiAktif) * dir || compareKabupatenByCode(a.kabupaten, b.kabupaten, { provA: a.provinsi, provB: b.provinsi, codeMap: kabCodeMap });
       }
     });
-  }, [aggregation.dpwRows, searchQuery, onlyWithTanggungan, dpwSort]);
+  }, [aggregation.dpwRows, scopedUsers, searchQuery, onlyWithTanggungan, dpwSort]);
+
+  const kabupatenCodeMap = useMemo(() => buildKabupatenCodeMap(scopedUsers), [scopedUsers]);
 
   // Filter & Sort DPD
   const filteredDpdRows = useMemo(() => {
@@ -396,12 +404,21 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
     return [...list].sort((a, b) => {
       switch (dpdSort.key) {
         case 'kabupaten':
-          return a.kabupaten.localeCompare(b.kabupaten, 'id') * dir;
+          return (
+            compareKabupatenByCode(a.kabupaten, b.kabupaten, {
+              provA: a.provinsi,
+              provB: b.provinsi,
+              codeMap: kabupatenCodeMap,
+            }) * dir
+          );
         case 'provinsi':
           return (
-            a.provinsi.localeCompare(b.provinsi, 'id') * dir ||
-            b.daiAktif - a.daiAktif ||
-            a.kabupaten.localeCompare(b.kabupaten, 'id')
+            compareProvinsiByCode(a.provinsi, b.provinsi) * dir ||
+            compareKabupatenByCode(a.kabupaten, b.kabupaten, {
+              provA: a.provinsi,
+              provB: b.provinsi,
+              codeMap: kabupatenCodeMap,
+            })
           );
         case 'totalDai':
           return (a.totalDai - b.totalDai) * dir;
@@ -416,10 +433,10 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         case 'totalKafalah':
           return (a.totalKafalah - b.totalKafalah) * dir;
         default:
-          return a.provinsi.localeCompare(b.provinsi, 'id') * dir;
+          return compareProvinsiByCode(a.provinsi, b.provinsi) * dir;
       }
     });
-  }, [aggregation.dpdRows, dpdProvinceFilter, onlyWithTanggungan, searchQuery, dpdSort]);
+  }, [aggregation.dpdRows, dpdProvinceFilter, onlyWithTanggungan, searchQuery, dpdSort, kabupatenCodeMap]);
 
   // Grouped DPD per Provinsi
   const groupedDpdByProvince = useMemo(() => {
@@ -448,8 +465,8 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
 
     return Array.from(map.values()).sort(
       (a, b) =>
-        (b.dpwSummary?.daiAktif || 0) - (a.dpwSummary?.daiAktif || 0) ||
-        a.provinsi.localeCompare(b.provinsi, 'id')
+        compareProvinsiByCode(a.provinsi, b.provinsi) ||
+        (b.dpwSummary?.daiAktif || 0) - (a.dpwSummary?.daiAktif || 0)
     );
   }, [filteredDpdRows, aggregation.dpwRows]);
 
@@ -471,7 +488,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
     () =>
       aggregation.dpwRows
         .map((r) => ({ value: r.provinsi, label: `${r.provinsi} (${r.jumlahDpd} DPD)`, count: r.daiAktif }))
-        .sort((a, b) => a.value.localeCompare(b.value, 'id')),
+        .sort((a, b) => compareProvinsiByCode(a.value, b.value)),
     [aggregation.dpwRows]
   );
 

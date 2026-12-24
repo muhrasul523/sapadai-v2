@@ -48,6 +48,7 @@ import {
 } from '../components/DataTableControls';
 import { SmartLoader } from '../components/SmartLoader';
 import { SearchableSelectDropdown, UnifiedFilterBar } from '../components/UnifiedFilterBar';
+import { sortProvinsiByCode } from '../services/wilayahService';
 import type {
   AuthRole,
   KinerjaInitData,
@@ -388,7 +389,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
     scopedUsers.forEach((u) => {
       if (u.provinsiPenempatan) set.add(u.provinsiPenempatan);
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+    return sortProvinsiByCode(Array.from(set));
   }, [scopedUsers]);
 
   // Index laporan terbaru per (daiId + bulanOrdinal)

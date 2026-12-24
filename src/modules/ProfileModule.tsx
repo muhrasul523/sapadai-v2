@@ -46,6 +46,7 @@ import { SmartLoader } from '../components/SmartLoader';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { WilayahPicker } from '../components/WilayahPicker';
 import {
+  sortProvinsiByCode,
   wilayahService,
   type WilayahMaster,
   type WilayahSelection,
@@ -2320,7 +2321,7 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
       const val = String(u.provinsiPenempatan || u.profil?.domisiliProvinsi || '').trim();
       if (val) set.add(val);
     }
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+    return sortProvinsiByCode(Array.from(set));
   }, [scopedUsers]);
 
   const handleResetFilters = () => {

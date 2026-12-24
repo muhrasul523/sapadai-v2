@@ -48,6 +48,7 @@ import {
 } from '../components/DataTableControls';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { apiService } from '../services/apiService';
+import { compareWilayahNameByCode } from '../services/wilayahService';
 import type {
   AdminAccount,
   AuthRole,
@@ -2182,13 +2183,13 @@ export const KinerjaVerifikasiWorkspace: React.FC<KinerjaVerifikasiWorkspaceProp
     };
   }, [kpiBaseRows]);
 
-  // Distinct wilayah options for filter dropdown
+  // Distinct wilayah options for filter dropdown (urut kode wilayah)
   const wilayahOptions = useMemo(() => {
     const set = new Set<string>();
     kpiBaseRows.forEach((r) => {
       if (r.wilayahKey) set.add(r.wilayahKey);
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+    return Array.from(set).sort((a, b) => compareWilayahNameByCode(a, b));
   }, [kpiBaseRows]);
 
   // Filtered & sorted rows
@@ -3405,7 +3406,7 @@ export const PembagianVerifikatorPanel: React.FC<PembagianVerifikatorPanelProps>
       const w = getUserWilayahKey(u);
       if (w) set.add(w);
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+    return Array.from(set).sort((a, b) => compareWilayahNameByCode(a, b));
   }, [activeDais]);
 
   const visibleDais = useMemo(() => {

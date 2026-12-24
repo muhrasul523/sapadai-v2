@@ -1435,7 +1435,7 @@ div.overflow-auto:has(> table) {
 
 div.overflow-x-auto:has(> table):not([class*="max-h-"]),
 div.overflow-auto:has(> table):not([class*="max-h-"]) {
-  max-height: min(62vh, 640px);
+  max-height: min(68vh, 720px);
 }
 
 .table-scroll-container > table thead,
@@ -1457,6 +1457,34 @@ div.overflow-auto:has(> table) > table thead th {
 div.overflow-x-auto:has(> table) > table thead th.sticky,
 div.overflow-auto:has(> table) > table thead th.sticky {
   z-index: 30;
+}
+
+.table-scroll-container > table tfoot,
+div.overflow-x-auto:has(> table) > table tfoot,
+div.overflow-auto:has(> table) > table tfoot {
+  position: sticky;
+  bottom: 0;
+  z-index: 20;
+}
+
+.table-scroll-container > table tfoot tr,
+div.overflow-x-auto:has(> table) > table tfoot tr,
+div.overflow-auto:has(> table) > table tfoot tr {
+  box-shadow: 0 -3px 10px -3px rgba(15, 23, 42, 0.14);
+}
+
+.table-scroll-container > table tfoot td,
+div.overflow-x-auto:has(> table) > table tfoot td,
+div.overflow-auto:has(> table) > table tfoot td {
+  background-color: color-mix(in srgb, var(--accent-primary) 11%, var(--bg-popover));
+  box-shadow: inset 0 2px 0 var(--accent-primary);
+}
+
+.table-scroll-container > table tfoot td.sticky,
+div.overflow-x-auto:has(> table) > table tfoot td.sticky,
+div.overflow-auto:has(> table) > table tfoot td.sticky {
+  z-index: 30;
+  background-color: color-mix(in srgb, var(--accent-primary) 15%, var(--bg-popover)) !important;
 }
 
 table tbody tr:nth-child(odd) {

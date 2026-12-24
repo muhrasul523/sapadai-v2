@@ -18,6 +18,7 @@ import { SyariAvatar } from './BrandMark';
 import { formatNumberId, normalizeWhatsApp } from '../utils/formatters';
 import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
 import { buildDaiKelompokMap } from '../utils/kelompokHelpers';
+import { sortProvinsiByCode } from '../services/wilayahService';
 
 type DaiPickerSortKey = 'id_asc' | 'id_desc' | 'nama_asc' | 'nama_desc' | 'prov_asc';
 
@@ -161,14 +162,14 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
 
-  // Dynamic filter dropdown options
+  // Dynamic filter dropdown options (urut kode wilayah)
   const provOptions = useMemo(() => {
     const set = new Set<string>();
     daiUsers.forEach((u) => {
       const p = String(u.provinsiPenempatan || '').trim();
       if (p) set.add(p);
     });
-    return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
+    return sortProvinsiByCode(Array.from(set));
   }, [daiUsers]);
 
   const alumniOptions = useMemo(() => {

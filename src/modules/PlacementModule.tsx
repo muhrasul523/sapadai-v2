@@ -36,6 +36,8 @@ import {
   inferUnitFromCodeLevel,
   OFFICIAL_UNITS,
   parseWilayahCodeInput,
+  sortProvinsiByCode,
+  sortPulauByCode,
   wilayahService,
   type WilayahMaster,
   type WilayahSelection,
@@ -408,22 +410,26 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
 
   const distinctPulau = useMemo(
     () =>
-      Array.from(
-        new Set(scopedUsers.map((u) => u.pulauPenempatan).filter(Boolean))
-      ).sort(),
+      sortPulauByCode(
+        Array.from(
+          new Set(scopedUsers.map((u) => u.pulauPenempatan).filter((v): v is string => Boolean(v)))
+        )
+      ),
     [scopedUsers]
   );
 
   const distinctProvinsi = useMemo(
     () =>
-      Array.from(
-        new Set(
-          scopedUsers
-            .filter((u) => !filterPulau || u.pulauPenempatan === filterPulau)
-            .map((u) => u.provinsiPenempatan)
-            .filter(Boolean)
+      sortProvinsiByCode(
+        Array.from(
+          new Set(
+            scopedUsers
+              .filter((u) => !filterPulau || u.pulauPenempatan === filterPulau)
+              .map((u) => u.provinsiPenempatan)
+              .filter((v): v is string => Boolean(v))
+          )
         )
-      ).sort(),
+      ),
     [scopedUsers, filterPulau]
   );
 
