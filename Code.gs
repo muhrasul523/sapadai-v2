@@ -60,6 +60,8 @@ var SAPADAI_SHEET_ORDER = [
   'WANotifQueue',
   'Admin',
   'Aktivitas',
+  'Riwayat_Impor',
+  'Riwayat_Impor_Data',
   'Riwayat_Login',
   'PengaturanSistem'
 ];
@@ -86,6 +88,8 @@ var SAPADAI_SHEET_CONFIG = {
   WANotifQueue:       { name: '10_WA_Notif',             aliases: ['21_WA_Notif_Queue', '10_WA_Notif_Queue', 'WANotifQueue', 'WA_Notif_Queue', 'WA_Notif'] },
   Admin:              { name: '11_Admin',                aliases: ['13_Admin', 'Admin', 'Admin_Muslimah'] },
   Aktivitas:          { name: '12_Aktivitas',            aliases: ['14_Riwayat_Aktivitas', '12_Riwayat_Aktivitas', 'Aktivitas', 'Riwayat_Aktivitas'] },
+  Riwayat_Impor:      { name: '12_Riwayat_Impor',        aliases: ['12_Riwayat_Impor', 'Riwayat_Impor'] },
+  Riwayat_Impor_Data: { name: '12_Riwayat_Impor_Data',   aliases: ['12_Riwayat_Impor_Data', 'Riwayat_Impor_Data'] },
   Riwayat_Login:      { name: '12_Login_Riwayat',        aliases: ['15_Riwayat_Login', '12_Riwayat_Login', 'Riwayat_Login', 'Login_Riwayat'] },
   PengaturanSistem:   { name: '13_Pengaturan',           aliases: ['17_Pengaturan_Sistem', '13_Pengaturan_Sistem', 'PengaturanSistem', 'Pengaturan_Sistem'] }
 };
@@ -141,6 +145,16 @@ var SAPADAI_SHEETS = {
     'id', 'timestamp', 'actorId', 'actorName', 'actorRole',
     'module', 'action', 'targetId', 'summary', 'beforeJson', 'afterJson',
     'status', 'waInfo', 'emailInfo'
+  ],
+  Riwayat_Impor: [
+    'batchId', 'timestamp', 'actorId', 'actorName', 'actorRole',
+    'module', 'operationType', 'actionLabel', 'fileName', 'summary',
+    'totalCount', 'addedCount', 'updatedCount', 'deletedCount',
+    'status', 'restoredAt', 'restoredBy', 'restoreSummary',
+    'rollbackPayloadJson'
+  ],
+  Riwayat_Impor_Data: [
+    'batchId', 'chunkIndex', 'chunkData'
   ],
   LaporanKinerja: [
     'id', 'userId', 'namaPengirim', 'gender', 'wilayahPenempatan', 'periodeBulan',
@@ -3046,12 +3060,18 @@ function upsertSdm_(payload) {
     var sdmHm = getHeaderMap_(sdmSheet);
     var idCol = sdmHm.map.id;
     var foundRow = -1;
+    var rbSdmPrevRow = null;
     if (sdmSheet.getLastRow() >= 2 && idCol !== undefined) {
       var ids = sdmSheet.getRange(2, idCol + 1, sdmSheet.getLastRow() - 1, 1).getValues();
       for (var i = 0; i < ids.length; i++) {
         var cur = String(ids[i][0] || '').trim();
         if (cur === prevId || cur === newId) {
           foundRow = i + 2;
+          rbSdmPrevRow = {
+            key: cur,
+            headers: sdmHm.headers.slice(),
+            row: serializeRowForRollback_(sdmSheet.getRange(foundRow, 1, 1, sdmHm.headers.length).getValues()[0])
+          };
           break;
         }
       }
@@ -3121,6 +3141,29 @@ function upsertSdm_(payload) {
       waInfo: normalizeWhatsApp_(user.whatsapp || '')
     });
 
+    recordRollbackBatch_(ss, {
+      actor: payload.actor,
+      module: 'SDM',
+      operationType: 'PENCATATAN',
+      actionLabel: foundRow === -1 ? 'Tambah SDM' : 'Edit SDM',
+      summary: (foundRow === -1 ? 'Tambah SDM ' : 'Perbarui SDM ') + String(user.namaLengkap || newId) + ' (' + newId + ')',
+      totalCount: 1,
+      addedCount: foundRow === -1 ? 1 : 0,
+      updatedCount: foundRow === -1 ? 0 : 1,
+      rollbackPayload: {
+        version: 1,
+        previewSamples: [newId + ' · ' + String(user.namaLengkap || '-')],
+        ops: [{
+          type: 'sheet_rows',
+          sheetKey: 'SDM',
+          keyCol: 'id',
+          caseInsensitive: true,
+          insertedKeys: foundRow === -1 ? [newId] : (prevId !== newId ? [newId] : []),
+          previousRows: rbSdmPrevRow ? [rbSdmPrevRow] : []
+        }]
+      }
+    });
+
     return { ok: true, id: newId, timestamp: nowWita_() };
   } finally {
     lock.releaseLock();
@@ -3140,6 +3183,7 @@ function batchImportSdm_(payload) {
     var idCol = sdmHm.map.id;
     var existingMap = {};
     var existingRowsById = {};
+    var existingRawArrById = {};
     var lastRow = sdmSheet.getLastRow();
 
     if (lastRow >= 2 && idCol !== undefined) {
@@ -3148,6 +3192,7 @@ function batchImportSdm_(payload) {
         var key = String(allVals[i][idCol] || '').trim();
         if (key) {
           existingMap[key] = i + 2;
+          existingRawArrById[key] = allVals[i];
           var obj = {};
           for (var c = 0; c < sdmHm.headers.length; c++) {
             obj[String(sdmHm.headers[c] || '').trim()] = allVals[i][c];
@@ -3160,6 +3205,10 @@ function batchImportSdm_(payload) {
     var added = 0;
     var updated = 0;
     var toAppend = [];
+    var rbInsertedKeys = [];
+    var rbPrevRows = [];
+    var rbCapturedPrev = {};
+    var rbSamples = [];
 
     rows.forEach(function(u) {
       var uid = String(u.id || '').trim();
@@ -3193,13 +3242,19 @@ function batchImportSdm_(payload) {
         return v === undefined || v === null ? '' : v;
       });
 
+      if (rbSamples.length < 10) rbSamples.push(uid + ' · ' + nama);
       if (existingMap[uid]) {
+        if (existingRawArrById[uid] && !rbCapturedPrev[uid]) {
+          rbCapturedPrev[uid] = true;
+          rbPrevRows.push({ key: uid, headers: sdmHm.headers.slice(), row: serializeRowForRollback_(existingRawArrById[uid]) });
+        }
         sdmSheet.getRange(existingMap[uid], 1, 1, rowArr.length).setValues([rowArr]);
         updated++;
       } else {
         toAppend.push(rowArr);
         existingMap[uid] = lastRow + toAppend.length;
         existingRowsById[uid] = rowObj;
+        rbInsertedKeys.push(uid);
         added++;
       }
     });
@@ -3217,6 +3272,32 @@ function batchImportSdm_(payload) {
       afterJson: JSON.stringify({ total: rows.length, added: added, updated: updated }),
       status: 'BERHASIL'
     });
+
+    if (added > 0 || updated > 0) {
+      recordRollbackBatch_(ss, {
+        actor: payload.actor,
+        module: 'SDM',
+        operationType: 'IMPORT',
+        actionLabel: 'Impor Massal SDM',
+        fileName: String(payload.fileName || ''),
+        summary: 'Impor massal SDM: ' + added + ' baru, ' + updated + ' diperbarui',
+        totalCount: added + updated,
+        addedCount: added,
+        updatedCount: updated,
+        rollbackPayload: {
+          version: 1,
+          previewSamples: rbSamples,
+          ops: [{
+            type: 'sheet_rows',
+            sheetKey: 'SDM',
+            keyCol: 'id',
+            caseInsensitive: true,
+            insertedKeys: rbInsertedKeys,
+            previousRows: rbPrevRows
+          }]
+        }
+      });
+    }
 
     return { ok: true, added: added, updated: updated, timestamp: nowWita_() };
   } finally {
@@ -3259,6 +3340,7 @@ function saveMutasi_(payload) {
     var idColPen = penHm.map.ID_Dai;
     var foundPenRow = -1;
     var prevPenSnapshot = null;
+    var rbPrevPenRow = null;
     var penLast = penSheet.getLastRow();
     if (penLast >= 2 && idColPen !== undefined) {
       var penIds = penSheet.getRange(2, idColPen + 1, penLast - 1, 1).getValues();
@@ -3267,6 +3349,11 @@ function saveMutasi_(payload) {
         if (cur === prevId || cur === newId) {
           foundPenRow = r + 2;
           var oldRowVals = penSheet.getRange(foundPenRow, 1, 1, penSheet.getLastColumn()).getValues()[0];
+          rbPrevPenRow = {
+            key: cur,
+            headers: penHm.headers.slice(),
+            row: serializeRowForRollback_(oldRowVals)
+          };
           prevPenSnapshot = {};
           penHm.headers.forEach(function(hdr, hIdx) {
             if (hdr) prevPenSnapshot[hdr] = oldRowVals[hIdx];
@@ -3341,6 +3428,7 @@ function saveMutasi_(payload) {
     );
 
     // Jika wilayah berubah, pastikan penempatan lama juga tersimpan di Riwayat agar tunjangan wilayah bulan sebelumnya tidak berubah
+    var rbInsertedRiwayatIds = [];
     if (locationChanged) {
       var existingRiwayat = readSheetObjects_('Riwayat').filter(function(item) {
         return String(item.ID_Dai || '').trim().toUpperCase() === newId.toUpperCase();
@@ -3350,8 +3438,10 @@ function saveMutasi_(payload) {
       });
       if (!hasOldProvEntry) {
         var prevDate = formatDateIso_(prevPenSnapshot.TanggalMutasi || '') || '2026-01-01';
+        var baseRwyId = 'RWY-BASE-' + Date.now();
+        rbInsertedRiwayatIds.push(baseRwyId);
         writeRowByHeaderMap_(riwSheet, riwHm, -1, {
-          ID_Riwayat: 'RWY-BASE-' + Date.now(),
+          ID_Riwayat: baseRwyId,
           ID_Dai: newId,
           Nama: String(prevPenSnapshot.Nama || user.namaLengkap || '').trim(),
           Gender: user.gender === 'P' ? 'P' : 'L',
@@ -3372,8 +3462,10 @@ function saveMutasi_(payload) {
 
     if (payload.recordHistory || locationChanged) {
       var h = payload.historyEntry || {};
+      var newRwyId = String(h.idRiwayat || ('RWY-' + (Date.now() + 1)));
+      rbInsertedRiwayatIds.push(newRwyId);
       writeRowByHeaderMap_(riwSheet, riwHm, -1, {
-        ID_Riwayat: String(h.idRiwayat || ('RWY-' + (Date.now() + 1))),
+        ID_Riwayat: newRwyId,
         ID_Dai: newId,
         Nama: String(user.namaLengkap || '').trim(),
         Gender: user.gender === 'P' ? 'P' : 'L',
@@ -3415,6 +3507,40 @@ function saveMutasi_(payload) {
       status: 'BERHASIL'
     });
 
+    var rbPenOps = [{
+      type: 'sheet_rows',
+      sheetKey: 'Penempatan',
+      keyCol: 'ID_Dai',
+      caseInsensitive: true,
+      insertedKeys: foundPenRow === -1 ? [newId] : (prevId !== newId ? [newId] : []),
+      previousRows: rbPrevPenRow ? [rbPrevPenRow] : []
+    }];
+    if (rbInsertedRiwayatIds.length > 0) {
+      rbPenOps.push({
+        type: 'sheet_rows',
+        sheetKey: 'Riwayat',
+        keyCol: 'ID_Riwayat',
+        caseInsensitive: false,
+        insertedKeys: rbInsertedRiwayatIds,
+        previousRows: []
+      });
+    }
+    recordRollbackBatch_(ss, {
+      actor: payload.actor,
+      module: 'Penempatan',
+      operationType: 'PENCATATAN',
+      actionLabel: foundPenRow === -1 ? 'Tambah Penempatan' : 'Ubah/Mutasi Penempatan',
+      summary: 'Penempatan ' + String(user.namaLengkap || newId) + ': ' + String(user.statusKeaktifan || 'Aktif') + ' · ' + String(user.unitPenempatan || '-') + ' (' + String(user.kabupatenPenempatan || user.provinsiPenempatan || '-') + ')',
+      totalCount: 1,
+      addedCount: foundPenRow === -1 ? 1 : 0,
+      updatedCount: foundPenRow === -1 ? 0 : 1,
+      rollbackPayload: {
+        version: 1,
+        previewSamples: [newId + ' · ' + String(user.namaLengkap || '-') + ' · ' + String(user.provinsiPenempatan || '-')],
+        ops: rbPenOps
+      }
+    });
+
     return { ok: true, id: newId, timestamp: nowWita_() };
   } finally {
     lock.releaseLock();
@@ -3433,18 +3559,26 @@ function batchImportPenempatan_(payload) {
     var penHm = getHeaderMap_(penSheet);
     var idCol = penHm.map.ID_Dai;
     var existingMap = {};
+    var existingRawByKey = {};
     var lastRow = penSheet.getLastRow();
     if (lastRow >= 2 && idCol !== undefined) {
-      var ids = penSheet.getRange(2, idCol + 1, lastRow - 1, 1).getValues();
-      for (var i = 0; i < ids.length; i++) {
-        var key = String(ids[i][0] || '').trim();
-        if (key) existingMap[key] = i + 2;
+      var allPenVals = penSheet.getRange(2, 1, lastRow - 1, penHm.headers.length).getValues();
+      for (var i = 0; i < allPenVals.length; i++) {
+        var key = String(allPenVals[i][idCol] || '').trim();
+        if (key) {
+          existingMap[key] = i + 2;
+          existingRawByKey[key] = allPenVals[i];
+        }
       }
     }
 
     var added = 0;
     var updated = 0;
     var toAppend = [];
+    var rbPenInserted = [];
+    var rbPenPrev = [];
+    var rbPenCaptured = {};
+    var rbPenSamples = [];
 
     rows.forEach(function(u) {
       var uid = String(u.id || '').trim();
@@ -3455,12 +3589,20 @@ function batchImportPenempatan_(payload) {
         var v = rowObj[k];
         return v === undefined || v === null ? '' : v;
       });
+      if (rbPenSamples.length < 10) {
+        rbPenSamples.push(uid + ' · ' + String(rowObj.Nama || '-') + ' · ' + String(rowObj.Provinsi || '-'));
+      }
       if (existingMap[uid]) {
+        if (existingRawByKey[uid] && !rbPenCaptured[uid]) {
+          rbPenCaptured[uid] = true;
+          rbPenPrev.push({ key: uid, headers: penHm.headers.slice(), row: serializeRowForRollback_(existingRawByKey[uid]) });
+        }
         penSheet.getRange(existingMap[uid], 1, 1, rowArr.length).setValues([rowArr]);
         updated++;
       } else {
         toAppend.push(rowArr);
         existingMap[uid] = lastRow + toAppend.length;
+        rbPenInserted.push(uid);
         added++;
       }
     });
@@ -3481,6 +3623,32 @@ function batchImportPenempatan_(payload) {
       afterJson: JSON.stringify({ total: rows.length, added: added, updated: updated }),
       status: 'BERHASIL'
     });
+
+    if (added > 0 || updated > 0) {
+      recordRollbackBatch_(ss, {
+        actor: payload.actor,
+        module: 'Penempatan',
+        operationType: 'IMPORT',
+        actionLabel: 'Impor Massal Penempatan',
+        fileName: String(payload.fileName || ''),
+        summary: 'Impor massal Penempatan: ' + added + ' baru, ' + updated + ' diperbarui',
+        totalCount: added + updated,
+        addedCount: added,
+        updatedCount: updated,
+        rollbackPayload: {
+          version: 1,
+          previewSamples: rbPenSamples,
+          ops: [{
+            type: 'sheet_rows',
+            sheetKey: 'Penempatan',
+            keyCol: 'ID_Dai',
+            caseInsensitive: true,
+            insertedKeys: rbPenInserted,
+            previousRows: rbPenPrev
+          }]
+        }
+      });
+    }
 
     return { ok: true, added: added, updated: updated, timestamp: nowWita_() };
   } finally {
@@ -3937,12 +4105,18 @@ function saveProfile_(payload) {
     var idCol = hm.map.dai_id;
     var foundRow = -1;
     var oldObj = {};
+    var rbOldProfilRow = null;
 
     if (sheet.getLastRow() >= 2 && idCol !== undefined) {
       var allVals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
       for (var i = 0; i < allVals.length; i++) {
         if (String(allVals[i][idCol] || '').trim().toUpperCase() === daiId) {
           foundRow = i + 2;
+          rbOldProfilRow = {
+            key: daiId,
+            headers: hm.headers.slice(),
+            row: serializeRowForRollback_(allVals[i])
+          };
           for (var c = 0; c < hm.headers.length; c++) {
             var hKey = String(hm.headers[c] || '').trim();
             oldObj[hKey] = allVals[i][c];
@@ -4101,6 +4275,31 @@ function saveProfile_(payload) {
         status: 'BERHASIL',
         emailInfo: String(payload.email || '')
       });
+
+      recordRollbackBatch_(ss, {
+        actorId: String(payload.actorId || daiId),
+        actorName: String(payload.actorName || payload.nama_lengkap_tanpa_gelar || payload.editor_email || daiId),
+        actorRole: String(payload.actorRole || 'user'),
+        module: 'Profil Dai',
+        operationType: 'PENCATATAN',
+        actionLabel: foundRow === -1 ? 'Input Profil Baru' : 'Perbarui Profil',
+        summary: (foundRow === -1 ? 'Input profil baru ' : 'Edit profil ') + String(payload.nama_lengkap_tanpa_gelar || daiId) + ' (' + changedCols.length + ' kolom)',
+        totalCount: 1,
+        addedCount: foundRow === -1 ? 1 : 0,
+        updatedCount: foundRow === -1 ? 0 : 1,
+        rollbackPayload: {
+          version: 1,
+          previewSamples: [daiId + ' · ' + String(payload.nama_lengkap_tanpa_gelar || '-') + ' (' + changedCols.slice(0, 4).join(', ') + ')'],
+          ops: [{
+            type: 'sheet_rows',
+            sheetKey: 'Update_Profil',
+            keyCol: 'dai_id',
+            caseInsensitive: true,
+            insertedKeys: foundRow === -1 ? [daiId] : [],
+            previousRows: rbOldProfilRow ? [rbOldProfilRow] : []
+          }]
+        }
+      });
     }
 
     return {
@@ -4152,6 +4351,7 @@ function batchImportProfiles_(payload) {
     var berkahCol = hm.map.rekening_berkah_mobile;
     var existingMap = {};
     var existingBerkahMap = {};
+    var existingProfRawByKey = {};
     var lastRow = sheet.getLastRow();
     if (lastRow >= 2 && idCol !== undefined) {
       var allExisting = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getValues();
@@ -4159,6 +4359,7 @@ function batchImportProfiles_(payload) {
         var key = String(allExisting[i][idCol] || '').trim().toUpperCase();
         if (key) {
           existingMap[key] = i + 2;
+          existingProfRawByKey[key] = allExisting[i];
           if (berkahCol !== undefined) {
             existingBerkahMap[key] = String(allExisting[i][berkahCol] || '').trim().replace(/^'/, '');
           }
@@ -4180,6 +4381,10 @@ function batchImportProfiles_(payload) {
     var photoErrors = 0;
     var updatedPhotoMap = {};
     var toAppend = [];
+    var rbProfInserted = [];
+    var rbProfPrev = [];
+    var rbProfCaptured = {};
+    var rbProfSamples = [];
 
     rows.forEach(function(r) {
       var did = String(r.dai_id || r.id || '').trim().toUpperCase();
@@ -4228,18 +4433,53 @@ function batchImportProfiles_(payload) {
         if (textDigitKeys.indexOf(k) !== -1) return asSheetTextDigits_(v);
         return v;
       });
+      if (rbProfSamples.length < 10) rbProfSamples.push(did + ' · ' + rowNama);
       if (existingMap[did]) {
+        if (existingProfRawByKey[did] && !rbProfCaptured[did]) {
+          rbProfCaptured[did] = true;
+          rbProfPrev.push({ key: did, headers: hm.headers.slice(), row: serializeRowForRollback_(existingProfRawByKey[did]) });
+        }
         sheet.getRange(existingMap[did], 1, 1, rowArr.length).setValues([rowArr]);
         updated++;
       } else {
         toAppend.push(rowArr);
         existingMap[did] = lastRow + toAppend.length;
+        rbProfInserted.push(did);
         added++;
       }
     });
 
     if (toAppend.length > 0) {
       sheet.getRange(sheet.getLastRow() + 1, 1, toAppend.length, hm.headers.length).setValues(toAppend);
+    }
+
+    if (added > 0 || updated > 0) {
+      recordRollbackBatch_(ss, {
+        actor: payload.actor,
+        actorId: payload.actorId,
+        actorName: payload.actorName,
+        actorRole: payload.actorRole,
+        module: 'Profil Dai',
+        operationType: 'IMPORT',
+        actionLabel: 'Impor Massal Profil Dai',
+        fileName: String(payload.fileName || ''),
+        summary: 'Impor massal Profil Dai: ' + added + ' baru, ' + updated + ' diperbarui',
+        totalCount: added + updated,
+        addedCount: added,
+        updatedCount: updated,
+        rollbackPayload: {
+          version: 1,
+          previewSamples: rbProfSamples,
+          ops: [{
+            type: 'sheet_rows',
+            sheetKey: 'Update_Profil',
+            keyCol: 'dai_id',
+            caseInsensitive: true,
+            insertedKeys: rbProfInserted,
+            previousRows: rbProfPrev
+          }]
+        }
+      });
     }
 
     return {
@@ -4281,15 +4521,21 @@ function batchUpdateBerkahMobile_(payload) {
     var profRowsMap = {};
     var profBerkahColVals = [];
     var profDirty = false;
+    var rbBerkahSnapshotByDai = {};
+    var rbBerkahSamples = [];
 
     if (lastProfRow >= 2) {
       var profIds = profSheet.getRange(2, idCol + 1, lastProfRow - 1, 1).getValues();
       profBerkahColVals = profSheet.getRange(2, berkahCol + 1, lastProfRow - 1, 1).getValues();
       for (var i = 0; i < profIds.length; i++) {
         var key = String(profIds[i][0] || '').trim().toUpperCase();
+        var prevDigitsInit = normalizeRekeningDigitsGas_(profBerkahColVals[i][0] || '');
         if (key) {
           if (!profRowsMap[key]) profRowsMap[key] = [];
           profRowsMap[key].push(i);
+          if (clearAll && prevDigitsInit && !rbBerkahSnapshotByDai[key]) {
+            rbBerkahSnapshotByDai[key] = { daiId: key, prevRekening: prevDigitsInit, hadProfilRow: true };
+          }
         }
         if (clearAll && String(profBerkahColVals[i][0] || '').trim() !== '') {
           profBerkahColVals[i][0] = '';
@@ -4312,11 +4558,27 @@ function batchUpdateBerkahMobile_(payload) {
       for (var s = 0; s < sdmVals.length; s++) {
         var sid = String(sdmVals[s][sdmHm.map.id] || '').trim().toUpperCase();
         var rawJson = hasSdmProfilCol ? String(sdmVals[s][sdmHm.map.profilJson] || '') : '';
+        var prevSdmRek = '';
+        if (hasSdmProfilCol && rawJson) {
+          try {
+            var pPeek = JSON.parse(rawJson);
+            if (pPeek && pPeek.rekeningBerkahMobile) {
+              prevSdmRek = normalizeRekeningDigitsGas_(pPeek.rekeningBerkahMobile);
+            }
+          } catch (ePeek) {}
+        }
         if (hasSdmProfilCol) {
           if (clearAll && rawJson) {
             try {
               var pClear = JSON.parse(rawJson);
               if (pClear && pClear.rekeningBerkahMobile) {
+                if (sid && !rbBerkahSnapshotByDai[sid]) {
+                  rbBerkahSnapshotByDai[sid] = {
+                    daiId: sid,
+                    prevRekening: normalizeRekeningDigitsGas_(pClear.rekeningBerkahMobile),
+                    hadProfilRow: Boolean(profRowsMap[sid] && profRowsMap[sid].length > 0)
+                  };
+                }
                 pClear.rekeningBerkahMobile = '';
                 rawJson = JSON.stringify(pClear);
                 sdmDirty = true;
@@ -4329,7 +4591,8 @@ function batchUpdateBerkahMobile_(payload) {
           sdmInfoMap[sid] = {
             arrIdx: s,
             nama: sdmHm.map.namaLengkap !== undefined ? String(sdmVals[s][sdmHm.map.namaLengkap] || '') : '',
-            profilJson: rawJson
+            profilJson: rawJson,
+            prevRekening: prevSdmRek
           };
         }
       }
@@ -4347,6 +4610,26 @@ function batchUpdateBerkahMobile_(payload) {
       if (!did) return;
       var cleanRek = String(item.rekening_berkah_mobile || item.rekeningBerkahMobile || '').replace(/\D/g, '');
       var cellVal = cleanRek ? asSheetTextDigits_(cleanRek) : '';
+
+      if (!rbBerkahSnapshotByDai[did]) {
+        var hadProf = Boolean(profRowsMap[did] && profRowsMap[did].length > 0);
+        var prevRekVal = '';
+        if (hadProf) {
+          prevRekVal = normalizeRekeningDigitsGas_(profBerkahColVals[profRowsMap[did][0]][0] || '');
+        }
+        if (!prevRekVal && sdmInfoMap[did] && sdmInfoMap[did].prevRekening) {
+          prevRekVal = sdmInfoMap[did].prevRekening;
+        }
+        rbBerkahSnapshotByDai[did] = {
+          daiId: did,
+          prevRekening: prevRekVal,
+          hadProfilRow: hadProf
+        };
+      }
+      if (rbBerkahSamples.length < 10) {
+        var nmSample = (sdmInfoMap[did] && sdmInfoMap[did].nama) ? sdmInfoMap[did].nama : did;
+        rbBerkahSamples.push(nmSample + ' (' + did + ') · ' + (cleanRek || 'Dikosongkan'));
+      }
 
       if (profRowsMap[did] && profRowsMap[did].length > 0) {
         profRowsMap[did].forEach(function(arrIdx) {
@@ -4399,6 +4682,48 @@ function batchUpdateBerkahMobile_(payload) {
 
     if (sdmDirty && hasSdmProfilCol && sdmProfilJsonColVals.length > 0) {
       sdmSheet.getRange(2, sdmHm.map.profilJson + 1, sdmProfilJsonColVals.length, 1).setValues(sdmProfilJsonColVals);
+    }
+
+    var rbEntries = Object.keys(rbBerkahSnapshotByDai).map(function(k) { return rbBerkahSnapshotByDai[k]; });
+    if (rbEntries.length > 0) {
+      var isImportOp = Boolean(payload && payload.fileName) || (rows.length > 1 && !clearAll && cleared === 0);
+      var actionLbl = clearAll
+        ? 'Hapus Seluruh Rekening Berkah'
+        : (isImportOp
+          ? 'Impor Rekening Berkah'
+          : (cleared > 0 && added === 0 && updated === 0 ? 'Hapus Rekening Berkah' : 'Ubah Rekening Berkah'));
+      var summaryTxt = clearAll
+        ? ('Hapus seluruh ' + rbEntries.length + ' nomor Rekening Berkah')
+        : (actionLbl + ': ' + added + ' baru, ' + updated + ' diperbarui' + (cleared > 0 ? ', ' + cleared + ' dikosongkan' : ''));
+      if (clearAll && rbBerkahSamples.length === 0) {
+        rbEntries.slice(0, 10).forEach(function(ent) {
+          var nmS = (sdmInfoMap[ent.daiId] && sdmInfoMap[ent.daiId].nama) ? sdmInfoMap[ent.daiId].nama : ent.daiId;
+          rbBerkahSamples.push(nmS + ' (' + ent.daiId + ') · Sebelumnya: ' + (ent.prevRekening || '-'));
+        });
+      }
+      recordRollbackBatch_(ss, {
+        actor: payload.actor,
+        actorId: payload.actorId,
+        actorName: payload.actorName,
+        actorRole: payload.actorRole,
+        module: 'Rekening Berkah',
+        operationType: isImportOp ? 'IMPORT' : 'PENCATATAN',
+        actionLabel: actionLbl,
+        fileName: String((payload && payload.fileName) || ''),
+        summary: summaryTxt,
+        totalCount: rbEntries.length,
+        addedCount: added,
+        updatedCount: updated,
+        deletedCount: clearAll ? rbEntries.length : cleared,
+        rollbackPayload: {
+          version: 1,
+          previewSamples: rbBerkahSamples,
+          ops: [{
+            type: 'berkah_mobile',
+            entries: rbEntries
+          }]
+        }
+      });
     }
 
     return { ok: true, updated: updated, added: added, cleared: cleared, timestamp: nowWita_() };
@@ -7658,6 +7983,14 @@ function adminUpdateAccount_(payload) {
     var found = findAkunRowByMatch_(ss, function(obj) {
       return cleanSheetText_(obj.ID).toUpperCase() === id;
     });
+    var rbAkunPrevRow = null;
+    if (found) {
+      rbAkunPrevRow = {
+        key: id,
+        headers: hm.headers.slice(),
+        row: serializeRowForRollback_(sh.getRange(found.rowIdx, 1, 1, hm.headers.length).getDisplayValues()[0])
+      };
+    }
 
     var prevWa = found ? normalizeWhatsApp_(found.obj.WA || '') : '';
     var prevNama = found ? String(found.obj.Nama || '').trim() : '';
@@ -7765,6 +8098,29 @@ function adminUpdateAccount_(payload) {
       waInfo: wa
     });
 
+    recordRollbackBatch_(ss, {
+      actor: payload.actor,
+      module: 'Kelola Akun',
+      operationType: 'PENCATATAN',
+      actionLabel: found ? 'Perbarui Akun' : 'Tambah Akun',
+      summary: (found ? 'Perbarui akun ' : 'Tambah akun ') + (nama || id) + ' (' + id + ')',
+      totalCount: 1,
+      addedCount: found ? 0 : 1,
+      updatedCount: found ? 1 : 0,
+      rollbackPayload: {
+        version: 1,
+        previewSamples: [id + ' · ' + (nama || prevNama || '-')],
+        ops: [{
+          type: 'sheet_rows',
+          sheetKey: 'Akun',
+          keyCol: 'ID',
+          caseInsensitive: true,
+          insertedKeys: found ? [] : [id],
+          previousRows: rbAkunPrevRow ? [rbAkunPrevRow] : []
+        }]
+      }
+    });
+
     return { ok: true, id: id, timestamp: nowWita_() };
   } finally {
     lock.releaseLock();
@@ -7806,6 +8162,10 @@ function batchImportAccounts_(payload) {
     var toAppend = [];
     var gridDirty = false;
     var batchHistEntries = [];
+    var rbAkunInserted = [];
+    var rbAkunPrev = [];
+    var rbAkunCaptured = {};
+    var rbAkunSamples = [];
 
     rows.forEach(function(r) {
       var uid = cleanSheetText_(r.id !== undefined ? r.id : r.ID).toUpperCase();
@@ -7829,8 +8189,13 @@ function batchImportAccounts_(payload) {
         var v = rowObj[key];
         return v === undefined || v === null ? '' : String(v);
       });
+      if (rbAkunSamples.length < 10) rbAkunSamples.push(uid + ' · ' + rowObj.Nama);
       if (existingIdxById[uid] !== undefined && existingIdxById[uid] >= 0) {
         var oldArr = existingGrid[existingIdxById[uid]] || [];
+        if (!rbAkunCaptured[uid]) {
+          rbAkunCaptured[uid] = true;
+          rbAkunPrev.push({ key: uid, headers: hm.headers.slice(), row: serializeRowForRollback_(oldArr) });
+        }
         var getOld = function(colName) {
           return hm.map[colName] !== undefined ? cleanSheetText_(oldArr[hm.map[colName]]) : '';
         };
@@ -7870,6 +8235,7 @@ function batchImportAccounts_(payload) {
       } else if (existingIdxById[uid] === undefined) {
         toAppend.push(rowArr);
         existingIdxById[uid] = -1; // mark seen
+        rbAkunInserted.push(uid);
         added++;
         batchHistEntries.push({
           dai_id: uid, nama_dai: rowObj.Nama, sumber: 'Impor Massal Akun',
@@ -7904,6 +8270,32 @@ function batchImportAccounts_(payload) {
       afterJson: JSON.stringify({ total: rows.length, added: added, updated: updated }),
       status: 'BERHASIL'
     });
+
+    if (added > 0 || updated > 0) {
+      recordRollbackBatch_(ss, {
+        actor: payload.actor,
+        module: 'Kelola Akun',
+        operationType: 'IMPORT',
+        actionLabel: 'Impor Massal Akun',
+        fileName: String(payload.fileName || ''),
+        summary: 'Impor massal Daftar Akun: ' + added + ' baru, ' + updated + ' diperbarui',
+        totalCount: added + updated,
+        addedCount: added,
+        updatedCount: updated,
+        rollbackPayload: {
+          version: 1,
+          previewSamples: rbAkunSamples,
+          ops: [{
+            type: 'sheet_rows',
+            sheetKey: 'Akun',
+            keyCol: 'ID',
+            caseInsensitive: true,
+            insertedKeys: rbAkunInserted,
+            previousRows: rbAkunPrev
+          }]
+        }
+      });
+    }
 
     return { ok: true, added: added, updated: updated, timestamp: nowWita_() };
   } finally {
@@ -8916,6 +9308,7 @@ function saveKinerjaLaporan_(payload) {
 
     // 2. Upsert bebas duplikat ke Sheet Laporan (jaga formula kolom tambahan jika ada)
     var isUpdate = false;
+    var rbOldLaporanRow = null;
     if (sheetLaporan.getLastRow() >= 2) {
       var idxKodeL = colIdx_(hmLaporan, 'kode_laporan');
       if (idxKodeL >= 0) {
@@ -8925,6 +9318,11 @@ function saveKinerjaLaporan_(payload) {
 
         for (var i = 0; i < dataLaporan.length; i++) {
           if (String(dataLaporan[i][idxKodeL] || '').trim().toLowerCase() === kodeLaporanLower) {
+            rbOldLaporanRow = {
+              key: kodeLaporan,
+              headers: hmLaporan.headers.slice(),
+              row: serializeRowForRollback_(dataLaporan[i])
+            };
             var rowDataLaporan = buildRowByHeadersPreserveFormulas_(
               hmLaporan.headers, rowMap, dataLaporan[i], formulasLaporan[i]
             );
@@ -8950,6 +9348,42 @@ function saveKinerjaLaporan_(payload) {
       targetId: idLaporanDynamic,
       summary: (isUpdate ? 'Perbarui' : 'Kirim') + ' Laporan Kinerja ' + bulanLaporan + ' (' + daiId + ')',
       status: 'BERHASIL'
+    });
+
+    recordRollbackBatch_(ss, {
+      actorId: String(payload.actorId || daiId),
+      actorName: String(payload.actorName || payload.nama_dai || daiId),
+      actorRole: String(payload.actorRole || 'user'),
+      module: 'Laporan Kinerja',
+      operationType: 'PENCATATAN',
+      actionLabel: isUpdate ? 'Perbarui Laporan Kinerja' : 'Kirim Laporan Kinerja',
+      summary: (isUpdate ? 'Perbarui ' : 'Kirim ') + 'Laporan Kinerja ' + bulanLaporan + ' · ' + String(payload.nama_dai || daiId),
+      totalCount: 1,
+      addedCount: isUpdate ? 0 : 1,
+      updatedCount: isUpdate ? 1 : 0,
+      rollbackPayload: {
+        version: 1,
+        previewSamples: [String(payload.nama_dai || daiId) + ' (' + daiId + ') · ' + bulanLaporan],
+        ops: [
+          {
+            type: 'sheet_rows',
+            sheetKey: 'Laporan',
+            keyCol: 'kode_laporan',
+            caseInsensitive: true,
+            insertedKeys: isUpdate ? [] : [kodeLaporan],
+            previousRows: rbOldLaporanRow ? [rbOldLaporanRow] : []
+          },
+          {
+            type: 'sheet_rows',
+            sheetKey: 'Riwayat_Laporan',
+            keyCol: 'id_laporan',
+            caseInsensitive: false,
+            insertedKeys: [],
+            previousRows: [],
+            deleteExactMatches: [{ cols: { id_laporan: idLaporanDynamic, id_pengguna: daiId } }]
+          }
+        ]
+      }
     });
 
     return {
@@ -10307,13 +10741,17 @@ function upsertKafalahTanggungan_(payload) {
     var lastRow = sheet.getLastRow();
     var existingMap = {};
     var existingCompositeMap = {};
+    var existingRawById = {};
 
     if (lastRow >= 2 && idColZero >= 0) {
       var allExisting = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getValues();
       for (var i = 0; i < allExisting.length; i++) {
         var rArr = allExisting[i];
         var keyId = String(rArr[idColZero] || '').replace(/^'+/, '').trim();
-        if (keyId) existingMap[keyId] = i + 2;
+        if (keyId) {
+          existingMap[keyId] = i + 2;
+          existingRawById[keyId] = rArr;
+        }
         if (dedupeByKey) {
           var cDaiId = colIdx_(hm, 'daiId');
           var cKat = colIdx_(hm, 'kategori');
@@ -10345,6 +10783,12 @@ function upsertKafalahTanggungan_(payload) {
     var savedIds = [];
     var rowsToAppend = [];
     var appendIndexByKey = {};
+    var rbTgInserted = [];
+    var rbTgPrev = [];
+    var rbTgCaptured = {};
+    var rbTgSamples = [];
+    var rbTgAdded = 0;
+    var rbTgUpdated = 0;
 
     rawItems.forEach(function(src, idxItem) {
       if (!src || typeof src !== 'object') return;
@@ -10422,9 +10866,18 @@ function upsertKafalahTanggungan_(payload) {
         return v === undefined || v === null ? '' : v;
       });
 
+      if (rbTgSamples.length < 10) {
+        var nomText = isFullClean ? 'Full 100%' : (kategoriClean === 'termin' ? terminClean : ('Rp ' + Number(record.nominal || 0).toLocaleString('id-ID')));
+        rbTgSamples.push(String(record.namaDai || daiIdClean) + ' · ' + kategoriClean + ' · ' + nomText);
+      }
       if (targetRow >= 2) {
+        if (existingRawById[itemId] && !rbTgCaptured[itemId]) {
+          rbTgCaptured[itemId] = true;
+          rbTgPrev.push({ key: itemId, headers: hm.headers.slice(), row: serializeRowForRollback_(existingRawById[itemId]) });
+        }
         sheet.getRange(targetRow, 1, 1, rowValues.length).setValues([rowValues]);
         existingMap[itemId] = targetRow;
+        rbTgUpdated++;
       } else if (dedupeByKey && compKeyNew && appendIndexByKey[compKeyNew] !== undefined) {
         rowsToAppend[appendIndexByKey[compKeyNew]] = rowValues;
       } else {
@@ -10432,6 +10885,8 @@ function upsertKafalahTanggungan_(payload) {
           appendIndexByKey[compKeyNew] = rowsToAppend.length;
         }
         rowsToAppend.push(rowValues);
+        rbTgInserted.push(itemId);
+        rbTgAdded++;
       }
       savedIds.push(itemId);
     });
@@ -10442,6 +10897,7 @@ function upsertKafalahTanggungan_(payload) {
     }
 
     var first = rawItems[0] || {};
+    var isTgBatchImport = rawItems.length > 1 || Boolean(payload && payload.dedupeByKey);
     logActivity_({
       actorId: actorId,
       actorName: actorName,
@@ -10454,6 +10910,36 @@ function upsertKafalahTanggungan_(payload) {
         : ('Simpan ' + savedIds.length + ' data Tanggungan Kafalah (' + String(first.kategori || '-') + ') untuk ' + String(first.namaDai || first.daiId || '-')),
       status: 'BERHASIL'
     });
+
+    if (savedIds.length > 0) {
+      recordRollbackBatch_(ss, {
+        actorId: actorId,
+        actorName: actorName,
+        actorRole: actorRole,
+        module: 'Tanggungan Kafalah',
+        operationType: isTgBatchImport ? 'IMPORT' : 'PENCATATAN',
+        actionLabel: isTgBatchImport ? 'Impor Massal Tanggungan' : (rbTgUpdated > 0 ? 'Edit Tanggungan' : 'Tambah Tanggungan'),
+        fileName: String((payload && payload.fileName) || ''),
+        summary: isTgBatchImport
+          ? ('Impor/simpan ' + savedIds.length + ' data Tanggungan Kafalah (' + rbTgAdded + ' baru, ' + rbTgUpdated + ' diperbarui)')
+          : ('Catat Tanggungan Kafalah (' + String(first.kategori || '-') + ') · ' + String(first.namaDai || first.daiId || '-')),
+        totalCount: savedIds.length,
+        addedCount: rbTgAdded,
+        updatedCount: rbTgUpdated,
+        rollbackPayload: {
+          version: 1,
+          previewSamples: rbTgSamples,
+          ops: [{
+            type: 'sheet_rows',
+            sheetKey: 'TanggunganKafalah',
+            keyCol: 'id',
+            caseInsensitive: false,
+            insertedKeys: rbTgInserted,
+            previousRows: rbTgPrev
+          }]
+        }
+      });
+    }
 
     if (payload && payload.skipReturnItems) {
       return {
@@ -10494,10 +10980,21 @@ function deleteKafalahTanggungan_(payload) {
     var hm = getHeaderMap_(sheet);
     var idColIdx = colIdx_(hm, 'id');
     var deleted = false;
+    var rbDeletedTgRow = null;
+    var rbDeletedTgSample = targetId;
     if (idColIdx >= 0) {
-      var vals = sheet.getRange(2, idColIdx + 1, sheet.getLastRow() - 1, 1).getValues();
+      var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
       for (var i = vals.length - 1; i >= 0; i--) {
-        if (String(vals[i][0] || '').replace(/^'+/, '').trim() === targetId) {
+        if (String(vals[i][idColIdx] || '').replace(/^'+/, '').trim() === targetId) {
+          rbDeletedTgRow = {
+            key: targetId,
+            headers: hm.headers.slice(),
+            row: serializeRowForRollback_(vals[i])
+          };
+          var nmColTg = colIdx_(hm, 'namaDai');
+          var katColTg = colIdx_(hm, 'kategori');
+          rbDeletedTgSample = (nmColTg >= 0 ? String(vals[i][nmColTg] || targetId) : targetId) +
+            (katColTg >= 0 ? (' · ' + String(vals[i][katColTg] || '-')) : '');
           sheet.deleteRow(i + 2);
           deleted = true;
           break;
@@ -10515,6 +11012,32 @@ function deleteKafalahTanggungan_(payload) {
       summary: 'Hapus data Tanggungan Kafalah ID ' + targetId + (deleted ? '' : ' (tidak ditemukan)'),
       status: 'BERHASIL'
     });
+
+    if (deleted && rbDeletedTgRow) {
+      recordRollbackBatch_(ss, {
+        actorId: String((payload && payload.actorId) || 'ADMIN'),
+        actorName: String((payload && payload.actorName) || 'Super Admin'),
+        actorRole: String((payload && payload.actorRole) || 'super_admin'),
+        module: 'Tanggungan Kafalah',
+        operationType: 'PENCATATAN',
+        actionLabel: 'Hapus Tanggungan Kafalah',
+        summary: 'Hapus data Tanggungan Kafalah: ' + rbDeletedTgSample,
+        totalCount: 1,
+        deletedCount: 1,
+        rollbackPayload: {
+          version: 1,
+          previewSamples: [rbDeletedTgSample],
+          ops: [{
+            type: 'sheet_rows',
+            sheetKey: 'TanggunganKafalah',
+            keyCol: 'id',
+            caseInsensitive: false,
+            insertedKeys: [],
+            previousRows: [rbDeletedTgRow]
+          }]
+        }
+      });
+    }
 
     var fresh = listKafalahTanggungan_();
     return {
@@ -10776,11 +11299,15 @@ function upsertPenyaluranKafalah_(payload) {
     var idColZero = colIdx_(hm, 'id');
     var lastRow = sheet.getLastRow();
     var existingMap = {};
+    var existingPkfRawById = {};
     if (lastRow >= 2 && idColZero >= 0) {
       var allExisting = sheet.getRange(2, 1, lastRow - 1, hm.headers.length).getValues();
       for (var i = 0; i < allExisting.length; i++) {
         var keyId = String(allExisting[i][idColZero] || '').replace(/^'+/, '').trim();
-        if (keyId) existingMap[keyId] = i + 2;
+        if (keyId) {
+          existingMap[keyId] = i + 2;
+          existingPkfRawById[keyId] = allExisting[i];
+        }
       }
     }
 
@@ -10790,6 +11317,13 @@ function upsertPenyaluranKafalah_(payload) {
     var savedIds = [];
     var skippedErrors = [];
     var rowsToAppend = [];
+    var rbPkfInserted = [];
+    var rbPkfPrev = [];
+    var rbPkfCaptured = {};
+    var rbPkfSamples = [];
+    var rbPkfAdded = 0;
+    var rbPkfUpdated = 0;
+    var rbPkfTotalNominal = 0;
 
     rawItems.forEach(function(src, idxItem) {
       if (!src || typeof src !== 'object') return;
@@ -10870,11 +11404,22 @@ function upsertPenyaluranKafalah_(payload) {
         return v === undefined || v === null ? '' : v;
       });
 
+      rbPkfTotalNominal += nominalNum;
+      if (rbPkfSamples.length < 10) {
+        rbPkfSamples.push((namaClean || daiIdClean) + ' · ' + bulanClean + ' · Rp ' + Number(nominalNum).toLocaleString('id-ID'));
+      }
       if (targetRow >= 2) {
+        if (existingPkfRawById[itemId] && !rbPkfCaptured[itemId]) {
+          rbPkfCaptured[itemId] = true;
+          rbPkfPrev.push({ key: itemId, headers: hm.headers.slice(), row: serializeRowForRollback_(existingPkfRawById[itemId]) });
+        }
         sheet.getRange(targetRow, 1, 1, rowValues.length).setValues([rowValues]);
         existingMap[itemId] = targetRow;
+        rbPkfUpdated++;
       } else {
         rowsToAppend.push(rowValues);
+        rbPkfInserted.push(itemId);
+        rbPkfAdded++;
       }
       savedIds.push(itemId);
     });
@@ -10892,6 +11437,7 @@ function upsertPenyaluranKafalah_(payload) {
     }
 
     var first = rawItems[0] || {};
+    var isPkfImport = rawItems.length > 1 || String(first.sumber || '').toLowerCase() === 'import' || Boolean(payload && payload.fileName);
     logActivity_({
       actorId: actorId,
       actorName: actorName,
@@ -10903,6 +11449,34 @@ function upsertPenyaluranKafalah_(payload) {
         ? ('Impor/simpan ' + savedIds.length + ' transaksi Penyaluran Kafalah')
         : ('Catat Penyaluran Kafalah Rp ' + Number(first.nominal || 0).toLocaleString('id-ID') + ' untuk ' + String(first.namaDai || first.daiId || '-') + ' (' + String(first.bulan || '-') + ')'),
       status: 'BERHASIL'
+    });
+
+    recordRollbackBatch_(ss, {
+      actorId: actorId,
+      actorName: actorName,
+      actorRole: actorRole,
+      module: 'Penyaluran Kafalah',
+      operationType: isPkfImport ? 'IMPORT' : 'PENCATATAN',
+      actionLabel: isPkfImport ? 'Impor Penyaluran Kafalah' : (rbPkfUpdated > 0 ? 'Edit Penyaluran Kafalah' : 'Catat Penyaluran Kafalah'),
+      fileName: String((payload && payload.fileName) || ''),
+      summary: isPkfImport
+        ? ('Impor ' + savedIds.length + ' transaksi Penyaluran Kafalah (Total Rp ' + Number(rbPkfTotalNominal).toLocaleString('id-ID') + ')')
+        : ('Catat Penyaluran Kafalah Rp ' + Number(first.nominal || 0).toLocaleString('id-ID') + ' · ' + String(first.namaDai || first.daiId || '-') + ' (' + String(first.bulan || '-') + ')'),
+      totalCount: savedIds.length,
+      addedCount: rbPkfAdded,
+      updatedCount: rbPkfUpdated,
+      rollbackPayload: {
+        version: 1,
+        previewSamples: rbPkfSamples,
+        ops: [{
+          type: 'sheet_rows',
+          sheetKey: 'PenyaluranKafalah',
+          keyCol: 'id',
+          caseInsensitive: false,
+          insertedKeys: rbPkfInserted,
+          previousRows: rbPkfPrev
+        }]
+      }
     });
 
     var fresh = listPenyaluranKafalah_({ actorRole: actorRole, actorId: actorId });
@@ -10941,6 +11515,8 @@ function deletePenyaluranKafalah_(payload) {
     var genderCol = colIdx_(hm, 'gender');
     var daiIdCol = colIdx_(hm, 'daiId');
     var deleted = false;
+    var rbDeletedPkfRow = null;
+    var rbDeletedPkfSample = targetId;
     if (idCol >= 0) {
       var vals = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
       for (var i = vals.length - 1; i >= 0; i--) {
@@ -10954,6 +11530,17 @@ function deletePenyaluranKafalah_(payload) {
           if (actorRole === 'admin_muslimah' && rowGender !== 'P') {
             return { ok: false, error: 'Akses ditolak: Admin Muslimah hanya dapat menghapus penyaluran kafalah Daiyah.' };
           }
+          rbDeletedPkfRow = {
+            key: targetId,
+            headers: hm.headers.slice(),
+            row: serializeRowForRollback_(vals[i])
+          };
+          var nmColP = colIdx_(hm, 'namaDai');
+          var blnColP = colIdx_(hm, 'bulan');
+          var nomColP = colIdx_(hm, 'nominal');
+          rbDeletedPkfSample = (nmColP >= 0 ? String(vals[i][nmColP] || rowDaiId) : rowDaiId) +
+            ' · ' + (blnColP >= 0 ? formatSheetYmValue_(vals[i][blnColP]) : '-') +
+            ' · Rp ' + (nomColP >= 0 ? Number(parseSignedRupiahGas_(vals[i][nomColP]) || 0).toLocaleString('id-ID') : '0');
           sheet.deleteRow(i + 2);
           deleted = true;
           break;
@@ -10971,6 +11558,32 @@ function deletePenyaluranKafalah_(payload) {
       summary: 'Hapus transaksi Penyaluran Kafalah ID ' + targetId + (deleted ? '' : ' (tidak ditemukan)'),
       status: 'BERHASIL'
     });
+
+    if (deleted && rbDeletedPkfRow) {
+      recordRollbackBatch_(ss, {
+        actorId: String((payload && payload.actorId) || 'ADMIN'),
+        actorName: String((payload && payload.actorName) || 'Admin'),
+        actorRole: actorRole,
+        module: 'Penyaluran Kafalah',
+        operationType: 'PENCATATAN',
+        actionLabel: 'Hapus Penyaluran Kafalah',
+        summary: 'Hapus transaksi Penyaluran Kafalah: ' + rbDeletedPkfSample,
+        totalCount: 1,
+        deletedCount: 1,
+        rollbackPayload: {
+          version: 1,
+          previewSamples: [rbDeletedPkfSample],
+          ops: [{
+            type: 'sheet_rows',
+            sheetKey: 'PenyaluranKafalah',
+            keyCol: 'id',
+            caseInsensitive: false,
+            insertedKeys: [],
+            previousRows: [rbDeletedPkfRow]
+          }]
+        }
+      });
+    }
 
     var fresh = listPenyaluranKafalah_({ actorRole: actorRole, actorId: String((payload && payload.actorId) || '') });
     return {
@@ -11083,6 +11696,24 @@ function saveLeaveWithFiles_(payload) {
     }
 
     leave.lampiranUrl = existingUrls.slice(0, 2).join(', ');
+    var ssLeave = getSpreadsheet_();
+    var rbLeavePrevRow = null;
+    try {
+      var leaveSh = resolveSheet_(ssLeave, 'Perizinan');
+      if (leaveSh && leaveSh.getLastRow() >= 2) {
+        var leaveHm = getHeaderMap_(leaveSh);
+        var lIdCol = colIdx_(leaveHm, 'id');
+        if (lIdCol >= 0) {
+          var lVals = leaveSh.getRange(2, 1, leaveSh.getLastRow() - 1, leaveHm.headers.length).getValues();
+          for (var li = 0; li < lVals.length; li++) {
+            if (String(lVals[li][lIdCol] || '').replace(/^'+/, '').trim() === String(leave.id || '').trim()) {
+              rbLeavePrevRow = { key: String(leave.id), headers: leaveHm.headers.slice(), row: serializeRowForRollback_(lVals[li]) };
+              break;
+            }
+          }
+        }
+      }
+    } catch (eLeaveRb) {}
     var res = upsertById_('Perizinan', 'id', leave);
 
     logActivity_({
@@ -11095,6 +11726,33 @@ function saveLeaveWithFiles_(payload) {
       summary: 'Perizinan ' + String(leave.jenisPengajuan || '') + ' (' + String(leave.durasiHari || 1) + ' hr · ' + String(leave.status || '-') + ')',
       status: res.ok ? 'BERHASIL' : 'GAGAL'
     });
+
+    if (res && res.ok) {
+      recordRollbackBatch_(ssLeave, {
+        actorId: String((payload && payload.actorId) || leave.userId || 'USER'),
+        actorName: String((payload && payload.actorName) || leave.namaPemohon || 'Pemohon'),
+        actorRole: String((payload && payload.actorRole) || 'user'),
+        module: 'Perizinan',
+        operationType: 'PENCATATAN',
+        actionLabel: rbLeavePrevRow ? 'Perbarui Perizinan' : 'Pengajuan Perizinan',
+        summary: 'Perizinan ' + String(leave.namaPemohon || leave.userId || '-') + ' · ' + String(leave.jenisPengajuan || '-') + ' (' + String(leave.status || '-') + ')',
+        totalCount: 1,
+        addedCount: rbLeavePrevRow ? 0 : 1,
+        updatedCount: rbLeavePrevRow ? 1 : 0,
+        rollbackPayload: {
+          version: 1,
+          previewSamples: [String(leave.namaPemohon || leave.userId || '-') + ' · ' + String(leave.jenisPengajuan || '-') + ' (' + String(leave.status || '-') + ')'],
+          ops: [{
+            type: 'sheet_rows',
+            sheetKey: 'Perizinan',
+            keyCol: 'id',
+            caseInsensitive: false,
+            insertedKeys: rbLeavePrevRow ? [] : [String(leave.id)],
+            previousRows: rbLeavePrevRow ? [rbLeavePrevRow] : []
+          }]
+        }
+      });
+    }
 
     return { ok: true, id: leave.id, leave: leave, timestamp: nowWita_() };
   } catch (err) {
@@ -11232,6 +11890,31 @@ function saveKinerjaVerifikasi_(payload) {
       targetId: idLaporan,
       summary: status + ' laporan ' + bulanLaporan + ' milik ' + String(payload.nama_dai || idDai) + (catatan ? ' — ' + catatan.slice(0, 80) : ''),
       status: 'BERHASIL'
+    });
+
+    recordRollbackBatch_(ss, {
+      actorId: idVerifikator,
+      actorName: namaVerifikator,
+      actorRole: String(payload.actor_role || 'admin'),
+      module: 'Verifikasi Kinerja',
+      operationType: 'PENCATATAN',
+      actionLabel: 'Verifikasi Laporan (' + status + ')',
+      summary: status + ' laporan ' + bulanLaporan + ' · ' + String(payload.nama_dai || idDai),
+      totalCount: 1,
+      addedCount: 1,
+      rollbackPayload: {
+        version: 1,
+        previewSamples: [String(payload.nama_dai || idDai) + ' (' + idDai + ') · ' + bulanLaporan + ' · ' + status],
+        ops: [{
+          type: 'sheet_rows',
+          sheetKey: 'Riwayat_Verifikasi',
+          keyCol: 'id_laporan',
+          caseInsensitive: false,
+          insertedKeys: [],
+          previousRows: [],
+          deleteExactMatches: [{ cols: { timestamp: ts, id_laporan: idLaporan, id_dai: idDai, status: status } }]
+        }]
+      }
     });
 
     return { ok: true, record: rowObj, timestamp: nowWita_() };
@@ -13538,6 +14221,650 @@ function syncWaAutomationTriggers() {
   return syncWaAutomationTriggers_({ actorRole: 'super_admin' });
 }
 
+/* ============================================================================
+   RIWAYAT IMPOR, PENCATATAN & PEMULIHAN DATA (ROLLBACK SUPER ADMIN)
+   Sheet: 12_Riwayat_Impor & 12_Riwayat_Impor_Data (chunk otomatis > 38k char)
+   ============================================================================ */
+
+var ROLLBACK_CELL_LIMIT_ = 38000;
+var ROLLBACK_MAX_HISTORY_ = 150;
+
+var ROLLBACK_TEXT_COLUMNS_ = {
+  id: true,
+  daiId: true,
+  dai_id: true,
+  ID: true,
+  ID_Dai: true,
+  ID_Riwayat: true,
+  ID_Penempatan: true,
+  ID_Wilayah: true,
+  rekeningBerkah: true,
+  rekening_berkah_mobile: true,
+  nomor_rekening: true,
+  bulan: true,
+  bulanMulai: true,
+  bulanSelesai: true,
+  tanggalPenyaluran: true,
+  terminTanggal: true,
+  persaudaraanKodeWilayah: true,
+  WA: true,
+  Password: true,
+  whatsapp: true,
+  nik: true,
+  istri_1_nik: true,
+  istri_2_nik: true,
+  istri_3_nik: true,
+  istri_4_nik: true,
+  istri_1_wa: true,
+  istri_2_wa: true,
+  istri_3_wa: true,
+  istri_4_wa: true,
+  wa_murabbi: true,
+  wa_pimpinan: true,
+  domisili_prov_id: true,
+  domisili_kabkota_id: true,
+  domisili_kec_id: true,
+  domisili_desakel_id: true,
+  asal_prov_id: true,
+  asal_kabkota_id: true,
+  asal_kec_id: true,
+  asal_desakel_id: true,
+  kode_laporan: true,
+  id_laporan: true,
+  id_pengguna: true,
+  id_dai: true,
+  id_verifikator: true
+};
+
+function serializeCellForRollback_(val) {
+  if (val === undefined || val === null) return '';
+  if (Object.prototype.toString.call(val) === '[object Date]' && !isNaN(val.getTime())) {
+    var h = val.getHours();
+    var m = val.getMinutes();
+    var s = val.getSeconds();
+    if (h === 0 && m === 0 && s === 0) {
+      return Utilities.formatDate(val, 'Asia/Makassar', 'yyyy-MM-dd');
+    }
+    return Utilities.formatDate(val, 'Asia/Makassar', 'yyyy-MM-dd HH:mm:ss');
+  }
+  return val;
+}
+
+function serializeRowForRollback_(rowArr) {
+  if (!Array.isArray(rowArr)) return [];
+  return rowArr.map(serializeCellForRollback_);
+}
+
+function formatCellForRestore_(headerName, val) {
+  if (val === undefined || val === null) return '';
+  var k = String(headerName || '').trim();
+  if (ROLLBACK_TEXT_COLUMNS_[k]) {
+    var str = String(val).replace(/^'+/, '');
+    return str === '' ? '' : ("'" + str);
+  }
+  return val;
+}
+
+function normalizeRollbackMatchKey_(val, caseInsensitive) {
+  var s = String(val === undefined || val === null ? '' : val).replace(/^'+/, '').trim();
+  return caseInsensitive ? s.toUpperCase() : s;
+}
+
+function deleteRollbackChunksForBatches_(ss, batchIdMap) {
+  try {
+    var chunkSheet = resolveSheet_(ss, 'Riwayat_Impor_Data');
+    if (!chunkSheet || chunkSheet.getLastRow() < 2) return;
+    var vals = chunkSheet.getRange(2, 1, chunkSheet.getLastRow() - 1, 1).getValues();
+    for (var i = vals.length - 1; i >= 0; i--) {
+      var bid = String(vals[i][0] || '').replace(/^'+/, '').trim();
+      if (bid && batchIdMap[bid]) {
+        chunkSheet.deleteRow(i + 2);
+      }
+    }
+  } catch (eChunkDel) {}
+}
+
+function recordRollbackBatch_(ss, opts) {
+  try {
+    if (!ss || !opts) return '';
+    var payloadObj = opts.rollbackPayload || { version: 1, previewSamples: [], ops: [] };
+    if (!Array.isArray(payloadObj.ops) || payloadObj.ops.length === 0) return '';
+
+    var sheet = ensureSheetWithHeaders_(ss, 'Riwayat_Impor', SAPADAI_SHEETS.Riwayat_Impor);
+    var hm = getHeaderMap_(sheet);
+    var batchId = String(opts.batchId || ('RWB-' + Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMdd-HHmmss') + '-' + Math.floor(100 + Math.random() * 900)));
+
+    var actorObj = (opts.actor && typeof opts.actor === 'object') ? opts.actor : {};
+    var actorId = String(opts.actorId || actorObj.id || actorObj.actorId || 'SYSTEM').trim();
+    var actorName = String(opts.actorName || actorObj.nama || actorObj.namaLengkap || actorObj.actorName || actorId).trim();
+    var actorRole = String(opts.actorRole || actorObj.role || actorObj.actorRole || 'admin').trim();
+
+    var serialized = JSON.stringify(payloadObj);
+    var storedPayloadCell = serialized;
+
+    if (serialized.length > ROLLBACK_CELL_LIMIT_) {
+      var chunkSheet = ensureSheetWithHeaders_(ss, 'Riwayat_Impor_Data', SAPADAI_SHEETS.Riwayat_Impor_Data);
+      var chunks = [];
+      for (var offset = 0; offset < serialized.length; offset += ROLLBACK_CELL_LIMIT_) {
+        chunks.push([batchId, chunks.length, serialized.substring(offset, offset + ROLLBACK_CELL_LIMIT_)]);
+      }
+      if (chunks.length > 0) {
+        chunkSheet.getRange(chunkSheet.getLastRow() + 1, 1, chunks.length, 3).setValues(chunks);
+      }
+      storedPayloadCell = '__CHUNKED__:' + chunks.length;
+    }
+
+    var rowObj = {
+      batchId: "'" + batchId,
+      timestamp: nowWita_(),
+      actorId: "'" + actorId,
+      actorName: actorName,
+      actorRole: actorRole,
+      module: String(opts.module || 'Umum').trim(),
+      operationType: String(opts.operationType || 'PENCATATAN').trim().toUpperCase(),
+      actionLabel: String(opts.actionLabel || 'Simpan Data').trim(),
+      fileName: String(opts.fileName || '').trim(),
+      summary: String(opts.summary || '').trim(),
+      totalCount: Number(opts.totalCount || 0),
+      addedCount: Number(opts.addedCount || 0),
+      updatedCount: Number(opts.updatedCount || 0),
+      deletedCount: Number(opts.deletedCount || 0),
+      status: 'AKTIF',
+      restoredAt: '',
+      restoredBy: '',
+      restoreSummary: '',
+      rollbackPayloadJson: storedPayloadCell
+    };
+
+    writeRowByHeaderMap_(sheet, hm, -1, rowObj);
+
+    // Pangkas riwayat tertua jika melebihi batas agar Spreadsheet tetap ringan
+    var curLastRow = sheet.getLastRow();
+    var excess = (curLastRow - 1) - ROLLBACK_MAX_HISTORY_;
+    if (excess > 0) {
+      var oldIds = sheet.getRange(2, colIdx_(hm, 'batchId') + 1, excess, 1).getValues();
+      var removeMap = {};
+      oldIds.forEach(function(r) {
+        var bid = String(r[0] || '').replace(/^'+/, '').trim();
+        if (bid) removeMap[bid] = true;
+      });
+      sheet.deleteRows(2, excess);
+      deleteRollbackChunksForBatches_(ss, removeMap);
+    }
+
+    return batchId;
+  } catch (errRec) {
+    Logger.log('recordRollbackBatch_ warn: ' + errRec);
+    return '';
+  }
+}
+
+function readRollbackPayload_(ss, batchId, rawCell) {
+  var raw = String(rawCell || '').trim();
+  if (!raw) return null;
+  if (raw.indexOf('__CHUNKED__:') === 0) {
+    var chunkSheet = resolveSheet_(ss, 'Riwayat_Impor_Data');
+    if (!chunkSheet || chunkSheet.getLastRow() < 2) return null;
+    var rows = chunkSheet.getRange(2, 1, chunkSheet.getLastRow() - 1, 3).getValues();
+    var parts = [];
+    for (var i = 0; i < rows.length; i++) {
+      var bid = String(rows[i][0] || '').replace(/^'+/, '').trim();
+      if (bid === batchId) {
+        parts.push({ idx: Number(rows[i][1] || 0), data: String(rows[i][2] || '') });
+      }
+    }
+    parts.sort(function(a, b) { return a.idx - b.idx; });
+    raw = parts.map(function(p) { return p.data; }).join('');
+  }
+  if (!raw) return null;
+  try {
+    return JSON.parse(raw);
+  } catch (eParse) {
+    return null;
+  }
+}
+
+function listRollbackBatches_(payload, body) {
+  if (!isSuperAdminRequest_(body, payload)) {
+    return { ok: false, error: 'Akses ditolak: hanya Super Admin yang dapat melihat Riwayat Impor & Pemulihan Data.' };
+  }
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = resolveSheet_(ss, 'Riwayat_Impor');
+    if (!sheet || sheet.getLastRow() < 2) {
+      return { ok: true, items: [], timestamp: nowWita_() };
+    }
+    var hm = getHeaderMap_(sheet);
+    var limit = Math.min(Math.max(Number((payload && payload.limit) || 150), 10), 200);
+    var lastRow = sheet.getLastRow();
+    // Jangan baca kolom rollbackPayloadJson saat listing agar sangat cepat
+    var payloadColIdx = colIdx_(hm, 'rollbackPayloadJson');
+    var readCols = payloadColIdx >= 0 ? payloadColIdx : hm.headers.length;
+    if (readCols < 1) readCols = hm.headers.length;
+    var values = sheet.getRange(2, 1, lastRow - 1, readCols).getValues();
+    var payloadColVals = payloadColIdx >= 0
+      ? sheet.getRange(2, payloadColIdx + 1, lastRow - 1, 1).getValues()
+      : null;
+
+    var items = [];
+    for (var i = values.length - 1; i >= 0 && items.length < limit; i--) {
+      var row = values[i];
+      var getCol = function(name) {
+        var idx = colIdx_(hm, name);
+        return idx >= 0 && idx < row.length ? row[idx] : '';
+      };
+      var batchId = String(getCol('batchId') || '').replace(/^'+/, '').trim();
+      if (!batchId) continue;
+      var status = String(getCol('status') || 'AKTIF').trim().toUpperCase();
+      var hasPayload = payloadColVals ? String(payloadColVals[i][0] || '').trim() !== '' : true;
+      items.push({
+        batchId: batchId,
+        timestamp: String(getCol('timestamp') || '').trim(),
+        actorId: String(getCol('actorId') || '').replace(/^'+/, '').trim(),
+        actorName: String(getCol('actorName') || '').trim(),
+        actorRole: String(getCol('actorRole') || '').trim(),
+        module: String(getCol('module') || '').trim(),
+        operationType: String(getCol('operationType') || 'PENCATATAN').trim().toUpperCase(),
+        actionLabel: String(getCol('actionLabel') || '').trim(),
+        fileName: String(getCol('fileName') || '').trim(),
+        summary: String(getCol('summary') || '').trim(),
+        totalCount: Number(getCol('totalCount') || 0),
+        addedCount: Number(getCol('addedCount') || 0),
+        updatedCount: Number(getCol('updatedCount') || 0),
+        deletedCount: Number(getCol('deletedCount') || 0),
+        status: status === 'DIKEMBALIKAN' ? 'DIKEMBALIKAN' : 'AKTIF',
+        restoredAt: String(getCol('restoredAt') || '').trim(),
+        restoredBy: String(getCol('restoredBy') || '').trim(),
+        restoreSummary: String(getCol('restoreSummary') || '').trim(),
+        canRollback: status !== 'DIKEMBALIKAN' && hasPayload
+      });
+    }
+    return { ok: true, items: items, timestamp: nowWita_() };
+  } catch (err) {
+    return { ok: false, error: 'Gagal memuat riwayat impor & pencatatan: ' + err.message, items: [] };
+  }
+}
+
+function getRollbackBatchDetail_(payload, body) {
+  if (!isSuperAdminRequest_(body, payload)) {
+    return { ok: false, error: 'Akses ditolak: hanya Super Admin yang dapat melihat rincian pemulihan.' };
+  }
+  try {
+    var targetBatchId = String((payload && payload.batchId) || '').replace(/^'+/, '').trim();
+    if (!targetBatchId) return { ok: false, error: 'Kode riwayat tidak valid.' };
+
+    var ss = getSpreadsheet_();
+    var sheet = resolveSheet_(ss, 'Riwayat_Impor');
+    if (!sheet || sheet.getLastRow() < 2) {
+      return { ok: false, error: 'Data riwayat tidak ditemukan.' };
+    }
+    var hm = getHeaderMap_(sheet);
+    var idCol = colIdx_(hm, 'batchId');
+    var payloadCol = colIdx_(hm, 'rollbackPayloadJson');
+    var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+    var foundRow = null;
+    for (var i = values.length - 1; i >= 0; i--) {
+      if (String(values[i][idCol] || '').replace(/^'+/, '').trim() === targetBatchId) {
+        foundRow = values[i];
+        break;
+      }
+    }
+    if (!foundRow) return { ok: false, error: 'Riwayat dengan kode tersebut tidak ditemukan.' };
+
+    var rb = payloadCol >= 0 ? readRollbackPayload_(ss, targetBatchId, foundRow[payloadCol]) : null;
+    if (!rb) {
+      return { ok: false, error: 'Data cadangan untuk riwayat ini tidak tersedia.' };
+    }
+
+    var sheetLabelMap = {
+      PenyaluranKafalah: 'Penyaluran Kafalah',
+      TanggunganKafalah: 'Tanggungan Kafalah',
+      Update_Profil: 'Profil & Rekening Berkah',
+      SDM: 'Data SDM Dai/Daiyah',
+      Penempatan: 'Data Penempatan',
+      Riwayat: 'Riwayat Mutasi Penempatan',
+      Akun: 'Daftar Akun Login',
+      Laporan: 'Laporan Kinerja',
+      Riwayat_Laporan: 'Riwayat Laporan Kinerja',
+      Riwayat_Verifikasi: 'Verifikasi Laporan Kinerja',
+      Perizinan: 'Data Perizinan'
+    };
+
+    var opsSummary = (rb.ops || []).map(function(op) {
+      if (op.type === 'berkah_mobile') {
+        var entries = Array.isArray(op.entries) ? op.entries : [];
+        return {
+          targetLabel: 'Nomor Rekening Berkah (Profil & SDM)',
+          willDeleteCount: entries.filter(function(e) { return !e.hadProfilRow; }).length,
+          willRestoreCount: entries.filter(function(e) { return e.hadProfilRow; }).length
+        };
+      }
+      var delCount = (Array.isArray(op.insertedKeys) ? op.insertedKeys.length : 0) +
+        (Array.isArray(op.deleteExactMatches) ? op.deleteExactMatches.length : 0);
+      var restCount = Array.isArray(op.previousRows) ? op.previousRows.length : 0;
+      return {
+        targetLabel: sheetLabelMap[op.sheetKey] || op.sheetKey || 'Data Utama',
+        willDeleteCount: delCount,
+        willRestoreCount: restCount
+      };
+    });
+
+    return {
+      ok: true,
+      detail: {
+        batchId: targetBatchId,
+        previewSamples: Array.isArray(rb.previewSamples) ? rb.previewSamples : [],
+        affectedTargets: opsSummary
+      },
+      timestamp: nowWita_()
+    };
+  } catch (err) {
+    return { ok: false, error: 'Gagal membaca rincian riwayat: ' + err.message };
+  }
+}
+
+function executeSheetRowsRollback_(ss, op) {
+  var sheetKey = String(op.sheetKey || '').trim();
+  if (!sheetKey || !SAPADAI_SHEETS[sheetKey]) {
+    return { deleted: 0, restored: 0, reinserted: 0 };
+  }
+  var sheet = ensureSheetWithHeaders_(ss, sheetKey, SAPADAI_SHEETS[sheetKey]);
+  var hm = getHeaderMap_(sheet);
+  var keyColName = String(op.keyCol || '').trim();
+  var keyColIdx = keyColName ? colIdx_(hm, keyColName) : -1;
+  var ci = Boolean(op.caseInsensitive);
+
+  var deleted = 0;
+  var restored = 0;
+  var reinserted = 0;
+
+  // 1. Hapus baris yang baru ditambahkan oleh batch ini (dari bawah ke atas)
+  var insertedKeys = Array.isArray(op.insertedKeys) ? op.insertedKeys : [];
+  if (insertedKeys.length > 0 && keyColIdx >= 0 && sheet.getLastRow() >= 2) {
+    var delSet = {};
+    insertedKeys.forEach(function(k) {
+      var nk = normalizeRollbackMatchKey_(k, ci);
+      if (nk) delSet[nk] = true;
+    });
+    var keyVals = sheet.getRange(2, keyColIdx + 1, sheet.getLastRow() - 1, 1).getValues();
+    for (var i = keyVals.length - 1; i >= 0; i--) {
+      var curK = normalizeRollbackMatchKey_(keyVals[i][0], ci);
+      if (curK && delSet[curK]) {
+        sheet.deleteRow(i + 2);
+        deleted++;
+      }
+    }
+  }
+
+  // 2. Hapus baris append-only berdasarkan kecocokan kolom eksak (mis. Riwayat_Verifikasi, Riwayat_Laporan)
+  var exactList = Array.isArray(op.deleteExactMatches) ? op.deleteExactMatches : [];
+  if (exactList.length > 0 && sheet.getLastRow() >= 2) {
+    var allDisp = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
+    var remaining = exactList.slice();
+    for (var rIdx = allDisp.length - 1; rIdx >= 0 && remaining.length > 0; rIdx--) {
+      var rowDisp = allDisp[rIdx];
+      var matchPos = -1;
+      for (var m = 0; m < remaining.length; m++) {
+        var colsMap = remaining[m].cols || {};
+        var colKeys = Object.keys(colsMap);
+        if (colKeys.length === 0) continue;
+        var allOk = true;
+        for (var c = 0; c < colKeys.length; c++) {
+          var cname = colKeys[c];
+          var cIdx = colIdx_(hm, cname);
+          if (cIdx < 0) { allOk = false; break; }
+          var actual = String(rowDisp[cIdx] || '').replace(/^'+/, '').trim();
+          var expect = String(colsMap[cname] || '').replace(/^'+/, '').trim();
+          if (actual !== expect) { allOk = false; break; }
+        }
+        if (allOk) {
+          matchPos = m;
+          break;
+        }
+      }
+      if (matchPos >= 0) {
+        sheet.deleteRow(rIdx + 2);
+        remaining.splice(matchPos, 1);
+        deleted++;
+      }
+    }
+  }
+
+  // 3. Kembalikan baris yang diubah atau dihapus (previousRows)
+  var prevRows = Array.isArray(op.previousRows) ? op.previousRows : [];
+  if (prevRows.length > 0) {
+    var existingKeyToRow = {};
+    if (keyColIdx >= 0 && sheet.getLastRow() >= 2) {
+      var curKeys = sheet.getRange(2, keyColIdx + 1, sheet.getLastRow() - 1, 1).getValues();
+      for (var kIdx = 0; kIdx < curKeys.length; kIdx++) {
+        var nkExist = normalizeRollbackMatchKey_(curKeys[kIdx][0], ci);
+        if (nkExist && !existingKeyToRow[nkExist]) {
+          existingKeyToRow[nkExist] = kIdx + 2;
+        }
+      }
+    }
+
+    var toReappend = [];
+    prevRows.forEach(function(prev) {
+      if (!prev || !Array.isArray(prev.headers) || !Array.isArray(prev.row)) return;
+      var prevValByHeader = {};
+      for (var h = 0; h < prev.headers.length; h++) {
+        var hName = String(prev.headers[h] || '').trim();
+        if (hName) prevValByHeader[hName] = prev.row[h];
+      }
+      var mappedRow = hm.headers.map(function(curH) {
+        var k = String(curH || '').trim();
+        if (prevValByHeader.hasOwnProperty(k)) {
+          return formatCellForRestore_(k, prevValByHeader[k]);
+        }
+        return '';
+      });
+
+      var pKey = normalizeRollbackMatchKey_(prev.key, ci);
+      if (pKey && existingKeyToRow[pKey]) {
+        sheet.getRange(existingKeyToRow[pKey], 1, 1, mappedRow.length).setValues([mappedRow]);
+        restored++;
+      } else {
+        toReappend.push(mappedRow);
+        reinserted++;
+      }
+    });
+
+    if (toReappend.length > 0) {
+      sheet.getRange(Math.max(2, sheet.getLastRow() + 1), 1, toReappend.length, hm.headers.length).setValues(toReappend);
+    }
+  }
+
+  return { deleted: deleted, restored: restored, reinserted: reinserted };
+}
+
+function executeBerkahMobileRollback_(ss, op) {
+  var entries = Array.isArray(op.entries) ? op.entries : [];
+  if (entries.length === 0) return { deleted: 0, restored: 0, reinserted: 0 };
+
+  var entryMap = {};
+  entries.forEach(function(e) {
+    var did = String((e && e.daiId) || '').trim().toUpperCase();
+    if (did) entryMap[did] = e;
+  });
+
+  var profSheet = ensureSheetWithHeaders_(ss, 'Update_Profil', SAPADAI_SHEETS.Update_Profil);
+  var profHm = getHeaderMap_(profSheet);
+  var idCol = profHm.map.dai_id;
+  var berkahCol = profHm.map.rekening_berkah_mobile;
+  var deleted = 0;
+  var restored = 0;
+
+  if (idCol !== undefined && berkahCol !== undefined && profSheet.getLastRow() >= 2) {
+    var lastProfRow = profSheet.getLastRow();
+    var allIds = profSheet.getRange(2, idCol + 1, lastProfRow - 1, 1).getValues();
+    var allRek = profSheet.getRange(2, berkahCol + 1, lastProfRow - 1, 1).getValues();
+    var rowsToDelete = [];
+    var rekDirty = false;
+
+    for (var i = 0; i < allIds.length; i++) {
+      var did = String(allIds[i][0] || '').trim().toUpperCase();
+      var ent = entryMap[did];
+      if (!ent) continue;
+      if (!ent.hadProfilRow) {
+        rowsToDelete.push(i + 2);
+      } else {
+        var prevDigits = normalizeRekeningDigitsGas_(ent.prevRekening || '');
+        allRek[i][0] = prevDigits ? asSheetTextDigits_(prevDigits) : '';
+        rekDirty = true;
+        restored++;
+      }
+    }
+
+    if (rekDirty && allRek.length > 0) {
+      profSheet.getRange(2, berkahCol + 1, allRek.length, 1).setValues(allRek);
+    }
+    for (var d = rowsToDelete.length - 1; d >= 0; d--) {
+      profSheet.deleteRow(rowsToDelete[d]);
+      deleted++;
+    }
+  }
+
+  // Sinkronkan kembali ke SDM.profilJson
+  var sdmSheet = resolveSheet_(ss, 'SDM');
+  if (sdmSheet && sdmSheet.getLastRow() >= 2) {
+    var sdmHm = getHeaderMap_(sdmSheet);
+    if (sdmHm.map.id !== undefined && sdmHm.map.profilJson !== undefined) {
+      var lastSdm = sdmSheet.getLastRow();
+      var sdmIds = sdmSheet.getRange(2, sdmHm.map.id + 1, lastSdm - 1, 1).getValues();
+      var sdmJsons = sdmSheet.getRange(2, sdmHm.map.profilJson + 1, lastSdm - 1, 1).getValues();
+      var sdmDirty = false;
+      for (var s = 0; s < sdmIds.length; s++) {
+        var sid = String(sdmIds[s][0] || '').trim().toUpperCase();
+        var entS = entryMap[sid];
+        if (!entS) continue;
+        var prevDigitsS = normalizeRekeningDigitsGas_(entS.prevRekening || '');
+        var rawJ = String(sdmJsons[s][0] || '');
+        if (!rawJ && !prevDigitsS) continue;
+        var pObj = {};
+        try { pObj = rawJ ? JSON.parse(rawJ) : {}; } catch (eJ) { pObj = {}; }
+        pObj.rekeningBerkahMobile = prevDigitsS;
+        sdmJsons[s][0] = JSON.stringify(pObj);
+        sdmDirty = true;
+      }
+      if (sdmDirty) {
+        sdmSheet.getRange(2, sdmHm.map.profilJson + 1, sdmJsons.length, 1).setValues(sdmJsons);
+      }
+    }
+  }
+
+  return { deleted: deleted, restored: restored, reinserted: 0 };
+}
+
+function rollbackImportBatch_(payload, body) {
+  if (!isSuperAdminRequest_(body, payload)) {
+    return { ok: false, error: 'Akses ditolak: hanya Super Admin yang dapat mengembalikan data.' };
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(25000);
+  try {
+    var targetBatchId = String((payload && payload.batchId) || '').replace(/^'+/, '').trim();
+    if (!targetBatchId) return { ok: false, error: 'Kode riwayat tidak valid.' };
+
+    var ss = getSpreadsheet_();
+    var sheet = resolveSheet_(ss, 'Riwayat_Impor');
+    if (!sheet || sheet.getLastRow() < 2) {
+      return { ok: false, error: 'Riwayat impor & pencatatan tidak ditemukan.' };
+    }
+    var hm = getHeaderMap_(sheet);
+    var idCol = colIdx_(hm, 'batchId');
+    var statusCol = colIdx_(hm, 'status');
+    var payloadCol = colIdx_(hm, 'rollbackPayloadJson');
+    var modCol = colIdx_(hm, 'module');
+    var sumCol = colIdx_(hm, 'summary');
+
+    var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getValues();
+    var targetRowNum = -1;
+    var targetRowVals = null;
+    for (var i = values.length - 1; i >= 0; i--) {
+      if (String(values[i][idCol] || '').replace(/^'+/, '').trim() === targetBatchId) {
+        targetRowNum = i + 2;
+        targetRowVals = values[i];
+        break;
+      }
+    }
+    if (targetRowNum < 2 || !targetRowVals) {
+      return { ok: false, error: 'Data riwayat tidak ditemukan.' };
+    }
+
+    var curStatus = statusCol >= 0 ? String(targetRowVals[statusCol] || '').trim().toUpperCase() : '';
+    if (curStatus === 'DIKEMBALIKAN') {
+      return { ok: false, error: 'Riwayat ini sudah pernah dikembalikan sebelumnya.' };
+    }
+
+    var rb = payloadCol >= 0 ? readRollbackPayload_(ss, targetBatchId, targetRowVals[payloadCol]) : null;
+    if (!rb || !Array.isArray(rb.ops) || rb.ops.length === 0) {
+      return { ok: false, error: 'Data cadangan untuk riwayat ini tidak ditemukan sehingga tidak bisa dikembalikan.' };
+    }
+
+    var totalDeleted = 0;
+    var totalRestored = 0;
+    var totalReinserted = 0;
+
+    rb.ops.forEach(function(op) {
+      if (!op || typeof op !== 'object') return;
+      var stats = op.type === 'berkah_mobile'
+        ? executeBerkahMobileRollback_(ss, op)
+        : executeSheetRowsRollback_(ss, op);
+      totalDeleted += stats.deleted || 0;
+      totalRestored += stats.restored || 0;
+      totalReinserted += stats.reinserted || 0;
+    });
+
+    var nowStr = nowWita_();
+    var actorName = String((payload && payload.actorName) || (body && body._actorName) || 'Super Admin').trim();
+    var actorId = String((payload && payload.actorId) || (body && body._actorId) || 'SUPER_ADMIN').trim();
+    var restoreParts = [];
+    if (totalDeleted > 0) restoreParts.push(totalDeleted + ' data baru dibatalkan');
+    if (totalRestored > 0) restoreParts.push(totalRestored + ' data dikembalikan ke nilai semula');
+    if (totalReinserted > 0) restoreParts.push(totalReinserted + ' data terhapus dipulihkan kembali');
+    var restoreSummary = restoreParts.length > 0 ? restoreParts.join(', ') : 'Data dipulihkan ke kondisi semula';
+
+    if (statusCol >= 0) sheet.getRange(targetRowNum, statusCol + 1).setValue('DIKEMBALIKAN');
+    var restoredAtCol = colIdx_(hm, 'restoredAt');
+    var restoredByCol = colIdx_(hm, 'restoredBy');
+    var restoreSummaryCol = colIdx_(hm, 'restoreSummary');
+    if (restoredAtCol >= 0) sheet.getRange(targetRowNum, restoredAtCol + 1).setValue(nowStr);
+    if (restoredByCol >= 0) sheet.getRange(targetRowNum, restoredByCol + 1).setValue(actorName);
+    if (restoreSummaryCol >= 0) sheet.getRange(targetRowNum, restoreSummaryCol + 1).setValue(restoreSummary);
+
+    var modName = modCol >= 0 ? String(targetRowVals[modCol] || 'Sistem') : 'Sistem';
+    var origSummary = sumCol >= 0 ? String(targetRowVals[sumCol] || targetBatchId) : targetBatchId;
+
+    logActivity_({
+      actorId: actorId,
+      actorName: actorName,
+      actorRole: 'super_admin',
+      module: modName,
+      action: 'ROLLBACK',
+      targetId: targetBatchId,
+      summary: 'Mengembalikan data semula (' + origSummary + '): ' + restoreSummary,
+      status: 'BERHASIL'
+    });
+
+    return {
+      ok: true,
+      batchId: targetBatchId,
+      deletedCount: totalDeleted,
+      restoredCount: totalRestored,
+      reinsertedCount: totalReinserted,
+      restoreSummary: restoreSummary,
+      restoredAt: nowStr,
+      restoredBy: actorName,
+      timestamp: nowStr
+    };
+  } catch (err) {
+    return { ok: false, error: 'Gagal mengembalikan data: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function doPost(e) {
   var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
   var body = {};
@@ -13591,6 +14918,8 @@ function doPost(e) {
     getAccountsList: true,
     listAccountEditHistory: true,
     getActivityLogs: true,
+    listRollbackBatches: true,
+    getRollbackBatchDetail: true,
     waGetStatus: true,
     waListGroups: true,
     waGetGroupDetail: true,
@@ -13731,6 +15060,9 @@ function doPost(e) {
     var logs = readMergedActivityLogs_((pObj && pObj.limit) || 600);
     return jsonOut_({ ok: true, logs: logs, timestamp: nowWita_() });
   }
+  if (action === 'listRollbackBatches') return jsonOut_(listRollbackBatches_(pObj, body));
+  if (action === 'getRollbackBatchDetail') return jsonOut_(getRollbackBatchDetail_(pObj, body));
+  if (action === 'rollbackImportBatch') return jsonOut_(rollbackImportBatch_(pObj, body));
 
   // Laporan Kinerja Dai V2 (Form, Riwayat, Monitoring Admin & Pengaturan Jadwal/Bulan)
   if (action === 'getKinerjaInit') return jsonOut_(getKinerjaInitData_());

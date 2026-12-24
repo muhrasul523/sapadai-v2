@@ -986,7 +986,7 @@ export default function App() {
 
   const handleBatchUpdateBerkahMobile = async (
     entries: { daiId: string; rekeningBerkahMobile: string }[],
-    options?: { label?: string; clearAll?: boolean }
+    options?: { label?: string; clearAll?: boolean; fileName?: string }
   ) => {
     const res = await apiService.batchUpdateBerkahMobile(entries, options);
     setSnapshot(res.snapshot);
@@ -1168,13 +1168,18 @@ export default function App() {
   };
 
   const handleSavePenyaluranKafalah = async (
-    items: KafalahPenyaluranItem | KafalahPenyaluranItem[]
+    items: KafalahPenyaluranItem | KafalahPenyaluranItem[],
+    meta?: { fileName?: string }
   ): Promise<{ ok: boolean; savedCount?: number; error?: string }> => {
-    const res = await apiService.upsertPenyaluranKafalah(items, {
-      actorId: currentUser.id,
-      actorName: currentUser.namaLengkap,
-      actorRole: session.role === 'public' ? undefined : session.role,
-    });
+    const res = await apiService.upsertPenyaluranKafalah(
+      items,
+      {
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+        actorRole: session.role === 'public' ? undefined : session.role,
+      },
+      meta
+    );
     if (Array.isArray(res.items)) setPenyaluranKafalahList(res.items);
     return { ok: res.ok, savedCount: res.savedCount, error: res.error };
   };
@@ -1849,6 +1854,9 @@ export default function App() {
             onNavigateToAdmin={
               session.role === 'super_admin' ? () => handleSelectMenu('manajemen_admin') : undefined
             }
+            onNavigateToHistory={
+              session.role === 'super_admin' ? () => handleSelectMenu('riwayat_aktivitas') : undefined
+            }
             onRefresh={async () => {
               const [repRes, verRes, cfgRes, tangRes, penyaluranRes, leaveCfgRes, detailsSnap] =
                 await Promise.all([
@@ -2031,6 +2039,7 @@ export default function App() {
             allUsers={allowedKelompokDaiIds ? scopedUsers : snapshot.users}
             isLoading={isDataLoading}
             onBatchUpdateBerkah={handleBatchUpdateBerkahMobile}
+            onNavigateToHistory={() => handleSelectMenu('riwayat_aktivitas')}
             onToast={showToast}
           />
         ) : null;
@@ -2038,6 +2047,7 @@ export default function App() {
         return session.role === 'super_admin' ? (
           <ActivityLogModule
             initialLogs={effectiveActivityLogs}
+            currentUser={currentUser}
             isLoading={isDataLoading}
             onLogsRefreshed={(logs) =>
               setSnapshot((prev) => ({
@@ -2045,6 +2055,24 @@ export default function App() {
                 activityLogs: logs,
               }))
             }
+            onAfterRollback={async () => {
+              const [bootRes, repRes, verRes, tangRes, penyaluranRes] = await Promise.all([
+                apiService.bootstrap({ lite: false }),
+                apiService.listKinerjaReports(),
+                apiService.listKinerjaVerifikasi(),
+                apiService.listKafalahTanggungan(),
+                apiService.listPenyaluranKafalah(),
+              ]);
+              if (bootRes.data) {
+                setSnapshot(bootRes.data);
+                const detailsSnap = await apiService.bootstrapDetails(bootRes.data);
+                if (detailsSnap) setSnapshot(detailsSnap);
+              }
+              if (repRes.ok) setKinerjaReports(repRes.reports);
+              if (verRes.ok) setKinerjaVerifikasi(verRes.records);
+              if (tangRes.ok) setKafalahTanggunganRules(tangRes.items);
+              if (penyaluranRes.ok) setPenyaluranKafalahList(penyaluranRes.items);
+            }}
             onToast={showToast}
           />
         ) : null;

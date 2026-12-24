@@ -38,6 +38,9 @@ import type {
   PlacementHistoryItem,
   PlacementUnitItem,
   ProfileSaveExtras,
+  RollbackBatchDetail,
+  RollbackBatchItem,
+  RollbackResult,
   SapadaiStateSnapshot,
   UiExperienceConfig,
   UserAccount,
@@ -148,6 +151,8 @@ const MAINTENANCE_CLIENT_READ_EXEMPT = new Set<string>([
   'getAccountsList',
   'listAccountEditHistory',
   'getActivityLogs',
+  'listRollbackBatches',
+  'getRollbackBatchDetail',
   'waGetStatus',
   'waListGroups',
   'waGetGroupDetail',
@@ -2096,7 +2101,8 @@ export const apiService = {
 
   async upsertPenyaluranKafalah(
     itemsInput: KafalahPenyaluranItem | KafalahPenyaluranItem[],
-    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+    actor?: { actorId?: string; actorName?: string; actorRole?: string },
+    meta?: { fileName?: string }
   ): Promise<{
     ok: boolean;
     items: KafalahPenyaluranItem[];
@@ -2141,6 +2147,7 @@ export const apiService = {
         'upsertPenyaluranKafalah',
         {
           items: batch,
+          fileName: meta?.fileName || '',
           actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
           actorName: actor?.actorName || 'Super Admin',
           actorRole: actor?.actorRole || 'super_admin',
@@ -2194,6 +2201,7 @@ export const apiService = {
 
     const res = await this.postToGasIfEnabled('upsertPenyaluranKafalah', {
       items: batch,
+      fileName: meta?.fileName || '',
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Super Admin',
       actorRole: actor?.actorRole || 'super_admin',
@@ -3029,7 +3037,7 @@ export const apiService = {
    */
   async batchUpdateBerkahMobile(
     entries: { daiId: string; rekeningBerkahMobile: string }[],
-    options?: { label?: string; clearAll?: boolean }
+    options?: { label?: string; clearAll?: boolean; fileName?: string }
   ): Promise<{
     snapshot: SapadaiStateSnapshot;
     updated: number;
@@ -3111,11 +3119,15 @@ export const apiService = {
 
     const cfg = this.getConfig();
     if (cfg.mode === 'gas' && cfg.gasEndpointUrl.trim() && (cleanedRows.length > 0 || options?.clearAll)) {
+      const sessionQuick = readSessionActorQuick();
       const queued = this.enqueueGasWrite(
         'batchUpdateBerkahMobile',
         {
           rows: cleanedRows,
           clearAll: Boolean(options?.clearAll),
+          fileName: options?.fileName || '',
+          actorId: sessionQuick.userId || SUPER_ADMIN_PRIMARY_ID,
+          actorRole: sessionQuick.role || 'super_admin',
         },
         {
           label: options?.label || `Rekening Berkah (${cleanedRows.length} data)`,
@@ -3917,6 +3929,81 @@ export const apiService = {
       ok: true,
       logs: this.loadLocalSnapshot().activityLogs || [],
       source: 'gas',
+    };
+  },
+
+  /* ==========================================================================
+     SUPER ADMIN: RIWAYAT IMPOR, PENCATATAN & PEMULIHAN DATA (ROLLBACK)
+     ========================================================================== */
+
+  async listRollbackBatches(
+    actor?: { actorId?: string; actorName?: string; actorRole?: string },
+    limit = 150
+  ): Promise<{ ok: boolean; items: RollbackBatchItem[]; error?: string }> {
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true, items: [] };
+    }
+    const res = await this.postToGasIfEnabled('listRollbackBatches', {
+      limit,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && Array.isArray(res.data.items)) {
+      return { ok: true, items: res.data.items as RollbackBatchItem[] };
+    }
+    return {
+      ok: false,
+      items: [],
+      error: res.error || 'Gagal memuat riwayat impor & pencatatan.',
+    };
+  },
+
+  async getRollbackBatchDetail(
+    batchId: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; detail?: RollbackBatchDetail; error?: string }> {
+    const res = await this.postToGasIfEnabled('getRollbackBatchDetail', {
+      batchId,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && res.data.detail) {
+      return { ok: true, detail: res.data.detail as RollbackBatchDetail };
+    }
+    return {
+      ok: false,
+      error: res.error || 'Gagal memuat rincian riwayat pemulihan.',
+    };
+  },
+
+  async rollbackImportBatch(
+    batchId: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<RollbackResult> {
+    const res = await this.postToGasIfEnabled('rollbackImportBatch', {
+      batchId,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        batchId: String(res.data.batchId || batchId),
+        deletedCount: Number(res.data.deletedCount || 0),
+        restoredCount: Number(res.data.restoredCount || 0),
+        reinsertedCount: Number(res.data.reinsertedCount || 0),
+        restoreSummary: String(res.data.restoreSummary || ''),
+        restoredAt: String(res.data.restoredAt || ''),
+        restoredBy: String(res.data.restoredBy || ''),
+      };
+    }
+    return {
+      ok: false,
+      error: res.error || 'Gagal mengembalikan data ke kondisi semula.',
     };
   },
 

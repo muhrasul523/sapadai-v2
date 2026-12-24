@@ -15,6 +15,7 @@ import {
   Edit3,
   ExternalLink,
   FileSpreadsheet,
+  History,
   Info,
   Link2,
   ListChecks,
@@ -92,11 +93,13 @@ interface PenyaluranKafalahModuleProps {
   quotaCutiSemester: number;
   isLoading?: boolean;
   onSaveDisbursements: (
-    items: KafalahPenyaluranItem | KafalahPenyaluranItem[]
+    items: KafalahPenyaluranItem | KafalahPenyaluranItem[],
+    meta?: { fileName?: string }
   ) => Promise<{ ok: boolean; savedCount?: number; error?: string }>;
   onDeleteDisbursement: (id: string) => Promise<{ ok: boolean; error?: string }>;
-  onRefresh: () => void;
+  onRefresh: () => void | Promise<void>;
   onNavigateToAdmin?: () => void;
+  onNavigateToHistory?: () => void;
   onToast: (type: 'success' | 'error' | 'info', text: string) => void;
 }
 
@@ -138,8 +141,17 @@ interface ImportPreviewRow {
   matchedBy: 'rekening' | 'none';
   namaAutoMapped: boolean;
   tagihanLajnah: number;
+  sudahDiDb: number;
+  dbItemCount: number;
+  fromLegacyKafalah: boolean;
+  prevInFile: number;
+  prevFileRowNums: number[];
   sudahDisalurkanSebelum: number;
   sisaSebelum: number;
+  batchTotalNet: number;
+  batchRowCount: number;
+  batchRowNums: number[];
+  sisaAkhirFile: number;
   status: 'valid' | 'warning' | 'error';
   warningKind?: 'negative' | 'overpayment' | 'zero_bill';
   message: string;
@@ -389,6 +401,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
   onDeleteDisbursement,
   onRefresh,
   onNavigateToAdmin,
+  onNavigateToHistory,
   onToast,
 }) => {
   const isAllowedRole =
@@ -460,10 +473,11 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
   // Bulk Import Modal state
   const [importOpen, setImportOpen] = useState(false);
   const [importFileName, setImportFileName] = useState('');
-  const [importRows, setImportRows] = useState<ImportPreviewRow[]>([]);
+  const [rawImportRows, setRawImportRows] = useState<Record<string, unknown>[]>([]);
   const [importFilterTab, setImportFilterTab] = useState<'all' | 'valid' | 'warning' | 'error'>('all');
   const [importConfirmOpen, setImportConfirmOpen] = useState(false);
   const [importSaving, setImportSaving] = useState(false);
+  const [importRefreshing, setImportRefreshing] = useState(false);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   // Link Khusus PJ Transfer Modal state
@@ -1100,7 +1114,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
     onToast('success', 'Template import Penyaluran Kafalah berhasil diunduh.');
   };
 
-  // Parse uploaded Excel/CSV file & validate primarily via Rekening Berkah
+  // Parse uploaded Excel/CSV file -> store raw rows so preview ALWAYS stays live-synced with Menu Kafalah & DB
   const handleFileUpload = async (file: File) => {
     try {
       const buf = await file.arrayBuffer();
@@ -1116,168 +1130,8 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
         return;
       }
 
-      // Build lookup maps keyed by normalized Rekening Berkah Mobile
-      const scopedByRek = new Map<string, UserAccount[]>();
-      daiUsers.forEach((u) => {
-        const rek = normalizeDigitsOnly(u.profil?.rekeningBerkahMobile || '');
-        if (!rek) return;
-        const arr = scopedByRek.get(rek) || [];
-        arr.push(u);
-        scopedByRek.set(rek, arr);
-      });
-
-      const allByRek = new Map<string, UserAccount>();
-      allUsers.forEach((u) => {
-        const rek = normalizeDigitsOnly(u.profil?.rekeningBerkahMobile || '');
-        if (rek && !allByRek.has(rek)) allByRek.set(rek, u);
-      });
-
-      // Track cumulative imported nominal per (daiId, bulanYm) in this batch (signed, supports minus refund)
-      const batchRunningNominal = new Map<string, number>();
-
-      const parsed: ImportPreviewRow[] = rawJson.map((rowObj, idx) => {
-        const rawRekVal = getRowFieldByAliases(rowObj, [
-          'rekeningberkah',
-          'rekeningberkahmobile',
-          'norekeningberkah',
-          'norekberkah',
-          'norekening',
-          'norek',
-          'rekening',
-          'berkahmobile',
-        ]);
-        const rawNamaVal = getRowFieldByAliases(rowObj, ['namadai', 'nama', 'namadaiyah', 'penerima']);
-        const rawTglVal = getRowFieldByAliases(rowObj, [
-          'tanggalpenyaluran',
-          'tglpenyaluran',
-          'tanggaltransfer',
-          'tanggal',
-          'tgl',
-        ]);
-        const rawNomVal = getRowFieldByAliases(rowObj, [
-          'nominal',
-          'jumlah',
-          'total',
-          'nilai',
-          'kafalah',
-          'disalurkan',
-        ]);
-        const rawBulanVal = getRowFieldByAliases(rowObj, ['bulan', 'periode', 'bulanlaporan', 'bulantagihan']);
-        const rawKetVal = getRowFieldByAliases(rowObj, ['keterangan', 'catatan', 'deskripsi', 'note']);
-
-        const rawRekening = String(rawRekVal ?? '').trim();
-        const rekeningClean = normalizeDigitsOnly(rawRekening);
-        const rawNama = String(rawNamaVal ?? '').trim();
-        const tanggalYmd = parseFlexibleDateYmd(rawTglVal) || getTodayYmd();
-        const nominal = parseFlexibleNominal(rawNomVal);
-        const bulanYm = parseFlexibleMonthYm(rawBulanVal, selectedMonth);
-        const keterangan = String(rawKetVal ?? '').trim();
-
-        const scopedMatches = rekeningClean ? scopedByRek.get(rekeningClean) || [] : [];
-        const matchedUser = scopedMatches.length === 1 ? scopedMatches[0] : null;
-
-        let status: ImportPreviewRow['status'] = 'valid';
-        let warningKind: ImportPreviewRow['warningKind'] = undefined;
-        let message = 'Cocok dengan Rekening Berkah terdaftar.';
-        let tagihanLajnah = 0;
-        let sudahDisalurkanSebelum = 0;
-        let sisaSebelum = 0;
-        let namaAutoMapped = false;
-
-        if (!rekeningClean) {
-          status = 'error';
-          message = 'Nomor Rekening Berkah kosong — wajib diisi sebagai kunci validasi.';
-        } else if (scopedMatches.length > 1) {
-          status = 'error';
-          message = `Rekening ${rekeningClean} terdaftar ganda pada ${scopedMatches.length} Dai (${scopedMatches.map((x) => x.id).join(', ')}). Rapikan di Menu Rekening Berkah.`;
-        } else if (!matchedUser) {
-          const outOfScopeUser = allByRek.get(rekeningClean);
-          status = 'error';
-          if (outOfScopeUser) {
-            message = `Rekening terdaftar milik ${getCanonicalDaiName(outOfScopeUser)} (${outOfScopeUser.id}), di luar cakupan akses peran Anda.`;
-          } else {
-            message = `Rekening Berkah "${rekeningClean}" belum terdaftar di Menu Rekening Berkah.`;
-          }
-        } else if (!bulanYm) {
-          status = 'error';
-          message = `Format Bulan "${String(rawBulanVal || '')}" tidak dikenali (gunakan YYYY-MM atau "Oktober 2026").`;
-        } else if (nominal === 0) {
-          status = 'error';
-          message = 'Nominal tidak boleh Rp 0 (boleh positif untuk transfer atau minus untuk pengembalian/koreksi).';
-        } else {
-          // Compute exact billing for matchedUser & bulanYm
-          const compKey = `${matchedUser.id.toUpperCase()}::${bulanYm}`;
-          const calc = computeDaiMonthlyKafalah({
-            user: matchedUser,
-            monthYm: bulanYm,
-            scoringConfig,
-            tanggunganRules,
-            verifikasiList,
-            reportForMonth: reportMaps.byDaiAndYm.get(compKey) || null,
-            leaves,
-            quotaCutiSemester,
-            placementHistory,
-            kafalahRecords,
-            disbursements,
-          });
-          tagihanLajnah = calc.tanggunganDpp;
-          const prevBatch = batchRunningNominal.get(compKey) || 0;
-          sudahDisalurkanSebelum = calc.kafalahDisalurkan + prevBatch;
-          sisaSebelum = tagihanLajnah - sudahDisalurkanSebelum;
-          batchRunningNominal.set(compKey, prevBatch + nominal);
-
-          const officialName = getCanonicalDaiName(matchedUser);
-          if (!rawNama || rawNama.toLowerCase() !== officialName.toLowerCase()) {
-            namaAutoMapped = true;
-          }
-
-          if (nominal < 0) {
-            status = 'warning';
-            warningKind = 'negative';
-            const totalSetelah = sudahDisalurkanSebelum + nominal;
-            message = `Nominal minus (${formatRupiah(nominal)}) diterima sebagai koreksi / pengembalian kelebihan transfer (total bersih menjadi ${formatRupiah(totalSetelah)} dari tagihan ${formatRupiah(tagihanLajnah)}). Perlu konfirmasi sebelum impor.`;
-          } else if (tagihanLajnah <= 0) {
-            status = 'warning';
-            warningKind = 'zero_bill';
-            message = 'Rekening cocok, namun tagihan Lajnah bulan ini Rp 0 (belum ada/belum diverifikasi atau ditanggung daerah). Tetap dapat diimpor setelah konfirmasi.';
-          } else if (nominal > sisaSebelum) {
-            status = 'warning';
-            warningKind = 'overpayment';
-            const excess = nominal - Math.max(0, sisaSebelum);
-            message = `Melebihi sisa tagihan Lajnah (${formatRupiah(Math.max(0, sisaSebelum))}) sebesar ${formatRupiah(excess)} — berpotensi lebih bayar / perlu pengembalian.`;
-          } else if (namaAutoMapped && !rawNama) {
-            message = `ID Dai (${matchedUser.id}) & Nama otomatis terdeteksi dari Rekening Berkah.`;
-          } else if (namaAutoMapped) {
-            message = `Rekening cocok -> menggunakan nama resmi ${officialName} (${matchedUser.id}).`;
-          }
-        }
-
-        return {
-          rowNum: idx + 2,
-          rawRekening,
-          rekeningClean,
-          rawNama,
-          rawTanggal: String(rawTglVal ?? ''),
-          tanggalYmd,
-          rawNominal: String(rawNomVal ?? ''),
-          nominal,
-          rawBulan: String(rawBulanVal ?? ''),
-          bulanYm,
-          keterangan,
-          matchedUser,
-          matchedBy: matchedUser ? 'rekening' : 'none',
-          namaAutoMapped,
-          tagihanLajnah,
-          sudahDisalurkanSebelum,
-          sisaSebelum,
-          status,
-          warningKind,
-          message,
-        };
-      });
-
       setImportFileName(file.name);
-      setImportRows(parsed);
+      setRawImportRows(rawJson);
       setImportFilterTab('all');
       setImportConfirmOpen(false);
     } catch (err) {
@@ -1288,6 +1142,300 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
     }
   };
 
+  // Live 2-pass validation against exact Menu Kafalah calculation + DB disbursements + full batch totals
+  const importRows = useMemo<ImportPreviewRow[]>(() => {
+    if (rawImportRows.length === 0) return [];
+
+    // Build lookup maps keyed by normalized Rekening Berkah Mobile
+    const scopedByRek = new Map<string, UserAccount[]>();
+    daiUsers.forEach((u) => {
+      const rek = normalizeDigitsOnly(u.profil?.rekeningBerkahMobile || '');
+      if (!rek) return;
+      const arr = scopedByRek.get(rek) || [];
+      arr.push(u);
+      scopedByRek.set(rek, arr);
+    });
+
+    const allByRek = new Map<string, UserAccount>();
+    allUsers.forEach((u) => {
+      const rek = normalizeDigitsOnly(u.profil?.rekeningBerkahMobile || '');
+      if (rek && !allByRek.has(rek)) allByRek.set(rek, u);
+    });
+
+    // Pass 1: Extract raw fields & aggregate total net nominal per (daiId, bulanYm) across entire file
+    type ExtractedRow = {
+      rowNum: number;
+      rawRekening: string;
+      rekeningClean: string;
+      rawNama: string;
+      rawTanggal: string;
+      tanggalYmd: string;
+      rawNominal: string;
+      nominal: number;
+      rawBulan: string;
+      bulanYm: string;
+      keterangan: string;
+      scopedMatches: UserAccount[];
+      matchedUser: UserAccount | null;
+      compKey: string;
+    };
+
+    const batchMetaByKey = new Map<
+      string,
+      { totalNet: number; rowNums: number[]; hasMinus: boolean }
+    >();
+
+    const extracted: ExtractedRow[] = rawImportRows.map((rowObj, idx) => {
+      const rawRekVal = getRowFieldByAliases(rowObj, [
+        'rekeningberkah',
+        'rekeningberkahmobile',
+        'norekeningberkah',
+        'norekberkah',
+        'norekening',
+        'norek',
+        'rekening',
+        'berkahmobile',
+      ]);
+      const rawNamaVal = getRowFieldByAliases(rowObj, ['namadai', 'nama', 'namadaiyah', 'penerima']);
+      const rawTglVal = getRowFieldByAliases(rowObj, [
+        'tanggalpenyaluran',
+        'tglpenyaluran',
+        'tanggaltransfer',
+        'tanggal',
+        'tgl',
+      ]);
+      const rawNomVal = getRowFieldByAliases(rowObj, [
+        'nominal',
+        'jumlah',
+        'total',
+        'nilai',
+        'kafalah',
+        'disalurkan',
+      ]);
+      const rawBulanVal = getRowFieldByAliases(rowObj, ['bulan', 'periode', 'bulanlaporan', 'bulantagihan']);
+      const rawKetVal = getRowFieldByAliases(rowObj, ['keterangan', 'catatan', 'deskripsi', 'note']);
+
+      const rowNum = idx + 2;
+      const rawRekening = String(rawRekVal ?? '').trim();
+      const rekeningClean = normalizeDigitsOnly(rawRekening);
+      const rawNama = String(rawNamaVal ?? '').trim();
+      const tanggalYmd = parseFlexibleDateYmd(rawTglVal) || getTodayYmd();
+      const nominal = parseFlexibleNominal(rawNomVal);
+      const bulanYm = parseFlexibleMonthYm(rawBulanVal, selectedMonth);
+      const keterangan = String(rawKetVal ?? '').trim();
+
+      const scopedMatches = rekeningClean ? scopedByRek.get(rekeningClean) || [] : [];
+      const matchedUser = scopedMatches.length === 1 ? scopedMatches[0] : null;
+      const compKey = matchedUser && bulanYm ? `${matchedUser.id.toUpperCase()}::${bulanYm}` : '';
+
+      if (compKey && nominal !== 0) {
+        const cur = batchMetaByKey.get(compKey) || { totalNet: 0, rowNums: [], hasMinus: false };
+        cur.totalNet += nominal;
+        cur.rowNums.push(rowNum);
+        if (nominal < 0) cur.hasMinus = true;
+        batchMetaByKey.set(compKey, cur);
+      }
+
+      return {
+        rowNum,
+        rawRekening,
+        rekeningClean,
+        rawNama,
+        rawTanggal: String(rawTglVal ?? ''),
+        tanggalYmd,
+        rawNominal: String(rawNomVal ?? ''),
+        nominal,
+        rawBulan: String(rawBulanVal ?? ''),
+        bulanYm,
+        keterangan,
+        scopedMatches,
+        matchedUser,
+        compKey,
+      };
+    });
+
+    // Cache monthly kafalah calculation per (daiId, bulanYm) — exact same formula as Menu Kafalah
+    const calcCache = new Map<string, DaiKafalahCalculationRow>();
+    const batchRunningNominal = new Map<string, number>();
+    const batchRunningRows = new Map<string, number[]>();
+
+    // Pass 2: Validate each row with complete DB + multi-row + minus-offset visibility
+    return extracted.map((ex) => {
+      let status: ImportPreviewRow['status'] = 'valid';
+      let warningKind: ImportPreviewRow['warningKind'] = undefined;
+      let message = 'Cocok dengan Rekening Berkah terdaftar.';
+      let tagihanLajnah = 0;
+      let sudahDiDb = 0;
+      let dbItemCount = 0;
+      let fromLegacyKafalah = false;
+      let prevInFile = 0;
+      let prevFileRowNums: number[] = [];
+      let sudahDisalurkanSebelum = 0;
+      let sisaSebelum = 0;
+      let batchTotalNet = 0;
+      let batchRowCount = 0;
+      let batchRowNums: number[] = [];
+      let sisaAkhirFile = 0;
+      let namaAutoMapped = false;
+
+      if (!ex.rekeningClean) {
+        status = 'error';
+        message = 'Nomor Rekening Berkah kosong — wajib diisi sebagai kunci validasi.';
+      } else if (ex.scopedMatches.length > 1) {
+        status = 'error';
+        message = `Rekening ${ex.rekeningClean} terdaftar ganda pada ${ex.scopedMatches.length} Dai (${ex.scopedMatches.map((x) => x.id).join(', ')}). Rapikan di Menu Rekening Berkah.`;
+      } else if (!ex.matchedUser) {
+        const outOfScopeUser = allByRek.get(ex.rekeningClean);
+        status = 'error';
+        if (outOfScopeUser) {
+          message = `Rekening terdaftar milik ${getCanonicalDaiName(outOfScopeUser)} (${outOfScopeUser.id}), di luar cakupan akses peran Anda.`;
+        } else {
+          message = `Rekening Berkah "${ex.rekeningClean}" belum terdaftar di Menu Rekening Berkah.`;
+        }
+      } else if (!ex.bulanYm) {
+        status = 'error';
+        message = `Format Bulan "${ex.rawBulan}" tidak dikenali (gunakan YYYY-MM atau "Oktober 2026").`;
+      } else if (ex.nominal === 0) {
+        status = 'error';
+        message = 'Nominal tidak boleh Rp 0 (boleh positif untuk transfer atau minus untuk pengembalian/koreksi).';
+      } else {
+        let calc = calcCache.get(ex.compKey);
+        if (!calc) {
+          calc = computeDaiMonthlyKafalah({
+            user: ex.matchedUser,
+            monthYm: ex.bulanYm,
+            scoringConfig,
+            tanggunganRules,
+            verifikasiList,
+            reportForMonth: reportMaps.byDaiAndYm.get(ex.compKey) || null,
+            leaves,
+            quotaCutiSemester,
+            placementHistory,
+            kafalahRecords,
+            disbursements,
+          });
+          calcCache.set(ex.compKey, calc);
+        }
+
+        tagihanLajnah = calc.tanggunganDpp;
+        sudahDiDb = calc.kafalahDisalurkan;
+        dbItemCount = calc.disbursementItems.length;
+        fromLegacyKafalah = dbItemCount === 0 && sudahDiDb > 0;
+
+        prevInFile = batchRunningNominal.get(ex.compKey) || 0;
+        prevFileRowNums = [...(batchRunningRows.get(ex.compKey) || [])];
+        sudahDisalurkanSebelum = sudahDiDb + prevInFile;
+        sisaSebelum = tagihanLajnah - sudahDisalurkanSebelum;
+
+        batchRunningNominal.set(ex.compKey, prevInFile + ex.nominal);
+        batchRunningRows.set(ex.compKey, [...prevFileRowNums, ex.rowNum]);
+
+        const meta = batchMetaByKey.get(ex.compKey);
+        batchTotalNet = meta ? meta.totalNet : ex.nominal;
+        batchRowNums = meta ? meta.rowNums : [ex.rowNum];
+        batchRowCount = batchRowNums.length;
+        sisaAkhirFile = tagihanLajnah - (sudahDiDb + batchTotalNet);
+
+        const officialName = getCanonicalDaiName(ex.matchedUser);
+        if (!ex.rawNama || ex.rawNama.toLowerCase() !== officialName.toLowerCase()) {
+          namaAutoMapped = true;
+        }
+
+        // Bangun ringkasan penyebab pengurangan sisa agar 100% transparan bagi pengguna
+        const sourceParts: string[] = [];
+        if (sudahDiDb !== 0) {
+          sourceParts.push(
+            fromLegacyKafalah
+              ? `arsip lama 06_Kafalah ${formatRupiah(sudahDiDb)}`
+              : `sudah tercatat di sistem ${formatRupiah(sudahDiDb)} (${dbItemCount} transaksi)`
+          );
+        }
+        if (prevInFile !== 0) {
+          const prevLabel =
+            prevFileRowNums.length <= 3
+              ? prevFileRowNums.map((n) => `#${n}`).join(', ')
+              : `${prevFileRowNums.length} baris sebelumnya`;
+          sourceParts.push(`baris sebelumnya di file ini (${prevLabel}) ${formatRupiah(prevInFile)}`);
+        }
+        const sourceExplain =
+          sourceParts.length > 0
+            ? ` (Tagihan DPP ${formatRupiah(tagihanLajnah)}, dikurangi ${sourceParts.join(' + ')})`
+            : '';
+
+        if (ex.nominal < 0) {
+          status = 'warning';
+          warningKind = 'negative';
+          const totalAkhirBersih = sudahDiDb + batchTotalNet;
+          message = `Nominal minus (${formatRupiah(ex.nominal)}) diterima sebagai koreksi / pengembalian kelebihan transfer (total bersih akhir ${formatRupiah(totalAkhirBersih)} dari Tagihan DPP ${formatRupiah(tagihanLajnah)}, sisa akhir ${formatRupiah(Math.max(0, sisaAkhirFile))}). Perlu konfirmasi sebelum impor.`;
+        } else if (tagihanLajnah <= 0) {
+          status = 'warning';
+          warningKind = 'zero_bill';
+          message = 'Rekening cocok, namun Tagihan DPP bulan ini Rp 0 (belum ada/belum diverifikasi atau ditanggung daerah). Tetap dapat diimpor setelah konfirmasi.';
+        } else if (ex.nominal > sisaSebelum) {
+          if (meta && meta.hasMinus && sisaAkhirFile >= 0) {
+            // Diimbangi baris minus/pengembalian di file yang sama -> bukan kelebihan bayar permanen
+            message = `Nominal ini sementara melebihi sisa, namun sudah diimbangi baris koreksi minus di file yang sama (Total bersih ${formatRupiah(sudahDiDb + batchTotalNet)} dari Tagihan DPP ${formatRupiah(tagihanLajnah)}, sisa akhir ${formatRupiah(sisaAkhirFile)}).`;
+          } else {
+            status = 'warning';
+            warningKind = 'overpayment';
+            const excess = ex.nominal - Math.max(0, sisaSebelum);
+            message = `Melebihi sisa tagihan (${formatRupiah(Math.max(0, sisaSebelum))}) sebesar ${formatRupiah(excess)}${sourceExplain} — berpotensi lebih bayar / perlu pengembalian.`;
+          }
+        } else if (namaAutoMapped && !ex.rawNama) {
+          message = `ID Dai (${ex.matchedUser.id}) & Nama otomatis terdeteksi dari Rekening Berkah.`;
+        } else if (namaAutoMapped) {
+          message = `Rekening cocok -> menggunakan nama resmi ${officialName} (${ex.matchedUser.id}).`;
+        }
+      }
+
+      return {
+        rowNum: ex.rowNum,
+        rawRekening: ex.rawRekening,
+        rekeningClean: ex.rekeningClean,
+        rawNama: ex.rawNama,
+        rawTanggal: ex.rawTanggal,
+        tanggalYmd: ex.tanggalYmd,
+        rawNominal: ex.rawNominal,
+        nominal: ex.nominal,
+        rawBulan: ex.rawBulan,
+        bulanYm: ex.bulanYm,
+        keterangan: ex.keterangan,
+        matchedUser: ex.matchedUser,
+        matchedBy: ex.matchedUser ? 'rekening' : 'none',
+        namaAutoMapped,
+        tagihanLajnah,
+        sudahDiDb,
+        dbItemCount,
+        fromLegacyKafalah,
+        prevInFile,
+        prevFileRowNums,
+        sudahDisalurkanSebelum,
+        sisaSebelum,
+        batchTotalNet,
+        batchRowCount,
+        batchRowNums,
+        sisaAkhirFile,
+        status,
+        warningKind,
+        message,
+      };
+    });
+  }, [
+    rawImportRows,
+    daiUsers,
+    allUsers,
+    selectedMonth,
+    scoringConfig,
+    tanggunganRules,
+    verifikasiList,
+    reportMaps,
+    leaves,
+    quotaCutiSemester,
+    placementHistory,
+    kafalahRecords,
+    disbursements,
+  ]);
+
   const importSummary = useMemo(() => {
     let valid = 0;
     let warning = 0;
@@ -1297,6 +1445,10 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
     let error = 0;
     let autoMapped = 0;
     let totalNominalValid = 0;
+    const dbOverlapMap = new Map<string, number>();
+    const multiRowKeys = new Set<string>();
+    let legacyDbCount = 0;
+
     importRows.forEach((r) => {
       if (r.status === 'valid') {
         valid++;
@@ -1311,7 +1463,23 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
         error++;
       }
       if (r.status !== 'error' && r.namaAutoMapped) autoMapped++;
+      if (r.matchedUser && r.bulanYm) {
+        const k = `${r.matchedUser.id.toUpperCase()}::${r.bulanYm}`;
+        if (r.sudahDiDb !== 0 && !dbOverlapMap.has(k)) {
+          dbOverlapMap.set(k, r.sudahDiDb);
+          if (r.fromLegacyKafalah) legacyDbCount++;
+        }
+        if (r.batchRowCount > 1) {
+          multiRowKeys.add(k);
+        }
+      }
     });
+
+    let existingDbOverlapTotal = 0;
+    dbOverlapMap.forEach((v) => {
+      existingDbOverlapTotal += v;
+    });
+
     return {
       total: importRows.length,
       importable: valid + warning,
@@ -1323,6 +1491,10 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
       error,
       autoMapped,
       totalNominalValid,
+      existingDbOverlapCount: dbOverlapMap.size,
+      existingDbOverlapTotal,
+      legacyDbCount,
+      multiRowInFileCount: multiRowKeys.size,
     };
   }, [importRows]);
 
@@ -1365,7 +1537,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
       updatedBy: currentUser.namaLengkap,
     }));
 
-    const res = await onSaveDisbursements(batchItems);
+    const res = await onSaveDisbursements(batchItems, { fileName: importFileName });
     setImportSaving(false);
     if (res.ok) {
       onToast(
@@ -1374,7 +1546,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
       );
       setImportConfirmOpen(false);
       setImportOpen(false);
-      setImportRows([]);
+      setRawImportRows([]);
       setImportFileName('');
     } else {
       onToast('error', res.error || 'Gagal mengimpor data penyaluran kafalah.');
@@ -1590,10 +1762,27 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
             </button>
           )}
 
+          {role === 'super_admin' && onNavigateToHistory && (
+            <button
+              type="button"
+              onClick={onNavigateToHistory}
+              className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer transition-colors hover:opacity-90"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+              title="Lihat riwayat impor & kembalikan data jika ada kekeliruan"
+            >
+              <History className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+              <span>Riwayat Impor</span>
+            </button>
+          )}
+
           <button
             type="button"
             onClick={() => {
-              setImportRows([]);
+              setRawImportRows([]);
               setImportFileName('');
               setImportConfirmOpen(false);
               setImportOpen(true);
@@ -3010,19 +3199,43 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                 </p>
               </div>
             </div>
-            <button
-              type="button"
-              onClick={handleDownloadTemplate}
-              className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold shrink-0 cursor-pointer hover:opacity-90"
-              style={{
-                backgroundColor: 'var(--bg-surface)',
-                borderColor: 'var(--accent-primary)',
-                color: 'var(--accent-primary)',
-              }}
-            >
-              <FileSpreadsheet className="h-4 w-4" />
-              <span>Unduh Template (.xlsx)</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                disabled={importRefreshing}
+                onClick={async () => {
+                  setImportRefreshing(true);
+                  try {
+                    await onRefresh();
+                  } finally {
+                    setImportRefreshing(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl border px-3 py-2 text-xs font-semibold cursor-pointer hover:opacity-90 disabled:opacity-50"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--border-subtle)',
+                  color: 'var(--text-primary)',
+                }}
+                title="Sinkronkan ulang tagihan kafalah & data penyaluran terbaru dari server"
+              >
+                <RefreshCw className={`h-3.5 w-3.5 ${importRefreshing ? 'animate-spin' : ''}`} />
+                <span>{importRefreshing ? 'Menyegarkan...' : 'Segarkan Data'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleDownloadTemplate}
+                className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold shrink-0 cursor-pointer hover:opacity-90"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  borderColor: 'var(--accent-primary)',
+                  color: 'var(--accent-primary)',
+                }}
+              >
+                <FileSpreadsheet className="h-4 w-4" />
+                <span>Unduh Template (.xlsx)</span>
+              </button>
+            </div>
           </div>
 
           {/* File Upload Dropzone */}
@@ -3057,6 +3270,50 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
           {/* Preview Results */}
           {importRows.length > 0 && (
             <div className="space-y-3">
+              {/* Diagnostic Banner if DB already has disbursements or Excel has multiple rows per Dai */}
+              {(importSummary.existingDbOverlapCount > 0 || importSummary.multiRowInFileCount > 0) && (
+                <div className="rounded-xl border border-blue-500/30 bg-blue-500/[0.08] px-3.5 py-2.5 text-[11px] space-y-1.5">
+                  {importSummary.existingDbOverlapCount > 0 && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-blue-900 dark:text-blue-100">
+                      <div className="flex items-start gap-2">
+                        <Info className="h-4 w-4 shrink-0 mt-0.5 text-blue-600" />
+                        <span>
+                          <strong>Info Sinkronisasi:</strong> Sebanyak{' '}
+                          <strong>{importSummary.existingDbOverlapCount} Dai</strong> di file ini sudah memiliki catatan penyaluran tersimpan di sistem untuk bulan yang sama (total{' '}
+                          <strong>{formatRupiah(importSummary.existingDbOverlapTotal)}</strong>
+                          {importSummary.legacyDbCount > 0
+                            ? `, termasuk ${importSummary.legacyDbCount} dari arsip lama`
+                            : ''}
+                          ), sehingga <em>Sisa Tagihan</em> lebih kecil dari <em>Tagihan DPP</em>.
+                        </span>
+                      </div>
+                      {role === 'super_admin' && onNavigateToHistory && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setImportOpen(false);
+                            onNavigateToHistory();
+                          }}
+                          className="inline-flex items-center gap-1 rounded-lg border border-blue-500/40 bg-white/80 dark:bg-slate-900/60 px-2.5 py-1 text-[11px] font-bold text-blue-700 dark:text-blue-300 cursor-pointer hover:opacity-85 shrink-0"
+                        >
+                          <History className="h-3 w-3" />
+                          <span>Cek / Batalkan Impor Lama</span>
+                        </button>
+                      )}
+                    </div>
+                  )}
+                  {importSummary.multiRowInFileCount > 0 && (
+                    <div className="flex items-start gap-2 text-blue-900 dark:text-blue-100">
+                      <Info className="h-4 w-4 shrink-0 mt-0.5 text-blue-600" />
+                      <span>
+                        <strong>Beberapa Baris per Dai:</strong> Ada{' '}
+                        <strong>{importSummary.multiRowInFileCount} Dai</strong> yang muncul lebih dari 1 kali di file Excel ini (transfer bertahap / koreksi). Sisa Tagihan pada baris berikutnya otomatis dikurangi nominal dari baris-baris sebelumnya di file ini.
+                      </span>
+                    </div>
+                  )}
+                </div>
+              )}
+
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-1.5 text-xs font-bold tabular-nums">
                   <button
@@ -3148,7 +3405,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                         <th className="py-2 px-2.5 text-left">Rekening Berkah</th>
                         <th className="py-2 px-2.5 text-left">Dai Terdeteksi (ID)</th>
                         <th className="py-2 px-2.5 text-left">Bulan &amp; Tgl</th>
-                        <th className="py-2 px-2.5 text-right">Sisa Tagihan</th>
+                        <th className="py-2 px-2.5 text-right">Tagihan DPP &amp; Sisa</th>
                         <th className="py-2 px-2.5 text-right">Nominal Impor</th>
                         <th className="py-2 px-2.5 text-left">Status &amp; Validasi</th>
                       </tr>
@@ -3210,9 +3467,34 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
                             </td>
                             <td className="py-2 px-2.5 text-right tabular-nums whitespace-nowrap">
                               {row.matchedUser ? (
-                                <span className={row.sisaSebelum < 0 ? 'text-rose-600 font-bold' : ''}>
-                                  {formatRupiah(row.sisaSebelum)}
-                                </span>
+                                <div className="space-y-0.5">
+                                  <div
+                                    className={`font-bold ${
+                                      row.sisaSebelum < 0 ? 'text-rose-600' : ''
+                                    }`}
+                                    style={row.sisaSebelum >= 0 ? { color: 'var(--text-primary)' } : undefined}
+                                  >
+                                    Sisa: {formatRupiah(row.sisaSebelum)}
+                                  </div>
+                                  <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                    DPP: {formatRupiah(row.tagihanLajnah)}
+                                  </div>
+                                  {row.sudahDiDb !== 0 && (
+                                    <div className="text-[10px] text-blue-700 dark:text-blue-300 font-medium">
+                                      {row.fromLegacyKafalah ? 'Arsip lama' : 'Di sistem'}:{' '}
+                                      {formatRupiah(row.sudahDiDb)}
+                                    </div>
+                                  )}
+                                  {row.prevInFile !== 0 && (
+                                    <div className="text-[10px] text-amber-700 dark:text-amber-300 font-medium">
+                                      Baris{' '}
+                                      {row.prevFileRowNums.length <= 2
+                                        ? row.prevFileRowNums.map((n) => `#${n}`).join(',')
+                                        : `sblm (${row.prevFileRowNums.length})`}
+                                      : {formatRupiah(row.prevInFile)}
+                                    </div>
+                                  )}
+                                </div>
                               ) : (
                                 '-'
                               )}

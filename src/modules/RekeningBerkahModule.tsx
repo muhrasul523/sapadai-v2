@@ -9,6 +9,7 @@ import {
   Download,
   Edit3,
   FileSpreadsheet,
+  History,
   Lock,
   RefreshCw,
   ShieldCheck,
@@ -37,8 +38,9 @@ interface RekeningBerkahModuleProps {
   isLoading?: boolean;
   onBatchUpdateBerkah: (
     entries: { daiId: string; rekeningBerkahMobile: string }[],
-    options?: { label?: string; clearAll?: boolean }
+    options?: { label?: string; clearAll?: boolean; fileName?: string }
   ) => Promise<{ updated: number; notFound: number; synced: boolean; error?: string }>;
+  onNavigateToHistory?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -93,6 +95,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
   allUsers,
   isLoading = false,
   onBatchUpdateBerkah,
+  onNavigateToHistory,
   onToast,
 }) => {
   const [search, setSearch] = useState('');
@@ -663,6 +666,7 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
     try {
       const res = await onBatchUpdateBerkah(importAnalysis.entriesToSave, {
         label: `Import Rekening Berkah (${importAnalysis.willApplyRowsCount} data)`,
+        fileName: importFileName || '',
       });
       setImportOpen(false);
       setParsedRows([]);
@@ -801,6 +805,22 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {onNavigateToHistory && (
+            <button
+              type="button"
+              onClick={onNavigateToHistory}
+              className="inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-semibold cursor-pointer"
+              style={{
+                backgroundColor: 'var(--bg-surface)',
+                borderColor: 'var(--border-subtle)',
+                color: 'var(--text-primary)',
+              }}
+              title="Lihat riwayat impor & kembalikan data semula jika keliru"
+            >
+              <History className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+              <span>Riwayat Impor</span>
+            </button>
+          )}
           <button
             type="button"
             disabled={allFilledUsers.length === 0}

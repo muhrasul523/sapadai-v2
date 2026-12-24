@@ -1616,3 +1616,48 @@ export const REPORT_FORM_SCHEMA: ModularFieldConfig[] = [
   { key: 'usulanProgram', label: 'Usulan & Kebutuhan Dukungan Pusat', type: 'textarea', placeholder: 'Saran program atau dukungan materi/administrasi yang dibutuhkan...', required: false, section: 'Narasi & Evaluasi Lapangan' },
   { key: 'lampiranDriveUrl', label: 'Tautan Lampiran Bukti (Google Drive)', type: 'url', placeholder: 'https://drive.google.com/drive/folders/...', required: false, helperText: 'Lampiran dokumentasi kegiatan (non-wajah muslimah) atau rekap absensi PDF di Google Drive.', section: 'Lampiran Dokumen' },
 ];
+
+export interface RollbackBatchItem {
+  batchId: string;
+  timestamp: string;
+  actorId: string;
+  actorName: string;
+  actorRole: string;
+  module: string;
+  operationType: 'IMPORT' | 'PENCATATAN' | string;
+  actionLabel: string;
+  fileName: string;
+  summary: string;
+  totalCount: number;
+  addedCount: number;
+  updatedCount: number;
+  deletedCount: number;
+  status: 'AKTIF' | 'DIKEMBALIKAN';
+  restoredAt?: string;
+  restoredBy?: string;
+  restoreSummary?: string;
+  canRollback: boolean;
+}
+
+export interface RollbackBatchDetail {
+  batchId: string;
+  previewSamples: string[];
+  affectedTargets: {
+    targetLabel: string;
+    willDeleteCount: number;
+    willRestoreCount: number;
+  }[];
+}
+
+export interface RollbackResult {
+  ok: boolean;
+  batchId?: string;
+  deletedCount?: number;
+  restoredCount?: number;
+  reinsertedCount?: number;
+  restoreSummary?: string;
+  restoredAt?: string;
+  restoredBy?: string;
+  error?: string;
+}
+
