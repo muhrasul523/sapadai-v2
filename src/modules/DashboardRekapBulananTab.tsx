@@ -97,6 +97,9 @@ interface AggregatedMonthMetrics {
   belumSamaSekaliCount: number;
   totalDisalurkan: number;
   totalBelumDisalurkan: number;
+  totalLebihDisalurkan: number;
+  outsideCohortDisbursementCount: number;
+  outsideCohortDisbursementRp: number;
   terminRows: RekapTerminBreakdownItem[];
 }
 
@@ -121,24 +124,51 @@ function aggregateMonthlyRows(
   let belumSamaSekaliCount = 0;
   let totalDisalurkan = 0;
   let totalBelumDisalurkan = 0;
+  let totalLebihDisalurkan = 0;
+  let outsideCohortDisbursementCount = 0;
+  let outsideCohortDisbursementRp = 0;
 
   const terminMap = new Map<string, RekapTerminBreakdownItem>();
 
   calcRows.forEach((row) => {
+    const isAktif = isActiveDaiStatus(row.user?.statusKeaktifan);
     const hasTermin = Boolean(row.terminLabel && row.terminLabel.trim());
-    if (hasTermin) daiPunyaTermin += 1;
 
-    const hasNominalBulanIni = row.tanggunganDpp > 0 || row.totalKafalah > 0;
-    const isDikafalahiBulanIni = hasTermin && hasNominalBulanIni;
+    // 1. Dai Dikafalahi (Memiliki Termin): HANYA Dai yang berstatus Aktif dan memiliki Termin
+    //    (walaupun belum lapor / nominal kafalah bulan ini 0 tetap dihitung).
+    const isAktifBertermin = isAktif && hasTermin;
+    if (isAktifBertermin) {
+      daiPunyaTermin += 1;
+    }
+
+    // 2. Dai Dikafalahi Bulan Ini: subset dari Aktif + Bertermin yang memiliki nominal tagihan kafalah Lajnah DPP > 0
+    //    (jika 100% full ditanggung DPW/DPD sehingga tanggunganDpp = 0, dicatat terpisah sebagai info tambahan).
+    if (isAktifBertermin && row.tanggunganDpp <= 0 && row.totalKafalah > 0) {
+      daiFullDaerahCount += 1;
+    }
+
+    const isDikafalahiBulanIni = isAktifBertermin && row.tanggunganDpp > 0;
 
     if (isDikafalahiBulanIni) {
       daiDikafalahiBulanIni += 1;
-      if (row.tanggunganDpp <= 0 && row.totalKafalah > 0) {
-        daiFullDaerahCount += 1;
-      }
       totalKafalahDpp += row.tanggunganDpp;
       totalKafalahBruto += row.totalKafalah;
       totalTanggunganDaerah += row.tanggunganPihakLain + row.tanggunganPersaudaraan;
+
+      // 3. Penyaluran Kafalah Dai: dihitung pada populasi yang PERSIS SAMA dengan Dai Dikafalahi Bulan Ini
+      //    sehingga (Lunas + Sebagian) + Belum Sama Sekali === daiDikafalahiBulanIni
+      //    dan Total Disalurkan + Total Belum Disalurkan (- Lebih Bayar) === Total Kafalah DPP.
+      totalDisalurkan += row.kafalahDisalurkan;
+      totalBelumDisalurkan += row.kafalahBelumTersalurkan;
+      totalLebihDisalurkan += row.kafalahLebihDisalurkan;
+
+      if (row.kafalahDisalurkan >= row.tanggunganDpp) {
+        lunasCount += 1;
+      } else if (row.kafalahDisalurkan > 0) {
+        sebagianCount += 1;
+      } else {
+        belumSamaSekaliCount += 1;
+      }
 
       const tKey = row.terminLabel.trim();
       const existing = terminMap.get(tKey) || {
@@ -155,24 +185,10 @@ function aggregateMonthlyRows(
       existing.disalurkan += row.kafalahDisalurkan;
       existing.sisa += row.kafalahBelumTersalurkan;
       terminMap.set(tKey, existing);
-    }
-
-    // Penyaluran Kafalah Dai (mengacu pada Dai yang punya tagihan Lajnah DPP atau sudah ada penyaluran)
-    const hasTagihanOrTransfer =
-      isDikafalahiBulanIni || row.tanggunganDpp > 0 || row.kafalahDisalurkan > 0;
-    if (hasTagihanOrTransfer) {
-      totalDisalurkan += row.kafalahDisalurkan;
-      totalBelumDisalurkan += row.kafalahBelumTersalurkan;
-
-      if (row.tanggunganDpp > 0 || row.kafalahDisalurkan > 0) {
-        if (row.statusPenyaluran === 'Lunas') {
-          lunasCount += 1;
-        } else if (row.statusPenyaluran === 'Sebagian') {
-          sebagianCount += 1;
-        } else if (row.statusPenyaluran === 'Belum Disalurkan') {
-          belumSamaSekaliCount += 1;
-        }
-      }
+    } else if (row.kafalahDisalurkan > 0) {
+      // Catat secara terpisah jika ada penyaluran di luar Dai Aktif Bertermin (tidak mencampuri total sinkron)
+      outsideCohortDisbursementCount += 1;
+      outsideCohortDisbursementRp += row.kafalahDisalurkan;
     }
   });
 
@@ -195,6 +211,9 @@ function aggregateMonthlyRows(
     belumSamaSekaliCount,
     totalDisalurkan,
     totalBelumDisalurkan,
+    totalLebihDisalurkan,
+    outsideCohortDisbursementCount,
+    outsideCohortDisbursementRp,
     terminRows,
   };
 }
@@ -589,8 +608,11 @@ export const DashboardRekapBulananTab: React.FC<DashboardRekapBulananTabProps> =
   const canAccessTanggungan = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
   const canAccessKafalah = role === 'super_admin' || role === 'admin' || role === 'admin_muslimah';
 
+  // Sudah Disalurkan = Lunas + Sebagian; Belum Disalurkan = Belum Sama Sekali
+  // sehingga sudahDisalurkanCount + belumSamaSekaliCount === metrics.daiDikafalahiBulanIni (100% sinkron!)
   const sudahDisalurkanCount = metrics.lunasCount + metrics.sebagianCount;
-  const belumDisalurkanCount = metrics.belumSamaSekaliCount + metrics.sebagianCount;
+  const belumDisalurkanCount = metrics.belumSamaSekaliCount;
+  const totalMasihAdaSisaCount = metrics.belumSamaSekaliCount + metrics.sebagianCount;
   const pctDisalurkanNum =
     metrics.totalKafalahDpp > 0
       ? Math.min(100, Math.max(0, (metrics.totalDisalurkan / metrics.totalKafalahDpp) * 100))
@@ -968,7 +990,7 @@ export const DashboardRekapBulananTab: React.FC<DashboardRekapBulananTabProps> =
               </span>
             </div>
             <p className="mt-1 text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-              {formatPctLabel(metrics.daiPunyaTermin, metrics.totalDai)} memiliki aturan termin aktif pada {formatYearMonthShortId(selectedMonth)}
+              {formatPctLabel(metrics.daiPunyaTermin, metrics.daiAktif)} dari {formatNumberId(metrics.daiAktif)} {entityLabel.toLowerCase()} aktif memiliki termin pada {formatYearMonthShortId(selectedMonth)}
             </p>
           </div>
         </div>
@@ -1049,8 +1071,8 @@ export const DashboardRekapBulananTab: React.FC<DashboardRekapBulananTabProps> =
             </div>
             <p className="mt-1.5 text-[11px] tabular-nums" style={{ color: 'var(--text-secondary)' }}>
               {metrics.daiFullDaerahCount > 0
-                ? `${formatNumberId(metrics.daiDikafalahiBulanIni - metrics.daiFullDaerahCount)} ditanggung Lajnah DPP · ${formatNumberId(metrics.daiFullDaerahCount)} full ditanggung DPW/DPD`
-                : `Seluruhnya memiliki tagihan kafalah aktif bulan ${formatYearMonthId(selectedMonth)}`}
+                ? `Seluruhnya aktif bertermin & memiliki tagihan Lajnah DPP (+ ${formatNumberId(metrics.daiFullDaerahCount)} full ditanggung DPW/DPD)`
+                : `Aktif bertermin dengan nominal tagihan Lajnah DPP pada ${formatYearMonthId(selectedMonth)}`}
             </p>
           </div>
 
@@ -1259,7 +1281,7 @@ export const DashboardRekapBulananTab: React.FC<DashboardRekapBulananTabProps> =
             </div>
           </div>
 
-          {/* Belum Disalurkan (Belum Sama Sekali & Baru Sebagian dipisah) */}
+          {/* Belum Disalurkan (Headline: Belum Sama Sekali agar Sudah + Belum === Dai Dikafalahi) */}
           <div
             className="rounded-xl border p-4 space-y-2.5"
             style={{
@@ -1269,7 +1291,7 @@ export const DashboardRekapBulananTab: React.FC<DashboardRekapBulananTabProps> =
           >
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-                Belum Disalurkan / Sisa
+                Belum Disalurkan
               </span>
               <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
             </div>
@@ -1294,15 +1316,21 @@ export const DashboardRekapBulananTab: React.FC<DashboardRekapBulananTabProps> =
               <div
                 className="rounded-lg border px-2.5 py-2"
                 style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+                title="Sudah masuk hitungan Sudah Disalurkan (Sebagian), namun masih memiliki sisa tagihan"
               >
                 <div className="text-[10px] font-semibold truncate" style={{ color: 'var(--text-muted)' }}>
-                  Belum Lunas (Sebagian)
+                  Belum Lunas (Seb.)
                 </div>
                 <div className="text-base font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
                   {formatNumberId(metrics.sebagianCount)}
                 </div>
               </div>
             </div>
+            {metrics.sebagianCount > 0 && (
+              <p className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                Total masih ada sisa: <strong style={{ color: 'var(--text-primary)' }}>{formatNumberId(totalMasihAdaSisaCount)}</strong> ({formatNumberId(metrics.belumSamaSekaliCount)} belum + {formatNumberId(metrics.sebagianCount)} sebagian)
+              </p>
+            )}
           </div>
 
           {/* Total Nominal Disalurkan */}
@@ -1381,6 +1409,27 @@ export const DashboardRekapBulananTab: React.FC<DashboardRekapBulananTabProps> =
               }}
             />
           </div>
+          <div
+            className="flex flex-wrap items-center justify-between gap-2 pt-0.5 text-[11px] tabular-nums"
+            style={{ color: 'var(--text-muted)' }}
+          >
+            <span>
+              Sinkronisasi penerima:{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>{formatNumberId(sudahDisalurkanCount)}</strong> sudah disalurkan ({formatNumberId(metrics.lunasCount)} lunas + {formatNumberId(metrics.sebagianCount)} sebagian) +{' '}
+              <strong style={{ color: 'var(--text-primary)' }}>{formatNumberId(belumDisalurkanCount)}</strong> belum disalurkan ={' '}
+              <strong style={{ color: 'var(--accent-primary)' }}>{formatNumberId(metrics.daiDikafalahiBulanIni)} {entityLabel}</strong>
+            </span>
+            {metrics.totalLebihDisalurkan > 0 && (
+              <span className="font-semibold text-amber-700 dark:text-amber-400">
+                Lebih bayar: {formatRupiah(metrics.totalLebihDisalurkan)}
+              </span>
+            )}
+          </div>
+          {metrics.outsideCohortDisbursementCount > 0 && (
+            <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              Catatan: terdapat {formatNumberId(metrics.outsideCohortDisbursementCount)} {entityLabel.toLowerCase()} di luar daftar aktif bertermin yang memiliki catatan penyaluran ({formatRupiah(metrics.outsideCohortDisbursementRp)}).
+            </p>
+          )}
         </div>
       </section>
 

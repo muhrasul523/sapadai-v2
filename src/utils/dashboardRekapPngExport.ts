@@ -375,7 +375,7 @@ export function exportMonthlyRekapPng(payload: MonthlyRekapPngPayload): void {
   drawKpiBox(ctx, PAD + (col3W + 14) * 2, y, col3W, 94, {
     label: `${payload.entityLabel} Dikafalahi (Memiliki Termin)`,
     value: `${formatNumberId(payload.daiPunyaTermin)} Orang`,
-    subtext: `Memiliki aturan termin pencairan aktif`,
+    subtext: `${formatPct(payload.daiPunyaTermin, payload.daiAktif)} dari ${formatNumberId(payload.daiAktif)} ${payload.entityLabel.toLowerCase()} aktif bertermin`,
     accentColor: '#0284c7',
   });
   y += 94 + 24;
@@ -521,7 +521,7 @@ export function exportMonthlyRekapPng(payload: MonthlyRekapPngPayload): void {
 
   const col4W = (CONTENT_W - 42) / 4;
   const sudahTotalCount = payload.lunasCount + payload.sebagianCount;
-  const belumTotalCount = payload.belumSamaSekaliCount + payload.sebagianCount;
+  const belumTotalCount = payload.belumSamaSekaliCount;
 
   // Box 1: Sudah Disalurkan (Lunas & Sebagian dipisah)
   const drawSplitCountBox = (
@@ -593,13 +593,13 @@ export function exportMonthlyRekapPng(payload: MonthlyRekapPngPayload): void {
     y,
     col4W,
     126,
-    'Belum Lunas / Belum Dapat',
+    'Belum Disalurkan',
     belumTotalCount,
     '#d97706',
     'Belum Sama Sekali',
     payload.belumSamaSekaliCount,
     '#dc2626',
-    'Baru Sebagian',
+    'Belum Lunas (Seb.)',
     payload.sebagianCount,
     '#d97706'
   );
