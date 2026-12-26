@@ -13,11 +13,13 @@ import {
 import {
   AlertTriangle,
   ArrowUpRight,
+  BarChart3,
   CalendarClock,
   CheckCircle2,
   ClipboardCheck,
   FilePlus2,
   KeyRound,
+  LayoutDashboard,
   PhoneCall,
   UserCheck,
   Users,
@@ -32,14 +34,20 @@ import {
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { SmartLoader } from '../components/SmartLoader';
 import type {
+  AppBrandingSettings,
+  KafalahPenyaluranItem,
   KafalahRecord,
+  KafalahTanggunganRule,
+  KelompokDai,
   KinerjaInitData,
   KinerjaReportRecord,
+  KinerjaScoringConfig,
   KinerjaVerifikasiRecord,
   LeaveRequest,
   MaintenanceConfig,
   MenuKey,
   MonthlyReport,
+  PlacementHistoryItem,
   UserAccount,
   UserRole,
 } from '../types/sapadai';
@@ -57,7 +65,9 @@ import {
   parseIndoTimestampMs,
   resolveDaiMonthVerificationStatus,
 } from '../utils/kinerjaHelpers';
+import { DEFAULT_KINERJA_SCORING_CONFIG } from '../utils/kinerjaScoring';
 import { DaiVerificationStatusCard } from './KinerjaVerifikasiModule';
+import { DashboardRekapBulananTab } from './DashboardRekapBulananTab';
 
 interface DashboardModuleProps {
   role: Exclude<UserRole, 'public'>;
@@ -68,15 +78,24 @@ interface DashboardModuleProps {
   onRefreshMaintenance?: () => void;
   checkingMaintenance?: boolean;
   scopedUsers: UserAccount[];
+  roleScopedUsers?: UserAccount[];
+  kelompokList?: KelompokDai[];
   scopedReports: MonthlyReport[];
   scopedKafalah: KafalahRecord[];
   scopedLeaves: LeaveRequest[];
   kinerjaInit?: KinerjaInitData | null;
   kinerjaReports?: KinerjaReportRecord[];
   kinerjaVerifikasi?: KinerjaVerifikasiRecord[];
+  scoringConfig?: KinerjaScoringConfig;
+  tanggunganRules?: KafalahTanggunganRule[];
+  placementHistory?: PlacementHistoryItem[];
+  disbursements?: KafalahPenyaluranItem[];
+  quotaCutiSemester?: number;
+  branding?: AppBrandingSettings;
   requireVerifiedForNilaiAndKafalah?: boolean;
   isLoading?: boolean;
   onNavigate: (menu: MenuKey) => void;
+  onToast?: (msg: string) => void;
 }
 
 export const DashboardModule: React.FC<DashboardModuleProps> = ({
@@ -88,17 +107,27 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
   onRefreshMaintenance,
   checkingMaintenance = false,
   scopedUsers,
+  roleScopedUsers,
+  kelompokList = [],
   scopedReports,
   scopedKafalah,
   scopedLeaves,
   kinerjaInit = null,
   kinerjaReports = [],
   kinerjaVerifikasi = [],
+  scoringConfig,
+  tanggunganRules = [],
+  placementHistory = [],
+  disbursements = [],
+  quotaCutiSemester = 12,
+  branding,
   requireVerifiedForNilaiAndKafalah = false,
   isLoading = false,
   onNavigate,
+  onToast,
 }) => {
   const isPersonal = role === 'dai' || role === 'daiyah';
+  const [dashboardTab, setDashboardTab] = React.useState<'ringkasan' | 'rekap_bulanan'>('ringkasan');
   const isInactivePersonal =
     isPersonal &&
     (isInactiveAccount || String(currentUser.statusKeaktifan || '').trim().toLowerCase() !== 'aktif');
@@ -346,6 +375,55 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         />
       )}
 
+      {/* Tab Khusus Beranda (Admin / Super Admin / PJ Transfer) */}
+      {!isPersonal && (
+        <div
+          className="flex flex-wrap items-center gap-1.5 border-b pb-2.5"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <button
+            type="button"
+            onClick={() => setDashboardTab('ringkasan')}
+            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+              dashboardTab === 'ringkasan' ? 'btn-primary shadow-sm' : 'btn-secondary'
+            }`}
+          >
+            <LayoutDashboard className="h-3.5 w-3.5 shrink-0" />
+            <span>Ringkasan Beranda</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setDashboardTab('rekap_bulanan')}
+            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+              dashboardTab === 'rekap_bulanan' ? 'btn-primary shadow-sm' : 'btn-secondary'
+            }`}
+          >
+            <BarChart3 className="h-3.5 w-3.5 shrink-0" />
+            <span>Rekap Bulanan</span>
+          </button>
+        </div>
+      )}
+
+      {!isPersonal && dashboardTab === 'rekap_bulanan' ? (
+        <DashboardRekapBulananTab
+          role={role}
+          roleScopedUsers={roleScopedUsers && roleScopedUsers.length > 0 ? roleScopedUsers : scopedUsers}
+          kelompokList={kelompokList}
+          kinerjaReports={kinerjaReports}
+          kinerjaVerifikasi={kinerjaVerifikasi}
+          scoringConfig={scoringConfig || DEFAULT_KINERJA_SCORING_CONFIG}
+          tanggunganRules={tanggunganRules}
+          scopedLeaves={scopedLeaves}
+          placementHistory={placementHistory}
+          scopedKafalah={scopedKafalah}
+          disbursements={disbursements}
+          quotaCutiSemester={quotaCutiSemester}
+          branding={branding}
+          onNavigate={onNavigate}
+          onToast={onToast}
+        />
+      ) : (
+        <>
       {/* Notifikasi Penting untuk Akun Dai / Daiyah Tidak Aktif */}
       {isInactivePersonal && (
         <div
@@ -1005,6 +1083,8 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           </table>
         </div>
       </div>
+        </>
+      )}
     </div>
   );
 };

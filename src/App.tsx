@@ -1454,17 +1454,26 @@ export default function App() {
             onRefreshMaintenance={handleRefreshMaintenanceStatus}
             checkingMaintenance={checkingMaintenance}
             scopedUsers={scopedUsers}
+            roleScopedUsers={roleScopedUsers}
+            kelompokList={kelompokList}
             scopedReports={scopedReports}
             scopedKafalah={scopedKafalah}
             scopedLeaves={scopedLeaves}
             kinerjaInit={kinerjaInit}
             kinerjaReports={effectiveKinerjaReports}
             kinerjaVerifikasi={effectiveKinerjaVerifikasi}
+            scoringConfig={kinerjaScoringConfig}
+            tanggunganRules={effectiveTanggunganRules}
+            placementHistory={effectivePlacementHistory}
+            disbursements={effectiveDisbursements}
+            quotaCutiSemester={leaveConfig.jatahCutiSemester}
+            branding={branding}
             requireVerifiedForNilaiAndKafalah={Boolean(
               kinerjaScoringConfig.kafalahTariff?.requireVerifiedForNilaiAndKafalah
             )}
             isLoading={isDataLoading}
             onNavigate={handleSelectMenu}
+            onToast={showToast}
           />
         );
       case 'sdm':
