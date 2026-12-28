@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Check, Moon, Palette, RotateCcw, Shuffle, Sparkles, Sun, X } from 'lucide-react';
 import type { ColorMode, ThemeId, ToggleStyleId, UiExperienceConfig } from '../types/sapadai';
@@ -10,6 +10,7 @@ import {
   pickRandomPaletteForTheme,
   pickRandomThemeAndPalette,
 } from '../utils/uiExperience';
+import { useModalStack } from './AppModal';
 import { SmartToggle } from './SmartToggle';
 
 interface ThemeControlsProps {
@@ -40,15 +41,7 @@ export const ThemeControls: React.FC<ThemeControlsProps> = ({
   activeToggleStyle,
 }) => {
   const [open, setOpen] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [open]);
+  const { zIndex: themeModalZ } = useModalStack(open, () => setOpen(false));
 
   const enabledThemeDefs = useMemo(() => {
     const orderedIds = getOrderedEnabledThemes(uiConfig);
@@ -74,7 +67,8 @@ export const ThemeControls: React.FC<ThemeControlsProps> = ({
 
   const modalContent = open ? (
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-5 bg-slate-950/55 backdrop-blur-xs"
+      className="fixed inset-0 flex items-center justify-center p-2.5 sm:p-4 bg-slate-950/55 backdrop-blur-xs"
+      style={{ zIndex: themeModalZ }}
       onMouseDown={(e) => {
         if (e.target === e.currentTarget) setOpen(false);
       }}

@@ -2888,7 +2888,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -12, scale: 0.96 }}
             transition={{ duration: 0.22, ease: SMOOTH_EASE }}
-            className="fixed top-4 left-1/2 -translate-x-1/2 z-[65] surface-card px-4 py-2.5 shadow-xl border"
+            className="fixed top-4 left-1/2 -translate-x-1/2 z-[990] surface-card px-4 py-2.5 shadow-xl border"
           >
             <SmartLoader
               userId={currentUser?.id || 'GUEST'}
@@ -2990,7 +2990,7 @@ export default function App() {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: 12, scale: 0.96 }}
               transition={{ duration: 0.24, ease: SMOOTH_EASE }}
-              className="fixed bottom-16 lg:bottom-5 left-1/2 -translate-x-1/2 z-50 rounded-xl pl-3 pr-4 py-2.5 text-xs font-semibold shadow-2xl border max-w-[92vw] sm:max-w-lg flex items-center gap-2.5 text-left"
+              className="fixed bottom-16 lg:bottom-5 left-1/2 -translate-x-1/2 z-[999] rounded-xl pl-3 pr-4 py-2.5 text-xs font-semibold shadow-2xl border max-w-[92vw] sm:max-w-lg flex items-center gap-2.5 text-left"
               style={{
                 backgroundColor: 'var(--bg-popover)',
                 color: 'var(--text-primary)',

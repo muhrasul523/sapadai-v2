@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { ModalOverlayPortal } from '../../components/AppModal';
 import {
   Archive,
   ArrowLeft,
@@ -1065,9 +1066,8 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
       </div>
 
       {/* Forward Modal */}
-      {forwardMsg && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="surface-card w-full max-w-md p-5 space-y-3">
+      <ModalOverlayPortal open={Boolean(forwardMsg)} onClose={() => setForwardMsg(null)} ariaLabel="Teruskan Pesan">
+          <div className="surface-card w-full max-w-md p-4 space-y-3">
             <div className="flex items-center justify-between border-b pb-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
               <h4 className="font-bold text-sm">Teruskan Pesan</h4>
               <button type="button" onClick={() => setForwardMsg(null)} className="p-1 rounded-lg">
@@ -1113,8 +1113,7 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+      </ModalOverlayPortal>
     </div>
   );
 };

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { ModalOverlayPortal } from '../../components/AppModal';
 import {
   CheckCircle2,
   Copy,
@@ -540,9 +541,15 @@ export const WaConnectWAGateTab: React.FC<WaConnectWAGateTabProps> = ({
       )}
 
       {/* Modal: Tambah / Hubungkan Perangkat WA (QR & Kode 8 Digit) */}
-      {connectModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="surface-card w-full max-w-lg p-5 max-h-[92dvh] overflow-y-auto">
+      <ModalOverlayPortal
+        open={connectModalOpen}
+        onClose={() => {
+          stopPolling();
+          setConnectModalOpen(false);
+        }}
+        ariaLabel="Hubungkan Perangkat WhatsApp"
+      >
+          <div className="surface-card w-full max-w-lg p-4 max-h-[92dvh] overflow-y-auto">
             <div className="flex items-center justify-between gap-2 pb-3 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
               <h4 className="font-bold text-sm flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
                 <QrCode className="w-4 h-4 text-[#00a884]" />
@@ -726,13 +733,11 @@ export const WaConnectWAGateTab: React.FC<WaConnectWAGateTabProps> = ({
               )}
             </div>
           </div>
-        </div>
-      )}
+      </ModalOverlayPortal>
 
       {/* Modal: Pengaturan Token & URL WAGate (Super Admin Only) */}
-      {apiModalOpen && isSuperAdmin && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="surface-card w-full max-w-md p-5 space-y-4">
+      <ModalOverlayPortal open={apiModalOpen && isSuperAdmin} onClose={() => setApiModalOpen(false)} ariaLabel="Konfigurasi Server WAGate">
+          <div className="surface-card w-full max-w-md p-4 space-y-3.5">
             <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border-subtle)' }}>
               <h4 className="font-bold text-sm flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
                 <Settings className="w-4 h-4 text-[#00a884]" />
@@ -798,13 +803,11 @@ export const WaConnectWAGateTab: React.FC<WaConnectWAGateTabProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+      </ModalOverlayPortal>
 
       {/* Modal: Pengaturan Perangkat WA (autoRead, typingIndicator, alwaysOnline) */}
-      {settingsModalSid && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="surface-card w-full max-w-md p-5 space-y-4">
+      <ModalOverlayPortal open={Boolean(settingsModalSid)} onClose={() => setSettingsModalSid(null)} ariaLabel="Pengaturan Perangkat WA">
+          <div className="surface-card w-full max-w-md p-4 space-y-3.5">
             <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border-subtle)' }}>
               <h4 className="font-bold text-sm flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
                 <Sliders className="w-4 h-4 text-[#00a884]" />
@@ -878,13 +881,12 @@ export const WaConnectWAGateTab: React.FC<WaConnectWAGateTabProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+      </ModalOverlayPortal>
 
       {/* Modal: Konfirmasi Logout / Hapus Perangkat */}
-      {confirmAction && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="surface-card w-full max-w-sm p-5 space-y-4">
+      <ModalOverlayPortal open={Boolean(confirmAction)} onClose={() => setConfirmAction(null)} ariaLabel="Konfirmasi Perangkat WhatsApp">
+        {confirmAction && (
+          <div className="surface-card w-full max-w-sm p-4 space-y-3.5">
             <h4 className="font-bold text-sm" style={{ color: 'var(--text-primary)' }}>
               {confirmAction.command === 'delete'
                 ? 'Hapus Perangkat WhatsApp?'
@@ -910,8 +912,8 @@ export const WaConnectWAGateTab: React.FC<WaConnectWAGateTabProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalOverlayPortal>
     </div>
   );
 };

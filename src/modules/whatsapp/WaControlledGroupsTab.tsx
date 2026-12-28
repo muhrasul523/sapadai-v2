@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { ModalOverlayPortal } from '../../components/AppModal';
 import {
   AlertTriangle,
   CheckCircle2,
@@ -1199,9 +1200,9 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
       )}
 
       {/* MODAL: ATUR ATURAN GRUP TERKONTROL */}
-      {editingRule && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="surface-card w-full max-w-lg p-5 max-h-[90dvh] overflow-y-auto space-y-4">
+      <ModalOverlayPortal open={Boolean(editingRule)} onClose={() => setEditingRule(null)} ariaLabel="Aturan Kontrol Grup WA">
+        {editingRule && (
+          <div className="surface-card w-full max-w-lg p-4 max-h-[92dvh] overflow-y-auto space-y-3.5">
             <div className="flex items-center justify-between border-b pb-3" style={{ borderColor: 'var(--border-subtle)' }}>
               <div>
                 <h4 className="font-bold text-sm" style={{ color: 'var(--text-primary)' }}>
@@ -1337,13 +1338,12 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalOverlayPortal>
 
       {/* MODAL: BUAT GRUP BARU */}
-      {createGroupOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="surface-card w-full max-w-md p-5 space-y-3.5">
+      <ModalOverlayPortal open={createGroupOpen} onClose={() => setCreateGroupOpen(false)} ariaLabel="Buat Grup WhatsApp Baru">
+          <div className="surface-card w-full max-w-md p-4 space-y-3">
             <div className="flex items-center justify-between border-b pb-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
               <h4 className="font-bold text-sm">Buat Grup WhatsApp Baru</h4>
               <button type="button" onClick={() => setCreateGroupOpen(false)} className="p-1 rounded-lg">
@@ -1403,8 +1403,7 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
               </button>
             </div>
           </div>
-        </div>
-      )}
+      </ModalOverlayPortal>
     </div>
   );
 };

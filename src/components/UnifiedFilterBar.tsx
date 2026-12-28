@@ -20,6 +20,7 @@ import {
   getKelompokFilterLabel,
 } from '../utils/kelompokHelpers';
 import { formatNumberId } from '../utils/formatters';
+import { useModalStack } from './AppModal';
 import type { SortDirection } from './DataTableControls';
 
 export interface FilterOption {
@@ -806,26 +807,23 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
 
   const showKelompokInline = enableKelompokFilter && kelompokCtx.canUseKelompokFilter;
 
-  // Close modal on Escape & lock body scroll cleanly
+  const { zIndex: filterModalZ } = useModalStack(
+    modalOpen && modalFields.length > 0,
+    () => {
+      if (openDropdownId) {
+        setOpenDropdownId(null);
+      } else {
+        setModalOpen(false);
+      }
+    }
+  );
+
+  // Reset open dropdown saat modal ditutup
   useEffect(() => {
     if (!modalOpen) {
       setOpenDropdownId(null);
-      return;
     }
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (openDropdownId) {
-          setOpenDropdownId(null);
-        } else {
-          setModalOpen(false);
-        }
-      }
-    };
-    document.addEventListener('keydown', handleKeyDown);
-    return () => {
-      document.removeEventListener('keydown', handleKeyDown);
-    };
-  }, [modalOpen, openDropdownId]);
+  }, [modalOpen]);
 
   const activeModalFields = useMemo(
     () => modalFields.filter(isFieldActive),
@@ -1323,8 +1321,12 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
         typeof document !== 'undefined' &&
         createPortal(
           <div
-            className="ufb-modal-backdrop fixed inset-0 z-[90] flex items-center justify-center p-3 sm:p-5"
-            style={{ backgroundColor: 'rgba(15, 23, 42, 0.52)', backdropFilter: 'blur(4px)' }}
+            className="ufb-modal-backdrop fixed inset-0 flex items-center justify-center p-2.5 sm:p-4"
+            style={{
+              backgroundColor: 'rgba(15, 23, 42, 0.52)',
+              backdropFilter: 'blur(4px)',
+              zIndex: filterModalZ,
+            }}
             onMouseDown={(e) => {
               if (e.target === e.currentTarget) setModalOpen(false);
             }}
@@ -1379,7 +1381,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
               </div>
 
               {/* Modal Body — Tata letak padat & proporsional tanpa ruang kosong berlebih */}
-              <div className="p-4 sm:p-5 overflow-y-auto space-y-3.5">
+              <div className="p-3.5 sm:p-4 overflow-y-auto space-y-3">
                 {nonMultiModalFields.length > 0 && (() => {
                   const fullWidthFields = nonMultiModalFields.filter(
                     (f) => f.type === 'segmented' && f.options.length > 4

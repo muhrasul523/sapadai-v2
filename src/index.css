@@ -1738,3 +1738,71 @@ html.dark .wa-chat-pattern {
   }
 }
 
+/* ============================================================================
+   COMPACT WORKSPACE DENSITY — MAKSIMALKAN RUANG KONTEN DI SEMUA MENU & MODAL
+   Mengurangi ruang kosong berlebih (padding/margin/gap kebesaran) secara seragam
+   ============================================================================ */
+[data-app-main="true"] .space-y-6 > :not(:last-child) {
+  margin-block-end: 0.875rem;
+}
+[data-app-main="true"] .space-y-5 > :not(:last-child) {
+  margin-block-end: 0.75rem;
+}
+[data-app-main="true"] .space-y-4 > :not(:last-child) {
+  margin-block-end: 0.625rem;
+}
+
+[data-app-main="true"] .gap-6 {
+  gap: 0.875rem;
+}
+[data-app-main="true"] .gap-5 {
+  gap: 0.75rem;
+}
+
+[data-app-main="true"] .surface-card.p-6,
+[data-app-main="true"] .panel-card.p-6 {
+  padding: 0.875rem 1rem;
+}
+[data-app-main="true"] .surface-card.p-5,
+[data-app-main="true"] .panel-card.p-5 {
+  padding: 0.75rem 0.875rem;
+}
+[data-app-main="true"] .surface-card.p-8,
+[data-app-main="true"] .panel-card.p-8 {
+  padding: 1.125rem;
+}
+
+@media (min-width: 640px) {
+  [data-app-main="true"] .surface-card.sm\:p-6,
+  [data-app-main="true"] .panel-card.sm\:p-6 {
+    padding: 0.95rem 1.1rem;
+  }
+  [data-app-main="true"] .surface-card.sm\:p-5,
+  [data-app-main="true"] .panel-card.sm\:p-5 {
+    padding: 0.825rem 0.95rem;
+  }
+}
+
+[data-app-main="true"] .py-8 {
+  padding-block: 1.25rem;
+}
+[data-app-main="true"] .py-10,
+[data-app-main="true"] .py-12 {
+  padding-block: 1.5rem;
+}
+
+/* Kerapatan konten di dalam pop-up modal agar lebih banyak informasi terlihat tanpa scroll berlebih */
+[role="dialog"] .space-y-5 > :not(:last-child) {
+  margin-block-end: 0.7rem;
+}
+[role="dialog"] .space-y-4 > :not(:last-child) {
+  margin-block-end: 0.625rem;
+}
+[role="dialog"] .gap-5 {
+  gap: 0.75rem;
+}
+[role="dialog"] .gap-4 {
+  gap: 0.625rem;
+}
+
+

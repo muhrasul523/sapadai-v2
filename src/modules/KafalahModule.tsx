@@ -1083,9 +1083,10 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
             <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
               <strong>Mode Kafalah Khusus Aktif:</strong> Nominal dasar ditetapkan khusus sebesar{' '}
               <strong className="tabular-nums">{formatRupiah(detailRow.kafalahKhususNominal)}</strong>
-              {detailRow.khususRule?.keterangan ? ` (${detailRow.khususRule.keterangan})` : ''}. Perhitungan
-              nilai kinerja dan tunjangan lainnya diabaikan — hanya bertambah dari <strong>Bonus KUD</strong>{' '}
-              dan berkurang karena <strong>Potongan Izin</strong>.
+              {detailRow.khususRule?.keterangan ? ` (${detailRow.khususRule.keterangan})` : ''}. Kafalah pokok
+              dan tunjangan reguler diabaikan — namun tetap memperhitungkan <strong>Bonus KUD</strong>,{' '}
+              <strong>Penambah</strong>, <strong>Pengurang</strong>, <strong>Batas Maksimal</strong>, dan{' '}
+              <strong>Potongan Izin</strong>.
             </div>
           )}
 
@@ -1111,6 +1112,12 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                       <span style={{ color: 'var(--text-secondary)' }}>2. Bonus KUD ({terms.kudFull})</span>
                       <span className="font-bold tabular-nums text-amber-700 dark:text-amber-300">
                         {formatRupiah(detailRow.bonusKud)}
+                      </span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span style={{ color: 'var(--text-secondary)' }}>3. Penambah Tambahan</span>
+                      <span className="font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {formatRupiah(detailRow.penambah)}
                       </span>
                     </div>
                   </>
@@ -1169,12 +1176,10 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   </span>
                 </div>
 
-                {!detailRow.isKafalahKhusus && (
-                  <div className="flex justify-between text-rose-600 dark:text-rose-400 font-bold">
-                    <span>Dikurangi: Pengurang</span>
-                    <span className="tabular-nums">-{formatRupiah(detailRow.totalPengurang)}</span>
-                  </div>
-                )}
+                <div className="flex justify-between text-rose-600 dark:text-rose-400 font-bold">
+                  <span>Dikurangi: Pengurang</span>
+                  <span className="tabular-nums">-{formatRupiah(detailRow.totalPengurang)}</span>
+                </div>
 
                 {detailRow.isTerkenaBatasMaksimal && (
                   <>
@@ -1410,9 +1415,8 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                 </div>
               </div>
 
-              {/* Rincian Penambah & Pengurang (jika bukan Khusus) */}
-              {!detailRow.isKafalahKhusus &&
-                (detailRow.penambahRules.length > 0 || detailRow.pengurangRules.length > 0) && (
+              {/* Rincian Penambah & Pengurang (berlaku di mode Reguler maupun Khusus) */}
+              {(detailRow.penambahRules.length > 0 || detailRow.pengurangRules.length > 0) && (
                   <div
                     className="rounded-xl border p-3.5 space-y-1.5 text-[11px]"
                     style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
@@ -1892,6 +1896,10 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                       <span style={{ color: 'var(--text-secondary)' }}>Bonus KUD</span>
                       <span className="font-bold tabular-nums">{formatRupiah(myRow.bonusKud)}</span>
                     </div>
+                    <div className="flex justify-between">
+                      <span style={{ color: 'var(--text-secondary)' }}>Penambah</span>
+                      <span className="font-bold tabular-nums">{formatRupiah(myRow.penambah)}</span>
+                    </div>
                   </>
                 ) : (
                   <>
@@ -1944,14 +1952,12 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
                   <MinusCircle className="h-4 w-4 shrink-0" />
                   Komponen Pengurang
                 </div>
-                {!myRow.isKafalahKhusus && (
-                  <div className="flex justify-between">
-                    <span style={{ color: 'var(--text-secondary)' }}>Pengurang</span>
-                    <span className="font-bold tabular-nums text-rose-600 dark:text-rose-400">
-                      {myRow.pengurang > 0 ? `-${formatRupiah(myRow.pengurang)}` : formatRupiah(0)}
-                    </span>
-                  </div>
-                )}
+                <div className="flex justify-between">
+                  <span style={{ color: 'var(--text-secondary)' }}>Pengurang</span>
+                  <span className="font-bold tabular-nums text-rose-600 dark:text-rose-400">
+                    {myRow.pengurang > 0 ? `-${formatRupiah(myRow.pengurang)}` : formatRupiah(0)}
+                  </span>
+                </div>
                 <div className="flex justify-between">
                   <span style={{ color: 'var(--text-secondary)' }}>
                     Potongan Izin

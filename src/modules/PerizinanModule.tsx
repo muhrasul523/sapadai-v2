@@ -30,7 +30,7 @@ import {
   X,
   XCircle,
 } from 'lucide-react';
-import { AppModal } from '../components/AppModal';
+import { AppModal, ModalOverlayPortal } from '../components/AppModal';
 import { SortableHeader, TablePagination, useTablePagination, type SortDirection } from '../components/DataTableControls';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { NumericInput } from '../components/NumericInput';
@@ -2261,27 +2261,29 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
       </AppModal>
 
       {/* Lightbox Fullscreen Foto */}
-      {lightboxUrl && (
-        <div
-          className="fixed inset-0 z-[100] bg-black/85 flex items-center justify-center p-4"
+      <ModalOverlayPortal
+        open={Boolean(lightboxUrl)}
+        onClose={() => setLightboxUrl(null)}
+        className="fixed inset-0 bg-black/85 flex items-center justify-center p-4"
+        ariaLabel="Pratinjau Bukti Persetujuan"
+      >
+        <button
+          type="button"
           onClick={() => setLightboxUrl(null)}
+          className="absolute top-4 right-4 h-10 w-10 rounded-full bg-white/15 text-white flex items-center justify-center hover:bg-white/25 cursor-pointer"
+          aria-label="Tutup foto"
         >
-          <button
-            type="button"
-            onClick={() => setLightboxUrl(null)}
-            className="absolute top-4 right-4 h-10 w-10 rounded-full bg-white/15 text-white flex items-center justify-center hover:bg-white/25"
-            aria-label="Tutup foto"
-          >
-            <X className="h-5 w-5" />
-          </button>
+          <X className="h-5 w-5" />
+        </button>
+        {lightboxUrl && (
           <img
             src={lightboxUrl}
             alt="Bukti Persetujuan Pimpinan"
             className="max-h-[90vh] max-w-[92vw] object-contain rounded-xl shadow-2xl"
             onClick={(e) => e.stopPropagation()}
           />
-        </div>
-      )}
+        )}
+      </ModalOverlayPortal>
     </div>
   );
 };

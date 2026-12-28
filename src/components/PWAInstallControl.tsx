@@ -1,6 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { Download, Monitor, Share, Smartphone, WifiOff, X } from 'lucide-react';
 import { useOnlineStatus, usePWAInstall } from '../hooks/usePWAInstall';
+import { loadBranding } from '../services/brandingService';
+import { ModalOverlayPortal } from './AppModal';
 import { BrandMark } from './BrandMark';
 
 interface PWAInstallControlProps {
@@ -107,20 +109,27 @@ const PWAInstallGuideModal: React.FC<PWAInstallGuideModalProps> = ({
   isIOS,
   onInstall,
   onClose,
-}) => (
-  <div
-    className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/55 p-0 sm:p-4 backdrop-blur-xs"
-    role="dialog"
-    aria-modal="true"
-    aria-labelledby="pwa-guide-title"
+}) => {
+  const branding = loadBranding();
+  return (
+  <ModalOverlayPortal
+    open
+    onClose={onClose}
+    className="fixed inset-0 flex items-end sm:items-center justify-center bg-black/55 p-0 sm:p-4 backdrop-blur-xs"
+    ariaLabel="Pasang Aplikasi SAPADAI"
   >
-    <div className="surface-card w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl p-5 sm:p-6 max-h-[90vh] overflow-y-auto">
-      <div className="flex items-start justify-between gap-4">
+    <div className="surface-card w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl p-4 sm:p-5 max-h-[92vh] overflow-y-auto">
+      <div className="flex items-start justify-between gap-3">
         <div className="flex items-center gap-3">
-          <BrandMark size={44} />
+          <BrandMark
+            size={44}
+            logoUrl={branding.logoDataUrl}
+            alt={branding.appName || 'SAPADAI'}
+            shortLabel={branding.appShortName || 'SAPADAI'}
+          />
           <div>
             <h3 id="pwa-guide-title" className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
-              Pasang Aplikasi SAPADAI
+              Pasang Aplikasi {branding.appShortName || 'SAPADAI'}
             </h3>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
               Akses lebih cepat langsung dari layar utama HP Android, iPhone, &amp; Laptop
@@ -193,18 +202,19 @@ const PWAInstallGuideModal: React.FC<PWAInstallGuideModalProps> = ({
         </div>
       </div>
 
-      <div className="mt-5 flex justify-end">
+      <div className="mt-4 flex justify-end">
         <button
           type="button"
           onClick={onClose}
-          className="btn-primary rounded-lg px-5 py-2.5 text-xs font-semibold cursor-pointer w-full sm:w-auto"
+          className="btn-primary rounded-lg px-5 py-2 text-xs font-semibold cursor-pointer w-full sm:w-auto"
         >
           Mengerti
         </button>
       </div>
     </div>
-  </div>
-);
+  </ModalOverlayPortal>
+  );
+};
 
 /**
  * Compact, dismissible 1-tap PWA install banner shown on mobile screens when not yet installed.

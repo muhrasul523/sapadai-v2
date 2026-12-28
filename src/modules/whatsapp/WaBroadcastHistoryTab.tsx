@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ModalOverlayPortal } from '../../components/AppModal';
 import {
   CheckCircle2,
   Clock,
@@ -437,9 +438,9 @@ export const WaBroadcastHistoryTab: React.FC<WaBroadcastHistoryTabProps> = ({
       )}
 
       {/* MODAL: RINCIAN PENERIMA BROADCAST */}
-      {detailCampaign && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/55 p-4 backdrop-blur-xs">
-          <div className="surface-card w-full max-w-2xl p-5 max-h-[88dvh] flex flex-col gap-3">
+      <ModalOverlayPortal open={Boolean(detailCampaign)} onClose={() => setDetailCampaign(null)} ariaLabel="Rincian Penerima Broadcast">
+        {detailCampaign && (
+          <div className="surface-card w-full max-w-2xl p-4 max-h-[90dvh] flex flex-col gap-3">
             <div className="flex items-center justify-between border-b pb-2.5" style={{ borderColor: 'var(--border-subtle)' }}>
               <div>
                 <h4 className="font-bold text-sm">{detailCampaign.name}</h4>
@@ -503,8 +504,8 @@ export const WaBroadcastHistoryTab: React.FC<WaBroadcastHistoryTabProps> = ({
               )}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalOverlayPortal>
     </div>
   );
 };

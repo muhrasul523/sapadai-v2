@@ -1,4 +1,5 @@
 import React, { useMemo, useState } from 'react';
+import { ModalOverlayPortal } from '../../components/AppModal';
 import {
   Activity,
   Download,
@@ -393,9 +394,9 @@ export const BotLogsDiagnosticsModule: React.FC<BotLogsDiagnosticsModuleProps> =
       </div>
 
       {/* Log Detail Modal */}
-      {selectedLog && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-xs">
-          <div className="surface-card w-full max-w-2xl max-h-[85vh] flex flex-col overflow-hidden shadow-2xl">
+      <ModalOverlayPortal open={Boolean(selectedLog)} onClose={() => setSelectedLog(null)} ariaLabel="Detail Percakapan Bot">
+        {selectedLog && (
+          <div className="surface-card w-full max-w-2xl max-h-[88vh] flex flex-col overflow-hidden shadow-2xl">
             <div
               className="px-5 py-4 border-b flex items-center justify-between gap-2"
               style={{ borderColor: 'var(--border-subtle)' }}
@@ -507,8 +508,8 @@ export const BotLogsDiagnosticsModule: React.FC<BotLogsDiagnosticsModuleProps> =
               )}
             </div>
           </div>
-        </div>
-      )}
+        )}
+      </ModalOverlayPortal>
     </div>
   );
 };

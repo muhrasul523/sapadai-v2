@@ -433,7 +433,7 @@ export interface DaiKafalahCalculationRow {
   nilaiKinerja: number;
   evaluation: KinerjaEvaluationResult | null;
 
-  // Kafalah Khusus (jika aktif, mengabaikan pokok/tunjangan/penambah/pengurang — hanya +Bonus KUD & -Izin)
+  // Kafalah Khusus (jika aktif, mengabaikan pokok/tunjangan kinerja/amanah/wilayah/keluarga — tetap +Bonus KUD, +Penambah, -Pengurang, Batas Maksimal, & -Izin)
   isKafalahKhusus: boolean;
   kafalahKhususNominal: number;
   khususRule: KafalahTanggunganRule | null;
@@ -647,19 +647,17 @@ export function computeDaiMonthlyKafalah(params: {
       ? 0
       : roundToRibuan(tunjanganIstriRp + tunjanganAnakRp);
 
-  const penambah =
-    nilaiTersembunyiBelumVerifikasi || isKafalahKhusus
-      ? 0
-      : roundToRibuan(tanggunganSummary.totalPenambah);
-  const pengurang =
-    nilaiTersembunyiBelumVerifikasi || isKafalahKhusus
-      ? 0
-      : roundToRibuan(tanggunganSummary.totalPengurang);
+  const penambah = nilaiTersembunyiBelumVerifikasi
+    ? 0
+    : roundToRibuan(tanggunganSummary.totalPenambah);
+  const pengurang = nilaiTersembunyiBelumVerifikasi
+    ? 0
+    : roundToRibuan(tanggunganSummary.totalPengurang);
 
   const totalPenambah = nilaiTersembunyiBelumVerifikasi
     ? 0
     : isKafalahKhusus
-      ? roundToRibuan(kafalahKhususNominal + bonusKud)
+      ? roundToRibuan(kafalahKhususNominal + bonusKud + penambah)
       : roundToRibuan(
           kafalahPokok +
             tunjanganKinerja +

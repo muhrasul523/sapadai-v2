@@ -1030,7 +1030,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       <div className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-hidden">
         {/* Top Bar */}
         <header
-          className="sticky top-0 lg:static relative shrink-0 z-30 h-14 sm:h-16 border-b px-3 sm:px-5 flex items-center justify-between gap-3"
+          className="sticky top-0 lg:static relative shrink-0 z-30 h-12 sm:h-14 border-b px-2.5 sm:px-4 flex items-center justify-between gap-2.5"
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
@@ -1270,8 +1270,11 @@ export const AppShell: React.FC<AppShellProps> = ({
           {/* Compact 1-Tap Mobile PWA Install Banner (Android Chrome & iOS Safari) */}
           <MobileInstallBanner />
 
-          {/* Active Module Viewport — Dimaksimalkan ~98% lebar layar dengan margin tipis proporsional */}
-          <main className="flex-1 px-2 sm:px-3 lg:px-4 py-2.5 pb-20 lg:pb-5 w-full max-w-full mx-auto">
+          {/* Active Module Viewport — Dimaksimalkan penuh dengan margin tipis proporsional */}
+          <main
+            data-app-main="true"
+            className="flex-1 px-1.5 sm:px-2.5 lg:px-3 py-2 pb-16 lg:pb-3 w-full max-w-full mx-auto"
+          >
             {children}
           </main>
         </div>

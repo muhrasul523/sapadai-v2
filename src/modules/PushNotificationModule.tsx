@@ -1663,7 +1663,7 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
           TAB 3: PENGATURAN POP-UP BERANDA (KHUSUS SUPER ADMIN)
           ================================================================ */}
       {activeTab === 'popup_settings' && isSuperAdmin && (
-        <form onSubmit={handleSavePopupSettings} className="panel-card p-4 sm:p-5 space-y-4 max-w-3xl">
+        <form onSubmit={handleSavePopupSettings} className="panel-card p-4 space-y-3.5 w-full">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
