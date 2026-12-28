@@ -31,6 +31,8 @@ import {
 } from '../utils/formatters';
 import { StatusText } from './DashboardModule';
 import { getGenderTerms } from '../utils/genderLabels';
+import { WaNumberValidatorInline } from '../components/WaNumberValidatedField';
+import { validateWaNumberActive } from '../utils/waNumberValidation';
 
 interface SdmModuleProps {
   role: AuthRole;
@@ -448,6 +450,12 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
 
     setSaveState('saving');
     try {
+      const waCheck = await validateWaNumberActive(cleanWa);
+      if (!waCheck.okToProceed) {
+        setSaveState('idle');
+        setFormError(`Validasi WA gagal: ${waCheck.message}`);
+        return;
+      }
       const autoDaiRole: AuthRole = formGender === 'P' ? 'daiyah' : 'dai';
       let finalPrimaryRole: AuthRole = autoDaiRole;
       let finalRoles: AuthRole[] = [autoDaiRole];
@@ -1123,6 +1131,7 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
                 </span>
               </p>
             )}
+            <WaNumberValidatorInline phone={formWa} compact />
           </div>
 
           {formError && (

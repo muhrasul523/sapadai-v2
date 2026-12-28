@@ -28,8 +28,10 @@ import type {
   WaGatewaySettings,
 } from '../types/sapadai';
 import { normalizeWhatsApp } from '../utils/formatters';
+import { validateWaNumberActive } from '../utils/waNumberValidation';
 import { SmoothTabPanel } from './SmoothTransition';
 import { SmartLoader } from './SmartLoader';
+import { WaNumberValidatorInline } from './WaNumberValidatedField';
 
 export type SelfServiceTab = 'ganti_wa' | 'ganti_sandi' | 'cek_akun';
 
@@ -299,6 +301,15 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
     }
 
     setWaLoading(true);
+    const waCheck = await validateWaNumberActive(normBaru);
+    if (!waCheck.okToProceed) {
+      setWaLoading(false);
+      setAlert({
+        type: 'error',
+        text: `Validasi Nomor WA Baru gagal: ${waCheck.message}`,
+      });
+      return;
+    }
     const res = await apiService.accountRequestOtpWa({
       daiId: lockedUser?.id || waSelectedId,
       nama: waNamaQuery.trim(),
@@ -898,6 +909,7 @@ export const SelfServiceAccountPortal: React.FC<SelfServiceAccountPortalProps> =
                         className="w-full rounded-xl border px-3.5 py-2.5 font-mono-code tabular-nums"
                         style={inputStyle}
                       />
+                      <WaNumberValidatorInline phone={waBaru} compact />
                     </div>
                   </div>
 

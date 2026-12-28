@@ -1,12 +1,15 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  BarChart3,
   BellRing,
   CalendarClock,
+  CheckCircle2,
+  History,
+  Lock,
   MessageCircle,
   MessageSquareText,
-  PlusCircle,
+  PhoneCall,
   QrCode,
+  RefreshCw,
   Send,
   ShieldCheck,
   Users,
@@ -16,89 +19,61 @@ import {
 import { apiService } from '../services/apiService';
 import type {
   ActiveGroupJobBanner,
+  AdminAccount,
   AuthRole,
-  GroupCreationHistoryItem,
+  KafalahTanggunganRule,
   KelompokDai,
+  KinerjaReportRecord,
+  KinerjaVerifikasiRecord,
   UserAccount,
-  WaBroadcastCampaignJob,
-  WaBroadcastHistoryItem,
-  WaBroadcastJobItem,
-  WaDeviceStatusResponse,
+  WaAdminPermissionConfig,
+  WaDeviceItem,
+  WaGatewayMeta,
   WaGroupAuditRule,
   WaLiveGroupItem,
-  WaMediaAttachment,
   WaNotifAutomationConfig,
   WaSpecialContact,
 } from '../types/sapadai';
 import {
-  WaChatBroadcastTab,
-  WaConnectTab,
-  type BroadcastRecipientItem,
-  type CreateBroadcastJobParams,
-} from './whatsapp/WaConnectChatTabs';
-import type { WaRecipientRowAction } from './whatsapp/WaBroadcastQueuePanel';
-import {
-  WaCreateGroupTab,
-  WaGroupsManagerTab,
-  type BatchMemberCandidate,
-  type GroupBatchJobState,
-} from './whatsapp/WaGroupsTab';
-import { WaAuditMatrixTab } from './whatsapp/WaAuditMatrixTab';
-import {
-  WaGroupActivityTab,
-  WaLiveChatTab,
-} from './whatsapp/WaLiveChatAndActivityTabs';
-import {
-  buildTemplateVarsFromUser,
-  interpolateWaTemplate,
-  randomDelayMs,
-  sleepMs,
-} from './whatsapp/waAuditHelpers';
+  normalizeWaPermissionConfig,
+  resolveUserWaPermissions,
+} from '../utils/waNumberValidation';
+import { WaAdminAccessTab } from './whatsapp/WaAdminAccessTab';
 import { WaAutoNotifTab } from './whatsapp/WaAutoNotifTab';
+import { WaBroadcastComposeTab } from './whatsapp/WaBroadcastComposeTab';
+import { WaBroadcastHistoryTab } from './whatsapp/WaBroadcastHistoryTab';
+import { WaCheckNumberTab } from './whatsapp/WaCheckNumberTab';
+import { WaConnectWAGateTab } from './whatsapp/WaConnectWAGateTab';
+import { WaControlledGroupsTab } from './whatsapp/WaControlledGroupsTab';
 import { WaKinerjaReminderTab } from './whatsapp/WaKinerjaReminderTab';
+import { WaLiveChatWAGateTab } from './whatsapp/WaLiveChatWAGateTab';
 import { mergeClientWaNotifConfig } from './whatsapp/waNotifDefaults';
 
-type WaTabKey =
-  | 'connect'
+type WaHubTabKey =
   | 'live_chat'
-  | 'chat'
-  | 'auto_notif'
-  | 'reminder_kinerja'
+  | 'kirim_pesan'
+  | 'riwayat_bc'
   | 'groups'
-  | 'create_group'
-  | 'audit'
-  | 'activity';
+  | 'cek_nomor'
+  | 'connect'
+  | 'auto_notif'
+  | 'admin_access';
 
 interface WhatsAppHubModuleProps {
   role: AuthRole;
   currentUser: UserAccount;
   users: UserAccount[];
   kelompokList: KelompokDai[];
+  admins?: AdminAccount[];
+  reports?: KinerjaReportRecord[];
+  verifikasiList?: KinerjaVerifikasiRecord[];
+  tanggunganRules?: KafalahTanggunganRule[];
+  waAdminPermissions?: WaAdminPermissionConfig;
+  onSaveWaAdminPermissions?: (
+    cfg: WaAdminPermissionConfig
+  ) => Promise<{ ok: boolean; error?: string }>;
   onActiveJobChange?: (job: ActiveGroupJobBanner | null) => void;
   onToast: (msg: string) => void;
-}
-
-const EMPTY_BATCH_JOB: GroupBatchJobState = {
-  running: false,
-  paused: false,
-  groupJid: '',
-  groupName: '',
-  actionLabel: 'Tambah Peserta Batch',
-  total: 0,
-  processed: 0,
-  added: 0,
-  invited: 0,
-  failed: 0,
-  statusText: '',
-  logs: [],
-};
-
-function nowTimeId(): string {
-  return new Date().toLocaleTimeString('id-ID', {
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-  });
 }
 
 export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
@@ -106,9 +81,16 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
   currentUser,
   users,
   kelompokList,
-  onActiveJobChange,
+  admins = [],
+  reports = [],
+  verifikasiList = [],
+  tanggunganRules = [],
+  waAdminPermissions,
+  onSaveWaAdminPermissions,
   onToast,
 }) => {
+  const isSuperAdmin = role === 'super_admin';
+
   const actor = useMemo(
     () => ({
       actorId: currentUser.id,
@@ -118,136 +100,204 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
     [currentUser.id, currentUser.namaLengkap, role]
   );
 
-  const [activeTab, setActiveTab] = useState<WaTabKey>(
-    role === 'super_admin' ? 'connect' : 'chat'
+  const normalizedPermissions = useMemo(
+    () => normalizeWaPermissionConfig(waAdminPermissions),
+    [waAdminPermissions]
   );
 
-  // Shared Wapisender Live State
-  const [deviceStatus, setDeviceStatus] = useState<WaDeviceStatusResponse | null>(null);
-  const [checkingStatus, setCheckingStatus] = useState(false);
+  const userPerms = useMemo(
+    () => resolveUserWaPermissions(role, currentUser.id, normalizedPermissions),
+    [role, currentUser.id, normalizedPermissions]
+  );
 
+  const availableTabs = useMemo(() => {
+    const defs: Array<{
+      key: WaHubTabKey;
+      label: string;
+      shortLabel: string;
+      icon: React.FC<{ className?: string }>;
+      allowed: boolean;
+    }> = [
+      {
+        key: 'live_chat',
+        label: 'Obrolan WA',
+        shortLabel: 'Obrolan',
+        icon: MessageSquareText,
+        allowed: userPerms.flags.live_chat,
+      },
+      {
+        key: 'kirim_pesan',
+        label: 'Kirim Pesan',
+        shortLabel: 'Kirim',
+        icon: Send,
+        allowed: userPerms.flags.kirim_pesan,
+      },
+      {
+        key: 'riwayat_bc',
+        label: 'Riwayat BC',
+        shortLabel: 'Riwayat BC',
+        icon: History,
+        allowed: userPerms.flags.riwayat_bc,
+      },
+      {
+        key: 'groups',
+        label: 'Grup WA Terkontrol',
+        shortLabel: 'Grup WA',
+        icon: Users,
+        allowed: userPerms.flags.groups,
+      },
+      {
+        key: 'cek_nomor',
+        label: 'Cek Nomor WA',
+        shortLabel: 'Cek Nomor',
+        icon: PhoneCall,
+        allowed: userPerms.flags.cek_nomor,
+      },
+      {
+        key: 'connect',
+        label: 'Perangkat & Konek WA',
+        shortLabel: 'Konek WA',
+        icon: QrCode,
+        allowed: userPerms.flags.connect,
+      },
+      {
+        key: 'auto_notif',
+        label: 'Notifikasi Otomatis',
+        shortLabel: 'Notif Auto',
+        icon: BellRing,
+        allowed: userPerms.flags.auto_notif,
+      },
+      {
+        key: 'admin_access',
+        label: 'Hak Akses Admin',
+        shortLabel: 'Akses Admin',
+        icon: ShieldCheck,
+        allowed: isSuperAdmin,
+      },
+    ];
+    return defs.filter((d) => d.allowed);
+  }, [userPerms.flags, isSuperAdmin]);
+
+  const [activeTab, setActiveTab] = useState<WaHubTabKey>(() => {
+    const first = availableTabs[0]?.key;
+    return first || 'live_chat';
+  });
+  const [autoNotifSubTab, setAutoNotifSubTab] = useState<'events' | 'reminder'>('events');
+
+  // Keep activeTab valid when permissions or role change
+  useEffect(() => {
+    if (availableTabs.length > 0 && !availableTabs.some((t) => t.key === activeTab)) {
+      setActiveTab(availableTabs[0].key);
+    }
+  }, [availableTabs, activeTab]);
+
+  // WAGate Device state
+  const [devices, setDevices] = useState<WaDeviceItem[]>([]);
+  const [activeSessionId, setActiveSessionId] = useState<string>('');
+  const [quota, setQuota] = useState<{ used: number; max: number } | undefined>(undefined);
+  const [gatewayMeta, setGatewayMeta] = useState<WaGatewayMeta | undefined>(undefined);
+  const [configured, setConfigured] = useState<boolean>(true);
+  const [loadingDevices, setLoadingDevices] = useState<boolean>(false);
+
+  // Groups & Audit Rules state
   const [groups, setGroups] = useState<WaLiveGroupItem[]>([]);
   const [groupDetailsMap, setGroupDetailsMap] = useState<Record<string, WaLiveGroupItem>>({});
-  const [loadingGroups, setLoadingGroups] = useState(false);
-
-  // Persisted Audit Matrix Config (Sheet 19_WA_Grup_Aturan)
-  const cachedAudit = useMemo(() => apiService.getCachedWaAuditConfig(), []);
-  const [auditRules, setAuditRules] = useState<WaGroupAuditRule[]>(cachedAudit.groupRules);
-  const [specialContacts, setSpecialContacts] = useState<WaSpecialContact[]>(
-    cachedAudit.specialContacts
+  const [loadingGroups, setLoadingGroups] = useState<boolean>(false);
+  const [auditRules, setAuditRules] = useState<WaGroupAuditRule[]>(
+    () => apiService.getCachedWaAuditConfig().groupRules
   );
-  const [loadingAuditConfig, setLoadingAuditConfig] = useState(false);
-  const [ruleEditorSeedGroup, setRuleEditorSeedGroup] = useState<WaLiveGroupItem | null>(null);
+  const [specialContacts, setSpecialContacts] = useState<WaSpecialContact[]>(
+    () => apiService.getCachedWaAuditConfig().specialContacts
+  );
 
-  // WA Auto-Notification & Kinerja Reminder Config (Sheet 17_Pengaturan_Sistem)
-  const [waNotifConfig, setWaNotifConfig] = useState<WaNotifAutomationConfig>(() =>
+  // Auto-Notif & Reminder Kinerja state
+  const [notifConfig, setNotifConfig] = useState<WaNotifAutomationConfig>(() =>
     mergeClientWaNotifConfig(apiService.getCachedWaNotifConfig())
   );
   const [triggersStatus, setTriggersStatus] = useState<{
     queueTriggerActive: boolean;
     reminderTriggerActive: boolean;
   } | null>(null);
-  const [loadingNotifConfig, setLoadingNotifConfig] = useState(false);
-  const [savingNotifConfig, setSavingNotifConfig] = useState(false);
-  const [syncingTriggers, setSyncingTriggers] = useState(false);
+  const [loadingNotifConfig, setLoadingNotifConfig] = useState<boolean>(false);
+  const [savingNotifConfig, setSavingNotifConfig] = useState<boolean>(false);
+  const [syncingTriggers, setSyncingTriggers] = useState<boolean>(false);
+  const [historyRefreshNonce, setHistoryRefreshNonce] = useState<number>(0);
 
-  // Multi-Broadcast Queue & Live Progress (persists across tab switches)
-  const [broadcastJobs, setBroadcastJobs] = useState<WaBroadcastCampaignJob[]>([]);
-  const broadcastJobsRef = useRef<WaBroadcastCampaignJob[]>([]);
-  const dispatcherRunningRef = useRef(false);
-  const skipWaitJobIdRef = useRef<string | null>(null);
-  const [broadcastHistory, setBroadcastHistory] = useState<WaBroadcastHistoryItem[]>([]);
-
-  const updateBroadcastJobs = useCallback(
-    (updater: (prev: WaBroadcastCampaignJob[]) => WaBroadcastCampaignJob[]) => {
-      setBroadcastJobs((prev) => {
-        const next = updater(prev);
-        broadcastJobsRef.current = next;
-        return next;
-      });
-    },
-    []
-  );
-
-  const [batchJob, setBatchJob] = useState<GroupBatchJobState>(EMPTY_BATCH_JOB);
-  const [groupHistory, setGroupHistory] = useState<GroupCreationHistoryItem[]>([]);
-  const batchStopRef = useRef(false);
-  const batchPauseRef = useRef(false);
-
-  const refreshStatus = useCallback(async () => {
-    setCheckingStatus(true);
+  const loadDevices = useCallback(async () => {
+    setLoadingDevices(true);
     try {
-      const res = await apiService.waGetStatus(actor);
-      setDeviceStatus(res);
+      const res = await apiService.waListDevices(actor);
+      setConfigured(res.configured !== false);
+      if (res.gatewayMeta) setGatewayMeta(res.gatewayMeta);
+      if (res.quota) setQuota(res.quota);
+      if (res.ok) {
+        const list = res.devices || [];
+        setDevices(list);
+        const preferred =
+          res.activeSessionId ||
+          list.find((d) => d.status === 'CONNECTED')?.sessionId ||
+          list[0]?.sessionId ||
+          '';
+        setActiveSessionId((prev) => {
+          if (prev && list.some((d) => d.sessionId === prev)) return prev;
+          return preferred;
+        });
+      }
     } finally {
-      setCheckingStatus(false);
+      setLoadingDevices(false);
     }
   }, [actor]);
 
-  const refreshGroups = useCallback(async () => {
-    setLoadingGroups(true);
-    try {
-      const res = await apiService.waListGroups(actor);
-      if (res.ok) {
-        setGroups(res.groups);
-        setGroupDetailsMap((prev) => {
-          const next = { ...prev };
-          for (const g of res.groups) {
-            if (g.participants && g.participants.length > 0) {
-              next[g.jid] = g;
-            }
-          }
-          return next;
+  const loadGroups = useCallback(
+    async (sessionOverride?: string) => {
+      const sid = sessionOverride !== undefined ? sessionOverride : activeSessionId;
+      setLoadingGroups(true);
+      try {
+        const res = await apiService.waListGroups({
+          ...actor,
+          sessionId: sid || undefined,
         });
-      } else if (res.error) {
-        onToast(res.error);
+        if (res.ok) {
+          setGroups(res.groups || []);
+        }
+      } finally {
+        setLoadingGroups(false);
       }
-    } finally {
-      setLoadingGroups(false);
-    }
-  }, [actor, onToast]);
+    },
+    [actor, activeSessionId]
+  );
 
   const loadGroupDetail = useCallback(
     async (groupJid: string): Promise<WaLiveGroupItem | null> => {
-      const res = await apiService.waGetGroupDetail(groupJid, actor);
+      const res = await apiService.waGetGroupDetail(groupJid, {
+        ...actor,
+        sessionId: activeSessionId || undefined,
+      });
       if (res.ok && res.group) {
-        const g = res.group;
-        setGroupDetailsMap((prev) => ({ ...prev, [g.jid]: g }));
-        setGroups((prev) => {
-          const idx = prev.findIndex((x) => x.jid === g.jid);
-          if (idx >= 0) {
-            const copy = [...prev];
-            copy[idx] = { ...copy[idx], ...g };
-            return copy;
-          }
-          return [g, ...prev];
-        });
-        return g;
+        setGroupDetailsMap((prev) => ({ ...prev, [groupJid]: res.group! }));
+        return res.group;
       }
       if (res.error) onToast(res.error);
       return null;
     },
-    [actor, onToast]
+    [actor, activeSessionId, onToast]
   );
 
-  const refreshAuditConfig = useCallback(async () => {
-    setLoadingAuditConfig(true);
-    try {
-      const res = await apiService.getWaAuditConfig(actor);
-      setAuditRules(res.groupRules);
-      setSpecialContacts(res.specialContacts);
-    } finally {
-      setLoadingAuditConfig(false);
+  const loadAuditConfig = useCallback(async () => {
+    const res = await apiService.getWaAuditConfig(actor);
+    if (res.ok) {
+      setAuditRules(res.groupRules || []);
+      setSpecialContacts(res.specialContacts || []);
     }
   }, [actor]);
 
-  const refreshWaNotifConfig = useCallback(async () => {
-    if (role !== 'super_admin') return;
+  const loadNotifConfig = useCallback(async () => {
+    if (!userPerms.flags.auto_notif) return;
     setLoadingNotifConfig(true);
     try {
       const res = await apiService.getWaNotifConfig(actor);
       if (res.config) {
-        setWaNotifConfig(mergeClientWaNotifConfig(res.config));
+        setNotifConfig(mergeClientWaNotifConfig(res.config));
       }
       if (res.triggers) {
         setTriggersStatus({
@@ -258,1351 +308,455 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
     } finally {
       setLoadingNotifConfig(false);
     }
-  }, [actor, role]);
+  }, [actor, userPerms.flags.auto_notif]);
 
-  const handleSaveWaNotifConfig = useCallback(
-    async (override?: WaNotifAutomationConfig) => {
-      const toSave = override || waNotifConfig;
+  // Initial load
+  useEffect(() => {
+    void loadDevices();
+    void loadAuditConfig();
+  }, [loadDevices, loadAuditConfig]);
+
+  // Load groups once activeSessionId resolves or when entering tabs that need groups
+  useEffect(() => {
+    if (
+      activeTab === 'groups' ||
+      activeTab === 'kirim_pesan' ||
+      activeTab === 'auto_notif'
+    ) {
+      if (groups.length === 0 && !loadingGroups) {
+        void loadGroups();
+      }
+    }
+  }, [activeTab, groups.length, loadingGroups, loadGroups]);
+
+  // Load Auto-Notif config when entering auto_notif tab
+  useEffect(() => {
+    if (activeTab === 'auto_notif' && userPerms.flags.auto_notif) {
+      void loadNotifConfig();
+    }
+  }, [activeTab, userPerms.flags.auto_notif, loadNotifConfig]);
+
+  const handleSelectActiveSession = useCallback(
+    async (sessionId: string) => {
+      setActiveSessionId(sessionId);
+      setGroupDetailsMap({});
+      if (isSuperAdmin) {
+        const res = await apiService.waSetActiveSession(sessionId, actor);
+        if (res.ok) {
+          onToast(`Perangkat aktif diubah ke ${sessionId}.`);
+        } else if (res.error) {
+          onToast(res.error);
+        }
+      }
+      void loadGroups(sessionId);
+    },
+    [actor, isSuperAdmin, loadGroups, onToast]
+  );
+
+  const handleSaveRule = useCallback(
+    async (rule: Omit<WaGroupAuditRule, 'id'> & { id?: string }) => {
+      const res = await apiService.saveWaGroupRule(rule, actor);
+      if (res.ok) {
+        setAuditRules(res.groupRules);
+        onToast(`Grup terkontrol "${rule.groupName}" berhasil disimpan.`);
+      } else {
+        onToast(res.error || 'Gagal menyimpan pengaturan grup terkontrol.');
+      }
+    },
+    [actor, onToast]
+  );
+
+  const handleDeleteRule = useCallback(
+    async (ruleId: string) => {
+      const res = await apiService.deleteWaGroupRule(ruleId, actor);
+      if (res.ok) {
+        setAuditRules(res.groupRules);
+        onToast('Grup dilepas dari daftar kontrol.');
+      } else {
+        onToast(res.error || 'Gagal menghapus aturan grup.');
+      }
+    },
+    [actor, onToast]
+  );
+
+  const handleSaveSpecialContact = useCallback(
+    async (c: Omit<WaSpecialContact, 'id'> & { id?: string }) => {
+      const res = await apiService.saveWaSpecialContact(c, actor);
+      if (res.ok) {
+        setSpecialContacts(res.specialContacts);
+        onToast(`Kontak pengecualian "${c.nama}" disimpan.`);
+      } else {
+        onToast(res.error || 'Gagal menyimpan daftar pengecualian.');
+      }
+    },
+    [actor, onToast]
+  );
+
+  const handleDeleteSpecialContact = useCallback(
+    async (id: string) => {
+      const res = await apiService.deleteWaSpecialContact(id, actor);
+      if (res.ok) {
+        setSpecialContacts(res.specialContacts);
+        onToast('Kontak dihapus dari daftar pengecualian.');
+      } else {
+        onToast(res.error || 'Gagal menghapus kontak pengecualian.');
+      }
+    },
+    [actor, onToast]
+  );
+
+  const handleSaveNotifConfig = useCallback(
+    async (next?: WaNotifAutomationConfig) => {
+      const payload = next || notifConfig;
       setSavingNotifConfig(true);
       try {
-        const res = await apiService.saveWaNotifConfig(toSave, actor);
-        if (res.ok && res.config) {
-          setWaNotifConfig(mergeClientWaNotifConfig(res.config));
-          if (res.triggers) {
-            setTriggersStatus({
-              queueTriggerActive: Boolean(res.triggers.queueTriggerActive),
-              reminderTriggerActive: Boolean(res.triggers.reminderTriggerActive),
-            });
-          }
-          onToast('Pengaturan Notifikasi Otomatis & Reminder Laporan berhasil disimpan ke server.');
+        const res = await apiService.saveWaNotifConfig(payload, actor);
+        if (res.ok) {
+          if (res.config) setNotifConfig(mergeClientWaNotifConfig(res.config));
+          onToast('Pengaturan notifikasi otomatis berhasil disimpan.');
         } else {
-          onToast(res.error || 'Gagal menyimpan pengaturan notifikasi WA ke server.');
+          onToast(res.error || 'Gagal menyimpan pengaturan notifikasi otomatis.');
         }
       } finally {
         setSavingNotifConfig(false);
       }
     },
-    [actor, onToast, waNotifConfig]
+    [actor, notifConfig, onToast]
   );
 
-  const handleSyncWaTriggers = useCallback(async () => {
+  const handleSyncTriggers = useCallback(async () => {
     setSyncingTriggers(true);
     try {
       const res = await apiService.syncWaAutomationTriggers(actor);
       if (res.ok) {
-        if (res.triggers) {
-          setTriggersStatus({
-            queueTriggerActive: Boolean(res.triggers.queueTriggerActive),
-            reminderTriggerActive: Boolean(res.triggers.reminderTriggerActive),
-          });
-        }
-        onToast(res.message || 'Trigger otomatis GAS berhasil dipasang.');
+        if (res.triggers) setTriggersStatus(res.triggers);
+        onToast(res.message || 'Jadwal pengiriman otomatis berhasil disinkronkan.');
       } else {
-        onToast(res.error || 'Gagal menyinkronkan trigger otomatis GAS.');
+        onToast(res.error || 'Gagal menyinkronkan jadwal otomatis.');
       }
     } finally {
       setSyncingTriggers(false);
     }
   }, [actor, onToast]);
 
-  // Initial load
-  useEffect(() => {
-    void refreshStatus();
-    void refreshAuditConfig();
-    if (role === 'super_admin') {
-      void refreshWaNotifConfig();
-    }
-  }, [refreshStatus, refreshAuditConfig, refreshWaNotifConfig, role]);
-
-  // Load groups automatically once device is detected connected
-  const autoLoadedGroupsRef = useRef(false);
-  useEffect(() => {
-    if (deviceStatus?.connected && !autoLoadedGroupsRef.current) {
-      autoLoadedGroupsRef.current = true;
-      void refreshGroups();
-    }
-  }, [deviceStatus?.connected, refreshGroups]);
-
-  // Helper: Upload attachment ONCE per broadcast job before first send
-  const ensureJobAttachmentUploaded = useCallback(
-    async (jobId: string): Promise<{ ok: boolean; attachment?: WaMediaAttachment | null; error?: string }> => {
-      const currentJob = broadcastJobsRef.current.find((j) => j.id === jobId);
-      if (!currentJob) return { ok: false, error: 'Broadcast tidak ditemukan.' };
-      const att = currentJob.attachment;
-      if (!att) return { ok: true, attachment: null };
-      if (att.uploadedUrl) return { ok: true, attachment: att };
-      if (!att.base64) return { ok: false, error: 'Data lampiran tidak ditemukan.' };
-
-      updateBroadcastJobs((prev) =>
-        prev.map((j) =>
-          j.id === jobId
-            ? { ...j, statusText: `Mengunggah lampiran "${att.fileName}" ke Google Drive...` }
-            : j
-        )
-      );
-
-      const upRes = await apiService.waUploadAttachment({
-        fileName: att.fileName,
-        mimeType: att.mimeType,
-        base64: att.base64,
-        ...actor,
-      });
-
-      if (!upRes.ok || !upRes.url) {
-        const errMsg = upRes.error || 'Gagal mengunggah lampiran file.';
-        updateBroadcastJobs((prev) =>
-          prev.map((j) =>
-            j.id === jobId
-              ? { ...j, status: 'paused', statusText: `Gagal unggah lampiran: ${errMsg}` }
-              : j
-          )
-        );
-        onToast(`Gagal unggah lampiran: ${errMsg}`);
-        return { ok: false, error: errMsg };
-      }
-
-      const uploadedAtt: WaMediaAttachment = {
-        ...att,
-        uploadedUrl: upRes.url,
-        fileId: upRes.fileId,
-        mediaType: upRes.mediaType || att.mediaType,
-      };
-      updateBroadcastJobs((prev) =>
-        prev.map((j) =>
-          j.id === jobId
-            ? {
-                ...j,
-                attachment: uploadedAtt,
-                statusText: `Lampiran "${uploadedAtt.fileName}" siap. Memulai pengiriman...`,
-              }
-            : j
-        )
-      );
-      return { ok: true, attachment: uploadedAtt };
-    },
-    [actor, onToast, updateBroadcastJobs]
+  const activeDevice = useMemo(
+    () =>
+      devices.find((d) => d.sessionId === activeSessionId) ||
+      devices.find((d) => d.status === 'CONNECTED') ||
+      devices[0] ||
+      null,
+    [devices, activeSessionId]
   );
 
-  // Helper: Send single recipient inside a broadcast job
-  const sendSingleBroadcastItem = useCallback(
-    async (job: WaBroadcastCampaignJob, item: WaBroadcastJobItem, attachment?: WaMediaAttachment | null) => {
-      const templateVars = item.user
-        ? buildTemplateVarsFromUser(item.user, item.kelompok, {
-            linkGrup: job.linkGrup || '',
-            namaGrup: job.namaGrup || '',
-          })
-        : {
-            nama: item.nama,
-            id: item.id,
-            wa: item.wa,
-            provinsi: item.provinsi,
-            kabupaten: item.kabupaten,
-            unit: item.unit,
-            kelompok: item.kelompok,
-            status: item.statusKeaktifan,
-            linkGrup: job.linkGrup || '',
-            namaGrup: job.namaGrup || '',
-          };
-      const text = interpolateWaTemplate(job.messageTemplate, templateVars);
-
-      const res = await apiService.waSendMessage({
-        to: item.wa,
-        targetName: item.nama,
-        message: text,
-        mediaUrl: attachment?.uploadedUrl || undefined,
-        mediaType: attachment?.uploadedUrl ? attachment.mediaType : undefined,
-        mediaFilename: attachment?.uploadedUrl ? attachment.fileName : undefined,
-        mediaMimeType: attachment?.uploadedUrl ? attachment.mimeType : undefined,
-        simulateTyping: job.simulateTyping,
-        isPriority: false,
-        ...actor,
-      });
-
-      const sentAt = nowTimeId();
-      updateBroadcastJobs((prev) =>
-        prev.map((j) => {
-          if (j.id !== job.id) return j;
-          return {
-            ...j,
-            items: j.items.map((it) =>
-              it.key === item.key
-                ? {
-                    ...it,
-                    deliveryStatus: res.ok ? 'sent' : 'failed',
-                    note: res.ok
-                      ? attachment?.uploadedUrl
-                        ? `Terkirim + ${attachment.fileName}`
-                        : 'Terkirim'
-                      : res.error || 'Gagal kirim',
-                    sentAt,
-                  }
-                : it
-            ),
-          };
-        })
-      );
-
-      return res.ok;
-    },
-    [actor, updateBroadcastJobs]
+  const connectedCount = useMemo(
+    () => devices.filter((d) => d.status === 'CONNECTED').length,
+    [devices]
   );
 
-  // Interruptible wait for broadcast anti-ban loop
-  const waitInterruptibleBroadcastMs = useCallback(async (ms: number, jobId: string) => {
-    const endAt = Date.now() + ms;
-    while (Date.now() < endAt) {
-      if (skipWaitJobIdRef.current === jobId || skipWaitJobIdRef.current === '*') {
-        skipWaitJobIdRef.current = null;
-        return;
-      }
-      const cur = broadcastJobsRef.current.find((j) => j.id === jobId);
-      if (!cur || cur.status !== 'running') return;
-      await sleepMs(Math.min(250, Math.max(40, endAt - Date.now())));
-    }
-  }, []);
-
-  // Single Anti-Ban Multi-Broadcast Dispatcher Loop
-  const ensureDispatcherRunning = useCallback(() => {
-    if (dispatcherRunningRef.current) return;
-    dispatcherRunningRef.current = true;
-
-    const runLoop = async () => {
-      try {
-        while (true) {
-          // Pick oldest running job (or first running in array order)
-          const activeJob = broadcastJobsRef.current.find((j) => j.status === 'running');
-          if (!activeJob) break;
-
-          // Ensure attachment uploaded once before sending
-          let activeAttachment = activeJob.attachment || null;
-          if (activeAttachment && !activeAttachment.uploadedUrl) {
-            const up = await ensureJobAttachmentUploaded(activeJob.id);
-            if (!up.ok) {
-              continue;
-            }
-            activeAttachment = up.attachment || null;
-          }
-
-          let sentInSession = 0;
-
-          while (true) {
-            const latestJob = broadcastJobsRef.current.find((j) => j.id === activeJob.id);
-            if (!latestJob || latestJob.status !== 'running') break;
-
-            const nextItem = latestJob.items.find((it) => it.deliveryStatus === 'queued');
-            if (!nextItem) {
-              // No more queued items: check if any individual items are paused
-              const pausedCount = latestJob.items.filter((it) => it.deliveryStatus === 'paused').length;
-              const sentCount = latestJob.items.filter((it) => it.deliveryStatus === 'sent').length;
-              const failedCount = latestJob.items.filter((it) => it.deliveryStatus === 'failed').length;
-              const canceledCount = latestJob.items.filter((it) => it.deliveryStatus === 'canceled').length;
-
-              if (pausedCount > 0) {
-                updateBroadcastJobs((prev) =>
-                  prev.map((j) =>
-                    j.id === latestJob.id
-                      ? {
-                          ...j,
-                          status: 'paused',
-                          statusText: `Sisa ${pausedCount} penerima yang dijeda manual. Lanjutkan penerima tersebut untuk mengirim.`,
-                        }
-                      : j
-                  )
-                );
-              } else {
-                updateBroadcastJobs((prev) =>
-                  prev.map((j) =>
-                    j.id === latestJob.id
-                      ? {
-                          ...j,
-                          status: 'completed',
-                          finishedAtMs: Date.now(),
-                          statusText: `Selesai: ${sentCount} terkirim, ${failedCount} gagal, ${canceledCount} cancel.`,
-                        }
-                      : j
-                  )
-                );
-                setBroadcastHistory((prev) => [
-                  {
-                    id: latestJob.id,
-                    timestamp: nowTimeId(),
-                    mode: 'broadcast',
-                    targetSummary: latestJob.title,
-                    messagePreview:
-                      latestJob.messageTemplate.slice(0, 90) ||
-                      (latestJob.attachment ? `[Lampiran: ${latestJob.attachment.fileName}]` : ''),
-                    attachmentName: latestJob.attachment?.fileName,
-                    total: latestJob.items.length,
-                    sent: sentCount,
-                    failed: failedCount,
-                    canceled: canceledCount,
-                    status: 'Selesai',
-                  },
-                  ...prev.filter((h) => h.id !== latestJob.id),
-                ]);
-                onToast(
-                  `Broadcast "${latestJob.title}" selesai: ${sentCount} terkirim, ${failedCount} gagal.`
-                );
-              }
-              break;
-            }
-
-            const total = latestJob.items.length;
-            const doneBefore = latestJob.items.filter(
-              (it) =>
-                it.deliveryStatus === 'sent' ||
-                it.deliveryStatus === 'failed' ||
-                it.deliveryStatus === 'canceled'
-            ).length;
-
-            // Mark current item as sending
-            updateBroadcastJobs((prev) =>
-              prev.map((j) =>
-                j.id === latestJob.id
-                  ? {
-                      ...j,
-                      startedAtMs: j.startedAtMs || Date.now(),
-                      statusText: `Mengirim ke ${nextItem.nama} (${doneBefore + 1}/${total})...`,
-                      items: j.items.map((it) =>
-                        it.key === nextItem.key
-                          ? { ...it, deliveryStatus: 'sending', note: 'Sedang mengirim...' }
-                          : it
-                      ),
-                    }
-                  : j
-              )
-            );
-
-            await sendSingleBroadcastItem(latestJob, nextItem, activeAttachment);
-            sentInSession++;
-
-            const afterJob = broadcastJobsRef.current.find((j) => j.id === latestJob.id);
-            if (!afterJob || afterJob.status !== 'running') break;
-
-            const hasMoreQueued = afterJob.items.some((it) => it.deliveryStatus === 'queued');
-            if (hasMoreQueued) {
-              const isBatchEnd = sentInSession % Math.max(1, afterJob.batchSize) === 0;
-              const waitMs = isBatchEnd
-                ? Math.max(1, afterJob.batchPauseSec) * 1000
-                : randomDelayMs(afterJob.minDelaySec, afterJob.maxDelaySec);
-              const waitSec = Math.round(waitMs / 1000);
-              const doneNow = afterJob.items.filter(
-                (it) =>
-                  it.deliveryStatus === 'sent' ||
-                  it.deliveryStatus === 'failed' ||
-                  it.deliveryStatus === 'canceled'
-              ).length;
-
-              updateBroadcastJobs((prev) =>
-                prev.map((j) =>
-                  j.id === afterJob.id
-                    ? {
-                        ...j,
-                        statusText: isBatchEnd
-                          ? `Istirahat antar batch ${waitSec} detik (${doneNow}/${total})...`
-                          : `Menunggu jeda aman ${waitSec} detik sebelum pesan berikutnya (${doneNow}/${total})...`,
-                      }
-                    : j
-                )
-              );
-
-              await waitInterruptibleBroadcastMs(waitMs, afterJob.id);
-            }
-          }
-        }
-      } finally {
-        dispatcherRunningRef.current = false;
-        // Re-check in case another job became running right as we exited
-        if (broadcastJobsRef.current.some((j) => j.status === 'running')) {
-          ensureDispatcherRunning();
-        }
-      }
-    };
-
-    void runLoop();
-  }, [
-    ensureJobAttachmentUploaded,
-    onToast,
-    sendSingleBroadcastItem,
-    updateBroadcastJobs,
-    waitInterruptibleBroadcastMs,
-  ]);
-
-  // Create & optionally immediately start a broadcast campaign job
-  const handleCreateBroadcastJob = useCallback(
-    (params: CreateBroadcastJobParams) => {
-      const startImmediately = params.startImmediately !== false;
-      const nowMs = Date.now();
-      const jobId = `BC-${nowMs.toString(36).toUpperCase()}-${Math.random().toString(36).slice(2, 5).toUpperCase()}`;
-
-      const items: WaBroadcastJobItem[] = params.recipients.map((r) => ({
-        key: r.key,
-        nama: r.nama,
-        wa: r.wa,
-        id: r.id,
-        kind: r.kind,
-        provinsi: r.provinsi,
-        kabupaten: r.kabupaten,
-        unit: r.unit,
-        kelompok: r.kelompok,
-        statusKeaktifan: r.status,
-        user: r.user,
-        deliveryStatus: 'queued',
-      }));
-
-      const title = (params.title || '').trim() || params.targetSummary || `Broadcast (${items.length} target)`;
-
-      const newJob: WaBroadcastCampaignJob = {
-        id: jobId,
-        title,
-        createdAt: nowTimeId(),
-        createdAtMs: nowMs,
-        startedAtMs: startImmediately ? nowMs : undefined,
-        status: startImmediately ? 'running' : 'queued',
-        messageTemplate: params.messageTemplate,
-        attachment: params.attachment || null,
-        batchSize: Math.max(1, Math.min(30, params.batchSize)),
-        minDelaySec: Math.max(2, params.minDelaySec),
-        maxDelaySec: Math.max(params.minDelaySec, params.maxDelaySec),
-        batchPauseSec: Math.max(3, params.batchPauseSec),
-        simulateTyping: params.simulateTyping,
-        targetSummary: params.targetSummary,
-        linkGrup: params.linkGrup,
-        namaGrup: params.namaGrup,
-        statusText: startImmediately
-          ? `Memulai broadcast ke ${items.length} penerima...`
-          : `Tersimpan di antrean (${items.length} target). Klik Kirim Sekarang atau centang untuk kirim massal.`,
-        items,
-      };
-
-      updateBroadcastJobs((prev) => [newJob, ...prev]);
-
-      if (startImmediately) {
-        onToast(`Broadcast "${title}" dimulai (${items.length} target).`);
-        ensureDispatcherRunning();
-      } else {
-        onToast(`Broadcast "${title}" ditambahkan ke antrean (${items.length} target).`);
-      }
-    },
-    [ensureDispatcherRunning, onToast, updateBroadcastJobs]
-  );
-
-  // Bulk Start Now / Resume Selected Broadcasts
-  const handleBulkStartNow = useCallback(
-    (jobIds: string[]) => {
-      if (jobIds.length === 0) return;
-      const targetSet = new Set(jobIds);
-      let activated = 0;
-
-      updateBroadcastJobs((prev) =>
-        prev.map((j) => {
-          if (!targetSet.has(j.id)) return j;
-          const hasActionable = j.items.some(
-            (it) => it.deliveryStatus === 'queued' || it.deliveryStatus === 'paused'
-          );
-          if (!hasActionable) return j;
-          activated++;
-          return {
-            ...j,
-            status: 'running',
-            startedAtMs: j.startedAtMs || Date.now(),
-            statusText: 'Siap mengirim (aktif dalam antrean berjalan)...',
-            // If all remaining items were paused individually and user clicked Start Now on job, resume them too
-            items: j.items.some((it) => it.deliveryStatus === 'queued')
-              ? j.items
-              : j.items.map((it) =>
-                  it.deliveryStatus === 'paused'
-                    ? { ...it, deliveryStatus: 'queued', note: '' }
-                    : it
-                ),
-          };
-        })
-      );
-
-      if (activated > 0) {
-        skipWaitJobIdRef.current = '*';
-        ensureDispatcherRunning();
-        onToast(`${activated} broadcast diaktifkan untuk pengiriman sekarang.`);
-      } else {
-        onToast('Tidak ada penerima antri/dijeda pada broadcast yang dipilih.');
-      }
-    },
-    [ensureDispatcherRunning, onToast, updateBroadcastJobs]
-  );
-
-  // Bulk Pause Selected Broadcasts
-  const handleBulkPause = useCallback(
-    (jobIds: string[]) => {
-      if (jobIds.length === 0) return;
-      const targetSet = new Set(jobIds);
-      let pausedCount = 0;
-
-      updateBroadcastJobs((prev) =>
-        prev.map((j) => {
-          if (!targetSet.has(j.id)) return j;
-          if (j.status !== 'running' && j.status !== 'queued') return j;
-          pausedCount++;
-          return {
-            ...j,
-            status: 'paused',
-            statusText: 'Dijeda oleh admin. Klik Lanjutkan untuk meneruskan sisa antrean.',
-          };
-        })
-      );
-
-      if (pausedCount > 0) {
-        skipWaitJobIdRef.current = '*';
-        onToast(`${pausedCount} broadcast dijeda.`);
-      }
-    },
-    [onToast, updateBroadcastJobs]
-  );
-
-  // Bulk Cancel Selected Broadcasts
-  const handleBulkCancel = useCallback(
-    (jobIds: string[]) => {
-      if (jobIds.length === 0) return;
-      const targetSet = new Set(jobIds);
-      const newlyCanceled: WaBroadcastHistoryItem[] = [];
-
-      updateBroadcastJobs((prev) =>
-        prev.map((j) => {
-          if (!targetSet.has(j.id)) return j;
-          if (j.status === 'completed' || j.status === 'canceled') return j;
-          const nextItems = j.items.map((it) =>
-            it.deliveryStatus === 'queued' || it.deliveryStatus === 'paused'
-              ? { ...it, deliveryStatus: 'canceled' as const, note: 'Dibatalkan' }
-              : it
-          );
-          const sent = nextItems.filter((it) => it.deliveryStatus === 'sent').length;
-          const failed = nextItems.filter((it) => it.deliveryStatus === 'failed').length;
-          const canceled = nextItems.filter((it) => it.deliveryStatus === 'canceled').length;
-
-          newlyCanceled.push({
-            id: j.id,
-            timestamp: nowTimeId(),
-            mode: 'broadcast',
-            targetSummary: j.title,
-            messagePreview:
-              j.messageTemplate.slice(0, 90) ||
-              (j.attachment ? `[Lampiran: ${j.attachment.fileName}]` : ''),
-            attachmentName: j.attachment?.fileName,
-            total: nextItems.length,
-            sent,
-            failed,
-            canceled,
-            status: 'Dihentikan',
-          });
-
-          return {
-            ...j,
-            status: 'canceled',
-            finishedAtMs: Date.now(),
-            statusText: `Dibatalkan: ${sent} terkirim, ${failed} gagal, ${canceled} cancel.`,
-            items: nextItems,
-          };
-        })
-      );
-
-      if (newlyCanceled.length > 0) {
-        skipWaitJobIdRef.current = '*';
-        setBroadcastHistory((prev) => {
-          const existingIds = new Set(newlyCanceled.map((x) => x.id));
-          return [...newlyCanceled, ...prev.filter((h) => !existingIds.has(h.id))];
-        });
-        onToast(`${newlyCanceled.length} broadcast dibatalkan.`);
-      }
-    },
-    [onToast, updateBroadcastJobs]
-  );
-
-  // Per-Recipient Action inside a Broadcast Job (Pause / Resume / Cancel / Requeue / Send Now)
-  const handleRecipientAction = useCallback(
-    (jobId: string, itemKey: string, action: WaRecipientRowAction) => {
-      if (action === 'send_now') {
-        const job = broadcastJobsRef.current.find((j) => j.id === jobId);
-        const item = job?.items.find((it) => it.key === itemKey);
-        if (!job || !item) return;
-
-        void (async () => {
-          let att = job.attachment || null;
-          if (att && !att.uploadedUrl) {
-            const up = await ensureJobAttachmentUploaded(job.id);
-            if (!up.ok) return;
-            att = up.attachment || null;
-          }
-          updateBroadcastJobs((prev) =>
-            prev.map((j) =>
-              j.id === jobId
-                ? {
-                    ...j,
-                    items: j.items.map((it) =>
-                      it.key === itemKey
-                        ? { ...it, deliveryStatus: 'sending', note: 'Mengirim langsung...' }
-                        : it
-                    ),
-                  }
-                : j
-            )
-          );
-          const ok = await sendSingleBroadcastItem(job, item, att);
-          onToast(
-            ok
-              ? `Pesan ke ${item.nama} berhasil dikirim.`
-              : `Gagal mengirim pesan ke ${item.nama}.`
-          );
-        })();
-        return;
-      }
-
-      updateBroadcastJobs((prev) =>
-        prev.map((j) => {
-          if (j.id !== jobId) return j;
-          const nextItems = j.items.map((it) => {
-            if (it.key !== itemKey) return it;
-            if (action === 'pause') {
-              return { ...it, deliveryStatus: 'paused' as const, note: 'Dijeda per orang' };
-            }
-            if (action === 'resume') {
-              return { ...it, deliveryStatus: 'queued' as const, note: 'Dilanjutkan' };
-            }
-            if (action === 'cancel') {
-              return { ...it, deliveryStatus: 'canceled' as const, note: 'Dibatalkan per orang' };
-            }
-            if (action === 'requeue') {
-              return { ...it, deliveryStatus: 'queued' as const, note: 'Diantrikan ulang', sentAt: undefined };
-            }
-            return it;
-          });
-
-          const nextStatus =
-            (action === 'requeue' || action === 'resume') &&
-            (j.status === 'completed' || j.status === 'canceled')
-              ? 'paused'
-              : j.status;
-
-          return {
-            ...j,
-            status: nextStatus,
-            items: nextItems,
-          };
-        })
-      );
-    },
-    [ensureJobAttachmentUploaded, onToast, sendSingleBroadcastItem, updateBroadcastJobs]
-  );
-
-  const handleRemoveBroadcastJob = useCallback(
-    (jobId: string) => {
-      updateBroadcastJobs((prev) => prev.filter((j) => j.id !== jobId));
-    },
-    [updateBroadcastJobs]
-  );
-
-  // Interruptible wait for Group Batch Add
-  const waitInterruptibleBatchMs = useCallback(async (ms: number) => {
-    const endAt = Date.now() + ms;
-    while (Date.now() < endAt) {
-      if (batchStopRef.current) return;
-      while (batchPauseRef.current && !batchStopRef.current) {
-        await sleepMs(300);
-      }
-      if (batchStopRef.current) return;
-      await sleepMs(Math.min(250, Math.max(40, endAt - Date.now())));
-    }
-  }, []);
-
-  // Batch Add Group Participants Anti-Ban Runner
-  const handleRunBatchAdd = useCallback(
-    async (params: {
-      groupJid: string;
-      groupName: string;
-      members: BatchMemberCandidate[];
-      batchSize: number;
-      minDelaySec: number;
-      maxDelaySec: number;
-      longPauseEveryBatches?: number;
-      longPauseSec?: number;
-      fallbackInvite: boolean;
-      inviteMessageTemplate: string;
-    }) => {
-      batchStopRef.current = false;
-      batchPauseRef.current = false;
-      const total = params.members.length;
-      const safeBatchSize = Math.max(1, Math.min(20, params.batchSize || 3));
-      const longEvery = Math.max(0, Number(params.longPauseEveryBatches) || 0);
-      const longPauseSec = Math.max(0, Number(params.longPauseSec) || 0);
-
-      let processed = 0;
-      let added = 0;
-      let invited = 0;
-      let failed = 0;
-      let cachedInviteLink =
-        groupDetailsMap[params.groupJid]?.inviteLink ||
-        groups.find((g) => g.jid === params.groupJid)?.inviteLink ||
-        '';
-
-      const emitBanner = (running: boolean, statusText: string) => {
-        onActiveJobChange?.(
-          running
-            ? {
-                running: true,
-                groupName: params.groupName,
-                processed,
-                total,
-                added,
-                invited,
-                statusText,
-              }
-            : null
-        );
-      };
-
-      setBatchJob({
-        running: true,
-        paused: false,
-        groupJid: params.groupJid,
-        groupName: params.groupName,
-        actionLabel: 'Tambah Peserta Batch Anti-Ban',
-        total,
-        processed: 0,
-        added: 0,
-        invited: 0,
-        failed: 0,
-        statusText: `Memproses ${total} peserta ke grup ${params.groupName} (${safeBatchSize} orang/batch)...`,
-        logs: [],
-      });
-      emitBanner(true, `Menambahkan ${total} peserta secara bertahap...`);
-
-      for (let i = 0; i < total; i += safeBatchSize) {
-        if (batchStopRef.current) break;
-
-        while (batchPauseRef.current && !batchStopRef.current) {
-          const pauseTxt = `Dijeda oleh admin (${processed}/${total} diproses)...`;
-          setBatchJob((prev) => ({ ...prev, paused: true, statusText: pauseTxt }));
-          emitBanner(true, pauseTxt);
-          await sleepMs(350);
-        }
-        if (batchStopRef.current) break;
-
-        const chunk = params.members.slice(i, i + safeBatchSize);
-        const batchIdx = Math.floor(i / safeBatchSize) + 1;
-        const totalBatches = Math.ceil(total / safeBatchSize);
-
-        const stepText = `Batch ${batchIdx}/${totalBatches} (${chunk.length} peserta)...`;
-        setBatchJob((prev) => ({ ...prev, paused: false, statusText: stepText }));
-        emitBanner(true, stepText);
-
-        const res = await apiService.waGroupParticipantsAction({
-          groupJid: params.groupJid,
-          participantAction: 'add',
-          participants: chunk.map((c) => c.phone),
-          ...actor,
-        });
-
-        const nowTime = nowTimeId();
-
-        const failedChunk: BatchMemberCandidate[] = [];
-        for (const c of chunk) {
-          const itemRes = res.ok && res.results ? res.results[c.phone] : undefined;
-          const isOk = Boolean(res.ok && (!itemRes || itemRes.ok));
-          if (isOk) {
-            added++;
-            processed++;
-            setBatchJob((prev) => ({
-              ...prev,
-              processed,
-              added,
-              logs: [
-                { time: nowTime, phone: c.phone, name: c.name, status: 'ok' as const, note: 'Masuk grup' },
-                ...prev.logs,
-              ].slice(0, 80),
-            }));
-          } else {
-            failedChunk.push(c);
-          }
-        }
-
-        // Fallback: Send group invite link via private WA message for privacy-restricted numbers
-        if (failedChunk.length > 0 && params.fallbackInvite && !batchStopRef.current) {
-          if (!cachedInviteLink) {
-            const invRes = await apiService.waGetGroupInviteLink(params.groupJid, actor);
-            if (invRes.ok && invRes.inviteLink) cachedInviteLink = invRes.inviteLink;
-          }
-
-          for (const fc of failedChunk) {
-            if (batchStopRef.current) break;
-            while (batchPauseRef.current && !batchStopRef.current) {
-              setBatchJob((prev) => ({ ...prev, paused: true, statusText: `Dijeda saat kirim undangan (${processed}/${total})...` }));
-              await sleepMs(350);
-            }
-            if (batchStopRef.current) break;
-
-            if (cachedInviteLink) {
-              const msg = interpolateWaTemplate(params.inviteMessageTemplate, {
-                nama: fc.name,
-                namaGrup: params.groupName,
-                linkGrup: cachedInviteLink,
-              });
-              const sendRes = await apiService.waSendMessage({
-                to: fc.phone,
-                targetName: fc.name,
-                message: msg,
-                simulateTyping: true,
-                isPriority: false,
-                ...actor,
-              });
-              processed++;
-              if (sendRes.ok) {
-                invited++;
-                setBatchJob((prev) => ({
-                  ...prev,
-                  processed,
-                  invited,
-                  logs: [
-                    {
-                      time: nowTimeId(),
-                      phone: fc.phone,
-                      name: fc.name,
-                      status: 'invited' as const,
-                      note: 'Link undangan dikirim',
-                    },
-                    ...prev.logs,
-                  ].slice(0, 80),
-                }));
-              } else {
-                failed++;
-                setBatchJob((prev) => ({
-                  ...prev,
-                  processed,
-                  failed,
-                  logs: [
-                    {
-                      time: nowTimeId(),
-                      phone: fc.phone,
-                      name: fc.name,
-                      status: 'fail' as const,
-                      note: sendRes.error || 'Gagal kirim undangan',
-                    },
-                    ...prev.logs,
-                  ].slice(0, 80),
-                }));
-              }
-              await waitInterruptibleBatchMs(2500);
-            } else {
-              processed++;
-              failed++;
-              setBatchJob((prev) => ({
-                ...prev,
-                processed,
-                failed,
-                logs: [
-                  {
-                    time: nowTimeId(),
-                    phone: fc.phone,
-                    name: fc.name,
-                    status: 'fail' as const,
-                    note: 'Privasi grup / gagal ambil link',
-                  },
-                  ...prev.logs,
-                ].slice(0, 80),
-              }));
-            }
-          }
-        } else if (failedChunk.length > 0) {
-          for (const fc of failedChunk) {
-            processed++;
-            failed++;
-            setBatchJob((prev) => ({
-              ...prev,
-              processed,
-              failed,
-              logs: [
-                {
-                  time: nowTime,
-                  phone: fc.phone,
-                  name: fc.name,
-                  status: 'fail' as const,
-                  note: res.error || 'Gagal tambah peserta',
-                },
-                ...prev.logs,
-              ].slice(0, 80),
-            }));
-          }
-        }
-
-        if (i + safeBatchSize < total && !batchStopRef.current) {
-          const isLongPause = longEvery > 0 && longPauseSec > 0 && batchIdx % longEvery === 0;
-          const waitMs = isLongPause
-            ? longPauseSec * 1000
-            : randomDelayMs(params.minDelaySec, params.maxDelaySec);
-          const waitText = isLongPause
-            ? `Istirahat panjang anti-ban ${longPauseSec} detik setelah batch ke-${batchIdx} (${processed}/${total})...`
-            : `Jeda antar batch ${Math.round(waitMs / 1000)} detik sebelum batch ${batchIdx + 1}/${totalBatches} (${processed}/${total})...`;
-          setBatchJob((prev) => ({ ...prev, statusText: waitText }));
-          emitBanner(true, waitText);
-          await waitInterruptibleBatchMs(waitMs);
-        }
-      }
-
-      const stopped = batchStopRef.current;
-      const doneText = `${stopped ? 'Dihentikan' : 'Selesai'}: ${added} masuk langsung, ${invited} dikirim link undangan, ${failed} gagal.`;
-      setBatchJob((prev) => ({ ...prev, running: false, paused: false, statusText: doneText }));
-      emitBanner(false, doneText);
-      onToast(doneText);
-      void loadGroupDetail(params.groupJid);
-      return { added, invited, failed, stopped };
-    },
-    [actor, groupDetailsMap, groups, loadGroupDetail, onActiveJobChange, onToast, waitInterruptibleBatchMs]
-  );
-
-  // Create Group + Staged Anti-Ban Batch Addition + Optional Auto-Audit Rule
-  const handleCreateGroupWithBatch = useCallback(
-    async (params: {
-      groupName: string;
-      description: string;
-      initialMembers: BatchMemberCandidate[];
-      stagedMembers: BatchMemberCandidate[];
-      batchSize: number;
-      minDelaySec: number;
-      maxDelaySec: number;
-      longPauseEveryBatches?: number;
-      longPauseSec?: number;
-      fallbackInvite: boolean;
-      inviteTemplate: string;
-      autoMonitorAudit: boolean;
-      auditStatuses: string[];
-      auditGender: 'ALL' | 'L' | 'P';
-      auditKelompokIds: string[];
-      auditSpecialIds: string[];
-    }) => {
-      const createRes = await apiService.waCreateGroup({
-        name: params.groupName,
-        description: params.description,
-        participants: params.initialMembers.map((m) => m.phone),
-        ...actor,
-      });
-      if (!createRes.ok || !createRes.group?.jid) {
-        onToast(createRes.error || 'Gagal membuat grup WhatsApp baru.');
-        return;
-      }
-
-      const newGroup = createRes.group;
-      setGroups((prev) => [newGroup, ...prev.filter((x) => x.jid !== newGroup.jid)]);
-      setGroupDetailsMap((prev) => ({ ...prev, [newGroup.jid]: newGroup }));
-      onToast(`Grup "${newGroup.name}" berhasil dibuat (${newGroup.jid}).`);
-
-      // Auto-register into Audit Matrix Sheet 19_WA_Grup_Aturan if checked
-      if (params.autoMonitorAudit) {
-        const ruleRes = await apiService.saveWaGroupRule(
-          {
-            groupJid: newGroup.jid,
-            groupName: newGroup.name,
-            kategori: 'Grup Baru',
-            statuses: params.auditStatuses,
-            gender: params.auditGender,
-            kelompokIds: params.auditKelompokIds,
-            extraUserIds: [],
-            excludedUserIds: [],
-            specialContactIds: params.auditSpecialIds,
-            catatan: params.description,
-          },
-          actor
-        );
-        if (ruleRes.ok) {
-          setAuditRules(ruleRes.groupRules);
-          setSpecialContacts(ruleRes.specialContacts);
-        }
-      }
-
-      const histId = `GRP-${Date.now().toString(36).toUpperCase()}`;
-      setGroupHistory((prev) => [
-        {
-          id: histId,
-          groupName: newGroup.name,
-          groupJid: newGroup.jid,
-          inviteLink: newGroup.inviteLink || '',
-          createdAtWita: nowTimeId(),
-          status: params.stagedMembers.length > 0 ? 'Berjalan' : 'Selesai',
-          totalTarget: params.initialMembers.length + params.stagedMembers.length,
-          addedCount: params.initialMembers.length,
-          inviteSentCount: 0,
-          failedCount: 0,
-        },
-        ...prev,
-      ]);
-
-      if (params.stagedMembers.length > 0) {
-        setActiveTab('groups');
-        const result = await handleRunBatchAdd({
-          groupJid: newGroup.jid,
-          groupName: newGroup.name,
-          members: params.stagedMembers,
-          batchSize: params.batchSize,
-          minDelaySec: params.minDelaySec,
-          maxDelaySec: params.maxDelaySec,
-          longPauseEveryBatches: params.longPauseEveryBatches,
-          longPauseSec: params.longPauseSec,
-          fallbackInvite: params.fallbackInvite,
-          inviteMessageTemplate: params.inviteTemplate,
-        });
-        if (result) {
-          setGroupHistory((prev) =>
-            prev.map((h) =>
-              h.id === histId
-                ? {
-                    ...h,
-                    status: result.stopped ? 'Dihentikan' : 'Selesai',
-                    addedCount: params.initialMembers.length + result.added,
-                    inviteSentCount: result.invited,
-                    failedCount: result.failed,
-                  }
-                : h
-            )
-          );
-        }
-      }
-    },
-    [actor, handleRunBatchAdd, onToast]
-  );
-
-  const activeBroadcastSummary = useMemo(() => {
-    const runningJobs = broadcastJobs.filter((j) => j.status === 'running');
-    const pendingJobs = broadcastJobs.filter(
-      (j) => j.status === 'running' || j.status === 'queued' || j.status === 'paused'
+  if (!userPerms.hasAnyAccess || availableTabs.length === 0) {
+    return (
+      <div className="panel-card p-8 text-center space-y-3">
+        <div
+          className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl"
+          style={{ backgroundColor: 'var(--bg-subtle)', color: 'var(--text-muted)' }}
+        >
+          <Lock className="h-6 w-6" />
+        </div>
+        <h2 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+          Akses Menu WhatsApp Belum Diaktifkan
+        </h2>
+        <p className="mx-auto max-w-md text-xs" style={{ color: 'var(--text-secondary)' }}>
+          Super Admin belum mengaktifkan fitur WhatsApp untuk akun Anda. Hubungi Super Admin jika Anda memerlukan akses Obrolan WA, Kirim Pesan, Grup WA, atau Cek Nomor.
+        </p>
+      </div>
     );
-    if (runningJobs.length > 0) {
-      const first = runningJobs[0];
-      const done = first.items.filter(
-        (it) =>
-          it.deliveryStatus === 'sent' ||
-          it.deliveryStatus === 'failed' ||
-          it.deliveryStatus === 'canceled'
-      ).length;
-      return `${done}/${first.items.length}`;
-    }
-    if (pendingJobs.length > 0) {
-      return `${pendingJobs.length} antri`;
-    }
-    return undefined;
-  }, [broadcastJobs]);
-
-  const tabs: { key: WaTabKey; label: string; icon: React.FC<{ className?: string }>; badge?: string }[] = [
-    {
-      key: 'connect',
-      label: 'Koneksi & Webhook',
-      icon: QrCode,
-      badge: deviceStatus?.connected ? 'Aktif' : undefined,
-    },
-    {
-      key: 'live_chat',
-      label: 'Live Chat',
-      icon: MessageSquareText,
-    },
-    {
-      key: 'chat',
-      label: 'Chat & Broadcast',
-      icon: Send,
-      badge: activeBroadcastSummary,
-    },
-    ...(role === 'super_admin'
-      ? [
-          {
-            key: 'auto_notif' as WaTabKey,
-            label: 'Notifikasi Otomatis',
-            icon: BellRing,
-            badge:
-              waNotifConfig.enabledAdminGroup || waNotifConfig.enabledDai ? 'Aktif' : undefined,
-          },
-          {
-            key: 'reminder_kinerja' as WaTabKey,
-            label: 'Reminder Laporan',
-            icon: CalendarClock,
-            badge: waNotifConfig.kinerjaReminder.enabled ? 'Aktif' : undefined,
-          },
-        ]
-      : []),
-    {
-      key: 'groups',
-      label: 'Daftar Grup WA',
-      icon: Users,
-      badge: groups.length > 0 ? String(groups.length) : undefined,
-    },
-    {
-      key: 'create_group',
-      label: 'Buat Grup Baru',
-      icon: PlusCircle,
-    },
-    {
-      key: 'audit',
-      label: 'Audit & Matriks Grup',
-      icon: ShieldCheck,
-      badge: auditRules.length > 0 ? String(auditRules.length) : undefined,
-    },
-    {
-      key: 'activity',
-      label: 'Keaktifan Grup',
-      icon: BarChart3,
-    },
-  ];
+  }
 
   return (
-    <div className="space-y-4">
-      {/* Compact Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <MessageCircle className="h-5 w-5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-            <h2 className="text-lg sm:text-xl font-extrabold truncate" style={{ color: 'var(--text-primary)' }}>
-              Pusat WhatsApp & Grup (Wapisender)
-            </h2>
+    <div className="space-y-3">
+      {/* Compact WAGate Top Bar */}
+      <div className="panel-card p-3 sm:p-4 space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl bg-emerald-600 text-white shadow-sm">
+              <MessageCircle className="h-5 w-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <h1 className="text-base font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
+                  WhatsApp Gateway
+                </h1>
+                {!configured ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 dark:bg-amber-900/40 dark:text-amber-300">
+                    <WifiOff className="h-3 w-3" />
+                    Token Belum Diatur
+                  </span>
+                ) : connectedCount > 0 ? (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-900/40 dark:text-emerald-300">
+                    <Wifi className="h-3 w-3" />
+                    {connectedCount} Perangkat Terhubung
+                  </span>
+                ) : (
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-800 dark:bg-rose-900/40 dark:text-rose-300">
+                    <WifiOff className="h-3 w-3" />
+                    Belum Terhubung
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
+                {activeDevice
+                  ? `Perangkat aktif: ${activeDevice.name || activeDevice.sessionId}${activeDevice.phone ? ` (${activeDevice.phone})` : ''}`
+                  : 'Koneksi WA, Obrolan Langsung, Cek Nomor Aktif, Kontrol Grup, Broadcast & Riwayat'}
+              </p>
+            </div>
           </div>
-          <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-            Koneksi QR/Passkey, Webhook, Live Chat masuk/keluar, broadcast lampiran file & antrean multi-broadcast, manajemen grup batch, audit keanggotaan, dan analitik keaktifan grup.
-          </p>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {devices.length > 1 && (
+              <select
+                value={activeSessionId}
+                onChange={(e) => void handleSelectActiveSession(e.target.value)}
+                className="input-field py-1.5 text-xs max-w-[210px]"
+                title="Pilih perangkat WA aktif"
+              >
+                {devices.map((d) => (
+                  <option key={d.sessionId} value={d.sessionId}>
+                    {d.status === 'CONNECTED' ? '🟢 ' : '⚪ '}
+                    {d.name || d.sessionId}
+                    {d.phone ? ` (${d.phone})` : ''}
+                  </option>
+                ))}
+              </select>
+            )}
+            <button
+              type="button"
+              onClick={() => void loadDevices()}
+              disabled={loadingDevices}
+              className="btn-secondary text-xs py-1.5 px-2.5"
+              title="Muat ulang status perangkat WA"
+            >
+              <RefreshCw className={`h-3.5 w-3.5 ${loadingDevices ? 'animate-spin' : ''}`} />
+              <span className="hidden sm:inline">Segarkan</span>
+            </button>
+          </div>
         </div>
 
-        {/* Live Connection Pill */}
-        <button
-          type="button"
-          onClick={() => setActiveTab('connect')}
-          className="self-start sm:self-auto px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer shrink-0"
-          style={{
-            borderColor: deviceStatus?.connected ? 'rgba(16,185,129,0.4)' : 'var(--border-subtle)',
-            backgroundColor: deviceStatus?.connected ? 'rgba(16,185,129,0.1)' : 'var(--bg-card)',
-            color: deviceStatus?.connected ? '#047857' : 'var(--text-secondary)',
-          }}
+        {/* Navigation Tabs (filtered by role & Super Admin permission settings) */}
+        <div
+          className="flex items-center gap-1.5 overflow-x-auto pb-0.5 pt-1 border-t"
+          style={{ borderColor: 'var(--border-subtle)' }}
         >
-          {deviceStatus?.connected ? (
-            <Wifi className="h-3.5 w-3.5 text-emerald-600" />
+          {availableTabs.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.key;
+            return (
+              <button
+                key={tab.key}
+                type="button"
+                onClick={() => setActiveTab(tab.key)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold transition-all cursor-pointer ${
+                  active ? 'shadow-sm' : 'hover:opacity-90'
+                }`}
+                style={{
+                  backgroundColor: active ? 'var(--accent-primary)' : 'var(--bg-subtle)',
+                  color: active ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                <Icon className="h-3.5 w-3.5 shrink-0" />
+                <span className="hidden md:inline">{tab.label}</span>
+                <span className="md:hidden">{tab.shortLabel}</span>
+                {tab.key === 'groups' && auditRules.length > 0 && (
+                  <span
+                    className="rounded-md px-1.5 py-0.5 text-[10px] font-extrabold leading-none"
+                    style={{
+                      backgroundColor: active ? 'rgba(255,255,255,0.22)' : 'var(--bg-surface)',
+                      color: active ? '#ffffff' : 'var(--accent-primary)',
+                    }}
+                  >
+                    {auditRules.length}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+      </div>
+
+      {/* Active Tab Body */}
+      {activeTab === 'live_chat' && userPerms.flags.live_chat && (
+        <WaLiveChatWAGateTab
+          actor={actor}
+          devices={devices}
+          activeSessionId={activeSessionId}
+          users={users}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'kirim_pesan' && userPerms.flags.kirim_pesan && (
+        <WaBroadcastComposeTab
+          actor={actor}
+          devices={devices}
+          activeSessionId={activeSessionId}
+          users={users}
+          kelompokList={kelompokList}
+          groups={groups}
+          auditRules={auditRules}
+          reports={reports}
+          verifikasiList={verifikasiList}
+          tanggunganRules={tanggunganRules}
+          onSentSuccess={() => {
+            setHistoryRefreshNonce((n) => n + 1);
+            if (userPerms.flags.riwayat_bc) {
+              setActiveTab('riwayat_bc');
+            }
+          }}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'riwayat_bc' && userPerms.flags.riwayat_bc && (
+        <WaBroadcastHistoryTab
+          key={`bc-hist-${historyRefreshNonce}`}
+          actor={actor}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'groups' && userPerms.flags.groups && (
+        <WaControlledGroupsTab
+          actor={actor}
+          activeSessionId={activeSessionId}
+          groups={groups}
+          groupDetailsMap={groupDetailsMap}
+          loadingGroups={loadingGroups}
+          users={users}
+          kelompokList={kelompokList}
+          auditRules={auditRules}
+          specialContacts={specialContacts}
+          onRefreshGroups={() => loadGroups()}
+          onLoadGroupDetail={loadGroupDetail}
+          onSaveRule={handleSaveRule}
+          onDeleteRule={handleDeleteRule}
+          onSaveSpecialContact={handleSaveSpecialContact}
+          onDeleteSpecialContact={handleDeleteSpecialContact}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'cek_nomor' && userPerms.flags.cek_nomor && (
+        <WaCheckNumberTab
+          activeSessionId={activeSessionId}
+          users={users}
+          kelompokList={kelompokList}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'connect' && userPerms.flags.connect && (
+        <WaConnectWAGateTab
+          actor={actor}
+          isSuperAdmin={isSuperAdmin}
+          devices={devices}
+          activeSessionId={activeSessionId}
+          quota={quota}
+          gatewayMeta={gatewayMeta}
+          configured={configured}
+          loading={loadingDevices}
+          onRefresh={loadDevices}
+          onSelectActiveSession={handleSelectActiveSession}
+          onToast={onToast}
+        />
+      )}
+
+      {activeTab === 'auto_notif' && userPerms.flags.auto_notif && (
+        <div className="space-y-3">
+          <div className="panel-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAutoNotifSubTab('events')}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer"
+                style={{
+                  backgroundColor:
+                    autoNotifSubTab === 'events' ? 'var(--accent-soft)' : 'transparent',
+                  color:
+                    autoNotifSubTab === 'events'
+                      ? 'var(--accent-primary)'
+                      : 'var(--text-secondary)',
+                }}
+              >
+                <BellRing className="h-3.5 w-3.5" />
+                Notifikasi Event & Antrean
+              </button>
+              <button
+                type="button"
+                onClick={() => setAutoNotifSubTab('reminder')}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer"
+                style={{
+                  backgroundColor:
+                    autoNotifSubTab === 'reminder' ? 'var(--accent-soft)' : 'transparent',
+                  color:
+                    autoNotifSubTab === 'reminder'
+                      ? 'var(--accent-primary)'
+                      : 'var(--text-secondary)',
+                }}
+              >
+                <CalendarClock className="h-3.5 w-3.5" />
+                Reminder Laporan Kinerja
+              </button>
+            </div>
+            {triggersStatus && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Antrean: {triggersStatus.queueTriggerActive ? 'Aktif' : 'Nonaktif'} • Reminder:{' '}
+                {triggersStatus.reminderTriggerActive ? 'Aktif' : 'Nonaktif'}
+              </span>
+            )}
+          </div>
+
+          {autoNotifSubTab === 'events' ? (
+            <WaAutoNotifTab
+              config={notifConfig}
+              triggersStatus={triggersStatus}
+              loadingConfig={loadingNotifConfig}
+              savingConfig={savingNotifConfig}
+              syncingTriggers={syncingTriggers}
+              groups={groups}
+              loadingGroups={loadingGroups}
+              actor={actor}
+              onChangeConfig={setNotifConfig}
+              onSaveConfig={handleSaveNotifConfig}
+              onSyncTriggers={handleSyncTriggers}
+              onRefreshGroups={() => loadGroups()}
+              onToast={onToast}
+            />
           ) : (
-            <WifiOff className="h-3.5 w-3.5 text-rose-500" />
+            <WaKinerjaReminderTab
+              config={notifConfig}
+              triggersStatus={triggersStatus}
+              loadingConfig={loadingNotifConfig}
+              savingConfig={savingNotifConfig}
+              syncingTriggers={syncingTriggers}
+              groups={groups}
+              loadingGroups={loadingGroups}
+              kelompokList={kelompokList}
+              actor={actor}
+              onChangeConfig={setNotifConfig}
+              onSaveConfig={handleSaveNotifConfig}
+              onSyncTriggers={handleSyncTriggers}
+              onRefreshGroups={() => loadGroups()}
+              onToast={onToast}
+            />
           )}
-          <span>
-            {deviceStatus?.connected
-              ? `Terhubung${deviceStatus.phone ? ` · ${deviceStatus.phone}` : ''}`
-              : 'Belum Terhubung'}
-          </span>
-        </button>
-      </div>
-
-      {/* Unified Horizontal Tab Bar */}
-      <div
-        className="flex flex-wrap gap-1.5 p-1.5 rounded-2xl border"
-        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-card)' }}
-      >
-        {tabs.map((t) => {
-          const Icon = t.icon;
-          const active = activeTab === t.key;
-          return (
-            <button
-              key={t.key}
-              type="button"
-              onClick={() => setActiveTab(t.key)}
-              className="px-3 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer inline-flex items-center gap-1.5"
-              style={{
-                backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
-                color: active ? '#ffffff' : 'var(--text-secondary)',
-              }}
-            >
-              <Icon className="h-3.5 w-3.5 shrink-0" />
-              <span>{t.label}</span>
-              {t.badge && (
-                <span
-                  className="text-[10px] font-bold px-1.5 py-0.2 rounded-md tabular-nums"
-                  style={{
-                    backgroundColor: active ? 'rgba(255,255,255,0.22)' : 'var(--bg-subtle)',
-                    color: active ? '#ffffff' : 'var(--text-muted)',
-                  }}
-                >
-                  {t.badge}
-                </span>
-              )}
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Active Tab Content */}
-      {activeTab === 'connect' && (
-        <WaConnectTab
-          role={role}
-          actor={actor}
-          deviceStatus={deviceStatus}
-          checkingStatus={checkingStatus}
-          onRefreshStatus={refreshStatus}
-          onToast={onToast}
-        />
+        </div>
       )}
 
-      {activeTab === 'live_chat' && (
-        <WaLiveChatTab
-          actor={actor}
-          deviceStatus={deviceStatus}
-          users={users}
-          kelompokList={kelompokList}
-          groups={groups}
-          specialContacts={specialContacts}
-          onGoToWebhookSetup={() => setActiveTab('connect')}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'chat' && (
-        <WaChatBroadcastTab
-          actor={actor}
-          users={users}
-          kelompokList={kelompokList}
-          groups={groups}
-          groupDetailsMap={groupDetailsMap}
-          auditRules={auditRules}
-          specialContacts={specialContacts}
-          broadcastJobs={broadcastJobs}
-          broadcastHistory={broadcastHistory}
-          onCreateBroadcastJob={handleCreateBroadcastJob}
-          onBulkStartNow={handleBulkStartNow}
-          onBulkPause={handleBulkPause}
-          onBulkCancel={handleBulkCancel}
-          onRecipientAction={handleRecipientAction}
-          onRemoveBroadcastJob={handleRemoveBroadcastJob}
-          onAppendSingleHistory={(item) => setBroadcastHistory((prev) => [item, ...prev])}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'auto_notif' && role === 'super_admin' && (
-        <WaAutoNotifTab
-          config={waNotifConfig}
-          triggersStatus={triggersStatus}
-          loadingConfig={loadingNotifConfig}
-          savingConfig={savingNotifConfig}
-          syncingTriggers={syncingTriggers}
-          groups={groups}
-          loadingGroups={loadingGroups}
-          actor={actor}
-          onChangeConfig={setWaNotifConfig}
-          onSaveConfig={handleSaveWaNotifConfig}
-          onSyncTriggers={handleSyncWaTriggers}
-          onRefreshGroups={refreshGroups}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'reminder_kinerja' && role === 'super_admin' && (
-        <WaKinerjaReminderTab
-          config={waNotifConfig}
-          triggersStatus={triggersStatus}
-          loadingConfig={loadingNotifConfig}
-          savingConfig={savingNotifConfig}
-          syncingTriggers={syncingTriggers}
-          groups={groups}
-          loadingGroups={loadingGroups}
-          kelompokList={kelompokList}
-          actor={actor}
-          onChangeConfig={setWaNotifConfig}
-          onSaveConfig={handleSaveWaNotifConfig}
-          onSyncTriggers={handleSyncWaTriggers}
-          onRefreshGroups={refreshGroups}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'groups' && (
-        <WaGroupsManagerTab
-          actor={actor}
-          users={users}
-          kelompokList={kelompokList}
-          groups={groups}
-          groupDetailsMap={groupDetailsMap}
-          auditRules={auditRules}
-          specialContacts={specialContacts}
-          loadingGroups={loadingGroups}
-          batchJob={batchJob}
-          onRefreshGroups={refreshGroups}
-          onLoadGroupDetail={loadGroupDetail}
-          onRunBatchAdd={(p) => void handleRunBatchAdd(p)}
-          onTogglePauseBatchJob={() => {
-            batchPauseRef.current = !batchPauseRef.current;
-            setBatchJob((prev) => ({ ...prev, paused: batchPauseRef.current }));
-          }}
-          onStopBatchJob={() => {
-            batchStopRef.current = true;
-            batchPauseRef.current = false;
-          }}
-          onOpenRuleEditorForGroup={(g) => {
-            setRuleEditorSeedGroup(g);
-            setActiveTab('audit');
-          }}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'create_group' && (
-        <WaCreateGroupTab
-          actor={actor}
-          users={users}
-          kelompokList={kelompokList}
-          specialContacts={specialContacts}
-          batchJob={batchJob}
-          history={groupHistory}
-          onCreateGroupWithBatch={handleCreateGroupWithBatch}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'audit' && (
-        <WaAuditMatrixTab
-          actor={actor}
-          users={users}
-          kelompokList={kelompokList}
-          groups={groups}
-          groupDetailsMap={groupDetailsMap}
-          auditRules={auditRules}
-          specialContacts={specialContacts}
-          loadingConfig={loadingAuditConfig}
-          batchJob={batchJob}
-          ruleEditorSeedGroup={ruleEditorSeedGroup}
-          onClearRuleEditorSeed={() => setRuleEditorSeedGroup(null)}
-          onAuditConfigUpdated={(nextRules, nextSpecials) => {
-            setAuditRules(nextRules);
-            setSpecialContacts(nextSpecials);
-          }}
-          onRefreshAuditConfig={refreshAuditConfig}
-          onLoadGroupDetail={loadGroupDetail}
-          onRunBatchAdd={(p) => void handleRunBatchAdd(p)}
-          onStartInviteBroadcast={(p: {
-            recipients: BroadcastRecipientItem[];
-            messageTemplate: string;
-            batchSize: number;
-            minDelaySec: number;
-            maxDelaySec: number;
-            batchPauseSec: number;
-            simulateTyping: boolean;
-            targetSummary: string;
-            linkGrup?: string;
-            namaGrup?: string;
-          }) => {
-            setActiveTab('chat');
-            handleCreateBroadcastJob({
-              ...p,
-              startImmediately: true,
-            });
-          }}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'activity' && (
-        <WaGroupActivityTab
-          actor={actor}
-          deviceStatus={deviceStatus}
-          users={users}
-          kelompokList={kelompokList}
-          groups={groups}
-          groupDetailsMap={groupDetailsMap}
-          specialContacts={specialContacts}
-          onLoadGroupDetail={loadGroupDetail}
-          onGoToWebhookSetup={() => setActiveTab('connect')}
+      {activeTab === 'admin_access' && isSuperAdmin && onSaveWaAdminPermissions && (
+        <WaAdminAccessTab
+          admins={admins}
+          config={normalizedPermissions}
+          onSave={onSaveWaAdminPermissions}
           onToast={onToast}
         />
       )}

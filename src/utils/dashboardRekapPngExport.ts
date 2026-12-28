@@ -674,7 +674,7 @@ export function exportMonthlyRekapPng(payload: MonthlyRekapPngPayload): void {
     const kCols = [
       { label: 'KELOMPOK', x: PAD + 16, align: 'left' as CanvasTextAlign },
       { label: 'DAI / AKTIF', x: PAD + 315, align: 'right' as CanvasTextAlign },
-      { label: 'TERMIN / DIKAF.', x: PAD + 445, align: 'right' as CanvasTextAlign },
+      { label: 'DIKAF. / LAPORAN', x: PAD + 445, align: 'right' as CanvasTextAlign },
       { label: 'TOTAL KAFALAH', x: PAD + 625, align: 'right' as CanvasTextAlign },
       { label: 'LUNAS / SEB / BLM', x: PAD + 775, align: 'right' as CanvasTextAlign },
       { label: 'DISALURKAN', x: PAD + 955, align: 'right' as CanvasTextAlign },

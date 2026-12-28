@@ -165,6 +165,7 @@ export type MenuKey =
   | 'manajemen_admin'
   | 'manajemen_role_sk'
   | 'whatsapp_hub'
+  | 'push_notifikasi'
   // Super Admin Exclusive Control Center Modules (legacy bot keys kept for future re-enablement)
   | 'grup_wa'
   | 'cek_nomor'
@@ -1373,6 +1374,7 @@ export interface WaGroupAuditRule {
   statuses: string[]; // e.g. ['Aktif'], ['Aktif', 'Cuti'], ['Tidak Aktif']
   gender: 'ALL' | 'L' | 'P';
   kelompokIds: string[]; // empty = semua kelompok sesuai status/gender; filled = khusus kelompok terpilih
+  provinsiList?: string[]; // empty = semua provinsi; filled = khusus provinsi terpilih
   extraUserIds: string[]; // Dai/Daiyah tambahan manual yang wajib ikut
   excludedUserIds: string[]; // Dai/Daiyah dikecualikan manual
   specialContactIds: string[]; // Orang Khusus (Non-Dai) yang wajib ikut
@@ -1578,6 +1580,184 @@ export interface WaKinerjaReminderPreviewItem {
   renderedMessage: string;
 }
 
+/* ============================================================================
+   WAGATE FULL INTEGRATION & ADMIN WHATSAPP ACCESS PERMISSIONS
+   ============================================================================ */
+
+export type WaAdminFeatureKey =
+  | 'connect'
+  | 'live_chat'
+  | 'cek_nomor'
+  | 'groups'
+  | 'kirim_pesan'
+  | 'riwayat_bc'
+  | 'auto_notif';
+
+export type WaAdminFeatureFlags = Record<WaAdminFeatureKey, boolean>;
+
+export interface WaAdminPermissionConfig {
+  defaultAdminPermissions: WaAdminFeatureFlags;
+  byAdminId: Record<string, WaAdminFeatureFlags>;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export const DEFAULT_WA_ADMIN_FEATURE_FLAGS: WaAdminFeatureFlags = {
+  connect: false,
+  live_chat: true,
+  cek_nomor: true,
+  groups: true,
+  kirim_pesan: true,
+  riwayat_bc: true,
+  auto_notif: false,
+};
+
+export interface WaDeviceItem {
+  sessionId: string;
+  deviceKey: string;
+  name: string;
+  phone: string;
+  status: string;
+  connected: boolean;
+  isActive?: boolean;
+  webhookUrl?: string;
+  qrCode?: string;
+  pairingCode?: string;
+  sentToday?: number;
+  receivedToday?: number;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface WaDeviceSettings {
+  autoRead: boolean;
+  typingIndicator: boolean;
+  alwaysOnline: boolean;
+}
+
+export interface WaCheckNumberResult {
+  phone: string;
+  jid?: string;
+  validFormat: boolean;
+  checked: boolean;
+  isRegistered: boolean | null;
+  gatewayOffline?: boolean;
+  cached?: boolean;
+  name?: string;
+  avatarUrl?: string;
+  about?: string;
+  message: string;
+}
+
+export interface WaChatListItem {
+  jid: string;
+  name: string;
+  phone?: string;
+  isGroup: boolean;
+  unreadCount: number;
+  lastMessage: string;
+  lastMessageType?: string;
+  lastMessageAt: string;
+  lastTimestampMs: number;
+  isPinned?: boolean;
+  isArchived?: boolean;
+  isMuted?: boolean;
+  avatarUrl?: string;
+}
+
+export interface WaChatMessageItem {
+  id: string;
+  messageId: string;
+  chatJid: string;
+  fromMe: boolean;
+  senderJid?: string;
+  senderName?: string;
+  senderPhone?: string;
+  type: string;
+  text: string;
+  caption?: string;
+  mediaUrl?: string;
+  fileName?: string;
+  mimeType?: string;
+  quotedMessage?: {
+    id?: string;
+    senderName?: string;
+    text?: string;
+  } | null;
+  reactions?: Array<{ emoji: string; count?: number; sender?: string }>;
+  status?: 'pending' | 'sent' | 'delivered' | 'read' | 'failed' | string;
+  timestamp: string;
+  timestampMs: number;
+  isEdited?: boolean;
+  isDeleted?: boolean;
+}
+
+export interface WaBroadcastCampaign {
+  id: string;
+  name: string;
+  sessionId: string;
+  status: 'DRAFT' | 'SCHEDULED' | 'RUNNING' | 'PAUSED' | 'COMPLETED' | 'CANCELED' | 'FAILED' | string;
+  message?: string;
+  messages?: string[];
+  totalRecipients: number;
+  sentCount: number;
+  failedCount: number;
+  pendingCount: number;
+  minDelaySec?: number;
+  maxDelaySec?: number;
+  batchSize?: number;
+  batchDelaySec?: number;
+  scheduledAt?: string;
+  scheduledTimes?: string[];
+  recurrence?: string;
+  createdAt: string;
+  updatedAt?: string;
+  completedAt?: string;
+  mediaName?: string;
+}
+
+export interface WaBroadcastRecipient {
+  id: string;
+  phone: string;
+  name?: string;
+  status: 'PENDING' | 'SENT' | 'FAILED' | 'SKIPPED' | string;
+  error?: string;
+  sentAt?: string;
+}
+
+export interface WaMessageLogItem {
+  id: string;
+  sessionId: string;
+  to: string;
+  targetName?: string;
+  type: string;
+  message: string;
+  status: string;
+  error?: string;
+  createdAt: string;
+}
+
+export interface WaParticipantJob {
+  id: string;
+  sessionId: string;
+  groupJid: string;
+  groupName?: string;
+  action: string;
+  status: 'PENDING' | 'RUNNING' | 'PAUSED' | 'COMPLETED' | 'CANCELED' | 'FAILED' | string;
+  total: number;
+  processed: number;
+  successCount: number;
+  failedCount: number;
+  createdAt: string;
+  updatedAt?: string;
+  items?: Array<{
+    phone: string;
+    name?: string;
+    status: string;
+    message?: string;
+  }>;
+}
+
 // Modular Form Schema definitions so individual fields can be appended easily
 export interface ModularFieldConfig {
   key: string;
@@ -1660,4 +1840,95 @@ export interface RollbackResult {
   restoredBy?: string;
   error?: string;
 }
+
+/* ==========================================================================
+   MOBILE APP (PWA) INSTALL TRACKING, POPUP BERANDA & PUSH NOTIFIKASI
+   ========================================================================== */
+
+export type AppPushPopupFrequency =
+  | 'every_visit'
+  | 'once_per_session'
+  | 'once_per_day'
+  | 'disabled';
+
+export interface AppPushPopupConfig {
+  enabled: boolean;
+  frequency: AppPushPopupFrequency;
+  hideWhenBothActive: boolean;
+  targetRoles: 'all' | 'dai_only';
+  customTitle: string;
+  customMessage: string;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export const DEFAULT_APP_PUSH_POPUP_CONFIG: AppPushPopupConfig = {
+  enabled: true,
+  frequency: 'every_visit',
+  hideWhenBothActive: true,
+  targetRoles: 'all',
+  customTitle: 'Pasang Aplikasi & Aktifkan Notifikasi SAPADAI',
+  customMessage:
+    'Pasang SAPADAI ke layar utama HP Anda agar akses lebih cepat seperti aplikasi mobile, serta aktifkan notifikasi untuk menerima pengumuman penting dari Lajnah Dai.',
+  updatedAt: '',
+  updatedBy: '',
+};
+
+export interface AppDeviceStatusItem {
+  userId: string;
+  namaLengkap: string;
+  role: string;
+  gender: string;
+  installedApp: boolean;
+  installedAt: string;
+  loggedInViaMobileApp: boolean;
+  lastMobileAppLoginAt: string;
+  lastBrowserLoginAt: string;
+  lastAccessMode: string;
+  lastPlatform: string;
+  notificationPermission: 'granted' | 'denied' | 'default' | 'unsupported' | string;
+  notificationEnabledAt: string;
+  totalLogins: number;
+  mobileAppLogins: number;
+  userAgentShort: string;
+  appBuildId: string;
+  updatedAt: string;
+}
+
+export type PushNotificationPriority = 'normal' | 'penting' | 'mendesak';
+export type PushNotificationTargetType = 'all' | 'kelompok' | 'provinsi' | 'person';
+
+export interface PushNotificationCampaign {
+  id: string;
+  title: string;
+  body: string;
+  priority: PushNotificationPriority | string;
+  targetMenu: string;
+  targetType: PushNotificationTargetType | string;
+  targetSummary: string;
+  targetUserIds: string[];
+  recipientCount: number;
+  readBy: string[];
+  readCount: number;
+  senderId: string;
+  senderName: string;
+  senderRole: string;
+  createdAt: string;
+  createdAtMs: number;
+  status: string;
+}
+
+export interface UserPushNotificationItem {
+  id: string;
+  title: string;
+  body: string;
+  priority: PushNotificationPriority | string;
+  targetMenu: string;
+  targetSummary: string;
+  senderName: string;
+  createdAt: string;
+  createdAtMs: number;
+  isRead: boolean;
+}
+
 

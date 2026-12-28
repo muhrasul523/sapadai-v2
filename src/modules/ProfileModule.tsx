@@ -43,6 +43,8 @@ import { ImageCropperModal } from '../components/ImageCropperModal';
 import { NumericInput } from '../components/NumericInput';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
+import { WaNumberValidatorInline } from '../components/WaNumberValidatedField';
+import { validateMultipleWaNumbers } from '../utils/waNumberValidation';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { WilayahPicker } from '../components/WilayahPicker';
 import {
@@ -750,7 +752,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
     return { valid: Object.keys(nextErrors).length === 0, firstTab, firstMessage: firstMsg };
   };
 
-  const handleRequestSubmit = (e: React.FormEvent) => {
+  const handleRequestSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (readOnlyLocked) {
       onToast(
@@ -762,6 +764,15 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
     if (!res.valid) {
       if (res.firstTab) setActiveTab(res.firstTab);
       onToast(`Periksa isian yang ditandai merah: ${res.firstMessage}`);
+      return;
+    }
+    const waCheck = await validateMultipleWaNumbers([
+      { label: `Nomor WA ${murabbiLabel}`, phone: draft.waMurabbi, required: true },
+      { label: 'Nomor WA Pimpinan', phone: draft.waPimpinan, required: true },
+    ]);
+    if (!waCheck.ok) {
+      setActiveTab('lainnya');
+      onToast(waCheck.blockingMessage || 'Nomor WhatsApp yang dimasukkan tidak aktif di WhatsApp.');
       return;
     }
     setConfirmOpen(true);
@@ -1683,6 +1694,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                 {errors.waMurabbi && (
                   <p className="mt-1 text-[11px] font-semibold text-red-600">{errors.waMurabbi}</p>
                 )}
+                <WaNumberValidatorInline phone={draft.waMurabbi} compact />
               </div>
             </div>
           </div>
@@ -1755,6 +1767,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
                 {errors.waPimpinan && (
                   <p className="mt-1 text-[11px] font-semibold text-red-600">{errors.waPimpinan}</p>
                 )}
+                <WaNumberValidatorInline phone={draft.waPimpinan} compact />
               </div>
             </div>
           </div>

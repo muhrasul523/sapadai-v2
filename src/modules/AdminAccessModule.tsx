@@ -30,7 +30,15 @@ import {
 import { KelompokDaiModal } from '../components/KelompokDaiModal';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
-import type { AdminAccount, GenderCode, KelompokDai, UserAccount } from '../types/sapadai';
+import { WaNumberValidatorInline } from '../components/WaNumberValidatedField';
+import type {
+  AdminAccount,
+  GenderCode,
+  KelompokDai,
+  UserAccount,
+  WaAdminFeatureFlags,
+  WaAdminPermissionConfig,
+} from '../types/sapadai';
 import {
   formatDateId,
   formatNumberId,
@@ -39,6 +47,11 @@ import {
   normalizeWhatsApp,
 } from '../utils/formatters';
 import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
+import {
+  normalizeWaPermissionConfig,
+  validateWaNumberActive,
+  WA_ADMIN_FEATURE_META,
+} from '../utils/waNumberValidation';
 
 interface AdminAccessModuleProps {
   admins: AdminAccount[];
@@ -58,6 +71,10 @@ interface AdminAccessModuleProps {
     }
   ) => Promise<{ ok: boolean; error?: string }>;
   onDeleteKelompok?: (id: string) => Promise<{ ok: boolean; error?: string }>;
+  waAdminPermissions?: WaAdminPermissionConfig;
+  onSaveWaAdminPermissions?: (
+    cfg: WaAdminPermissionConfig
+  ) => Promise<{ ok: boolean; error?: string }>;
   onToast: (msg: string) => void;
 }
 
@@ -99,8 +116,18 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   onDeleteAdmin,
   onSaveKelompok,
   onDeleteKelompok,
+  waAdminPermissions,
+  onSaveWaAdminPermissions,
   onToast,
 }) => {
+  const normalizedWaPerms = useMemo(
+    () => normalizeWaPermissionConfig(waAdminPermissions),
+    [waAdminPermissions]
+  );
+  const [waUseCustom, setWaUseCustom] = useState(false);
+  const [waCustomFlags, setWaCustomFlags] = useState<WaAdminFeatureFlags>(
+    () => normalizedWaPerms.defaultAdminPermissions
+  );
   const [activeTab, setActiveTab] = useState<'admins' | 'kelompok'>('admins');
   const [search, setSearch] = useState('');
   const [searchKelompok, setSearchKelompok] = useState('');
@@ -243,6 +270,8 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
 
   const openCreateModal = () => {
     setForm({ ...EMPTY_FORM, kodeAkses: generateAccessCode() });
+    setWaUseCustom(false);
+    setWaCustomFlags({ ...normalizedWaPerms.defaultAdminPermissions });
     setShowFormCode(true);
     setFormError('');
     setSaveState('idle');
@@ -263,6 +292,14 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       kodeVerifikator: a.kodeVerifikator || '',
       status: a.status,
     });
+    const adminKey = a.id.trim().toUpperCase();
+    const existingOverride = normalizedWaPerms.byAdminId[adminKey];
+    setWaUseCustom(Boolean(existingOverride));
+    setWaCustomFlags(
+      existingOverride
+        ? { ...existingOverride }
+        : { ...normalizedWaPerms.defaultAdminPermissions }
+    );
     setShowFormCode(false);
     setFormError('');
     setSaveState('idle');
@@ -298,6 +335,17 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
 
     setSaveState('saving');
     try {
+      // Validasi nomor WA aktif via WAGate sebelum simpan
+      const waCheck = await validateWaNumberActive(wa);
+      if (!waCheck.okToProceed) {
+        setFormError(
+          waCheck.message ||
+            'Nomor WhatsApp tidak terdaftar/aktif di WhatsApp. Periksa kembali nomor WA Admin.'
+        );
+        setSaveState('idle');
+        return;
+      }
+
       const res = await onSaveAdmin({
         id: form.id,
         nama,
@@ -314,6 +362,30 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
         setSaveState('idle');
         return;
       }
+
+      // Simpan pengaturan hak akses menu WA khusus untuk Admin (non PJ Transfer) jika berubah
+      const savedAdminId = (res.admin?.id || form.id || '').trim().toUpperCase();
+      if (
+        savedAdminId &&
+        resolvedRole !== 'pj_transfer' &&
+        onSaveWaAdminPermissions &&
+        waAdminPermissions
+      ) {
+        const hadOverride = Boolean(normalizedWaPerms.byAdminId[savedAdminId]);
+        if (waUseCustom || hadOverride) {
+          const nextByAdminId = { ...normalizedWaPerms.byAdminId };
+          if (waUseCustom) {
+            nextByAdminId[savedAdminId] = { ...waCustomFlags };
+          } else {
+            delete nextByAdminId[savedAdminId];
+          }
+          await onSaveWaAdminPermissions({
+            ...normalizedWaPerms,
+            byAdminId: nextByAdminId,
+          });
+        }
+      }
+
       setSaveState('saved');
       const isNew = !form.id;
       const createdAdminObj: AdminAccount | null =
@@ -1276,9 +1348,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                 placeholder="0812xxxxxxxx / 62812xxxx"
                 className="input-field text-xs font-mono-code"
               />
-              <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Otomatis dinormalisasi ke 628...
-              </p>
+              <WaNumberValidatorInline phone={form.whatsapp} compact />
             </div>
 
             <div>
@@ -1467,6 +1537,98 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
               </select>
             </div>
           </div>
+
+          {form.role !== 'pj_transfer' && waAdminPermissions && onSaveWaAdminPermissions && (
+            <div
+              className="rounded-xl border p-3 space-y-2.5"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-subtle)',
+              }}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <MessageCircle className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+                  <div>
+                    <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                      Hak Akses Menu WhatsApp
+                    </div>
+                    <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Atur tab WhatsApp yang boleh dibuka oleh Admin ini.
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setWaUseCustom(false)}
+                    className="rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                    style={{
+                      borderColor: !waUseCustom ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                      backgroundColor: !waUseCustom ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                      color: !waUseCustom ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Ikuti Default
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setWaUseCustom(true)}
+                    className="rounded-lg border px-2.5 py-1 text-[11px] font-semibold cursor-pointer"
+                    style={{
+                      borderColor: waUseCustom ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                      backgroundColor: waUseCustom ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                      color: waUseCustom ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                    }}
+                  >
+                    Atur Khusus
+                  </button>
+                </div>
+              </div>
+
+              {waUseCustom ? (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
+                  {WA_ADMIN_FEATURE_META.map((feat) => {
+                    const checked = Boolean(waCustomFlags[feat.key]);
+                    return (
+                      <label
+                        key={feat.key}
+                        className="flex items-start gap-2 rounded-lg border p-2 cursor-pointer text-[11px]"
+                        style={{
+                          borderColor: checked ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                          backgroundColor: checked ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                        }}
+                      >
+                        <input
+                          type="checkbox"
+                          checked={checked}
+                          onChange={(e) =>
+                            setWaCustomFlags((prev) => ({
+                              ...prev,
+                              [feat.key]: e.target.checked,
+                            }))
+                          }
+                          className="mt-0.5 rounded accent-emerald-600"
+                        />
+                        <div className="min-w-0">
+                          <div className="font-bold leading-tight" style={{ color: 'var(--text-primary)' }}>
+                            {feat.label}
+                          </div>
+                          <div className="text-[10px] leading-snug mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                            {feat.description}
+                          </div>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              ) : (
+                <p className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  Mengikuti pengaturan default Admin dari menu <strong>WhatsApp → Hak Akses Admin</strong>.
+                </p>
+              )}
+            </div>
+          )}
         </div>
       </AppModal>
 

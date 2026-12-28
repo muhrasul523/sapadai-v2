@@ -11,6 +11,8 @@ import type {
   ActivityLogItem,
   AdminAccount,
   AppBrandingSettings,
+  AppDeviceStatusItem,
+  AppPushPopupConfig,
   AuthRole,
   BackendConfig,
   ContactPerson,
@@ -38,17 +40,27 @@ import type {
   PlacementHistoryItem,
   PlacementUnitItem,
   ProfileSaveExtras,
+  PushNotificationCampaign,
   RollbackBatchDetail,
   RollbackBatchItem,
   RollbackResult,
   SapadaiStateSnapshot,
   UiExperienceConfig,
   UserAccount,
+  UserPushNotificationItem,
   UserRole,
   VerifikatorAssignment,
+  WaAdminPermissionConfig,
   WaAuditConfigResponse,
+  WaBroadcastCampaign,
+  WaBroadcastRecipient,
+  WaChatListItem,
   WaChatLogMessage,
+  WaChatMessageItem,
+  WaCheckNumberResult,
+  WaDeviceItem,
   WaDeviceListItem,
+  WaDeviceSettings,
   WaDeviceStatusResponse,
   WaGatewayMeta,
   WaGatewaySettings,
@@ -56,13 +68,16 @@ import type {
   WaGroupAuditRule,
   WaKinerjaReminderPreviewItem,
   WaLiveGroupItem,
+  WaMessageLogItem,
   WaNotifAutomationConfig,
   WaNotifQueueItem,
   WaPairingCodeResponse,
   WaParticipantActionResult,
+  WaParticipantJob,
   WaQrResponse,
   WaSpecialContact,
 } from '../types/sapadai';
+import { DEFAULT_APP_PUSH_POPUP_CONFIG } from '../types/sapadai';
 import { normalizeWhatsApp } from '../utils/formatters';
 import {
   DEFAULT_KAFALAH_TANGGUNGAN_CONFIG,
@@ -154,9 +169,25 @@ const MAINTENANCE_CLIENT_READ_EXEMPT = new Set<string>([
   'listRollbackBatches',
   'getRollbackBatchDetail',
   'waGetStatus',
+  'waListDevices',
+  'waGetDeviceSettings',
+  'waCheckNumber',
+  'waChatList',
+  'waChatMessages',
+  'waChatAvatar',
+  'waChatInfo',
+  'waChatMedia',
+  'waListBroadcasts',
+  'waGetBroadcastRecipients',
+  'waGetMessageLogs',
   'waListGroups',
   'waGetGroupDetail',
+  'waGetGroupInviteLink',
+  'waGetGroupSettings',
+  'waListParticipantJobs',
+  'waGetParticipantJobDetail',
   'getWaAuditConfig',
+  'getWaAdminPermissions',
   'waGetLiveChats',
   'waGetGroupActivityStats',
   'getWaNotifConfig',
@@ -164,6 +195,12 @@ const MAINTENANCE_CLIENT_READ_EXEMPT = new Set<string>([
   'previewKinerjaReminder',
   'accountCheckWaForPassword',
   'accountSendInfo',
+  'getAppPushConfig',
+  'listAppDeviceStatus',
+  'listPushNotifications',
+  'getMyPushNotifications',
+  'reportUserAppDeviceStatus',
+  'markPushNotificationRead',
 ]);
 
 function readSessionActorQuick(): { userId: string; role: string } {
@@ -5109,8 +5146,10 @@ export const apiService = {
     actorId?: string;
     actorName?: string;
     actorRole?: string;
-  }): Promise<WaDeviceStatusResponse> {
+    sessionId?: string;
+  }): Promise<WaDeviceStatusResponse & { sessionId?: string; quota?: { used: number; max: number } }> {
     const res = await this.postToGasIfEnabled('waGetStatus', {
+      sessionId: actor?.sessionId || '',
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Admin',
       actorRole: actor?.actorRole || 'super_admin',
@@ -5120,14 +5159,16 @@ export const apiService = {
         ok: Boolean(res.data.ok),
         connected: Boolean(res.data.connected),
         status: String(res.data.status || (res.data.connected ? 'connected' : 'disconnected')),
+        sessionId: String(res.data.sessionId || ''),
         phone: String(res.data.phone || ''),
-        pushName: String(res.data.pushName || ''),
+        pushName: String(res.data.pushName || res.data.deviceName || ''),
         platform: String(res.data.platform || ''),
         battery: res.data.battery !== undefined && res.data.battery !== null ? Number(res.data.battery) : null,
         groupCount: res.data.groupCount !== undefined && res.data.groupCount !== null ? Number(res.data.groupCount) : undefined,
         availableDevices: Array.isArray(res.data.availableDevices)
           ? (res.data.availableDevices as WaDeviceListItem[])
           : undefined,
+        quota: res.data.quota as { used: number; max: number } | undefined,
         qrCode: String(res.data.qrCode || ''),
         pairingCode: String(res.data.pairingCode || ''),
         message: String(res.data.message || ''),
@@ -5144,12 +5185,187 @@ export const apiService = {
     };
   },
 
+  async waListDevices(actor?: {
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{
+    ok: boolean;
+    configured?: boolean;
+    devices: WaDeviceItem[];
+    quota?: { used: number; max: number };
+    activeSessionId?: string;
+    gatewayMeta?: WaGatewayMeta;
+    message?: string;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('waListDevices', {
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.data) {
+      return {
+        ok: Boolean(res.data.ok),
+        configured: res.data.configured !== false,
+        devices: Array.isArray(res.data.devices) ? (res.data.devices as WaDeviceItem[]) : [],
+        quota: res.data.quota as { used: number; max: number } | undefined,
+        activeSessionId: String(res.data.activeSessionId || ''),
+        gatewayMeta: res.data.gatewayMeta as WaGatewayMeta | undefined,
+        message: String(res.data.message || ''),
+        error: res.data.error ? String(res.data.error) : res.error,
+      };
+    }
+    return { ok: false, devices: [], error: res.error || 'Gagal mengambil daftar perangkat WAGate.' };
+  },
+
+  async waStartSession(params: {
+    sessionId?: string;
+    name?: string;
+    phoneNumber?: string;
+    setAsActive?: boolean;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{
+    ok: boolean;
+    sessionId?: string;
+    name?: string;
+    status?: string;
+    connected?: boolean;
+    qrCode?: string;
+    qrImage?: string;
+    pairingCode?: string;
+    message?: string;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('waStartSession', {
+      sessionId: params.sessionId || '',
+      name: params.name || '',
+      phoneNumber: params.phoneNumber ? normalizeWhatsApp(params.phoneNumber) : '',
+      setAsActive: params.setAsActive !== false,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Super Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.data) {
+      return {
+        ok: Boolean(res.data.ok),
+        sessionId: String(res.data.sessionId || ''),
+        name: String(res.data.name || ''),
+        status: String(res.data.status || ''),
+        connected: Boolean(res.data.connected),
+        qrCode: String(res.data.qrCode || res.data.qrImage || ''),
+        qrImage: String(res.data.qrImage || res.data.qrCode || ''),
+        pairingCode: String(res.data.pairingCode || ''),
+        message: String(res.data.message || ''),
+        error: res.data.error ? String(res.data.error) : res.error,
+      };
+    }
+    return { ok: false, error: res.error || 'Gagal memulai sesi perangkat WA.' };
+  },
+
+  async waSetActiveSession(
+    sessionId: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; sessionId?: string; message?: string; error?: string }> {
+    const res = await this.postToGasIfEnabled('waSetActiveSession', {
+      sessionId,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.data) {
+      return {
+        ok: Boolean(res.data.ok),
+        sessionId: String(res.data.sessionId || sessionId),
+        message: String(res.data.message || ''),
+        error: res.data.error ? String(res.data.error) : res.error,
+      };
+    }
+    return { ok: false, error: res.error || 'Gagal mengganti perangkat aktif.' };
+  },
+
+  async waDeviceUpdate(params: {
+    sessionId: string;
+    name?: string;
+    webhookUrl?: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waDeviceUpdate', {
+      sessionId: params.sessionId,
+      name: params.name,
+      webhookUrl: params.webhookUrl,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Super Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return {
+      ok: Boolean(res.ok && res.data?.ok),
+      error: String(res.data?.error || res.error || ''),
+    };
+  },
+
+  async waGetDeviceSettings(
+    sessionId?: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; settings?: WaDeviceSettings; error?: string }> {
+    const res = await this.postToGasIfEnabled('waGetDeviceSettings', {
+      sessionId: sessionId || '',
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const s = (res.data.settings || {}) as Partial<WaDeviceSettings>;
+      return {
+        ok: true,
+        settings: {
+          autoRead: Boolean(s.autoRead),
+          typingIndicator: Boolean(s.typingIndicator),
+          alwaysOnline: Boolean(s.alwaysOnline),
+        },
+      };
+    }
+    return { ok: false, error: String(res.data?.error || res.error || 'Gagal memuat pengaturan perangkat WA.') };
+  },
+
+  async waSaveDeviceSettings(params: {
+    sessionId?: string;
+    autoRead?: boolean;
+    typingIndicator?: boolean;
+    alwaysOnline?: boolean;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; settings?: WaDeviceSettings; error?: string }> {
+    const res = await this.postToGasIfEnabled('waSaveDeviceSettings', {
+      sessionId: params.sessionId || '',
+      autoRead: params.autoRead,
+      typingIndicator: params.typingIndicator,
+      alwaysOnline: params.alwaysOnline,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Super Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return { ok: true, settings: res.data.settings as WaDeviceSettings };
+    }
+    return { ok: false, error: String(res.data?.error || res.error || 'Gagal menyimpan pengaturan perangkat WA.') };
+  },
+
   async waGetQr(actor?: {
     actorId?: string;
     actorName?: string;
     actorRole?: string;
+    sessionId?: string;
+    name?: string;
   }): Promise<WaQrResponse> {
     const res = await this.postToGasIfEnabled('waGetQr', {
+      sessionId: actor?.sessionId || '',
+      name: actor?.name || '',
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Super Admin',
       actorRole: actor?.actorRole || 'super_admin',
@@ -5159,7 +5375,7 @@ export const apiService = {
         ok: Boolean(res.data.ok),
         connected: Boolean(res.data.connected),
         status: String(res.data.status || ''),
-        qrImage: String(res.data.qrImage || ''),
+        qrImage: String(res.data.qrImage || res.data.qrCode || ''),
         qrString: String(res.data.qrString || ''),
         expiresInSec:
           res.data.expiresInSec !== undefined && res.data.expiresInSec !== null
@@ -5171,15 +5387,18 @@ export const apiService = {
         timestamp: String(res.data.timestamp || ''),
       };
     }
-    return { ok: false, error: res.error || 'Gagal mengambil QR Code dari Wapisender.' };
+    return { ok: false, error: res.error || 'Gagal mengambil QR Code dari WAGate.' };
   },
 
   async waRequestPairingCode(
     phone: string,
-    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+    actor?: { actorId?: string; actorName?: string; actorRole?: string; sessionId?: string; name?: string }
   ): Promise<WaPairingCodeResponse> {
     const res = await this.postToGasIfEnabled('waRequestPairingCode', {
       phone: normalizeWhatsApp(phone),
+      phoneNumber: normalizeWhatsApp(phone),
+      sessionId: actor?.sessionId || '',
+      name: actor?.name || '',
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Super Admin',
       actorRole: actor?.actorRole || 'super_admin',
@@ -5194,15 +5413,16 @@ export const apiService = {
         timestamp: String(res.data.timestamp || ''),
       };
     }
-    return { ok: false, error: res.error || 'Gagal meminta kode Pairing / Passkey.' };
+    return { ok: false, error: res.error || 'Gagal meminta kode 8 digit.' };
   },
 
   async waDeviceAction(
-    command: 'reconnect' | 'logout',
-    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+    command: 'reconnect' | 'logout' | 'delete',
+    actor?: { actorId?: string; actorName?: string; actorRole?: string; sessionId?: string }
   ): Promise<{ ok: boolean; message?: string; error?: string }> {
     const res = await this.postToGasIfEnabled('waDeviceAction', {
       command,
+      sessionId: actor?.sessionId || '',
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Super Admin',
       actorRole: actor?.actorRole || 'super_admin',
@@ -5215,6 +5435,884 @@ export const apiService = {
       };
     }
     return { ok: false, error: res.error || `Gagal menjalankan perintah ${command}.` };
+  },
+
+  /* ==========================================================================
+     CEK NOMOR WA AKTIF (SINGLE & BULK) + OBROLAN WA + BROADCAST + HAK AKSES ADMIN
+     ========================================================================== */
+
+  async waCheckNumber(params: {
+    phone?: string;
+    phones?: string[];
+    sessionId?: string;
+    forceRefresh?: boolean;
+  }): Promise<{
+    ok: boolean;
+    gatewayConnected: boolean;
+    checked: boolean;
+    isRegistered: boolean | null;
+    result: WaCheckNumberResult | null;
+    results: WaCheckNumberResult[];
+    message?: string;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('waCheckNumber', {
+      phone: params.phone || '',
+      phones: params.phones,
+      sessionId: params.sessionId || '',
+      forceRefresh: Boolean(params.forceRefresh),
+    });
+    if (res.data) {
+      const results = Array.isArray(res.data.results)
+        ? (res.data.results as WaCheckNumberResult[])
+        : [];
+      return {
+        ok: Boolean(res.data.ok),
+        gatewayConnected: Boolean(res.data.gatewayConnected),
+        checked: Boolean(res.data.checked),
+        isRegistered:
+          res.data.isRegistered === true
+            ? true
+            : res.data.isRegistered === false
+              ? false
+              : null,
+        result: (res.data.result as WaCheckNumberResult) || results[0] || null,
+        results,
+        message: String(res.data.message || ''),
+        error: res.data.error ? String(res.data.error) : res.error,
+      };
+    }
+    return {
+      ok: false,
+      gatewayConnected: false,
+      checked: false,
+      isRegistered: null,
+      result: null,
+      results: [],
+      error: res.error || 'Gagal memeriksa keaktifan nomor WhatsApp.',
+    };
+  },
+
+  async waChatList(params: {
+    sessionId?: string;
+    filter?: 'all' | 'unread' | 'groups' | 'archived';
+    search?: string;
+    page?: number;
+    pageSize?: number;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{
+    ok: boolean;
+    sessionId?: string;
+    items: WaChatListItem[];
+    total: number;
+    hasMore: boolean;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('waChatList', {
+      sessionId: params.sessionId || '',
+      filter: params.filter || 'all',
+      search: params.search || '',
+      page: params.page || 1,
+      pageSize: params.pageSize || 50,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const rawItems = Array.isArray(res.data.items) ? (res.data.items as Record<string, unknown>[]) : [];
+      const items: WaChatListItem[] = rawItems.map((it) => {
+        const jid = String(it.jid || it.chatJid || it.id || '');
+        const rawTs = it.lastTimestampMs || it.lastMessageAt || it.timestamp || it.updatedAt || 0;
+        const tsMs = typeof rawTs === 'number'
+          ? (rawTs < 1e12 ? rawTs * 1000 : rawTs)
+          : (rawTs ? Date.parse(String(rawTs)) || 0 : 0);
+        return {
+          jid,
+          name: String(it.name || it.pushName || it.subject || jid.split('@')[0] || 'Kontak WA'),
+          phone: String(it.phone || (jid.includes('@s.whatsapp.net') ? jid.split('@')[0] : '')),
+          isGroup: Boolean(it.isGroup || jid.endsWith('@g.us')),
+          unreadCount: Number(it.unreadCount || 0),
+          lastMessage: String(it.lastMessage || it.lastMessageText || it.preview || ''),
+          lastMessageType: String(it.lastMessageType || ''),
+          lastMessageAt: String(it.lastMessageAt || it.updatedAt || ''),
+          lastTimestampMs: tsMs,
+          isPinned: Boolean(it.isPinned),
+          isArchived: Boolean(it.isArchived),
+          isMuted: Boolean(it.isMuted),
+          avatarUrl: String(it.avatarUrl || it.avatar || ''),
+        };
+      });
+      return {
+        ok: true,
+        sessionId: String(res.data.sessionId || params.sessionId || ''),
+        items,
+        total: Number(res.data.total || items.length),
+        hasMore: Boolean(res.data.hasMore),
+      };
+    }
+    return {
+      ok: false,
+      items: [],
+      total: 0,
+      hasMore: false,
+      error: String(res.data?.error || res.error || 'Gagal memuat daftar obrolan WA.'),
+    };
+  },
+
+  async waChatMessages(params: {
+    sessionId?: string;
+    jid: string;
+    limit?: number;
+    beforeId?: number;
+    search?: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{
+    ok: boolean;
+    items: WaChatMessageItem[];
+    hasMore: boolean;
+    oldestId: number;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('waChatMessages', {
+      sessionId: params.sessionId || '',
+      jid: params.jid,
+      limit: params.limit || 50,
+      beforeId: params.beforeId || 0,
+      search: params.search || '',
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const rawItems = Array.isArray(res.data.items) ? (res.data.items as Record<string, unknown>[]) : [];
+      const items: WaChatMessageItem[] = rawItems.map((m) => {
+        const rawTs = m.timestampMs || m.timestamp || m.createdAt || 0;
+        const tsMs = typeof rawTs === 'number'
+          ? (rawTs < 1e12 ? rawTs * 1000 : rawTs)
+          : (rawTs ? Date.parse(String(rawTs)) || 0 : 0);
+        const msgId = String(m.messageId || m.msgId || m.waMessageId || m.id || '');
+        const quoted = (m.quotedMessage && typeof m.quotedMessage === 'object')
+          ? (m.quotedMessage as { id?: string; senderName?: string; text?: string })
+          : null;
+        return {
+          id: String(m.id || msgId),
+          messageId: msgId,
+          chatJid: String(m.chatJid || m.jid || params.jid),
+          fromMe: Boolean(m.fromMe ?? m.direction === 'OUT'),
+          senderJid: String(m.senderJid || m.participant || ''),
+          senderName: String(m.senderName || m.pushName || ''),
+          senderPhone: String(m.senderPhone || ''),
+          type: String(m.type || m.messageType || 'text').toLowerCase(),
+          text: String(m.text || m.body || m.content || m.caption || ''),
+          caption: String(m.caption || ''),
+          mediaUrl: String(m.mediaUrl || ''),
+          fileName: String(m.fileName || m.filename || ''),
+          mimeType: String(m.mimeType || m.mimetype || ''),
+          quotedMessage: quoted,
+          reactions: Array.isArray(m.reactions)
+            ? (m.reactions as Array<{ emoji: string; count?: number; sender?: string }>)
+            : [],
+          status: String(m.status || ''),
+          timestamp: String(m.timestamp || m.createdAt || ''),
+          timestampMs: tsMs,
+          isEdited: Boolean(m.isEdited),
+          isDeleted: Boolean(m.isDeleted),
+        };
+      });
+      return {
+        ok: true,
+        items,
+        hasMore: Boolean(res.data.hasMore),
+        oldestId: Number(res.data.oldestId || 0),
+      };
+    }
+    return {
+      ok: false,
+      items: [],
+      hasMore: false,
+      oldestId: 0,
+      error: String(res.data?.error || res.error || 'Gagal memuat riwayat pesan obrolan.'),
+    };
+  },
+
+  async waChatLoadOlder(params: {
+    sessionId?: string;
+    jid: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waChatLoadOlder', {
+      sessionId: params.sessionId || '',
+      jid: params.jid,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waChatAvatar(params: {
+    sessionId?: string;
+    jid: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; url: string }> {
+    const res = await this.postToGasIfEnabled('waChatAvatar', {
+      sessionId: params.sessionId || '',
+      jid: params.jid,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok), url: String(res.data?.url || '') };
+  },
+
+  async waChatInfo(params: {
+    sessionId?: string;
+    jid: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; info?: Record<string, unknown>; error?: string }> {
+    const res = await this.postToGasIfEnabled('waChatInfo', {
+      sessionId: params.sessionId || '',
+      jid: params.jid,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return { ok: true, info: (res.data.info || {}) as Record<string, unknown> };
+    }
+    return { ok: false, error: String(res.data?.error || res.error || 'Gagal memuat detail kontak.') };
+  },
+
+  async waChatMedia(params: {
+    sessionId?: string;
+    jid?: string;
+    msgId: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; dataUrl?: string; mimeType?: string; error?: string }> {
+    const res = await this.postToGasIfEnabled('waChatMedia', {
+      sessionId: params.sessionId || '',
+      jid: params.jid || '',
+      msgId: params.msgId,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && res.data.dataUrl) {
+      return {
+        ok: true,
+        dataUrl: String(res.data.dataUrl),
+        mimeType: String(res.data.mimeType || ''),
+      };
+    }
+    return { ok: false, error: String(res.data?.error || res.error || 'Gagal memuat media pesan.') };
+  },
+
+  async waChatSend(params: {
+    sessionId?: string;
+    jid: string;
+    text?: string;
+    quotedMsgId?: string;
+    fileBase64?: string;
+    fileName?: string;
+    fileMimeType?: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; data?: Record<string, unknown>; error?: string }> {
+    const res = await this.postToGasIfEnabled('waChatSend', {
+      sessionId: params.sessionId || '',
+      jid: params.jid,
+      text: params.text || '',
+      quotedMsgId: params.quotedMsgId || '',
+      fileBase64: params.fileBase64 || '',
+      fileName: params.fileName || '',
+      fileMimeType: params.fileMimeType || '',
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data?.ok) {
+      return { ok: true, data: (res.data.data || {}) as Record<string, unknown> };
+    }
+    return { ok: false, error: String(res.data?.error || res.error || 'Gagal mengirim pesan.') };
+  },
+
+  async waChatSyncGroups(params: {
+    sessionId?: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waChatSyncGroups', {
+      sessionId: params.sessionId || '',
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waChatRead(params: {
+    sessionId?: string;
+    jid: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean }> {
+    const res = await this.postToGasIfEnabled('waChatRead', {
+      sessionId: params.sessionId || '',
+      jid: params.jid,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok) };
+  },
+
+  async waChatUpdate(params: {
+    sessionId?: string;
+    jid: string;
+    isPinned?: boolean;
+    isArchived?: boolean;
+    isMuted?: boolean;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waChatUpdate', {
+      sessionId: params.sessionId || '',
+      jid: params.jid,
+      isPinned: params.isPinned,
+      isArchived: params.isArchived,
+      isMuted: params.isMuted,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waChatReact(params: {
+    sessionId?: string;
+    jid: string;
+    msgId: string;
+    emoji: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waChatReact', {
+      sessionId: params.sessionId || '',
+      jid: params.jid,
+      msgId: params.msgId,
+      emoji: params.emoji,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waChatEditMessage(params: {
+    sessionId?: string;
+    jid: string;
+    msgId: string;
+    text: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waChatEditMessage', {
+      sessionId: params.sessionId || '',
+      jid: params.jid,
+      msgId: params.msgId,
+      text: params.text,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waChatDeleteMessage(params: {
+    sessionId?: string;
+    jid: string;
+    msgId: string;
+    scope?: 'everyone' | 'me';
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waChatDeleteMessage', {
+      sessionId: params.sessionId || '',
+      jid: params.jid,
+      msgId: params.msgId,
+      scope: params.scope || 'everyone',
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waChatForward(params: {
+    sessionId?: string;
+    sourceJid: string;
+    msgId: string;
+    targetJids: string[];
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waChatForward', {
+      sessionId: params.sessionId || '',
+      sourceJid: params.sourceJid,
+      msgId: params.msgId,
+      targetJids: params.targetJids,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waSendGroupMessage(params: {
+    sessionId?: string;
+    groupId: string;
+    message: string;
+    tagAll?: boolean;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waSendGroupMessage', {
+      sessionId: params.sessionId || '',
+      groupId: params.groupId,
+      message: params.message,
+      tagAll: Boolean(params.tagAll),
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waCreateBroadcast(params: {
+    sessionId?: string;
+    title: string;
+    recipients: Array<{ phone: string; name?: string } | string>;
+    messages: string[];
+    scheduleType?: 'now' | 'scheduled' | 'recurring';
+    scheduledAt?: string;
+    scheduledTimes?: string[];
+    recurrence?: Record<string, unknown>;
+    delayMinSec?: number;
+    delayMaxSec?: number;
+    batchSize?: number;
+    batchDelaySec?: number;
+    fileBase64?: string;
+    fileName?: string;
+    fileMimeType?: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; broadcast?: Record<string, unknown>; error?: string }> {
+    const res = await this.postToGasIfEnabled('waCreateBroadcast', {
+      ...params,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data?.ok) {
+      return { ok: true, broadcast: (res.data.broadcast || {}) as Record<string, unknown> };
+    }
+    return { ok: false, error: String(res.data?.error || res.error || 'Gagal membuat kampanye broadcast.') };
+  },
+
+  async waListBroadcasts(params?: {
+    page?: number;
+    pageSize?: number;
+    status?: string;
+    sessionId?: string;
+    search?: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{
+    ok: boolean;
+    items: WaBroadcastCampaign[];
+    total: number;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('waListBroadcasts', {
+      page: params?.page || 1,
+      pageSize: params?.pageSize || 30,
+      status: params?.status || '',
+      sessionId: params?.sessionId || '',
+      search: params?.search || '',
+      actorId: params?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params?.actorName || 'Admin',
+      actorRole: params?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const raw = Array.isArray(res.data.items) ? (res.data.items as Record<string, unknown>[]) : [];
+      const items: WaBroadcastCampaign[] = raw.map((b) => {
+        const totalR = Number(b.totalRecipients ?? b.total ?? b.recipientCount ?? 0);
+        const sentC = Number(b.sentCount ?? b.sent ?? 0);
+        const failedC = Number(b.failedCount ?? b.failed ?? 0);
+        return {
+          id: String(b.id || b._id || ''),
+          name: String(b.title || b.name || 'Broadcast WA'),
+          sessionId: String(b.sessionId || ''),
+          status: String(b.status || 'UNKNOWN').toUpperCase(),
+          message: String(b.message || (Array.isArray(b.messages) ? b.messages[0] : '') || ''),
+          messages: Array.isArray(b.messages) ? (b.messages as string[]) : undefined,
+          totalRecipients: totalR,
+          sentCount: sentC,
+          failedCount: failedC,
+          pendingCount: Number(b.pendingCount ?? Math.max(0, totalR - sentC - failedC)),
+          minDelaySec: b.delayMinSec !== undefined ? Number(b.delayMinSec) : undefined,
+          maxDelaySec: b.delayMaxSec !== undefined ? Number(b.delayMaxSec) : undefined,
+          batchSize: b.batchSize !== undefined ? Number(b.batchSize) : undefined,
+          batchDelaySec: b.batchDelaySec !== undefined ? Number(b.batchDelaySec) : undefined,
+          scheduledAt: String(b.scheduledAt || ''),
+          scheduledTimes: Array.isArray(b.scheduledTimes) ? (b.scheduledTimes as string[]) : undefined,
+          recurrence: b.recurrence ? JSON.stringify(b.recurrence) : undefined,
+          createdAt: String(b.createdAt || ''),
+          updatedAt: String(b.updatedAt || ''),
+          completedAt: String(b.completedAt || ''),
+          mediaName: String(b.mediaName || b.fileName || ''),
+        };
+      });
+      return { ok: true, items, total: Number(res.data.total || items.length) };
+    }
+    return {
+      ok: false,
+      items: [],
+      total: 0,
+      error: String(res.data?.error || res.error || 'Gagal memuat riwayat broadcast.'),
+    };
+  },
+
+  async waGetBroadcastRecipients(params: {
+    id: string;
+    page?: number;
+    pageSize?: number;
+    status?: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; items: WaBroadcastRecipient[]; total: number; error?: string }> {
+    const res = await this.postToGasIfEnabled('waGetBroadcastRecipients', {
+      id: params.id,
+      page: params.page || 1,
+      pageSize: params.pageSize || 100,
+      status: params.status || '',
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const raw = Array.isArray(res.data.items) ? (res.data.items as Record<string, unknown>[]) : [];
+      const items: WaBroadcastRecipient[] = raw.map((r, i) => ({
+        id: String(r.id || `${params.id}-${i}`),
+        phone: String(r.phone || r.to || r.number || ''),
+        name: String(r.name || ''),
+        status: String(r.status || 'PENDING').toUpperCase(),
+        error: String(r.error || r.errorMessage || ''),
+        sentAt: String(r.sentAt || r.updatedAt || ''),
+      }));
+      return { ok: true, items, total: Number(res.data.total || items.length) };
+    }
+    return { ok: false, items: [], total: 0, error: String(res.data?.error || res.error || '') };
+  },
+
+  async waBroadcastAction(params: {
+    id: string;
+    broadcastAction: 'pause' | 'resume' | 'send_now' | 'cancel';
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waBroadcastAction', {
+      id: params.id,
+      broadcastAction: params.broadcastAction,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waDeleteBroadcast(
+    id: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waDeleteBroadcast', {
+      id,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waBulkDeleteBroadcasts(
+    ids: string[],
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waBulkDeleteBroadcasts', {
+      ids,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waGetMessageLogs(params?: {
+    limit?: number;
+    direction?: string;
+    sessionId?: string;
+    search?: string;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; items: WaMessageLogItem[]; error?: string }> {
+    const res = await this.postToGasIfEnabled('waGetMessageLogs', {
+      limit: params?.limit || 100,
+      direction: params?.direction || '',
+      sessionId: params?.sessionId || '',
+      search: params?.search || '',
+      actorId: params?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params?.actorName || 'Admin',
+      actorRole: params?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const raw = Array.isArray(res.data.items) ? (res.data.items as Record<string, unknown>[]) : [];
+      const items: WaMessageLogItem[] = raw.map((it, idx) => ({
+        id: String(it.id || idx),
+        sessionId: String(it.sessionId || ''),
+        to: String(it.to || it.phone || it.jid || ''),
+        targetName: String(it.targetName || it.name || ''),
+        type: String(it.type || it.direction || 'OUT'),
+        message: String(it.message || it.text || it.content || ''),
+        status: String(it.status || 'SENT'),
+        error: String(it.error || ''),
+        createdAt: String(it.createdAt || it.timestamp || ''),
+      }));
+      return { ok: true, items };
+    }
+    return { ok: false, items: [], error: String(res.data?.error || res.error || '') };
+  },
+
+  async waRevokeGroupInvite(
+    groupJid: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string; sessionId?: string }
+  ): Promise<{ ok: boolean; inviteLink?: string; error?: string }> {
+    const res = await this.postToGasIfEnabled('waRevokeGroupInvite', {
+      groupJid,
+      sessionId: actor?.sessionId || '',
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data?.ok) {
+      return { ok: true, inviteLink: String(res.data.inviteLink || '') };
+    }
+    return { ok: false, error: String(res.data?.error || res.error || 'Gagal mereset link grup.') };
+  },
+
+  async waGetGroupSettings(
+    groupJid: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string; sessionId?: string }
+  ): Promise<{ ok: boolean; settings?: Record<string, unknown>; error?: string }> {
+    const res = await this.postToGasIfEnabled('waGetGroupSettings', {
+      groupJid,
+      sessionId: actor?.sessionId || '',
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data?.ok) {
+      return { ok: true, settings: (res.data.settings || {}) as Record<string, unknown> };
+    }
+    return { ok: false, error: String(res.data?.error || res.error || '') };
+  },
+
+  async waUpdateGroupSettings(params: {
+    groupJid: string;
+    sessionId?: string;
+    announce?: boolean;
+    announcementMessage?: string;
+    subject?: string;
+    description?: string;
+    restrict?: boolean;
+    joinApprovalMode?: boolean;
+    memberAddMode?: boolean;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waUpdateGroupSettings', {
+      ...params,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  async waAddParticipantsBatch(params: {
+    groupJid: string;
+    groupName?: string;
+    sessionId?: string;
+    participants: Array<{ phone: string; name?: string } | string>;
+    batchSize?: number;
+    batchDelaySec?: number;
+    delayMinSec?: number;
+    delayMaxSec?: number;
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; job?: WaParticipantJob; count?: number; error?: string }> {
+    const res = await this.postToGasIfEnabled('waAddParticipantsBatch', {
+      ...params,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data?.ok) {
+      return {
+        ok: true,
+        job: res.data.job as WaParticipantJob | undefined,
+        count: Number(res.data.count || params.participants.length),
+      };
+    }
+    return { ok: false, error: String(res.data?.error || res.error || 'Gagal menjadwalkan tambah peserta.') };
+  },
+
+  async waListParticipantJobs(
+    sessionId?: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; jobs: WaParticipantJob[]; error?: string }> {
+    const res = await this.postToGasIfEnabled('waListParticipantJobs', {
+      sessionId: sessionId || '',
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      const raw = Array.isArray(res.data.jobs) ? (res.data.jobs as Record<string, unknown>[]) : [];
+      const jobs: WaParticipantJob[] = raw.map((j) => ({
+        id: String(j.id || ''),
+        sessionId: String(j.sessionId || ''),
+        groupJid: String(j.groupJid || j.groupId || ''),
+        groupName: String(j.groupName || ''),
+        action: String(j.action || 'add'),
+        status: String(j.status || 'PENDING').toUpperCase(),
+        total: Number(j.total || 0),
+        processed: Number(j.processed || 0),
+        successCount: Number(j.successCount ?? j.added ?? 0),
+        failedCount: Number(j.failedCount ?? j.failed ?? 0),
+        createdAt: String(j.createdAt || ''),
+        updatedAt: String(j.updatedAt || ''),
+      }));
+      return { ok: true, jobs };
+    }
+    return { ok: false, jobs: [], error: String(res.data?.error || res.error || '') };
+  },
+
+  async waParticipantJobAction(params: {
+    id: string;
+    jobAction: 'pause' | 'resume' | 'cancel';
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('waParticipantJobAction', {
+      id: params.id,
+      jobAction: params.jobAction,
+      actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: params.actorName || 'Admin',
+      actorRole: params.actorRole || 'super_admin',
+    });
+    return { ok: Boolean(res.ok && res.data?.ok), error: String(res.data?.error || res.error || '') };
+  },
+
+  getCachedWaAdminPermissions(): WaAdminPermissionConfig | null {
+    try {
+      const raw = localStorage.getItem('sapadai_wa_admin_permissions_v1');
+      if (raw) return JSON.parse(raw) as WaAdminPermissionConfig;
+    } catch {
+      // ignore
+    }
+    return null;
+  },
+
+  async getWaAdminPermissions(actor?: {
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; config?: WaAdminPermissionConfig; error?: string }> {
+    const res = await this.postToGasIfEnabled('getWaAdminPermissions', {
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data?.config) {
+      const cfg = res.data.config as WaAdminPermissionConfig;
+      try {
+        localStorage.setItem('sapadai_wa_admin_permissions_v1', JSON.stringify(cfg));
+      } catch {
+        // ignore
+      }
+      return { ok: true, config: cfg };
+    }
+    return {
+      ok: false,
+      config: this.getCachedWaAdminPermissions() || undefined,
+      error: String(res.data?.error || res.error || ''),
+    };
+  },
+
+  async saveWaAdminPermissions(
+    config: WaAdminPermissionConfig,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; config?: WaAdminPermissionConfig; error?: string }> {
+    try {
+      localStorage.setItem('sapadai_wa_admin_permissions_v1', JSON.stringify(config));
+    } catch {
+      // ignore
+    }
+    const res = await this.postToGasIfEnabled('saveWaAdminPermissions', {
+      config,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data?.ok) {
+      const saved = (res.data.config || config) as WaAdminPermissionConfig;
+      try {
+        localStorage.setItem('sapadai_wa_admin_permissions_v1', JSON.stringify(saved));
+      } catch {
+        // ignore
+      }
+      return { ok: true, config: saved };
+    }
+    return { ok: false, error: String(res.data?.error || res.error || 'Gagal menyimpan hak akses WA Admin.') };
   },
 
   async waUploadAttachment(params: {
@@ -5403,8 +6501,10 @@ export const apiService = {
     actorId?: string;
     actorName?: string;
     actorRole?: string;
+    sessionId?: string;
   }): Promise<{ ok: boolean; groups: WaLiveGroupItem[]; error?: string }> {
     const res = await this.postToGasIfEnabled('waListGroups', {
+      sessionId: actor?.sessionId || '',
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Admin',
       actorRole: actor?.actorRole || 'super_admin',
@@ -5421,10 +6521,11 @@ export const apiService = {
 
   async waGetGroupDetail(
     groupJid: string,
-    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+    actor?: { actorId?: string; actorName?: string; actorRole?: string; sessionId?: string }
   ): Promise<{ ok: boolean; group?: WaLiveGroupItem; error?: string }> {
     const res = await this.postToGasIfEnabled('waGetGroupDetail', {
       groupJid: groupJid.trim(),
+      sessionId: actor?.sessionId || '',
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Admin',
       actorRole: actor?.actorRole || 'super_admin',
@@ -5440,10 +6541,11 @@ export const apiService = {
 
   async waGetGroupInviteLink(
     groupJid: string,
-    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+    actor?: { actorId?: string; actorName?: string; actorRole?: string; sessionId?: string }
   ): Promise<{ ok: boolean; inviteLink?: string; error?: string }> {
     const res = await this.postToGasIfEnabled('waGetGroupInviteLink', {
       groupJid: groupJid.trim(),
+      sessionId: actor?.sessionId || '',
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Admin',
       actorRole: actor?.actorRole || 'super_admin',
@@ -5461,6 +6563,7 @@ export const apiService = {
     name: string;
     description?: string;
     participants: string[];
+    sessionId?: string;
     actorId?: string;
     actorName?: string;
     actorRole?: string;
@@ -5469,6 +6572,7 @@ export const apiService = {
       name: params.name.trim(),
       description: (params.description || '').trim(),
       participants: params.participants.map((p) => normalizeWhatsApp(p)).filter(Boolean),
+      sessionId: params.sessionId || '',
       actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: params.actorName || 'Admin',
       actorRole: params.actorRole || 'super_admin',
@@ -5486,6 +6590,7 @@ export const apiService = {
     groupJid: string;
     participantAction: 'add' | 'remove' | 'promote' | 'demote';
     participants: string[];
+    sessionId?: string;
     actorId?: string;
     actorName?: string;
     actorRole?: string;
@@ -5498,6 +6603,7 @@ export const apiService = {
       groupJid: params.groupJid.trim(),
       participantAction: params.participantAction,
       participants: params.participants.map((p) => normalizeWhatsApp(p)).filter(Boolean),
+      sessionId: params.sessionId || '',
       actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: params.actorName || 'Admin',
       actorRole: params.actorRole || 'super_admin',
@@ -6122,6 +7228,202 @@ export const apiService = {
       ok: false,
       error: String((res.data && res.data.error) || res.error || 'Gagal menyinkronkan jadwal pengiriman otomatis.'),
     };
+  },
+
+  /* ==========================================================================
+     MOBILE APP (PWA) INSTALL TRACKING, POPUP BERANDA & PUSH NOTIFIKASI
+     ========================================================================== */
+
+  getCachedAppPushConfig(): AppPushPopupConfig {
+    try {
+      const raw = localStorage.getItem('sapadai_app_push_popup_cfg_v1');
+      if (raw) {
+        return { ...DEFAULT_APP_PUSH_POPUP_CONFIG, ...(JSON.parse(raw) as Partial<AppPushPopupConfig>) };
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_APP_PUSH_POPUP_CONFIG };
+  },
+
+  async getAppPushConfig(): Promise<{ ok: boolean; config: AppPushPopupConfig; error?: string }> {
+    const cached = this.getCachedAppPushConfig();
+    const res = await this.postToGasIfEnabled('getAppPushConfig', {});
+    if (res.ok && res.data && res.data.config) {
+      const cfg = { ...DEFAULT_APP_PUSH_POPUP_CONFIG, ...(res.data.config as Partial<AppPushPopupConfig>) };
+      try {
+        localStorage.setItem('sapadai_app_push_popup_cfg_v1', JSON.stringify(cfg));
+      } catch {
+        // ignore
+      }
+      return { ok: true, config: cfg };
+    }
+    return { ok: false, config: cached, error: res.error };
+  },
+
+  async saveAppPushConfig(
+    config: AppPushPopupConfig,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; config: AppPushPopupConfig; error?: string }> {
+    const merged = { ...DEFAULT_APP_PUSH_POPUP_CONFIG, ...config };
+    try {
+      localStorage.setItem('sapadai_app_push_popup_cfg_v1', JSON.stringify(merged));
+    } catch {
+      // ignore
+    }
+    const res = await this.postToGasIfEnabled('saveAppPushConfig', {
+      config: merged,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && res.data.config) {
+      const saved = { ...DEFAULT_APP_PUSH_POPUP_CONFIG, ...(res.data.config as Partial<AppPushPopupConfig>) };
+      try {
+        localStorage.setItem('sapadai_app_push_popup_cfg_v1', JSON.stringify(saved));
+      } catch {
+        // ignore
+      }
+      return { ok: true, config: saved };
+    }
+    return {
+      ok: false,
+      config: merged,
+      error: String((res.data && res.data.error) || res.error || 'Gagal menyimpan pengaturan pop-up aplikasi.'),
+    };
+  },
+
+  async reportUserAppDeviceStatus(payload: {
+    userId: string;
+    namaLengkap: string;
+    role: string;
+    gender: string;
+    isStandalone: boolean;
+    installedApp: boolean;
+    isMobileDevice: boolean;
+    loggedInViaMobileApp: boolean;
+    isLoginEvent?: boolean;
+    platform: string;
+    notificationPermission: string;
+    userAgentShort?: string;
+    appBuildId?: string;
+  }): Promise<{ ok: boolean; item?: AppDeviceStatusItem; error?: string }> {
+    const res = await this.postToGasIfEnabled('reportUserAppDeviceStatus', payload);
+    if (res.ok && res.data) {
+      return { ok: true, item: res.data.item as AppDeviceStatusItem | undefined };
+    }
+    return { ok: false, error: res.error };
+  },
+
+  async listAppDeviceStatus(actor?: {
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; items: AppDeviceStatusItem[]; error?: string }> {
+    const res = await this.postToGasIfEnabled('listAppDeviceStatus', {
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && Array.isArray(res.data.items)) {
+      return { ok: true, items: res.data.items as AppDeviceStatusItem[] };
+    }
+    return {
+      ok: false,
+      items: [],
+      error: String((res.data && res.data.error) || res.error || 'Gagal memuat status instalasi aplikasi.'),
+    };
+  },
+
+  async createPushNotification(
+    payload: {
+      title: string;
+      body: string;
+      priority: 'normal' | 'penting' | 'mendesak';
+      targetMenu: string;
+      targetType: 'all' | 'kelompok' | 'provinsi' | 'person';
+      targetSummary: string;
+      targetUserIds: string[];
+      recipientCount: number;
+    },
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; notification?: PushNotificationCampaign; error?: string }> {
+    const res = await this.postToGasIfEnabled('createPushNotification', {
+      ...payload,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && res.data.notification) {
+      return { ok: true, notification: res.data.notification as PushNotificationCampaign };
+    }
+    return {
+      ok: false,
+      error: String((res.data && res.data.error) || res.error || 'Gagal mengirim push notifikasi.'),
+    };
+  },
+
+  async listPushNotifications(actor?: {
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{ ok: boolean; items: PushNotificationCampaign[]; error?: string }> {
+    const res = await this.postToGasIfEnabled('listPushNotifications', {
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && Array.isArray(res.data.items)) {
+      return { ok: true, items: res.data.items as PushNotificationCampaign[] };
+    }
+    return {
+      ok: false,
+      items: [],
+      error: String((res.data && res.data.error) || res.error || 'Gagal memuat riwayat push notifikasi.'),
+    };
+  },
+
+  async deletePushNotification(
+    id: string,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; error?: string }> {
+    const res = await this.postToGasIfEnabled('deletePushNotification', {
+      id,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok) return { ok: true };
+    return {
+      ok: false,
+      error: String((res.data && res.data.error) || res.error || 'Gagal menghapus push notifikasi.'),
+    };
+  },
+
+  async getMyPushNotifications(
+    userId: string
+  ): Promise<{ ok: boolean; items: UserPushNotificationItem[]; unreadCount: number; error?: string }> {
+    const res = await this.postToGasIfEnabled('getMyPushNotifications', { userId });
+    if (res.ok && res.data && Array.isArray(res.data.items)) {
+      return {
+        ok: true,
+        items: res.data.items as UserPushNotificationItem[],
+        unreadCount: Number(res.data.unreadCount || 0),
+      };
+    }
+    return { ok: false, items: [], unreadCount: 0, error: res.error };
+  },
+
+  async markPushNotificationRead(params: {
+    userId: string;
+    notificationId?: string;
+    markAll?: boolean;
+  }): Promise<{ ok: boolean; updated?: number; error?: string }> {
+    const res = await this.postToGasIfEnabled('markPushNotificationRead', params);
+    if (res.ok) {
+      return { ok: true, updated: Number(res.data?.updated || 0) };
+    }
+    return { ok: false, error: res.error };
   },
 };
 

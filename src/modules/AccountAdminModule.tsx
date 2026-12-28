@@ -43,6 +43,8 @@ import type {
   WaGatewaySettings,
 } from '../types/sapadai';
 import { normalizeWhatsApp, roleLabel } from '../utils/formatters';
+import { WaNumberValidatorInline } from '../components/WaNumberValidatedField';
+import { validateWaNumberActive } from '../utils/waNumberValidation';
 
 interface AccountAdminModuleProps {
   allUsers: UserAccount[];
@@ -497,6 +499,12 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
       return;
     }
     setSaveState('saving');
+    const waCheck = await validateWaNumberActive(normWa);
+    if (!waCheck.okToProceed) {
+      setSaveState('idle');
+      onToast(`Nomor WhatsApp tidak valid / tidak aktif: ${waCheck.message}`);
+      return;
+    }
     const res = await apiService.adminUpdateAccount({
       id: editingRow.id,
       nama: editingRow.nama,
@@ -1384,6 +1392,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                 className="input-field w-full px-3.5 py-2.5 font-mono-code tabular-nums"
                 required
               />
+              <WaNumberValidatorInline phone={editWa} compact />
             </div>
 
             <div>

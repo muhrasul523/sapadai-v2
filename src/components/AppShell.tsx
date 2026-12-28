@@ -5,6 +5,7 @@ import {
   ArrowLeft,
   ArrowLeftRight,
   Banknote,
+  BellRing,
   BookOpenText,
   Building2,
   CalendarClock,
@@ -52,9 +53,11 @@ import type {
   ToggleStyleId,
   UiExperienceConfig,
   UserAccount,
+  UserPushNotificationItem,
   UserRole,
 } from '../types/sapadai';
 import { BrandMark, SyariAvatar } from './BrandMark';
+import { NotificationBellDropdown } from './NotificationBellDropdown';
 import { MobileInstallBanner, PWAInstallControl } from './PWAInstallControl';
 import { ThemeControls } from './ThemeControls';
 import { formatNumberId, getWhatsAppUrl } from '../utils/formatters';
@@ -126,6 +129,13 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     label: 'WhatsApp',
     icon: MessageCircle,
     roles: ['super_admin'],
+    groupId: 'utama',
+  },
+  {
+    key: 'push_notifikasi',
+    label: 'Push Notifikasi',
+    icon: BellRing,
+    roles: ['super_admin', 'admin', 'admin_muslimah'],
     groupId: 'utama',
   },
   {
@@ -319,6 +329,14 @@ interface AppShellProps {
   onChangeKelompokFilter?: (val: string) => void;
   totalRoleScopedCount?: number;
   filteredScopedCount?: number;
+  canAccessWhatsAppHub?: boolean;
+  pushNotifications?: UserPushNotificationItem[];
+  pushUnreadCount?: number;
+  loadingPushNotifications?: boolean;
+  onRefreshPushNotifications?: () => void;
+  onMarkPushRead?: (id: string) => void;
+  onMarkAllPushRead?: () => void;
+  onOpenAppInstallPopup?: () => void;
   children: React.ReactNode;
 }
 
@@ -371,6 +389,14 @@ export const AppShell: React.FC<AppShellProps> = ({
   onChangeKelompokFilter,
   totalRoleScopedCount = 0,
   filteredScopedCount = 0,
+  canAccessWhatsAppHub,
+  pushNotifications = [],
+  pushUnreadCount = 0,
+  loadingPushNotifications = false,
+  onRefreshPushNotifications,
+  onMarkPushRead,
+  onMarkAllPushRead,
+  onOpenAppInstallPopup,
   children,
 }) => {
   const [collapsed, setCollapsed] = useState(false);
@@ -419,9 +445,18 @@ export const AppShell: React.FC<AppShellProps> = ({
     return () => document.removeEventListener('mousedown', close);
   }, []);
 
+  const allowWaMenu =
+    canAccessWhatsAppHub !== undefined ? canAccessWhatsAppHub : role === 'super_admin';
+
   const visibleItems = useMemo(
-    () => SIDEBAR_NAV_ITEMS.filter((item) => item.roles.includes(role)),
-    [role]
+    () =>
+      SIDEBAR_NAV_ITEMS.filter((item) => {
+        if (item.key === 'whatsapp_hub') {
+          return allowWaMenu;
+        }
+        return item.roles.includes(role);
+      }),
+    [role, allowWaMenu]
   );
 
   // Urutan kategori & sub-menu SELALU TETAP sesuai SIDEBAR_GROUP_DEFS & SIDEBAR_NAV_ITEMS
@@ -1069,6 +1104,19 @@ export const AppShell: React.FC<AppShellProps> = ({
               uiConfig={uiConfig}
               activeToggleStyle={activeToggleStyle}
             />
+
+            {onRefreshPushNotifications && onMarkPushRead && onMarkAllPushRead && onOpenAppInstallPopup && (
+              <NotificationBellDropdown
+                items={pushNotifications}
+                unreadCount={pushUnreadCount}
+                loading={loadingPushNotifications}
+                onRefresh={onRefreshPushNotifications}
+                onMarkRead={onMarkPushRead}
+                onMarkAllRead={onMarkAllPushRead}
+                onNavigateMenu={onSelectMenu}
+                onOpenInstallPopup={onOpenAppInstallPopup}
+              />
+            )}
 
             {/* Account & Instant Multi-Role Dropdown */}
             <div className="relative" ref={roleMenuRef}>

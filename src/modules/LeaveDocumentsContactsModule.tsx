@@ -43,6 +43,8 @@ import {
   getWhatsAppUrl,
   normalizeWhatsApp,
 } from '../utils/formatters';
+import { WaNumberValidatorInline } from '../components/WaNumberValidatedField';
+import { validateWaNumberActive } from '../utils/waNumberValidation';
 import { StatusText } from './DashboardModule';
 
 /* ============================================================================
@@ -2333,6 +2335,12 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
 
     setContactSaveState('saving');
     try {
+      const waCheck = await validateWaNumberActive(cleanWa);
+      if (!waCheck.okToProceed) {
+        setContactSaveState('idle');
+        onToast(`Nomor WhatsApp Narahubung tidak aktif: ${waCheck.message}`);
+        return;
+      }
       await onSaveContact({
         ...editing,
         nama: cleanName,
@@ -2905,6 +2913,7 @@ export const ContactsModuleView: React.FC<ContactsModuleProps> = ({
                   Format tersimpan: {normalizeWhatsApp(editing.whatsapp)}
                 </p>
               )}
+              <WaNumberValidatorInline phone={editing.whatsapp} compact />
             </div>
 
             <div>

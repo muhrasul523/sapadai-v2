@@ -10,14 +10,17 @@ import {
   EyeOff,
   HeartHandshake,
   Layers,
+  Lock,
   MapPin,
   RefreshCw,
   RotateCcw,
   Save,
   Search,
   ShieldAlert,
+  ShieldCheck,
   SlidersHorizontal,
   Sparkles,
+  Unlock,
   Wallet,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
@@ -91,9 +94,9 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
   onRefreshAmanah,
   onToast,
 }) => {
-  const [activeTab, setActiveTab] = useState<'nilai_kinerja' | 'karya_unggulan' | 'tarif_kafalah'>(
-    'nilai_kinerja'
-  );
+  const [activeTab, setActiveTab] = useState<
+    'nilai_kinerja' | 'karya_unggulan' | 'tarif_kafalah' | 'aturan_umum'
+  >('nilai_kinerja');
   const [draft, setDraft] = useState<KinerjaScoringConfig>(() =>
     normalizeKinerjaScoringConfig(config)
   );
@@ -769,8 +772,8 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
         </div>
       )}
 
-      {/* 3 Bagian Terpisah — Tab Switcher */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-3">
+      {/* 4 Bagian Terpisah — Tab Switcher */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
         <button
           type="button"
           onClick={() => setActiveTab('nilai_kinerja')}
@@ -897,6 +900,49 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
           </div>
           <p className="text-[11px] mt-2 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
             Atur Kafalah Pokok, Pengali Tunjangan Kinerja, Tunjangan Keluarga (Istri/Anak), Amanah, dan Wilayah.
+          </p>
+        </button>
+
+        <button
+          type="button"
+          onClick={() => setActiveTab('aturan_umum')}
+          className={`surface-card p-4 text-left transition-all cursor-pointer border-2 ${
+            activeTab === 'aturan_umum' ? 'shadow-md' : 'opacity-80 hover:opacity-100'
+          }`}
+          style={{
+            borderColor: activeTab === 'aturan_umum' ? '#2563eb' : 'var(--border-subtle)',
+            backgroundColor: activeTab === 'aturan_umum' ? 'rgba(37,99,235,0.09)' : 'var(--bg-surface)',
+          }}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <span
+                className="h-9 w-9 rounded-xl flex items-center justify-center shrink-0"
+                style={{
+                  backgroundColor: activeTab === 'aturan_umum' ? '#2563eb' : 'var(--bg-surface-muted)',
+                  color: activeTab === 'aturan_umum' ? '#ffffff' : 'var(--text-secondary)',
+                }}
+              >
+                <ShieldCheck className="h-4.5 w-4.5" />
+              </span>
+              <div className="min-w-0">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-blue-700 dark:text-blue-400 truncate">
+                  Bagian 4 · Kebijakan
+                </div>
+                <div className="text-sm font-extrabold truncate" style={{ color: 'var(--text-primary)' }}>
+                  Aturan Kinerja &amp; Kafalah
+                </div>
+              </div>
+            </div>
+            <span
+              className="rounded-full px-2.5 py-0.5 text-[11px] font-extrabold shrink-0"
+              style={{ backgroundColor: 'var(--bg-surface)', color: '#1d4ed8' }}
+            >
+              3 Aturan
+            </span>
+          </div>
+          <p className="text-[11px] mt-2 leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+            Wajib verifikasi laporan, visibilitas rincian kafalah di akun Dai/Daiyah, dan batas maksimal kafalah bulanan.
           </p>
         </button>
       </div>
@@ -2082,6 +2128,158 @@ export const BobotKinerjaModule: React.FC<BobotKinerjaModuleProps> = ({
               </div>
             )}
           </section>
+        </div>
+      )}
+
+      {/* =====================================================================
+          BAGIAN 4: ATURAN UMUM KINERJA & KAFALAH (PINDAHAN DARI PENGATURAN SISTEM)
+         ===================================================================== */}
+      {activeTab === 'aturan_umum' && (
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            {/* Aturan Wajib Verifikasi Laporan */}
+            <div className="surface-card p-4 sm:p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                  <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                    Wajib Verifikasi Laporan
+                  </h2>
+                </div>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  Jika aktif, laporan yang <strong>belum diverifikasi (Diterima)</strong> tidak akan menampilkan <strong>Nilai Kinerja</strong> maupun <strong>Nilai Kafalah</strong> di seluruh menu.
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                  Status:{' '}
+                  <strong style={{ color: draft.kafalahTariff.requireVerifiedForNilaiAndKafalah ? '#047857' : 'var(--text-primary)' }}>
+                    {draft.kafalahTariff.requireVerifiedForNilaiAndKafalah ? 'Aktif (Wajib Diterima)' : 'Nonaktif'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      kafalahTariff: {
+                        ...prev.kafalahTariff,
+                        requireVerifiedForNilaiAndKafalah: !prev.kafalahTariff.requireVerifiedForNilaiAndKafalah,
+                      },
+                    }))
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer transition whitespace-nowrap disabled:opacity-60 ${
+                    draft.kafalahTariff.requireVerifiedForNilaiAndKafalah
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600'
+                  }`}
+                >
+                  {draft.kafalahTariff.requireVerifiedForNilaiAndKafalah ? (
+                    <Lock className="h-3.5 w-3.5" />
+                  ) : (
+                    <Unlock className="h-3.5 w-3.5" />
+                  )}
+                  <span>{draft.kafalahTariff.requireVerifiedForNilaiAndKafalah ? 'Aktif' : 'Aktifkan'}</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Visibilitas Rincian Kafalah di Akun Dai / Daiyah */}
+            <div className="surface-card p-4 sm:p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-1.5">
+                <div className="flex items-center gap-2">
+                  {draft.kafalahTariff.showRincianKafalahToDai ? (
+                    <Eye className="h-4 w-4 shrink-0 text-emerald-600" />
+                  ) : (
+                    <EyeOff className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                  )}
+                  <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                    Rincian Kafalah di Akun Dai / Daiyah
+                  </h2>
+                </div>
+                <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                  Jika disembunyikan, Dai/Daiyah hanya melihat Total Kafalah, Tanggungan DPW/DPD, Persaudaraan, Tanggungan Lajnah Dai, serta status penyaluran.
+                </p>
+              </div>
+              <div className="flex items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                  Status:{' '}
+                  <strong style={{ color: draft.kafalahTariff.showRincianKafalahToDai ? '#047857' : 'var(--text-primary)' }}>
+                    {draft.kafalahTariff.showRincianKafalahToDai ? 'Tampil ke Dai' : 'Disembunyikan'}
+                  </strong>
+                </span>
+                <button
+                  type="button"
+                  disabled={isSaving}
+                  onClick={() =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      kafalahTariff: {
+                        ...prev.kafalahTariff,
+                        showRincianKafalahToDai: !prev.kafalahTariff.showRincianKafalahToDai,
+                      },
+                    }))
+                  }
+                  className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer transition whitespace-nowrap disabled:opacity-60 ${
+                    draft.kafalahTariff.showRincianKafalahToDai
+                      ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
+                      : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600'
+                  }`}
+                >
+                  {draft.kafalahTariff.showRincianKafalahToDai ? (
+                    <Eye className="h-3.5 w-3.5" />
+                  ) : (
+                    <EyeOff className="h-3.5 w-3.5" />
+                  )}
+                  <span>{draft.kafalahTariff.showRincianKafalahToDai ? 'Tampil' : 'Tampilkan'}</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {/* Batas Maksimal Kafalah Bulanan */}
+          <div className="surface-card p-4 sm:p-5 space-y-3">
+            <div className="space-y-1">
+              <div className="flex items-center gap-2">
+                <Wallet className="h-4 w-4 shrink-0 text-amber-600" />
+                <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                  Batasan Maksimal Kafalah Bulanan
+                </h2>
+              </div>
+              <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                Plafon tertinggi kafalah per bulan sebelum potongan izin. Isi <code>0</code> untuk tanpa batasan. Setelah mengubah pengaturan di tab ini, tekan <strong>Simpan Pengaturan</strong> di atas atau bawah halaman.
+              </p>
+            </div>
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 max-w-md">
+              <div className="relative flex-1">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
+                  Rp
+                </span>
+                <NumericInput
+                  min={0}
+                  emptyFallback={0}
+                  formatThousands
+                  value={draft.kafalahTariff.batasMaksimalKafalahRp ?? 0}
+                  onValueChange={(val) =>
+                    setDraft((prev) => ({
+                      ...prev,
+                      kafalahTariff: {
+                        ...prev.kafalahTariff,
+                        batasMaksimalKafalahRp: Math.max(0, Math.round(val)),
+                      },
+                    }))
+                  }
+                  className="input-field w-full pl-9 pr-3 py-2 text-sm font-extrabold tabular-nums"
+                />
+              </div>
+              <span className="text-xs font-semibold shrink-0" style={{ color: 'var(--text-muted)' }}>
+                {(draft.kafalahTariff.batasMaksimalKafalahRp ?? 0) > 0
+                  ? `Aktif: ${formatCurrencyId(draft.kafalahTariff.batasMaksimalKafalahRp ?? 0)}`
+                  : 'Tanpa batasan'}
+              </span>
+            </div>
+          </div>
         </div>
       )}
 

@@ -24,13 +24,11 @@ import {
   Save,
   Send,
   ShieldCheck,
-  Sliders,
   Smartphone,
   Sparkles,
   Trash2,
   Unlock,
   Upload,
-  Wallet,
   Wifi,
   Wrench,
   XCircle,
@@ -86,9 +84,8 @@ import type {
   FontStyleId,
   WaGatewaySettings,
 } from '../types/sapadai';
-import { downloadTextFile, formatNumberId, formatRupiah } from '../utils/formatters';
+import { downloadTextFile } from '../utils/formatters';
 import { extractDriveFolderIdFromUrl } from '../utils/kinerjaHelpers';
-import { DEFAULT_KAFALAH_TARIFF_CONFIG } from '../utils/kinerjaScoring';
 import { DEFAULT_UI_EXPERIENCE_CONFIG } from '../utils/uiExperience';
 
 interface BackendConfigModuleProps {
@@ -129,9 +126,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   openMaintenanceTabNonce = 0,
   onPreviewTheme,
   onPreviewFont,
-  scoringConfig,
-  onSaveScoringConfig,
-  savingScoringConfig = false,
   onNavigate,
   onUpdateSuite,
   onReloadData,
@@ -151,26 +145,12 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     setDraftBranding({ ...DEFAULT_BRANDING, ...branding });
   }, [branding]);
 
-  // Operational settings drafts (Kinerja & Kafalah)
-  const effectiveTariff = {
-    ...DEFAULT_KAFALAH_TARIFF_CONFIG,
-    ...(scoringConfig?.kafalahTariff || {}),
-  };
-  const [capInput, setCapInput] = useState<string>(() =>
-    String(effectiveTariff.batasMaksimalKafalahRp ?? 3500000)
-  );
-  const [savingCap, setSavingCap] = useState(false);
-  const [togglingRule, setTogglingRule] = useState<'verif' | 'rincian' | null>(null);
-
-  useEffect(() => {
-    if (scoringConfig?.kafalahTariff) {
-      setCapInput(String(scoringConfig.kafalahTariff.batasMaksimalKafalahRp ?? 3500000));
-    }
-  }, [scoringConfig?.kafalahTariff?.batasMaksimalKafalahRp]);
-
   const [gateway, setGateway] = useState<WaGatewaySettings>(() => ({
     ...suite.gateway,
-    wapisenderBaseUrl: suite.gateway.wapisenderBaseUrl || 'https://wapisender.id/api',
+    wapisenderBaseUrl:
+      suite.gateway.wapisenderBaseUrl && !suite.gateway.wapisenderBaseUrl.includes('wapisender.id')
+        ? suite.gateway.wapisenderBaseUrl
+        : 'https://api.wa.wadahdigital.web.id',
     wapisenderApiKey: suite.gateway.wapisenderApiKey || '',
     wapisenderDeviceKey: suite.gateway.wapisenderDeviceKey || '',
     emailNotificationEnabled: suite.gateway.emailNotificationEnabled ?? true,
@@ -183,7 +163,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
   }));
 
   const [activeTab, setActiveTab] = useState<
-    | 'kinerja_kafalah'
     | 'maintenance'
     | 'ui_experience'
     | 'branding'
@@ -191,7 +170,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     | 'backend'
     | 'notifications'
     | 'codegs'
-  >('kinerja_kafalah');
+  >('maintenance');
 
   // Super Admin: Pengaturan Mode Pemeliharaan (Maintenance Mode)
   const [draftMaintenance, setDraftMaintenance] = useState<MaintenanceConfig>(() =>
@@ -464,8 +443,8 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
 
       const safeGatewayForClient: WaGatewaySettings = {
         ...gateway,
-        wapisenderBaseUrl: (gateway.wapisenderBaseUrl || 'https://wapisender.id/api').trim(),
-        // Jangan pernah simpan API Key asli di state/localStorage browser
+        wapisenderBaseUrl: (gateway.wapisenderBaseUrl || 'https://api.wa.wadahdigital.web.id').trim(),
+        // Jangan pernah simpan Token API asli di state/localStorage browser
         wapisenderApiKey: '',
         wapisenderApiKeyMasked: masked,
         wapisenderDeviceKey: (gateway.wapisenderDeviceKey || '').trim(),
@@ -494,7 +473,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
           gateway: { ...prev.gateway, ...safeGatewayForClient },
         }));
         flashSaved(setNotifSaveState);
-        onToast('Pengaturan Wapisender & Email resmi tersimpan aman di Script Properties server Code.gs.');
+        onToast('Pengaturan WAGate & Email resmi tersimpan aman di Script Properties server Code.gs.');
       } else {
         setNotifSaveState('idle');
         onToast('Isi URL Web App GAS di tab Backend & Data Live untuk menyimpan ke server.');
@@ -673,79 +652,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
     }
   };
 
-  const handleToggleRequireVerified = async () => {
-    if (!scoringConfig || !onSaveScoringConfig) return;
-    const nextVal = !Boolean(effectiveTariff.requireVerifiedForNilaiAndKafalah);
-    setTogglingRule('verif');
-    try {
-      const ok = await onSaveScoringConfig({
-        ...scoringConfig,
-        kafalahTariff: {
-          ...effectiveTariff,
-          requireVerifiedForNilaiAndKafalah: nextVal,
-        },
-      });
-      if (ok) {
-        onToast(
-          nextVal
-            ? 'Aturan Wajib Verifikasi aktif: laporan belum diverifikasi tidak menampilkan Nilai & Kafalah.'
-            : 'Aturan Wajib Verifikasi dimatikan: nilai sementara tetap tampil meski belum diverifikasi.'
-        );
-      }
-    } finally {
-      setTogglingRule(null);
-    }
-  };
-
-  const handleToggleShowRincian = async () => {
-    if (!scoringConfig || !onSaveScoringConfig) return;
-    const nextVal = !Boolean(effectiveTariff.showRincianKafalahToDai);
-    setTogglingRule('rincian');
-    try {
-      const ok = await onSaveScoringConfig({
-        ...scoringConfig,
-        kafalahTariff: {
-          ...effectiveTariff,
-          showRincianKafalahToDai: nextVal,
-        },
-      });
-      if (ok) {
-        onToast(
-          nextVal
-            ? 'Rincian komponen kafalah sekarang ditampilkan di akun Dai / Daiyah.'
-            : 'Rincian komponen kafalah disembunyikan di akun Dai / Daiyah.'
-        );
-      }
-    } finally {
-      setTogglingRule(null);
-    }
-  };
-
-  const handleSaveCap = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!scoringConfig || !onSaveScoringConfig) return;
-    const parsed = Math.max(0, Math.round(Number(String(capInput).replace(/[^\d]/g, '')) || 0));
-    setSavingCap(true);
-    try {
-      const ok = await onSaveScoringConfig({
-        ...scoringConfig,
-        kafalahTariff: {
-          ...effectiveTariff,
-          batasMaksimalKafalahRp: parsed,
-        },
-      });
-      if (ok) {
-        onToast(
-          parsed > 0
-            ? `Batas maksimal kafalah disimpan: ${formatRupiah(parsed)}.`
-            : 'Batas maksimal kafalah dinonaktifkan (tanpa batas).'
-        );
-      }
-    } finally {
-      setSavingCap(false);
-    }
-  };
-
   const inputStyle = {
     backgroundColor: 'var(--bg-surface-muted)',
     borderColor: 'var(--border-subtle)',
@@ -764,7 +670,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
             Pengaturan Sistem
           </h1>
           <p className="mt-0.5 text-xs sm:text-sm" style={{ color: 'var(--text-secondary)' }}>
-            Pusat pengaturan sistem: aturan Kinerja &amp; Kafalah, Tampilan/PWA, Folder Drive, Gateway WA &amp; Email, dan <span className="font-mono-code font-semibold">Code.gs</span>. (Pengaturan Tanggungan ada di menu Tanggungan Kafalah &amp; Pengaturan Perizinan ada di menu Perizinan.)
+            Pusat pengaturan aplikasi: Mode Pemeliharaan, Tampilan &amp; Identitas, Folder Drive, Koneksi Layanan, Gateway WAGate &amp; Email, serta <span className="font-mono-code font-semibold">Code.gs</span>. (Aturan Kinerja &amp; Kafalah ada di menu Bobot &amp; Level Kinerja.)
           </p>
         </div>
 
@@ -784,7 +690,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         </span>
       </div>
 
-      {/* Category Tabs — Grouped Operational & System Settings */}
+      {/* Category Tabs — Focused strictly on Application & System Settings */}
       <div
         className="flex flex-wrap items-center gap-1 p-1 rounded-xl border max-w-full"
         style={{
@@ -793,7 +699,6 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         }}
       >
         {[
-          { id: 'kinerja_kafalah' as const, label: 'Kinerja & Kafalah', icon: Wallet },
           { id: 'maintenance' as const, label: 'Mode Pemeliharaan', icon: Wrench, badge: isMaintenanceEffectiveActive(maintenanceConfig) ? 'AKTIF' : undefined },
           { id: 'ui_experience' as const, label: 'Tema, Font & Efek Tampilan', icon: Sparkles },
           { id: 'branding' as const, label: 'Identitas & Logo', icon: Palette },
@@ -1203,156 +1108,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
           />
         )}
 
-        {/* ================================================================
-            TAB 1: PENGATURAN KINERJA & KAFALAH (TERPUSAT)
-            ================================================================ */}
-        {activeTab === 'kinerja_kafalah' && (
-          <div className="space-y-4">
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Aturan Wajib Verifikasi Laporan */}
-              <div className="surface-card p-4 sm:p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                    <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                      Wajib Verifikasi Laporan
-                    </h2>
-                  </div>
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                    Jika aktif, laporan yang <strong>belum diverifikasi (Diterima)</strong> tidak akan menampilkan <strong>Nilai Kinerja</strong> maupun <strong>Nilai Kafalah</strong> di seluruh menu.
-                  </p>
-                </div>
-                <div className="flex items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                    Status: <strong style={{ color: effectiveTariff.requireVerifiedForNilaiAndKafalah ? '#047857' : 'var(--text-primary)' }}>
-                      {effectiveTariff.requireVerifiedForNilaiAndKafalah ? 'Aktif (Wajib Diterima)' : 'Nonaktif'}
-                    </strong>
-                  </span>
-                  <button
-                    type="button"
-                    disabled={savingScoringConfig || togglingRule === 'verif' || !onSaveScoringConfig}
-                    onClick={handleToggleRequireVerified}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer transition whitespace-nowrap disabled:opacity-60 ${
-                      effectiveTariff.requireVerifiedForNilaiAndKafalah
-                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600'
-                    }`}
-                  >
-                    {effectiveTariff.requireVerifiedForNilaiAndKafalah ? <Lock className="h-3.5 w-3.5" /> : <Unlock className="h-3.5 w-3.5" />}
-                    <span>{togglingRule === 'verif' ? 'Menyimpan...' : effectiveTariff.requireVerifiedForNilaiAndKafalah ? 'Aktif' : 'Aktifkan'}</span>
-                  </button>
-                </div>
-              </div>
-
-              {/* Visibilitas Rincian Kafalah di Akun Dai / Daiyah */}
-              <div className="surface-card p-4 sm:p-5 flex flex-col justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    {effectiveTariff.showRincianKafalahToDai ? (
-                      <Eye className="h-4 w-4 shrink-0 text-emerald-600" />
-                    ) : (
-                      <EyeOff className="h-4 w-4 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                    )}
-                    <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                      Rincian Kafalah di Akun Dai / Daiyah
-                    </h2>
-                  </div>
-                  <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
-                    Jika disembunyikan, Dai/Daiyah hanya melihat Total Kafalah, Tanggungan DPW/DPD, Persaudaraan, Tanggungan Lajnah Dai, serta status penyaluran.
-                  </p>
-                </div>
-                <div className="flex items-center justify-between gap-3 pt-3 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
-                  <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                    Status: <strong style={{ color: effectiveTariff.showRincianKafalahToDai ? '#047857' : 'var(--text-primary)' }}>
-                      {effectiveTariff.showRincianKafalahToDai ? 'Tampil ke Dai' : 'Disembunyikan'}
-                    </strong>
-                  </span>
-                  <button
-                    type="button"
-                    disabled={savingScoringConfig || togglingRule === 'rincian' || !onSaveScoringConfig}
-                    onClick={handleToggleShowRincian}
-                    className={`inline-flex items-center gap-1.5 rounded-xl border px-3.5 py-2 text-xs font-bold cursor-pointer transition whitespace-nowrap disabled:opacity-60 ${
-                      effectiveTariff.showRincianKafalahToDai
-                        ? 'bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-700'
-                        : 'bg-white dark:bg-slate-800 hover:bg-slate-50 dark:hover:bg-slate-700 text-slate-800 dark:text-slate-100 border-slate-300 dark:border-slate-600'
-                    }`}
-                  >
-                    {effectiveTariff.showRincianKafalahToDai ? <Eye className="h-3.5 w-3.5" /> : <EyeOff className="h-3.5 w-3.5" />}
-                    <span>{togglingRule === 'rincian' ? 'Menyimpan...' : effectiveTariff.showRincianKafalahToDai ? 'Tampil' : 'Tampilkan'}</span>
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              {/* Batas Maksimal Kafalah */}
-              <form onSubmit={handleSaveCap} className="surface-card p-4 sm:p-5 space-y-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Wallet className="h-4 w-4 shrink-0 text-amber-600" />
-                    <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                      Batasan Maksimal Kafalah Bulanan
-                    </h2>
-                  </div>
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    Plafon tertinggi kafalah per bulan sebelum potongan izin. Isi <code>0</code> untuk tanpa batasan.
-                  </p>
-                </div>
-                <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-2">
-                  <div className="relative flex-1">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-xs font-bold" style={{ color: 'var(--text-muted)' }}>
-                      Rp
-                    </span>
-                    <input
-                      type="text"
-                      inputMode="numeric"
-                      value={formatNumberId(Number(String(capInput).replace(/[^\d]/g, '')) || 0)}
-                      onChange={(e) => setCapInput(e.target.value.replace(/[^\d]/g, ''))}
-                      className="input-field w-full pl-9 pr-3 py-2 text-xs font-bold tabular-nums"
-                    />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={savingCap || savingScoringConfig || !onSaveScoringConfig}
-                    className="btn-primary inline-flex items-center justify-center gap-1.5 rounded-xl px-4 py-2 text-xs font-bold cursor-pointer whitespace-nowrap disabled:opacity-60"
-                  >
-                    <Save className="h-3.5 w-3.5" />
-                    <span>{savingCap ? 'Menyimpan...' : 'Simpan Batas'}</span>
-                  </button>
-                </div>
-              </form>
-
-              {/* Shortcut ke Bobot & Tarif Lengkap */}
-              <div className="surface-card p-4 sm:p-5 flex flex-col justify-between gap-3">
-                <div className="space-y-1">
-                  <div className="flex items-center gap-2">
-                    <Sliders className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-                    <h2 className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                      Bobot, Level, Bonus KUD &amp; Tarif Lengkap
-                    </h2>
-                  </div>
-                  <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                    Atur bobot indikator kinerja, 4 level kinerja, kafalah pokok, tarif per poin, bonus KUD, tunjangan amanah, wilayah (38+ provinsi), dan keluarga.
-                  </p>
-                </div>
-                {onNavigate && (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onNavigate('bobot_kinerja')}
-                      className="btn-secondary inline-flex items-center gap-1.5 text-xs font-bold"
-                    >
-                      <span>Buka Bobot &amp; Tarif Kafalah</span>
-                      <ArrowRight className="h-3.5 w-3.5" />
-                    </button>
-                  </div>
-                )}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Tab Tanggungan dipindahkan ke menu Tanggungan Kafalah & Tab Perizinan dipindahkan ke menu Perizinan */}
+        {/* Tab Kinerja & Kafalah dipindahkan ke menu Bobot & Level Kinerja, Tab Tanggungan ke menu Tanggungan Kafalah, & Tab Perizinan ke menu Perizinan */}
 
         {/* ================================================================
             TAB DRIVE: KELOLA FOLDER PENYIMPANAN GOOGLE DRIVE (SUPER ADMIN)
@@ -2327,47 +2083,51 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
 
             <form onSubmit={handleSaveNotifications} className="space-y-5">
               <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-                {/* Card A: Wapisender WA Gateway */}
+                {/* Card A: WAGate WA Gateway */}
                 <div className="surface-card p-5 space-y-4">
                   <div className="flex items-center gap-2">
-                    <MessageCircle className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+                    <MessageCircle className="h-4 w-4 text-[#00a884]" />
                     <div>
                       <h2 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                        1. Gateway WhatsApp (Wapisender)
+                        1. Gateway WhatsApp (WAGate API)
                       </h2>
                       <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        API Key &amp; Device Key dikirim dalam JSON body Wapisender dan disinkronkan ke Script Properties GAS.
+                        Token Aplikasi / Perangkat dikirim via header <span className="font-mono-code">Authorization: Bearer</span> dan disimpan aman di Script Properties GAS.
                       </p>
                     </div>
                   </div>
 
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Base URL Wapisender
+                      Base URL Server WAGate
                     </label>
                     <input
                       type="url"
                       value={gateway.wapisenderBaseUrl}
                       onChange={(e) => setGateway((g) => ({ ...g, wapisenderBaseUrl: e.target.value }))}
-                      placeholder="https://wapisender.id/api"
+                      placeholder="https://api.wa.wadahdigital.web.id"
                       className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
                       style={inputStyle}
                     />
                     <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      Standar resmi Wapisender: <span className="font-mono-code">https://wapisender.id/api</span> (endpoint kirim pesan teks: <span className="font-mono-code">/message/send</span>).
+                      Server resmi WAGate: <span className="font-mono-code">https://api.wa.wadahdigital.web.id</span>
                     </p>
                   </div>
 
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      API Key Wapisender <span className="text-red-500">*</span>
+                      Token Aplikasi / Perangkat WAGate <span className="text-red-500">*</span>
                     </label>
                     <div className="relative">
                       <input
                         type={showApiKey ? 'text' : 'password'}
                         value={gateway.wapisenderApiKey || ''}
                         onChange={(e) => setGateway((g) => ({ ...g, wapisenderApiKey: e.target.value }))}
-                        placeholder="Tempel API Key asli dari dashboard wapisender.id"
+                        placeholder={
+                          gateway.wapisenderApiKeyMasked && gateway.wapisenderApiKeyMasked !== 'Belum diatur'
+                            ? `Tersimpan (${gateway.wapisenderApiKeyMasked}) — isi untuk mengganti`
+                            : 'Tempel Token Aplikasi (kwa_...) atau Token Perangkat (kwd_...)'
+                        }
                         className="w-full rounded-xl border pl-3 pr-9 py-2.5 font-mono-code"
                         style={inputStyle}
                       />
@@ -2376,25 +2136,25 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                         onClick={() => setShowApiKey((v) => !v)}
                         className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 cursor-pointer"
                         style={{ color: 'var(--text-muted)' }}
-                        aria-label="Tampilkan atau sembunyikan API Key Wapisender"
+                        aria-label="Tampilkan atau sembunyikan Token WAGate"
                       >
                         {showApiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
                       </button>
                     </div>
                     <p className="mt-1 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      Otomatis tersimpan ke <span className="font-mono-code">WAPISENDER_API_KEY</span> di Script Properties saat tombol Simpan ditekan.
+                      Gunakan Token Aplikasi jenis <strong>Semua Perangkat</strong> agar dapat menambah &amp; menghubungkan perangkat WA langsung dari SAPADAI. Tersimpan aman di server GAS (tidak di browser).
                     </p>
                   </div>
 
                   <div>
                     <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
-                      Device Key Wapisender <span className="text-red-500">*</span>
+                      ID Perangkat Utama (Session ID)
                     </label>
                     <input
                       type="text"
                       value={gateway.wapisenderDeviceKey}
                       onChange={(e) => setGateway((g) => ({ ...g, wapisenderDeviceKey: e.target.value }))}
-                      placeholder="Contoh: 1a2b3c4d..."
+                      placeholder="Contoh: dev_ff088a3f84 (bisa dipilih otomatis di menu WhatsApp)"
                       className="w-full rounded-xl border px-3 py-2.5 font-mono-code"
                       style={inputStyle}
                     />

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { AppShell, ROLE_LABELS, SIDEBAR_NAV_ITEMS } from './components/AppShell';
+import { AppInstallNotifPopup } from './components/AppInstallNotifPopup';
 import { LoginModal } from './components/LoginModal';
 import {
   MaintenanceBanner,
@@ -21,6 +22,13 @@ import {
 } from './components/SmoothTransition';
 import { backgroundSyncQueue } from './services/backgroundSyncQueue';
 import { KelompokFilterProvider } from './contexts/KelompokFilterContext';
+import {
+  checkStandaloneMode,
+  detectDevicePlatform,
+  readNotificationPermission,
+  showSystemNotification,
+  usePWAInstall,
+} from './hooks/usePWAInstall';
 import { useTheme } from './hooks/useTheme';
 import { AccountAdminModule } from './modules/AccountAdminModule';
 import { AccountManagementView } from './modules/AccountProfileModule';
@@ -39,6 +47,7 @@ import { PenyaluranKafalahModule } from './modules/PenyaluranKafalahModule';
 import { PerizinanModule } from './modules/PerizinanModule';
 import { PlacementModule } from './modules/PlacementModule';
 import { ProfileModule } from './modules/ProfileModule';
+import { PushNotificationModule } from './modules/PushNotificationModule';
 import { RekapDpwDpdModule } from './modules/RekapDpwDpdModule';
 import { RekeningBerkahModule } from './modules/RekeningBerkahModule';
 import { KinerjaReportModule } from './modules/KinerjaReportModule';
@@ -65,6 +74,7 @@ import type {
   ActiveGroupJobBanner,
   AdminAccount,
   AppBrandingSettings,
+  AppPushPopupConfig,
   AuthRole,
   ContactPerson,
   DocumentCategoryItem,
@@ -91,7 +101,9 @@ import type {
   SuperAdminSuiteState,
   UiExperienceConfig,
   UserAccount,
+  UserPushNotificationItem,
   UserRole,
+  WaAdminPermissionConfig,
 } from './types/sapadai';
 import {
   filterRecordsByDaiIds,
@@ -101,6 +113,10 @@ import {
   KELOMPOK_FILTER_ALL,
   KELOMPOK_FILTER_MY_PJ,
 } from './utils/kelompokHelpers';
+import {
+  normalizeWaPermissionConfig,
+  resolveUserWaPermissions,
+} from './utils/waNumberValidation';
 
 const SESSION_KEY = 'sapadai_session_v1';
 
@@ -225,6 +241,34 @@ export default function App() {
     superAdminService.loadSuite()
   );
   const [activeGroupJob, setActiveGroupJob] = useState<ActiveGroupJobBanner | null>(null);
+  const [waAdminPermissions, setWaAdminPermissions] = useState<WaAdminPermissionConfig>(() =>
+    normalizeWaPermissionConfig(apiService.getCachedWaAdminPermissions())
+  );
+
+  // Mobile App (PWA) Install & Push Notification States
+  const pwaStatus = usePWAInstall();
+  const [appPushPopupConfig, setAppPushPopupConfig] = useState<AppPushPopupConfig>(() =>
+    apiService.getCachedAppPushConfig()
+  );
+  const [installPopupOpen, setInstallPopupOpen] = useState(false);
+  const [berandaVisitSeq, setBerandaVisitSeq] = useState(1);
+  const [myPushNotifications, setMyPushNotifications] = useState<UserPushNotificationItem[]>([]);
+  const [myPushUnreadCount, setMyPushUnreadCount] = useState(0);
+  const [loadingMyPush, setLoadingMyPush] = useState(false);
+  const seenOsNotifIdsRef = useRef<Set<string>>(
+    (() => {
+      try {
+        const raw = localStorage.getItem('sapadai_os_notified_ids_v1');
+        if (raw) return new Set<string>(JSON.parse(raw) as string[]);
+      } catch {
+        // ignore
+      }
+      return new Set<string>();
+    })()
+  );
+  const lastDeviceReportKeyRef = useRef<string>('');
+  const lastLoginReportUserRef = useRef<string>('');
+  const lastPopupTriggeredKeyRef = useRef<string>('');
 
   const [session, setSession] = useState<SavedSession>(() => {
     try {
@@ -386,6 +430,9 @@ export default function App() {
       const newIdx = SIDEBAR_NAV_ITEMS.findIndex((i) => i.key === nextMenu);
       setSlideDir(newIdx >= oldIdx ? 1 : -1);
       setActiveMenu(nextMenu);
+      if (nextMenu === 'dashboard') {
+        setBerandaVisitSeq((n) => n + 1);
+      }
       setNavTransitioning(true);
       if (navTimerRef.current) window.clearTimeout(navTimerRef.current);
       navTimerRef.current = window.setTimeout(() => setNavTransitioning(false), 320);
@@ -479,6 +526,11 @@ export default function App() {
     void apiService.listKelompokDai().then((klpRes) => {
       if (!cancelled && Array.isArray(klpRes.items)) {
         setKelompokList(klpRes.items);
+      }
+    });
+    void apiService.getAppPushConfig().then((cfgRes) => {
+      if (!cancelled && cfgRes.config) {
+        setAppPushPopupConfig(cfgRes.config);
       }
     });
 
@@ -614,16 +666,340 @@ export default function App() {
     }
   }, [session.role, currentUser.id, currentUser.namaLengkap, currentUser.gender]);
 
+  // Muat konfigurasi hak akses menu WhatsApp untuk Admin dari backend
+  useEffect(() => {
+    if (
+      session.role !== 'super_admin' &&
+      session.role !== 'admin' &&
+      session.role !== 'admin_muslimah'
+    ) {
+      return;
+    }
+    let cancelled = false;
+    apiService
+      .getWaAdminPermissions({
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+        actorRole: session.role,
+      })
+      .then((res) => {
+        if (!cancelled && res.config) {
+          setWaAdminPermissions(normalizeWaPermissionConfig(res.config));
+        }
+      })
+      .catch(() => {
+        // gunakan cache lokal
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [session.role, currentUser.id, currentUser.namaLengkap]);
+
+  const handleSaveWaAdminPermissions = useCallback(
+    async (nextCfg: WaAdminPermissionConfig) => {
+      const normalized = normalizeWaPermissionConfig(nextCfg);
+      setWaAdminPermissions(normalized);
+      const res = await apiService.saveWaAdminPermissions(normalized, {
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+        actorRole: session.role,
+      });
+      if (res.ok && res.config) {
+        setWaAdminPermissions(normalizeWaPermissionConfig(res.config));
+      }
+      return { ok: res.ok, error: res.error };
+    },
+    [currentUser.id, currentUser.namaLengkap, session.role]
+  );
+
+  const canAccessWhatsAppHub = useMemo(() => {
+    if (session.role === 'public') return false;
+    return resolveUserWaPermissions(
+      session.role as AuthRole,
+      currentUser.id,
+      waAdminPermissions
+    ).hasAnyAccess;
+  }, [session.role, currentUser.id, waAdminPermissions]);
+
+  // Simpan pengaturan pop-up Beranda (khusus Super Admin)
+  const handleSaveAppPushPopupConfig = useCallback(
+    async (nextCfg: AppPushPopupConfig) => {
+      setAppPushPopupConfig(nextCfg);
+      const res = await apiService.saveAppPushConfig(nextCfg, {
+        actorId: currentUser.id,
+        actorName: currentUser.namaLengkap,
+        actorRole: session.role,
+      });
+      if (res.config) {
+        setAppPushPopupConfig(res.config);
+      }
+      return { ok: res.ok, error: res.error };
+    },
+    [currentUser.id, currentUser.namaLengkap, session.role]
+  );
+
+  // Laporkan status instalasi PWA, mode login mobile app, & izin notifikasi perangkat pengguna
+  const reportCurrentUserDeviceStatus = useCallback(
+    async (forceLoginEvent = false) => {
+      if (session.role === 'public' || !currentUser?.id) return;
+      const standalone = checkStandaloneMode();
+      const installedApp = standalone || pwaStatus.installedEver || pwaStatus.isInstalled;
+      const platform = detectDevicePlatform();
+      const notifPerm = readNotificationPermission();
+      const loginKey = `${currentUser.id.toUpperCase()}:${session.role}`;
+      const isLoginEvent = forceLoginEvent || lastLoginReportUserRef.current !== loginKey;
+      const sig = `${loginKey}|${standalone ? 1 : 0}|${installedApp ? 1 : 0}|${notifPerm}|${platform.platformLabel}`;
+
+      if (!isLoginEvent && lastDeviceReportKeyRef.current === sig) return;
+      lastDeviceReportKeyRef.current = sig;
+      lastLoginReportUserRef.current = loginKey;
+
+      await apiService.reportUserAppDeviceStatus({
+        userId: currentUser.id,
+        namaLengkap: currentUser.namaLengkap,
+        role: session.role,
+        gender: currentUser.gender || 'L',
+        isStandalone: standalone,
+        installedApp,
+        isMobileDevice: platform.isMobileDevice,
+        loggedInViaMobileApp: standalone,
+        isLoginEvent,
+        platform: platform.platformLabel,
+        notificationPermission: notifPerm,
+        userAgentShort: platform.userAgentShort,
+      });
+    },
+    [
+      session.role,
+      currentUser.id,
+      currentUser.namaLengkap,
+      currentUser.gender,
+      pwaStatus.installedEver,
+      pwaStatus.isInstalled,
+    ]
+  );
+
+  useEffect(() => {
+    if (session.role === 'public' || !currentUser?.id) {
+      lastDeviceReportKeyRef.current = '';
+      lastLoginReportUserRef.current = '';
+      return;
+    }
+    void reportCurrentUserDeviceStatus(false);
+  }, [
+    session.role,
+    currentUser.id,
+    pwaStatus.isInstalled,
+    pwaStatus.installedEver,
+    pwaStatus.notificationPermission,
+    reportCurrentUserDeviceStatus,
+  ]);
+
+  // Ambil daftar push notifikasi pengguna + tampilkan notifikasi sistem OS jika izin aktif
+  const fetchMyPushNotifications = useCallback(
+    async (triggerOsNotify = true) => {
+      if (session.role === 'public' || !currentUser?.id) {
+        setMyPushNotifications([]);
+        setMyPushUnreadCount(0);
+        return;
+      }
+      setLoadingMyPush(true);
+      try {
+        const res = await apiService.getMyPushNotifications(currentUser.id);
+        if (res.ok) {
+          setMyPushNotifications(res.items);
+          setMyPushUnreadCount(res.unreadCount);
+
+          if (triggerOsNotify && readNotificationPermission() === 'granted') {
+            let changed = false;
+            const unreadFresh = res.items.filter(
+              (item) => !item.isRead && !seenOsNotifIdsRef.current.has(item.id)
+            );
+            for (const item of unreadFresh.slice(0, 3)) {
+              seenOsNotifIdsRef.current.add(item.id);
+              changed = true;
+              void showSystemNotification({
+                title: item.title,
+                body: item.body,
+                tag: `sapadai-push-${item.id}`,
+                menuKey: item.targetMenu || 'dashboard',
+                notificationId: item.id,
+              });
+            }
+            if (changed) {
+              try {
+                const arr = Array.from(seenOsNotifIdsRef.current).slice(-120);
+                localStorage.setItem('sapadai_os_notified_ids_v1', JSON.stringify(arr));
+              } catch {
+                // ignore
+              }
+            }
+          }
+        }
+      } finally {
+        setLoadingMyPush(false);
+      }
+    },
+    [session.role, currentUser.id]
+  );
+
+  const handleMarkPushRead = useCallback(
+    async (notificationId: string) => {
+      if (session.role === 'public' || !currentUser?.id) return;
+      setMyPushNotifications((prev) =>
+        prev.map((item) => (item.id === notificationId ? { ...item, isRead: true } : item))
+      );
+      setMyPushUnreadCount((prev) => Math.max(0, prev - 1));
+      await apiService.markPushNotificationRead({
+        userId: currentUser.id,
+        notificationId,
+      });
+    },
+    [session.role, currentUser.id]
+  );
+
+  const handleMarkAllPushRead = useCallback(async () => {
+    if (session.role === 'public' || !currentUser?.id) return;
+    setMyPushNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
+    setMyPushUnreadCount(0);
+    await apiService.markPushNotificationRead({
+      userId: currentUser.id,
+      markAll: true,
+    });
+  }, [session.role, currentUser.id]);
+
+  useEffect(() => {
+    if (session.role === 'public' || !currentUser?.id) {
+      setMyPushNotifications([]);
+      setMyPushUnreadCount(0);
+      return;
+    }
+    void fetchMyPushNotifications(true);
+    const interval = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void fetchMyPushNotifications(true);
+      }
+    }, 45000);
+    const handleFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void fetchMyPushNotifications(true);
+      }
+    };
+    window.addEventListener('focus', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleFocusOrVisible);
+    return () => {
+      window.clearInterval(interval);
+      window.removeEventListener('focus', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+    };
+  }, [session.role, currentUser.id, fetchMyPushNotifications]);
+
+  // Dengarkan klik notifikasi sistem dari Service Worker untuk navigasi langsung ke menu terkait
+  useEffect(() => {
+    if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return;
+    const onSwMessage = (event: MessageEvent) => {
+      const data = event.data as
+        | { type?: string; menuKey?: string; notificationId?: string }
+        | undefined;
+      if (!data || data.type !== 'SAPADAI_PUSH_NAVIGATE') return;
+      if (data.notificationId) {
+        void handleMarkPushRead(data.notificationId);
+      }
+      if (data.menuKey && data.menuKey !== 'none') {
+        handleSelectMenu(data.menuKey as MenuKey);
+      }
+    };
+    navigator.serviceWorker.addEventListener('message', onSwMessage);
+    return () => {
+      navigator.serviceWorker.removeEventListener('message', onSwMessage);
+    };
+  }, [handleMarkPushRead, handleSelectMenu]);
+
+  // Logika Pop-up Instalasi Mobile App & Aktifkan Notifikasi di Beranda (dikontrol Super Admin)
+  useEffect(() => {
+    if (session.role === 'public' || !currentUser?.id) {
+      setInstallPopupOpen(false);
+      lastPopupTriggeredKeyRef.current = '';
+      return;
+    }
+    if (activeMenu !== 'dashboard') return;
+    if (!appPushPopupConfig.enabled || appPushPopupConfig.frequency === 'disabled') return;
+
+    if (
+      appPushPopupConfig.targetRoles === 'dai_only' &&
+      session.role !== 'dai' &&
+      session.role !== 'daiyah'
+    ) {
+      return;
+    }
+
+    const appAlreadyInstalled =
+      checkStandaloneMode() || pwaStatus.installedEver || pwaStatus.isInstalled;
+    const notifAlreadyGranted = readNotificationPermission() === 'granted';
+    if (appPushPopupConfig.hideWhenBothActive && appAlreadyInstalled && notifAlreadyGranted) {
+      return;
+    }
+
+    const uidKey = currentUser.id.toUpperCase();
+    const visitKey = `${uidKey}:${session.role}:${berandaVisitSeq}:${appPushPopupConfig.frequency}`;
+    if (lastPopupTriggeredKeyRef.current === visitKey) return;
+
+    if (appPushPopupConfig.frequency === 'once_per_session') {
+      try {
+        if (sessionStorage.getItem(`sapadai_install_popup_seen_${uidKey}`) === '1') {
+          return;
+        }
+      } catch {
+        // ignore
+      }
+    } else if (appPushPopupConfig.frequency === 'once_per_day') {
+      try {
+        const lastTs = Number(localStorage.getItem(`sapadai_install_popup_seen_at_${uidKey}`) || '0');
+        if (lastTs && Date.now() - lastTs < 24 * 60 * 60 * 1000) {
+          return;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    lastPopupTriggeredKeyRef.current = visitKey;
+    const timer = window.setTimeout(() => {
+      setInstallPopupOpen(true);
+      try {
+        if (appPushPopupConfig.frequency === 'once_per_session') {
+          sessionStorage.setItem(`sapadai_install_popup_seen_${uidKey}`, '1');
+        } else if (appPushPopupConfig.frequency === 'once_per_day') {
+          localStorage.setItem(`sapadai_install_popup_seen_at_${uidKey}`, String(Date.now()));
+        }
+      } catch {
+        // ignore
+      }
+    }, 650);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    session.role,
+    currentUser.id,
+    activeMenu,
+    berandaVisitSeq,
+    appPushPopupConfig,
+    pwaStatus.installedEver,
+    pwaStatus.isInstalled,
+    pwaStatus.notificationPermission,
+  ]);
+
   // Keep activeMenu valid when switching roles
   useEffect(() => {
     if (session.role === 'public') return;
-    const allowed = SIDEBAR_NAV_ITEMS.filter((item) =>
-      item.roles.includes(session.role as AuthRole)
-    ).map((i) => i.key);
+    const allowed = SIDEBAR_NAV_ITEMS.filter((item) => {
+      if (item.key === 'whatsapp_hub') return canAccessWhatsAppHub;
+      return item.roles.includes(session.role as AuthRole);
+    }).map((i) => i.key);
     if (!allowed.includes(activeMenu)) {
       setActiveMenu(allowed[0] || 'dashboard');
     }
-  }, [session.role, activeMenu]);
+  }, [session.role, activeMenu, canAccessWhatsAppHub]);
 
   // Strictly RBAC-scoped data views (pre-Kelompok filter)
   const roleScopedUsers = useMemo(
@@ -920,6 +1296,9 @@ export default function App() {
       (isPjTransferPortal &&
         (role === 'super_admin' || role === 'admin' || role === 'admin_muslimah'));
     setActiveMenu(shouldLandOnPenyaluran ? 'penyaluran_kafalah' : 'dashboard');
+    if (role !== 'public' && !shouldLandOnPenyaluran) {
+      setBerandaVisitSeq((n) => n + 1);
+    }
     showToast(
       role === 'public'
         ? 'Anda telah keluar (Log Out) dari akun SAPADAI.'
@@ -1746,7 +2125,7 @@ export default function App() {
               session.role === 'super_admin' ? () => handleSelectMenu('bobot_kinerja') : undefined
             }
             onNavigateToSettings={
-              session.role === 'super_admin' ? () => handleSelectMenu('konfigurasi_gas') : undefined
+              session.role === 'super_admin' ? () => handleSelectMenu('bobot_kinerja') : undefined
             }
             onNavigateToTanggungan={
               session.role === 'super_admin' ||
@@ -2097,17 +2476,41 @@ export default function App() {
             onDeleteAdmin={handleDeleteAdmin}
             onSaveKelompok={handleSaveKelompok}
             onDeleteKelompok={handleDeleteKelompok}
+            waAdminPermissions={waAdminPermissions}
+            onSaveWaAdminPermissions={handleSaveWaAdminPermissions}
             onToast={showToast}
           />
         ) : null;
       case 'whatsapp_hub':
-        return session.role === 'super_admin' ? (
+        return canAccessWhatsAppHub ? (
           <WhatsAppHubModule
-            role={session.role}
+            role={session.role as AuthRole}
             currentUser={currentUser}
             users={scopedUsers}
             kelompokList={kelompokList}
+            admins={snapshot.admins || []}
+            reports={kinerjaReports}
+            verifikasiList={kinerjaVerifikasi}
+            tanggunganRules={kafalahTanggunganRules}
+            waAdminPermissions={waAdminPermissions}
+            onSaveWaAdminPermissions={handleSaveWaAdminPermissions}
             onActiveJobChange={setActiveGroupJob}
+            onToast={showToast}
+          />
+        ) : null;
+      case 'push_notifikasi':
+        return session.role === 'super_admin' ||
+          session.role === 'admin' ||
+          session.role === 'admin_muslimah' ? (
+          <PushNotificationModule
+            role={session.role}
+            currentUser={currentUser}
+            users={roleScopedUsers}
+            kelompokList={kelompokList}
+            popupConfig={appPushPopupConfig}
+            onSavePopupConfig={handleSaveAppPushPopupConfig}
+            onPreviewPopup={() => setInstallPopupOpen(true)}
+            onAfterSendPush={() => void fetchMyPushNotifications(false)}
             onToast={showToast}
           />
         ) : null;
@@ -2291,6 +2694,14 @@ export default function App() {
                 onChangeKelompokFilter={setActiveKelompokFilter}
                 totalRoleScopedCount={roleScopedUsers.length}
                 filteredScopedCount={scopedUsers.length}
+                canAccessWhatsAppHub={canAccessWhatsAppHub}
+                pushNotifications={myPushNotifications}
+                pushUnreadCount={myPushUnreadCount}
+                loadingPushNotifications={loadingMyPush}
+                onRefreshPushNotifications={() => void fetchMyPushNotifications(false)}
+                onMarkPushRead={(id) => void handleMarkPushRead(id)}
+                onMarkAllPushRead={() => void handleMarkAllPushRead()}
+                onOpenAppInstallPopup={() => setInstallPopupOpen(true)}
               >
                 <SmoothPageSlide
                   pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}
@@ -2438,6 +2849,16 @@ export default function App() {
         onToast={showToast}
         onSelectSession={handleSelectSession}
       />
+
+      {session.role !== 'public' && !isMaintenanceBlockLoginForUser && (
+        <AppInstallNotifPopup
+          open={installPopupOpen}
+          config={appPushPopupConfig}
+          onClose={() => setInstallPopupOpen(false)}
+          onDeviceStatusChanged={() => void reportCurrentUserDeviceStatus(false)}
+          onToast={showToast}
+        />
+      )}
 
       <OfflineIndicator />
       {session.role !== 'public' && <BackgroundSyncIndicator />}

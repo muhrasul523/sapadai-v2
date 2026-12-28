@@ -29,6 +29,7 @@ export default defineConfig(() => {
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
           'og-preview.png',
+          'sw-push.js',
         ],
         manifest: {
           id: '/',
@@ -66,6 +67,7 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          importScripts: ['./sw-push.js'],
           skipWaiting: true,
           clientsClaim: true,
           cleanupOutdatedCaches: true,

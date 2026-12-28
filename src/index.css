@@ -1691,9 +1691,50 @@ html.dark {
   --semantic-info-solid: #3b82f6;
 }
 
+/* ============================================================================
+   WAGATE — WHATSAPP WEB CHAT WALLPAPER & LOADING BAR
+   ============================================================================ */
+.wa-chat-pattern {
+  background-color: #efeae2;
+  background-image: radial-gradient(rgba(17, 27, 33, 0.065) 1px, transparent 1px),
+    radial-gradient(rgba(17, 27, 33, 0.04) 1px, transparent 1px);
+  background-size: 26px 26px;
+  background-position: 0 0, 13px 13px;
+}
+
+html.dark .wa-chat-pattern {
+  background-color: #0b141a;
+  background-image: radial-gradient(rgba(233, 237, 239, 0.05) 1px, transparent 1px),
+    radial-gradient(rgba(233, 237, 239, 0.03) 1px, transparent 1px);
+  background-size: 26px 26px;
+  background-position: 0 0, 13px 13px;
+}
+
+@keyframes waTopSlide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(260%); }
+}
+
+.wa-top-loading-bar {
+  position: relative;
+  overflow: hidden;
+  height: 3px;
+  background: rgba(0, 168, 132, 0.16);
+}
+
+.wa-top-loading-bar::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 40%;
+  background: linear-gradient(90deg, transparent, #00a884, #25d366, transparent);
+  animation: waTopSlide 1.15s ease-in-out infinite;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
   }
 }
+
