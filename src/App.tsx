@@ -74,6 +74,7 @@ import type {
   ActiveGroupJobBanner,
   AdminAccount,
   AppBrandingSettings,
+  AppDeviceStatusItem,
   AppPushPopupConfig,
   AuthRole,
   ContactPerson,
@@ -255,6 +256,8 @@ export default function App() {
   const [myPushNotifications, setMyPushNotifications] = useState<UserPushNotificationItem[]>([]);
   const [myPushUnreadCount, setMyPushUnreadCount] = useState(0);
   const [loadingMyPush, setLoadingMyPush] = useState(false);
+  const [myDeviceStatus, setMyDeviceStatus] = useState<AppDeviceStatusItem | null>(null);
+  const popupOpenedManuallyRef = useRef<boolean>(false);
   const seenOsNotifIdsRef = useRef<Set<string>>(
     (() => {
       try {
@@ -754,7 +757,7 @@ export default function App() {
       lastDeviceReportKeyRef.current = sig;
       lastLoginReportUserRef.current = loginKey;
 
-      await apiService.reportUserAppDeviceStatus({
+      const res = await apiService.reportUserAppDeviceStatus({
         userId: currentUser.id,
         namaLengkap: currentUser.namaLengkap,
         role: session.role,
@@ -768,6 +771,17 @@ export default function App() {
         notificationPermission: notifPerm,
         userAgentShort: platform.userAgentShort,
       });
+      if (res.ok && res.item) {
+        setMyDeviceStatus(res.item);
+        try {
+          localStorage.setItem(
+            `sapadai_my_device_status_v1_${currentUser.id.toUpperCase()}`,
+            JSON.stringify(res.item)
+          );
+        } catch {
+          // ignore
+        }
+      }
     },
     [
       session.role,
@@ -778,6 +792,29 @@ export default function App() {
       pwaStatus.isInstalled,
     ]
   );
+
+  // Muat cepat status perangkat tercatat milik akun yang login dari cache lokal
+  useEffect(() => {
+    if (session.role === 'public' || !currentUser?.id) {
+      setMyDeviceStatus(null);
+      return;
+    }
+    try {
+      const raw = localStorage.getItem(
+        `sapadai_my_device_status_v1_${currentUser.id.toUpperCase()}`
+      );
+      if (raw) {
+        const parsed = JSON.parse(raw) as AppDeviceStatusItem;
+        if (parsed?.userId?.toUpperCase() === currentUser.id.toUpperCase()) {
+          setMyDeviceStatus(parsed);
+          return;
+        }
+      }
+    } catch {
+      // ignore
+    }
+    setMyDeviceStatus(null);
+  }, [session.role, currentUser.id]);
 
   useEffect(() => {
     if (session.role === 'public' || !currentUser?.id) {
@@ -918,10 +955,35 @@ export default function App() {
   // Logika Pop-up Instalasi Mobile App & Aktifkan Notifikasi di Beranda (dikontrol Super Admin)
   useEffect(() => {
     if (session.role === 'public' || !currentUser?.id) {
+      popupOpenedManuallyRef.current = false;
       setInstallPopupOpen(false);
       lastPopupTriggeredKeyRef.current = '';
       return;
     }
+
+    const uidKey = currentUser.id.toUpperCase();
+    const standaloneNow = checkStandaloneMode();
+    const appAlreadyInstalled =
+      standaloneNow || pwaStatus.installedEver || pwaStatus.isInstalled;
+    const notifAlreadyGranted = readNotificationPermission() === 'granted';
+
+    const recordedCompleteOnServer = Boolean(
+      myDeviceStatus &&
+        myDeviceStatus.userId?.toUpperCase() === uidKey &&
+        myDeviceStatus.installedApp &&
+        myDeviceStatus.loggedInViaMobileApp &&
+        myDeviceStatus.notificationPermission === 'granted'
+    );
+    const completeOnCurrentDevice = standaloneNow && notifAlreadyGranted;
+
+    // Jika Dai sudah tercatat install, sudah login lewat Mobile App, dan sudah mengaktifkan notifikasi -> selalu sembunyikan pop-up otomatis
+    if (recordedCompleteOnServer || completeOnCurrentDevice) {
+      if (!popupOpenedManuallyRef.current) {
+        setInstallPopupOpen(false);
+      }
+      return;
+    }
+
     if (activeMenu !== 'dashboard') return;
     if (!appPushPopupConfig.enabled || appPushPopupConfig.frequency === 'disabled') return;
 
@@ -933,14 +995,13 @@ export default function App() {
       return;
     }
 
-    const appAlreadyInstalled =
-      checkStandaloneMode() || pwaStatus.installedEver || pwaStatus.isInstalled;
-    const notifAlreadyGranted = readNotificationPermission() === 'granted';
     if (appPushPopupConfig.hideWhenBothActive && appAlreadyInstalled && notifAlreadyGranted) {
+      if (!popupOpenedManuallyRef.current) {
+        setInstallPopupOpen(false);
+      }
       return;
     }
 
-    const uidKey = currentUser.id.toUpperCase();
     const visitKey = `${uidKey}:${session.role}:${berandaVisitSeq}:${appPushPopupConfig.frequency}`;
     if (lastPopupTriggeredKeyRef.current === visitKey) return;
 
@@ -965,6 +1026,7 @@ export default function App() {
 
     lastPopupTriggeredKeyRef.current = visitKey;
     const timer = window.setTimeout(() => {
+      popupOpenedManuallyRef.current = false;
       setInstallPopupOpen(true);
       try {
         if (appPushPopupConfig.frequency === 'once_per_session') {
@@ -975,7 +1037,7 @@ export default function App() {
       } catch {
         // ignore
       }
-    }, 650);
+    }, 850);
 
     return () => window.clearTimeout(timer);
   }, [
@@ -984,6 +1046,7 @@ export default function App() {
     activeMenu,
     berandaVisitSeq,
     appPushPopupConfig,
+    myDeviceStatus,
     pwaStatus.installedEver,
     pwaStatus.isInstalled,
     pwaStatus.notificationPermission,
@@ -2509,7 +2572,10 @@ export default function App() {
             kelompokList={kelompokList}
             popupConfig={appPushPopupConfig}
             onSavePopupConfig={handleSaveAppPushPopupConfig}
-            onPreviewPopup={() => setInstallPopupOpen(true)}
+            onPreviewPopup={() => {
+              popupOpenedManuallyRef.current = true;
+              setInstallPopupOpen(true);
+            }}
             onAfterSendPush={() => void fetchMyPushNotifications(false)}
             onToast={showToast}
           />
@@ -2701,7 +2767,10 @@ export default function App() {
                 onRefreshPushNotifications={() => void fetchMyPushNotifications(false)}
                 onMarkPushRead={(id) => void handleMarkPushRead(id)}
                 onMarkAllPushRead={() => void handleMarkAllPushRead()}
-                onOpenAppInstallPopup={() => setInstallPopupOpen(true)}
+                onOpenAppInstallPopup={() => {
+                  popupOpenedManuallyRef.current = true;
+                  setInstallPopupOpen(true);
+                }}
               >
                 <SmoothPageSlide
                   pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}
@@ -2854,7 +2923,11 @@ export default function App() {
         <AppInstallNotifPopup
           open={installPopupOpen}
           config={appPushPopupConfig}
-          onClose={() => setInstallPopupOpen(false)}
+          branding={branding}
+          onClose={() => {
+            popupOpenedManuallyRef.current = false;
+            setInstallPopupOpen(false);
+          }}
           onDeviceStatusChanged={() => void reportCurrentUserDeviceStatus(false)}
           onToast={showToast}
         />

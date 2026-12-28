@@ -14,11 +14,13 @@ import {
 import { AppModal } from './AppModal';
 import { BrandMark } from './BrandMark';
 import { usePWAInstall } from '../hooks/usePWAInstall';
-import type { AppPushPopupConfig } from '../types/sapadai';
+import { DEFAULT_BRANDING } from '../services/brandingService';
+import type { AppBrandingSettings, AppPushPopupConfig } from '../types/sapadai';
 
 interface AppInstallNotifPopupProps {
   open: boolean;
   config: AppPushPopupConfig;
+  branding?: AppBrandingSettings;
   onClose: () => void;
   onDeviceStatusChanged?: () => void;
   onToast?: (msg: string) => void;
@@ -27,6 +29,7 @@ interface AppInstallNotifPopupProps {
 export const AppInstallNotifPopup: React.FC<AppInstallNotifPopupProps> = ({
   open,
   config,
+  branding = DEFAULT_BRANDING,
   onClose,
   onDeviceStatusChanged,
   onToast,
@@ -124,7 +127,12 @@ export const AppInstallNotifPopup: React.FC<AppInstallNotifPopupProps> = ({
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <BrandMark size={42} />
+          <BrandMark
+            size={44}
+            logoUrl={branding.logoDataUrl || DEFAULT_BRANDING.logoDataUrl}
+            alt={branding.appName || 'SAPADAI'}
+            shortLabel={branding.appShortName || 'SAPADAI'}
+          />
           <p className="text-xs leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
             {config.customMessage ||
               'Pasang SAPADAI ke layar utama HP Anda agar akses lebih cepat seperti aplikasi mobile, serta aktifkan notifikasi untuk menerima pengumuman penting dari Lajnah Dai.'}

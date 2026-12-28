@@ -5037,11 +5037,13 @@ function reportUserAppDeviceStatus_(payload) {
 
     var prevInstalled = existing ? parseBoolLoose_(existing.installedApp) : false;
     var prevMobileLogin = existing ? parseBoolLoose_(existing.loggedInViaMobileApp) : false;
+    var prevNotifPerm = existing ? String(existing.notificationPermission || '').trim().toLowerCase() : '';
     var prevTotalLogins = existing ? Number(existing.totalLogins || 0) : 0;
     var prevMobileLogins = existing ? Number(existing.mobileAppLogins || 0) : 0;
 
     var finalInstalled = prevInstalled || installedNow;
     var finalMobileLogin = prevMobileLogin || loggedViaMobileAppNow;
+    var finalNotifPerm = (prevNotifPerm === 'granted' && notifPerm !== 'denied') ? 'granted' : notifPerm;
     var nextTotalLogins = prevTotalLogins + (isLoginEvent || !existing ? 1 : 0);
     var nextMobileLogins = prevMobileLogins + ((isLoginEvent || !prevMobileLogin) && loggedViaMobileAppNow ? 1 : 0);
 
@@ -5057,8 +5059,8 @@ function reportUserAppDeviceStatus_(payload) {
       lastBrowserLoginAt: !isStandalone ? nowStr : String((existing && existing.lastBrowserLoginAt) || ''),
       lastAccessMode: accessMode,
       lastPlatform: platform,
-      notificationPermission: notifPerm,
-      notificationEnabledAt: notifPerm === 'granted'
+      notificationPermission: finalNotifPerm,
+      notificationEnabledAt: finalNotifPerm === 'granted'
         ? String((existing && existing.notificationEnabledAt) || nowStr)
         : String((existing && existing.notificationEnabledAt) || ''),
       totalLogins: nextTotalLogins,

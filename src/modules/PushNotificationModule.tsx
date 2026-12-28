@@ -1766,10 +1766,10 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
             />
             <div>
               <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                Sembunyikan otomatis jika App sudah terpasang DAN Notifikasi sudah aktif
+                Sembunyikan otomatis jika App sudah terpasang & Notifikasi sudah aktif
               </div>
               <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
-                Disarankan aktif agar Dai yang sudah memasang aplikasi dan menyalakan notifikasi tidak terganggu lagi.
+                Dai yang sudah tercatat memasang aplikasi, login lewat Mobile App, dan mengaktifkan notifikasi selalu otomatis disembunyikan pop-up-nya saat login. Opsi ini juga menyembunyikan pop-up di perangkat yang keduanya sudah aktif.
               </div>
             </div>
           </label>
