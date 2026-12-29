@@ -1805,4 +1805,25 @@ html.dark .wa-chat-pattern {
   gap: 0.625rem;
 }
 
+/* ============================================================================
+   PROTEKSI MODE MOBILE APP (PWA & PONSEL) — CEGAH TAMPILAN DESKTOP / MENGECIL
+   ============================================================================ */
+html,
+body,
+#root {
+  max-width: 100%;
+  overflow-x: clip;
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
+html[data-mobile-app="true"] body {
+  overscroll-behavior-x: none;
+  touch-action: manipulation;
+}
+
+html[data-mobile-app="true"] [data-app-main="true"] {
+  padding-bottom: max(5.25rem, calc(4.5rem + env(safe-area-inset-bottom)));
+}
+
 

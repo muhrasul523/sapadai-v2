@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ModalOverlayPortal } from '../../components/AppModal';
 import {
   AlertTriangle,
@@ -79,6 +79,7 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
   const [auditInnerTab, setAuditInnerTab] = useState<'missing' | 'intruders' | 'joined'>('missing');
   const [groupSearch, setGroupSearch] = useState('');
   const [loadingDetailJid, setLoadingDetailJid] = useState('');
+  const autoFetchedJidsRef = useRef<Set<string>>(new Set());
 
   // Rule Editor Modal
   const [editingRule, setEditingRule] = useState<(Omit<WaGroupAuditRule, 'id'> & { id?: string }) | null>(null);
@@ -166,11 +167,64 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
     }
   }, [subView, activeRule, refreshJobs]);
 
+  const handleLoadLiveParticipants = useCallback(
+    async (groupJid: string) => {
+      if (!groupJid) return;
+      setLoadingDetailJid(groupJid);
+      try {
+        await onLoadGroupDetail(groupJid);
+        const st = await apiService.waGetGroupSettings(groupJid, { ...actor, sessionId: activeSessionId });
+        if (st.ok && st.settings) {
+          setGroupAnnounceMap((prev) => ({ ...prev, [groupJid]: Boolean(st.settings?.announce) }));
+        }
+      } finally {
+        setLoadingDetailJid((cur) => (cur === groupJid ? '' : cur));
+      }
+    },
+    [activeSessionId, actor, onLoadGroupDetail]
+  );
+
+  // Otomatis tarik daftar peserta live saat grup terkontrol dipilih pertama kali
+  useEffect(() => {
+    if (subView !== 'controlled' || !activeRule?.groupJid) return;
+    const jid = activeRule.groupJid;
+    const existingDetail = groupDetailsMap[jid];
+    if (existingDetail && existingDetail.participants && existingDetail.participants.length > 0) {
+      autoFetchedJidsRef.current.add(jid);
+      return;
+    }
+    if (autoFetchedJidsRef.current.has(jid)) return;
+    autoFetchedJidsRef.current.add(jid);
+    void handleLoadLiveParticipants(jid);
+  }, [subView, activeRule?.groupJid, groupDetailsMap, handleLoadLiveParticipants]);
+
   // Compute Expected Members vs Actual Participants for activeRule
   const auditResult = useMemo(() => {
     if (!activeRule) {
-      return { expectedDai: [] as UserAccount[], joinedDai: [] as UserAccount[], missingDai: [] as UserAccount[], intruders: [] as WaLiveGroupItem['participants'] };
+      return {
+        expectedDai: [] as UserAccount[],
+        joinedDai: [] as UserAccount[],
+        missingDai: [] as UserAccount[],
+        intruders: [] as WaLiveGroupItem['participants'],
+      };
     }
+
+    const extractDigits = (val: string): string => String(val || '').replace(/\D+/g, '');
+    const toMatchKeys = (raw: string): string[] => {
+      const keys: string[] = [];
+      const norm = normalizeWhatsApp(raw);
+      if (norm && norm.length >= 8) {
+        keys.push(norm);
+        if (norm.length >= 10) keys.push(`tail:${norm.slice(-10)}`);
+      } else {
+        const d = extractDigits(raw);
+        if (d.length >= 9) {
+          keys.push(d);
+          if (d.length >= 10) keys.push(`tail:${d.slice(-10)}`);
+        }
+      }
+      return keys;
+    };
 
     const allowedKelompokMemberIds = new Set<string>();
     if (activeRule.kelompokIds && activeRule.kelompokIds.length > 0) {
@@ -201,55 +255,43 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
     });
 
     const participants = activeLiveGroup?.participants || [];
-    const participantPhoneSet = new Set<string>();
+    const participantKeySet = new Set<string>();
     participants.forEach((p) => {
-      const clean = normalizeWhatsApp(p.phone || p.jid.split('@')[0]);
-      if (clean) participantPhoneSet.add(clean);
+      const rawPhone = p.phone || (p.jid && !p.jid.includes('@lid') ? p.jid.split('@')[0] : '');
+      toMatchKeys(rawPhone).forEach((k) => participantKeySet.add(k));
     });
 
-    const expectedPhoneSet = new Set<string>();
+    const expectedKeySet = new Set<string>();
     const joinedDai: UserAccount[] = [];
     const missingDai: UserAccount[] = [];
     expectedDai.forEach((u) => {
-      const ph = normalizeWhatsApp(u.whatsapp || '');
-      if (ph) expectedPhoneSet.add(ph);
-      if (ph && participantPhoneSet.has(ph)) {
+      const keys = toMatchKeys(u.whatsapp || '');
+      keys.forEach((k) => expectedKeySet.add(k));
+      const isJoined = keys.some((k) => participantKeySet.has(k));
+      if (isJoined) {
         joinedDai.push(u);
       } else {
         missingDai.push(u);
       }
     });
 
-    const whitelistPhoneSet = new Set<string>();
+    const whitelistKeySet = new Set<string>();
     specialContacts.forEach((sc) => {
-      const ph = normalizeWhatsApp(sc.wa || '');
-      if (ph) whitelistPhoneSet.add(ph);
+      toMatchKeys(sc.wa || '').forEach((k) => whitelistKeySet.add(k));
     });
 
-    // Intruders = participants whose normalized phone is NOT in expectedDai AND NOT in whitelist
+    // Anggota di Luar Kelompok = peserta yang nomornya belum terdaftar pada aturan kelompok & belum masuk whitelist
     const intruders = participants.filter((p) => {
-      const ph = normalizeWhatsApp(p.phone || p.jid.split('@')[0]);
-      if (!ph) return false;
-      if (expectedPhoneSet.has(ph)) return false;
-      if (whitelistPhoneSet.has(ph)) return false;
+      const rawPhone = p.phone || (p.jid && !p.jid.includes('@lid') ? p.jid.split('@')[0] : '');
+      const keys = toMatchKeys(rawPhone);
+      if (keys.length === 0) return false;
+      if (keys.some((k) => expectedKeySet.has(k))) return false;
+      if (keys.some((k) => whitelistKeySet.has(k))) return false;
       return true;
     });
 
     return { expectedDai, joinedDai, missingDai, intruders };
   }, [activeRule, activeLiveGroup, daiUsers, kelompokList, specialContacts]);
-
-  const handleLoadLiveParticipants = async (groupJid: string) => {
-    setLoadingDetailJid(groupJid);
-    try {
-      await onLoadGroupDetail(groupJid);
-      const st = await apiService.waGetGroupSettings(groupJid, { ...actor, sessionId: activeSessionId });
-      if (st.ok && st.settings) {
-        setGroupAnnounceMap((prev) => ({ ...prev, [groupJid]: Boolean(st.settings?.announce) }));
-      }
-    } finally {
-      setLoadingDetailJid('');
-    }
-  };
 
   const handleOpenRuleEditor = (g: WaLiveGroupItem, existing?: WaGroupAuditRule) => {
     if (existing) {
@@ -348,7 +390,7 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
       jabatan: 'Whitelist Grup WA',
       catatan: `Ditambahkan dari audit grup ${activeRule?.groupName || ''}`,
     });
-    onToast(`${displayName || phone} ditambahkan ke daftar Orang Khusus (bukan penyusup).`);
+    onToast(`${displayName || phone} ditambahkan ke daftar Orang Khusus (Whitelist Grup WA).`);
   };
 
   const handleFetchInviteLink = async (groupJid: string, revoke = false) => {
@@ -726,7 +768,7 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
                     </div>
                   )}
 
-                  {(!activeLiveGroup || activeLiveGroup.participants.length === 0) && (
+                  {loadingDetailJid === activeRule.groupJid ? (
                     <div
                       className="rounded-xl border p-3 text-xs flex items-center gap-2"
                       style={{
@@ -735,11 +777,27 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
                         color: 'var(--semantic-info-text)',
                       }}
                     >
-                      <AlertTriangle className="w-4 h-4 shrink-0" />
+                      <Loader2 className="w-4 h-4 shrink-0 animate-spin" />
                       <span>
-                        Klik tombol <strong>Tarik Anggota Live</strong> di atas untuk memuat daftar peserta grup terbaru dan menjalankan audit Dai belum bergabung &amp; penyusup.
+                        Sedang menyinkronkan daftar anggota grup live dari WhatsApp...
                       </span>
                     </div>
+                  ) : (
+                    (!activeLiveGroup || activeLiveGroup.participants.length === 0) && (
+                      <div
+                        className="rounded-xl border p-3 text-xs flex items-center gap-2"
+                        style={{
+                          backgroundColor: 'var(--semantic-info-bg)',
+                          borderColor: 'var(--semantic-info-border)',
+                          color: 'var(--semantic-info-text)',
+                        }}
+                      >
+                        <AlertTriangle className="w-4 h-4 shrink-0" />
+                        <span>
+                          Daftar anggota live belum tersedia. Klik <strong>Tarik Anggota Live</strong> di atas untuk menyinkronkan peserta grup terbaru &amp; memverifikasi keanggotaan kelompok.
+                        </span>
+                      </div>
+                    )
                   )}
 
                   {/* Audit KPI Cards */}
@@ -801,13 +859,13 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
                     >
                       <div className="text-[11px] font-semibold flex items-center gap-1" style={{ color: 'var(--semantic-error-text)' }}>
                         <ShieldAlert className="w-3.5 h-3.5" />
-                        Penyusup / Asing
+                        Anggota di Luar Kelompok
                       </div>
                       <div className="text-xl font-bold mt-0.5" style={{ color: 'var(--semantic-error-text)' }}>
                         {auditResult.intruders.length}
                       </div>
                       <div className="text-[10px] opacity-80" style={{ color: 'var(--semantic-error-text)' }}>
-                        Di luar aturan grup
+                        Belum terdaftar di aturan grup
                       </div>
                     </button>
                   </div>
@@ -903,12 +961,12 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
                   {auditInnerTab === 'intruders' && (
                     <div className="space-y-2">
                       <div className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                        Nomor Tidak Dikenal / Penyusup ({auditResult.intruders.length})
+                        Anggota di Luar Kelompok ({auditResult.intruders.length})
                       </div>
                       <div className="max-h-80 overflow-y-auto divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
                         {auditResult.intruders.length === 0 ? (
                           <div className="py-6 text-center text-xs text-emerald-600 font-semibold">
-                            Tidak ditemukan penyusup di grup ini.
+                            Alhamdulillah, seluruh anggota di grup ini sudah sesuai dengan daftar kelompok / whitelist.
                           </div>
                         ) : (
                           auditResult.intruders.map((p) => {
@@ -1050,7 +1108,7 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
                 Pilih Grup WA yang Ingin Dikontrol
               </h4>
               <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-                Hanya grup yang Anda pilih yang akan masuk ke daftar Grup Terkontrol &amp; Audit Penyusup.
+                Hanya grup yang Anda pilih yang akan masuk ke daftar Grup Terkontrol &amp; Audit Keanggotaan Grup.
               </p>
             </div>
             <div className="relative w-full sm:w-64">
@@ -1135,7 +1193,7 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
               Daftar Orang Khusus (Whitelist Non-Dai)
             </h4>
             <p className="text-xs" style={{ color: 'var(--text-muted)' }}>
-              Nomor pengurus, pimpinan, atau tamu yang diperbolehkan berada di grup WA agar tidak ditandai sebagai penyusup.
+              Nomor pengurus, pimpinan, atau tamu yang diperbolehkan berada di grup WA agar tidak ditandai sebagai anggota di luar kelompok.
             </p>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5 items-start">

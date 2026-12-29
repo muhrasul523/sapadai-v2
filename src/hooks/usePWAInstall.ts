@@ -20,7 +20,10 @@ export function checkStandaloneMode(): boolean {
   if (typeof window === 'undefined') return false;
   return (
     window.matchMedia('(display-mode: standalone)').matches ||
-    (window.navigator as unknown as { standalone?: boolean }).standalone === true
+    window.matchMedia('(display-mode: fullscreen)').matches ||
+    window.matchMedia('(display-mode: minimal-ui)').matches ||
+    (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
+    (typeof document !== 'undefined' && document.referrer.startsWith('android-app://'))
   );
 }
 
@@ -28,6 +31,8 @@ export function detectDevicePlatform(): {
   isIOS: boolean;
   isAndroid: boolean;
   isMobileDevice: boolean;
+  isTouchPhone: boolean;
+  isDesktopModeOnPhone: boolean;
   platformLabel: string;
   userAgentShort: string;
 } {
@@ -36,6 +41,8 @@ export function detectDevicePlatform(): {
       isIOS: false,
       isAndroid: false,
       isMobileDevice: false,
+      isTouchPhone: false,
+      isDesktopModeOnPhone: false,
       platformLabel: 'Desktop',
       userAgentShort: '',
     };
@@ -46,18 +53,29 @@ export function detectDevicePlatform(): {
     /iphone|ipad|ipod/.test(uaLower) ||
     (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   const isAndroid = /android/.test(uaLower);
-  const isMobileDevice = isIOS || isAndroid || /mobile|tablet/.test(uaLower);
+  const minScreen = Math.min(window.screen?.width || 9999, window.screen?.height || 9999);
+  const hasTouch = (navigator.maxTouchPoints || 0) > 0 || window.matchMedia('(pointer: coarse)').matches;
+  const isTouchPhone =
+    (hasTouch && minScreen <= 540) ||
+    /iphone|ipod|android.*mobile|windows phone/.test(uaLower);
+  const isMobileDevice = isIOS || isAndroid || isTouchPhone || /mobile|tablet/.test(uaLower);
+  // Deteksi ketika HP menyalakan "Situs Desktop / Desktop site" sehingga innerWidth melebar jauh dari layar fisik HP
+  const isDesktopModeOnPhone =
+    hasTouch && minScreen <= 540 && window.innerWidth > minScreen * 1.45;
+
   let browser = 'Browser';
   if (/edg\//.test(uaLower)) browser = 'Edge';
   else if (/chrome|crios/.test(uaLower)) browser = 'Chrome';
   else if (/firefox|fxios/.test(uaLower)) browser = 'Firefox';
   else if (/safari/.test(uaLower)) browser = 'Safari';
 
-  const osLabel = isAndroid ? 'Android' : isIOS ? 'iPhone/iPad (iOS)' : 'Desktop';
+  const osLabel = isAndroid ? 'Android' : isIOS ? 'iPhone/iPad (iOS)' : isTouchPhone ? 'Mobile' : 'Desktop';
   return {
     isIOS,
     isAndroid,
     isMobileDevice,
+    isTouchPhone,
+    isDesktopModeOnPhone,
     platformLabel: `${osLabel} · ${browser}`,
     userAgentShort: ua.slice(0, 120),
   };
@@ -171,19 +189,35 @@ export function usePWAInstall() {
   );
 
   useEffect(() => {
-    globalIsInstalled = checkStandaloneMode();
-    if (globalIsInstalled) markInstalledEver();
-    setPlatformInfo(detectDevicePlatform());
-    setNotificationPermission(readNotificationPermission());
+    const syncPlatformAndAttrs = () => {
+      globalIsInstalled = checkStandaloneMode();
+      if (globalIsInstalled) markInstalledEver();
+      const info = detectDevicePlatform();
+      setPlatformInfo(info);
+      setNotificationPermission(readNotificationPermission());
+      const shouldForceMobile = info.isTouchPhone || (globalIsInstalled && info.isMobileDevice);
+      if (typeof document !== 'undefined') {
+        if (shouldForceMobile) {
+          document.documentElement.setAttribute('data-mobile-app', 'true');
+        } else {
+          document.documentElement.removeAttribute('data-mobile-app');
+        }
+      }
+    };
+
+    syncPlatformAndAttrs();
 
     const listener = () => {
-      setNotificationPermission(readNotificationPermission());
+      syncPlatformAndAttrs();
       setTick((t) => t + 1);
     };
     subscribers.add(listener);
-    listener();
+    window.addEventListener('resize', syncPlatformAndAttrs);
+    window.addEventListener('orientationchange', syncPlatformAndAttrs);
     return () => {
       subscribers.delete(listener);
+      window.removeEventListener('resize', syncPlatformAndAttrs);
+      window.removeEventListener('orientationchange', syncPlatformAndAttrs);
     };
   }, []);
 
@@ -230,6 +264,9 @@ export function usePWAInstall() {
     }
   }, []);
 
+  const forceMobileLayout =
+    platformInfo.isTouchPhone || (globalIsInstalled && platformInfo.isMobileDevice);
+
   return {
     isInstallable: Boolean(globalDeferredPrompt),
     isInstalled: globalIsInstalled,
@@ -238,6 +275,9 @@ export function usePWAInstall() {
     isIOS: platformInfo.isIOS,
     isAndroid: platformInfo.isAndroid,
     isMobileDevice: platformInfo.isMobileDevice,
+    isTouchPhone: platformInfo.isTouchPhone,
+    isDesktopModeOnPhone: platformInfo.isDesktopModeOnPhone,
+    forceMobileLayout,
     platformLabel: platformInfo.platformLabel,
     userAgentShort: platformInfo.userAgentShort,
     notificationPermission,

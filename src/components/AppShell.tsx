@@ -60,6 +60,7 @@ import { BrandMark, SyariAvatar } from './BrandMark';
 import { NotificationBellDropdown } from './NotificationBellDropdown';
 import { MobileInstallBanner, PWAInstallControl } from './PWAInstallControl';
 import { ThemeControls } from './ThemeControls';
+import { usePWAInstall } from '../hooks/usePWAInstall';
 import { formatNumberId, getWhatsAppUrl } from '../utils/formatters';
 import { getCanonicalDaiName } from '../utils/kinerjaHelpers';
 import {
@@ -133,7 +134,7 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
   },
   {
     key: 'push_notifikasi',
-    label: 'Push Notifikasi',
+    label: 'Notifikasi',
     icon: BellRing,
     roles: ['super_admin', 'admin', 'admin_muslimah'],
     groupId: 'utama',
@@ -412,6 +413,8 @@ export const AppShell: React.FC<AppShellProps> = ({
   const [sidebarSearch, setSidebarSearch] = useState('');
   const [drillGroupId, setDrillGroupId] = useState<string | null>(null);
   const [activeWorkspaceId, setActiveWorkspaceId] = useState<string>('utama');
+  const [dismissDesktopWarn, setDismissDesktopWarn] = useState(false);
+  const { forceMobileLayout, isDesktopModeOnPhone } = usePWAInstall();
   const roleMenuRef = useRef<HTMLDivElement>(null);
   const searchInputRef = useRef<HTMLInputElement>(null);
   const mainScrollRef = useRef<HTMLDivElement>(null);
@@ -988,9 +991,9 @@ export const AppShell: React.FC<AppShellProps> = ({
   const expandedDesktopWidth = sidebarStyle === 'workspaces' ? 'w-[288px]' : 'w-[258px]';
 
   return (
-    <div className="min-h-screen lg:h-screen lg:overflow-hidden flex">
-      {/* Desktop Collapsible & Hideable Left Sidebar — terkunci penuh di tinggi layar */}
-      {!sidebarHidden && (
+    <div className={forceMobileLayout ? 'min-h-screen flex flex-col' : 'min-h-screen lg:h-screen lg:overflow-hidden flex'}>
+      {/* Desktop Collapsible & Hideable Left Sidebar — dinonaktifkan otomatis di mode Aplikasi Mobile */}
+      {!forceMobileLayout && !sidebarHidden && (
         <aside
           className={`hidden lg:flex flex-col surface-sidebar h-screen max-h-screen overflow-hidden shrink-0 transition-[width] duration-200 ${
             collapsed ? 'w-[76px]' : expandedDesktopWidth
@@ -1003,7 +1006,7 @@ export const AppShell: React.FC<AppShellProps> = ({
       {/* Mobile Slide-Out Drawer (Smooth Glide) */}
       <AnimatePresence>
         {mobileOpen && (
-          <div className="fixed inset-0 z-50 lg:hidden flex">
+          <div className={`fixed inset-0 z-50 flex ${forceMobileLayout ? '' : 'lg:hidden'}`}>
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
@@ -1027,10 +1030,10 @@ export const AppShell: React.FC<AppShellProps> = ({
       </AnimatePresence>
 
       {/* Main Content Area — Header terkunci di atas, area konten bergulir independen di desktop */}
-      <div className="flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-hidden">
+      <div className={forceMobileLayout ? 'flex-1 flex flex-col min-w-0' : 'flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-hidden'}>
         {/* Top Bar */}
         <header
-          className="sticky top-0 lg:static relative shrink-0 z-30 h-12 sm:h-14 border-b px-2.5 sm:px-4 flex items-center justify-between gap-2.5"
+          className={`sticky top-0 ${forceMobileLayout ? '' : 'lg:static'} relative shrink-0 z-30 h-12 sm:h-14 border-b px-2.5 sm:px-4 flex items-center justify-between gap-2.5`}
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
@@ -1040,7 +1043,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className="lg:hidden inline-flex h-9 w-9 items-center justify-center rounded-xl border cursor-pointer shrink-0 transition-all active:scale-95"
+              className={`${forceMobileLayout ? 'inline-flex' : 'lg:hidden inline-flex'} h-9 w-9 items-center justify-center rounded-xl border cursor-pointer shrink-0 transition-all active:scale-95`}
               style={{
                 borderColor: 'var(--border-subtle)',
                 backgroundColor: 'var(--accent-soft)',
@@ -1051,30 +1054,32 @@ export const AppShell: React.FC<AppShellProps> = ({
             >
               <Menu className="h-5 w-5" />
             </button>
-            <button
-              type="button"
-              onClick={toggleSidebarHidden}
-              className="hidden lg:inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-semibold cursor-pointer shrink-0 transition-all hover:shadow-xs active:scale-[0.98]"
-              style={{
-                borderColor: sidebarHidden ? 'var(--accent-primary)' : 'var(--border-subtle)',
-                backgroundColor: sidebarHidden ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
-                color: sidebarHidden ? 'var(--accent-primary)' : 'var(--text-primary)',
-              }}
-              aria-label={sidebarHidden ? 'Tampilkan menu kiri' : 'Sembunyikan menu kiri'}
-              title={sidebarHidden ? 'Tampilkan Menu Kiri' : 'Sembunyikan Menu Kiri'}
-            >
-              {sidebarHidden ? (
-                <>
-                  <PanelLeftOpen className="h-4 w-4 shrink-0" />
-                  <span className="hidden xl:inline">Tampilkan Menu</span>
-                </>
-              ) : (
-                <>
-                  <PanelLeftClose className="h-4 w-4 shrink-0" />
-                  <span className="hidden xl:inline">Sembunyikan Menu</span>
-                </>
-              )}
-            </button>
+            {!forceMobileLayout && (
+              <button
+                type="button"
+                onClick={toggleSidebarHidden}
+                className="hidden lg:inline-flex h-9 items-center gap-2 rounded-xl border px-3 text-xs font-semibold cursor-pointer shrink-0 transition-all hover:shadow-xs active:scale-[0.98]"
+                style={{
+                  borderColor: sidebarHidden ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                  backgroundColor: sidebarHidden ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                  color: sidebarHidden ? 'var(--accent-primary)' : 'var(--text-primary)',
+                }}
+                aria-label={sidebarHidden ? 'Tampilkan menu kiri' : 'Sembunyikan menu kiri'}
+                title={sidebarHidden ? 'Tampilkan Menu Kiri' : 'Sembunyikan Menu Kiri'}
+              >
+                {sidebarHidden ? (
+                  <>
+                    <PanelLeftOpen className="h-4 w-4 shrink-0" />
+                    <span className="hidden xl:inline">Tampilkan Menu</span>
+                  </>
+                ) : (
+                  <>
+                    <PanelLeftClose className="h-4 w-4 shrink-0" />
+                    <span className="hidden xl:inline">Sembunyikan Menu</span>
+                  </>
+                )}
+              </button>
+            )}
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-xs truncate" style={{ color: 'var(--text-muted)' }}>
                 <span>{branding.appShortName || branding.appName || 'SAPADAI'}</span>
@@ -1235,12 +1240,36 @@ export const AppShell: React.FC<AppShellProps> = ({
           </div>
         </header>
 
-        {/* Scrollable Content Region (desktop scroll terkunci di sini agar sidebar & header tetap diam) */}
+        {/* Scrollable Content Region */}
         <div
           ref={mainScrollRef}
           data-app-scroll-container="true"
-          className="flex-1 min-h-0 flex flex-col lg:overflow-y-auto overscroll-contain"
+          className={forceMobileLayout ? 'flex-1 min-h-0 flex flex-col' : 'flex-1 min-h-0 flex flex-col lg:overflow-y-auto overscroll-contain'}
         >
+          {/* Peringatan jika browser ponsel menyalakan "Situs Desktop" */}
+          {isDesktopModeOnPhone && !dismissDesktopWarn && (
+            <div
+              className="border-b px-3 py-2 flex items-center justify-between gap-2 text-xs shrink-0"
+              style={{
+                backgroundColor: 'var(--semantic-warning-bg)',
+                borderColor: 'var(--semantic-warning-border)',
+                color: 'var(--semantic-warning-text)',
+              }}
+            >
+              <span>
+                <strong>Mode Situs Desktop terdeteksi di ponsel.</strong> Matikan opsi &ldquo;Situs Desktop / Desktop Site&rdquo; di menu browser agar tampilan mobile SAPADAI tampil normal &amp; tidak mengecil.
+              </span>
+              <button
+                type="button"
+                onClick={() => setDismissDesktopWarn(true)}
+                className="p-1 rounded hover:bg-black/10 shrink-0 cursor-pointer"
+                aria-label="Tutup peringatan"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            </div>
+          )}
+
           {/* Live Background Group Creation Progress Banner */}
           <AnimatePresence>
             {role === 'super_admin' && activeGroupJob?.running && activeMenu !== 'grup_wa' && (
@@ -1273,7 +1302,7 @@ export const AppShell: React.FC<AppShellProps> = ({
           {/* Active Module Viewport — Dimaksimalkan penuh dengan margin tipis proporsional */}
           <main
             data-app-main="true"
-            className="flex-1 px-1.5 sm:px-2.5 lg:px-3 py-2 pb-16 lg:pb-3 w-full max-w-full mx-auto"
+            className={`flex-1 px-1.5 sm:px-2.5 ${forceMobileLayout ? 'py-2 pb-20' : 'lg:px-3 py-2 pb-16 lg:pb-3'} w-full max-w-full mx-auto`}
           >
             {children}
           </main>
@@ -1281,7 +1310,7 @@ export const AppShell: React.FC<AppShellProps> = ({
 
         {/* Mobile Bottom Navigation Bar (Safe-Area Aware & Touch Friendly) */}
         <nav
-          className="lg:hidden fixed bottom-0 left-0 right-0 z-30 border-t grid grid-cols-5 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)]"
+          className={`${forceMobileLayout ? '' : 'lg:hidden'} fixed bottom-0 left-0 right-0 z-30 border-t grid grid-cols-5 backdrop-blur-md shadow-[0_-4px_16px_rgba(0,0,0,0.06)]`}
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',

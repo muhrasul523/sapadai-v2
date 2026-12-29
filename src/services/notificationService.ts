@@ -7,7 +7,7 @@ import { normalizeWhatsApp } from '../utils/formatters';
 import { apiService } from './apiService';
 import { getNowWitaString } from './superAdminService';
 
-export const DEFAULT_EMAIL_ALIAS = '';
+export const DEFAULT_EMAIL_ALIAS = 'lajnahdai.dpp@gmail.com';
 export const DEFAULT_SENDER_NAME = 'SAPADAI — Sistem Administrasi Dai Utusan';
 export const PASSWORD_TOKEN_TTL_MS = 5 * 60 * 1000; // 5 menit (300 detik)
 

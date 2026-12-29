@@ -441,6 +441,10 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
   }, [reports, disbursements, tanggunganRules]);
 
   const [activeTab, setActiveTab] = useState<'rekap' | 'ajuan'>('rekap');
+  const [hasVisitedAjuan, setHasVisitedAjuan] = useState(false);
+  useEffect(() => {
+    if (activeTab === 'ajuan') setHasVisitedAjuan(true);
+  }, [activeTab]);
   const [selectedMonth, setSelectedMonth] = useState<string>(() => availableMonths[0] || getCurrentYm());
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilterKey>('SEMUA');
@@ -1870,17 +1874,19 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
         </div>
       </div>
 
-      {activeTab === 'ajuan' && (
-        <PenyaluranAjuanTab
-          selectedMonth={selectedMonth}
-          availableMonths={availableMonths}
-          onChangeMonth={setSelectedMonth}
-          onStepMonth={(delta) => setSelectedMonth((m) => stepYearMonth(m, delta))}
-          rows={calculatedRows}
-          kelompokList={kelompokList}
-          canFilterBothGenders={canFilterBothGenders}
-          onToast={onToast}
-        />
+      {hasVisitedAjuan && (
+        <div className={activeTab === 'ajuan' ? 'block' : 'hidden'}>
+          <PenyaluranAjuanTab
+            selectedMonth={selectedMonth}
+            availableMonths={availableMonths}
+            onChangeMonth={setSelectedMonth}
+            onStepMonth={(delta) => setSelectedMonth((m) => stepYearMonth(m, delta))}
+            rows={calculatedRows}
+            kelompokList={kelompokList}
+            canFilterBothGenders={canFilterBothGenders}
+            onToast={onToast}
+          />
+        </div>
       )}
 
       {activeTab === 'rekap' && (

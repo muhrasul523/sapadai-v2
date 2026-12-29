@@ -81,10 +81,21 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
 
   const [activeChat, setActiveChat] = useState<WaChatListItem | null>(null);
   const [messages, setMessages] = useState<WaChatMessageItem[]>([]);
+  const [hasMoreHistory, setHasMoreHistory] = useState(false);
+  const [oldestMsgId, setOldestMsgId] = useState(0);
   const [loadingMessages, setLoadingMessages] = useState(false);
+  const [loadingMoreHistory, setLoadingMoreHistory] = useState(false);
   const [loadingOlder, setLoadingOlder] = useState(false);
 
-  const [avatarCache, setAvatarCache] = useState<Record<string, string>>({});
+  const [avatarCache, setAvatarCache] = useState<Record<string, string>>(() => {
+    try {
+      const raw = sessionStorage.getItem('sapadai_wa_avatars_v1');
+      return raw ? (JSON.parse(raw) as Record<string, string>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const [failedAvatars, setFailedAvatars] = useState<Record<string, boolean>>({});
   const [mediaCache, setMediaCache] = useState<Record<string, { dataUrl: string; mimeType: string }>>({});
   const [loadingMediaId, setLoadingMediaId] = useState('');
 
@@ -97,6 +108,7 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
     mimeType: string;
     base64: string;
     sizeBytes: number;
+    isImage?: boolean;
   } | null>(null);
   const [sending, setSending] = useState(false);
 
@@ -108,8 +120,11 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
   const [forwardTargets, setForwardTargets] = useState<string[]>([]);
   const [forwarding, setForwarding] = useState(false);
 
+  const rootRef = useRef<HTMLDivElement | null>(null);
+  const messagesContainerRef = useRef<HTMLDivElement | null>(null);
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const fetchedAvatarKeysRef = useRef<Set<string>>(new Set());
 
   useEffect(() => {
     if (!selectedSessionId && activeSessionId) {
@@ -126,6 +141,36 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
     return map;
   }, [users]);
 
+  const saveAvatarToCache = useCallback((jid: string, url: string) => {
+    if (!jid || !url) return;
+    setAvatarCache((prev) => {
+      if (prev[jid] === url) return prev;
+      const next = { ...prev, [jid]: url };
+      try {
+        sessionStorage.setItem('sapadai_wa_avatars_v1', JSON.stringify(next));
+      } catch {
+        // ignore quota errors
+      }
+      return next;
+    });
+  }, []);
+
+  const mergeSortedMessages = useCallback(
+    (existing: WaChatMessageItem[], incoming: WaChatMessageItem[]): WaChatMessageItem[] => {
+      const byKey = new Map<string, WaChatMessageItem>();
+      for (const m of existing) {
+        const key = m.messageId || m.id;
+        if (key) byKey.set(key, m);
+      }
+      for (const m of incoming) {
+        const key = m.messageId || m.id;
+        if (key) byKey.set(key, m);
+      }
+      return Array.from(byKey.values()).sort((a, b) => a.timestampMs - b.timestampMs);
+    },
+    []
+  );
+
   const loadChats = useCallback(
     async (silent = false) => {
       if (!selectedSessionId) return;
@@ -135,11 +180,20 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
           sessionId: selectedSessionId,
           filter,
           search: searchQuery.trim(),
-          pageSize: 60,
+          pageSize: 80,
           ...actor,
         });
         if (res.ok) {
-          setChats(res.items);
+          // Pastikan obrolan yang diarsipkan TERSEMBUNYI dari tab biasa (Semua/Belum Dibaca/Grup)
+          // dan hanya muncul ketika filter === 'archived'
+          const strictlyFiltered = res.items.filter((c) => {
+            if (filter === 'archived') return Boolean(c.isArchived);
+            if (c.isArchived) return false;
+            if (filter === 'unread') return c.unreadCount > 0;
+            if (filter === 'groups') return Boolean(c.isGroup);
+            return true;
+          });
+          setChats(strictlyFiltered);
         } else if (!silent && res.error) {
           onToast(res.error);
         }
@@ -151,19 +205,31 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
   );
 
   const loadMessages = useCallback(
-    async (jid: string, silent = false) => {
+    async (jid: string, silent = false, mergeWithExisting = false) => {
       if (!selectedSessionId || !jid) return;
       if (!silent) setLoadingMessages(true);
       try {
         const res = await apiService.waChatMessages({
           sessionId: selectedSessionId,
           jid,
-          limit: 60,
+          limit: 100,
           ...actor,
         });
         if (res.ok) {
           const sorted = [...res.items].sort((a, b) => a.timestampMs - b.timestampMs);
-          setMessages(sorted);
+          if (mergeWithExisting) {
+            setMessages((prev) => mergeSortedMessages(prev, sorted));
+            setHasMoreHistory((prev) => prev || Boolean(res.hasMore));
+            setOldestMsgId((prev) => {
+              const incomingOldest = Number(res.oldestId || 0);
+              if (!prev) return incomingOldest;
+              return incomingOldest > 0 && incomingOldest < prev ? incomingOldest : prev;
+            });
+          } else {
+            setMessages(sorted);
+            setHasMoreHistory(Boolean(res.hasMore));
+            setOldestMsgId(Number(res.oldestId || 0));
+          }
         } else if (!silent && res.error) {
           onToast(res.error);
         }
@@ -171,20 +237,71 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
         if (!silent) setLoadingMessages(false);
       }
     },
-    [selectedSessionId, actor, onToast]
+    [selectedSessionId, actor, onToast, mergeSortedMessages]
   );
 
   useEffect(() => {
     void loadChats(false);
   }, [loadChats]);
 
-  // Auto-poll inbox & active thread every 10s
+  // Batch-load foto profil untuk daftar obrolan yang tampil (maks 3 request paralel)
+  useEffect(() => {
+    if (!selectedSessionId || chats.length === 0) return;
+    let cancelled = false;
+    const candidates = chats
+      .slice(0, 28)
+      .filter((c) => {
+        const cacheKey = `${selectedSessionId}::${c.jid}`;
+        return (
+          !c.avatarUrl &&
+          !avatarCache[c.jid] &&
+          !failedAvatars[c.jid] &&
+          !fetchedAvatarKeysRef.current.has(cacheKey)
+        );
+      });
+
+    if (candidates.length === 0) return;
+
+    const queue = [...candidates];
+    const worker = async () => {
+      while (!cancelled && queue.length > 0) {
+        const item = queue.shift();
+        if (!item) break;
+        const cacheKey = `${selectedSessionId}::${item.jid}`;
+        if (fetchedAvatarKeysRef.current.has(cacheKey)) continue;
+        fetchedAvatarKeysRef.current.add(cacheKey);
+        try {
+          const av = await apiService.waChatAvatar({
+            sessionId: selectedSessionId,
+            jid: item.jid,
+            ...actor,
+          });
+          if (!cancelled && av.ok && av.url) {
+            saveAvatarToCache(item.jid, av.url);
+          }
+        } catch {
+          // abaikan jika avatar tidak tersedia
+        }
+      }
+    };
+
+    const workers = Array.from({ length: Math.min(3, queue.length) }, () => worker());
+    void Promise.all(workers);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedSessionId, chats, avatarCache, failedAvatars, actor, saveAvatarToCache]);
+
+  // Auto-poll inbox & active thread setiap 10 detik (hanya ketika tab/menu benar-benar terlihat)
   useEffect(() => {
     if (!selectedSessionId) return;
     const id = window.setInterval(() => {
+      if (document.visibilityState !== 'visible') return;
+      if (rootRef.current && rootRef.current.offsetParent === null) return;
       void loadChats(true);
       if (activeChat?.jid) {
-        void loadMessages(activeChat.jid, true);
+        void loadMessages(activeChat.jid, true, true);
       }
     }, 10000);
     return () => window.clearInterval(id);
@@ -196,7 +313,9 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
     setEditingMsg(null);
     setShowInfoDrawer(false);
     setChatInfoData(null);
-    await loadMessages(chat.jid, false);
+    setHasMoreHistory(false);
+    setOldestMsgId(0);
+    await loadMessages(chat.jid, false, false);
     window.setTimeout(() => {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }, 80);
@@ -207,25 +326,66 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
     if (!chat.avatarUrl && !avatarCache[chat.jid]) {
       const av = await apiService.waChatAvatar({ sessionId: selectedSessionId, jid: chat.jid, ...actor });
       if (av.ok && av.url) {
-        setAvatarCache((prev) => ({ ...prev, [chat.jid]: av.url }));
+        saveAvatarToCache(chat.jid, av.url);
       }
+    }
+  };
+
+  const handleLoadMoreDbHistory = async () => {
+    if (!activeChat || !selectedSessionId || loadingMoreHistory || !oldestMsgId) return;
+    setLoadingMoreHistory(true);
+    const container = messagesContainerRef.current;
+    const prevScrollHeight = container?.scrollHeight || 0;
+    const prevScrollTop = container?.scrollTop || 0;
+    try {
+      const res = await apiService.waChatMessages({
+        sessionId: selectedSessionId,
+        jid: activeChat.jid,
+        limit: 80,
+        beforeId: oldestMsgId,
+        ...actor,
+      });
+      if (res.ok) {
+        if (res.items.length > 0) {
+          setMessages((prev) => mergeSortedMessages(res.items, prev));
+          setHasMoreHistory(Boolean(res.hasMore));
+          if (res.oldestId > 0) setOldestMsgId(res.oldestId);
+          window.requestAnimationFrame(() => {
+            if (container) {
+              const delta = container.scrollHeight - prevScrollHeight;
+              container.scrollTop = prevScrollTop + delta;
+            }
+          });
+        } else {
+          setHasMoreHistory(false);
+          onToast('Semua riwayat pesan yang tersimpan di server sudah ditampilkan. Klik "Tarik Pesan Lebih Lama dari HP" untuk menarik arsip lebih lama.');
+        }
+      } else if (res.error) {
+        onToast(res.error);
+      }
+    } finally {
+      setLoadingMoreHistory(false);
     }
   };
 
   const handleLoadOlderFromPhone = async () => {
     if (!activeChat) return;
+    const targetJid = activeChat.jid;
     setLoadingOlder(true);
     try {
       const res = await apiService.waChatLoadOlder({
         sessionId: selectedSessionId,
-        jid: activeChat.jid,
+        jid: targetJid,
         ...actor,
       });
       if (res.ok) {
-        onToast('Menarik pesan lama dari HP, memuat ulang dalam 3 detik...');
+        onToast('Menarik pesan lama dari HP, memuat ulang otomatis...');
         window.setTimeout(() => {
-          void loadMessages(activeChat.jid, false);
+          void loadMessages(targetJid, false, true);
         }, 3000);
+        window.setTimeout(() => {
+          void loadMessages(targetJid, true, true);
+        }, 7000);
       } else {
         onToast(res.error || 'Gagal menarik riwayat pesan lama dari HP.');
       }
@@ -250,25 +410,99 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
     }
   };
 
+  const attachFileObject = useCallback(
+    (file: File, fallbackName?: string, fromClipboard = false) => {
+      if (file.size > 15 * 1024 * 1024) {
+        onToast('Ukuran file maksimal 15 MB.');
+        return;
+      }
+      const mimeType = file.type || 'application/octet-stream';
+      const isImage = mimeType.startsWith('image/');
+      const ext = mimeType.split('/')[1]?.replace(/[^a-z0-9]/gi, '') || 'png';
+      const now = new Date();
+      const pad = (n: number) => String(n).padStart(2, '0');
+      const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}_${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+      const rawName = (file.name || '').trim();
+      const fileName =
+        rawName && rawName.toLowerCase() !== 'image.png' && rawName.toLowerCase() !== 'blob'
+          ? rawName
+          : fallbackName || (isImage ? `Screenshot_${stamp}.${ext}` : `Lampiran_${stamp}`);
+
+      const reader = new FileReader();
+      reader.onload = () => {
+        setEditingMsg(null);
+        setAttachedFile({
+          fileName,
+          mimeType,
+          base64: String(reader.result || ''),
+          sizeBytes: file.size,
+          isImage,
+        });
+        if (fromClipboard) {
+          onToast(`Lampiran gambar (${fileName}) siap dikirim. Tambahkan keterangan atau tekan Enter.`);
+        }
+      };
+      reader.readAsDataURL(file);
+    },
+    [onToast]
+  );
+
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    if (file.size > 15 * 1024 * 1024) {
-      onToast('Ukuran file maksimal 15 MB.');
-      return;
-    }
-    const reader = new FileReader();
-    reader.onload = () => {
-      setAttachedFile({
-        fileName: file.name,
-        mimeType: file.type || 'application/octet-stream',
-        base64: String(reader.result || ''),
-        sizeBytes: file.size,
-      });
-    };
-    reader.readAsDataURL(file);
+    attachFileObject(file);
     e.target.value = '';
   };
+
+  const extractClipboardMediaFile = (clipboardData: DataTransfer | null | undefined): File | null => {
+    if (!clipboardData) return null;
+    if (clipboardData.items && clipboardData.items.length > 0) {
+      for (let i = 0; i < clipboardData.items.length; i++) {
+        const item = clipboardData.items[i];
+        if (item.kind === 'file') {
+          const f = item.getAsFile();
+          if (f && (f.type.startsWith('image/') || f.type.startsWith('video/') || f.type === 'application/pdf')) {
+            return f;
+          }
+        }
+      }
+    }
+    if (clipboardData.files && clipboardData.files.length > 0) {
+      const f = clipboardData.files[0];
+      if (f) return f;
+    }
+    return null;
+  };
+
+  const handleChatPaste = useCallback(
+    (e: React.ClipboardEvent) => {
+      if (!activeChat) return;
+      const mediaFile = extractClipboardMediaFile(e.clipboardData);
+      if (mediaFile) {
+        e.preventDefault();
+        attachFileObject(mediaFile, undefined, true);
+      }
+    },
+    [activeChat, attachFileObject]
+  );
+
+  // Tangkap Ctrl+V screenshot di seluruh panel chat aktif walau fokus belum di kotak teks
+  useEffect(() => {
+    if (!activeChat) return;
+    const onWindowPaste = (ev: ClipboardEvent) => {
+      const target = ev.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+        return; // sudah ditangani langsung oleh onPaste pada textarea / input
+      }
+      const mediaFile = extractClipboardMediaFile(ev.clipboardData);
+      if (mediaFile) {
+        ev.preventDefault();
+        attachFileObject(mediaFile, undefined, true);
+      }
+    };
+    window.addEventListener('paste', onWindowPaste);
+    return () => window.removeEventListener('paste', onWindowPaste);
+  }, [activeChat, attachFileObject]);
 
   const handleSend = async () => {
     if (!activeChat || sending) return;
@@ -333,10 +567,22 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
     });
     if (res.ok) {
       setActiveChat((prev) => (prev ? { ...prev, [field]: nextVal } : prev));
-      setChats((prev) =>
-        prev.map((c) => (c.jid === activeChat.jid ? { ...c, [field]: nextVal } : c))
-      );
-      onToast('Status obrolan diperbarui.');
+      if (field === 'isArchived') {
+        const shouldRemainInCurrentFilter =
+          (filter === 'archived' && nextVal) || (filter !== 'archived' && !nextVal);
+        setChats((prev) =>
+          shouldRemainInCurrentFilter
+            ? prev.map((c) => (c.jid === activeChat.jid ? { ...c, isArchived: nextVal } : c))
+            : prev.filter((c) => c.jid !== activeChat.jid)
+        );
+        onToast(nextVal ? 'Obrolan dipindahkan ke Arsip.' : 'Obrolan dikeluarkan dari Arsip.');
+        void loadChats(true);
+      } else {
+        setChats((prev) =>
+          prev.map((c) => (c.jid === activeChat.jid ? { ...c, [field]: nextVal } : c))
+        );
+        onToast('Status obrolan diperbarui.');
+      }
     } else if (res.error) {
       onToast(res.error);
     }
@@ -445,7 +691,7 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
   }, [activeChat, userByPhone]);
 
   return (
-    <div className="surface-card overflow-hidden flex flex-col h-[calc(100dvh-13.5rem)] min-h-[560px]">
+    <div ref={rootRef} className="surface-card overflow-hidden flex flex-col h-[calc(100dvh-13.5rem)] min-h-[560px]">
       {(loadingChats || loadingMessages) && <div className="wa-top-loading-bar shrink-0" />}
 
       <div className="flex flex-1 min-h-0 overflow-hidden">
@@ -536,7 +782,7 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
                 const isSelected = activeChat?.jid === chat.jid;
                 const cleanPhone = normalizeWhatsApp(chat.phone || chat.jid.split('@')[0]);
                 const dai = !chat.isGroup ? userByPhone.get(cleanPhone) : undefined;
-                const avatar = chat.avatarUrl || avatarCache[chat.jid];
+                const avatar = !failedAvatars[chat.jid] ? chat.avatarUrl || avatarCache[chat.jid] : '';
                 return (
                   <button
                     key={chat.jid}
@@ -552,6 +798,11 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
                       <img
                         src={avatar}
                         alt={chat.name}
+                        loading="lazy"
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedAvatars((prev) => ({ ...prev, [chat.jid]: true }))
+                        }
                         className="w-11 h-11 rounded-full object-cover shrink-0 bg-[#dfe5e7] dark:bg-[#374853]"
                       />
                     ) : (
@@ -598,6 +849,7 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
 
         {/* CENTER PANEL: ACTIVE CHAT THREAD */}
         <div
+          onPaste={handleChatPaste}
           className={`${
             activeChat ? 'flex' : 'hidden md:flex'
           } flex-1 min-w-0 flex-col bg-[#efeae2] dark:bg-[#0b141a]`}
@@ -631,10 +883,14 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
                     onClick={() => void handleOpenInfo()}
                     className="flex items-center gap-2.5 min-w-0 text-left"
                   >
-                    {activeChat.avatarUrl || avatarCache[activeChat.jid] ? (
+                    {!failedAvatars[activeChat.jid] && (activeChat.avatarUrl || avatarCache[activeChat.jid]) ? (
                       <img
                         src={activeChat.avatarUrl || avatarCache[activeChat.jid]}
                         alt={activeChat.name}
+                        referrerPolicy="no-referrer"
+                        onError={() =>
+                          setFailedAvatars((prev) => ({ ...prev, [activeChat.jid]: true }))
+                        }
                         className="w-9 h-9 rounded-full object-cover shrink-0"
                       />
                     ) : (
@@ -702,20 +958,38 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
               </div>
 
               {/* Message Canvas */}
-              <div className="flex-1 overflow-y-auto wa-chat-pattern px-3 sm:px-6 py-4 space-y-2">
-                <div className="flex justify-center pb-2">
+              <div
+                ref={messagesContainerRef}
+                className="flex-1 overflow-y-auto wa-chat-pattern px-3 sm:px-6 py-4 space-y-2"
+              >
+                <div className="flex flex-wrap items-center justify-center gap-2 pb-2">
+                  {hasMoreHistory && oldestMsgId > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => void handleLoadMoreDbHistory()}
+                      disabled={loadingMoreHistory}
+                      className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold bg-[#00a884] text-white shadow-xs hover:bg-[#008f72] disabled:opacity-60 cursor-pointer"
+                    >
+                      {loadingMoreHistory ? (
+                        <Loader2 className="w-3 h-3 animate-spin" />
+                      ) : (
+                        <History className="w-3 h-3" />
+                      )}
+                      Muat Pesan Sebelumnya
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => void handleLoadOlderFromPhone()}
                     disabled={loadingOlder}
-                    className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold bg-white/90 dark:bg-[#202c33]/95 text-[#54656f] dark:text-[#aebac1] shadow-xs hover:text-[#00a884]"
+                    className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold bg-white/90 dark:bg-[#202c33]/95 text-[#54656f] dark:text-[#aebac1] shadow-xs hover:text-[#00a884] cursor-pointer"
                   >
                     {loadingOlder ? (
                       <Loader2 className="w-3 h-3 animate-spin" />
                     ) : (
                       <History className="w-3 h-3" />
                     )}
-                    Muat Pesan Lebih Lama dari HP
+                    Tarik Pesan Lebih Lama dari HP
                   </button>
                 </div>
 
@@ -937,9 +1211,26 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
                       </>
                     )}
                     {attachedFile && (
-                      <div className="font-semibold text-[#111b21] dark:text-[#e9edef] flex items-center gap-1.5">
-                        <Paperclip className="w-3.5 h-3.5 text-[#00a884]" />
-                        {attachedFile.fileName} ({Math.round(attachedFile.sizeBytes / 1024)} KB)
+                      <div className="flex items-center gap-2.5">
+                        {(attachedFile.isImage || attachedFile.mimeType.startsWith('image/')) && (
+                          <img
+                            src={attachedFile.base64}
+                            alt={attachedFile.fileName}
+                            className="h-14 w-14 rounded-lg object-cover border border-[#00a884]/30 shrink-0 bg-white dark:bg-[#111b21]"
+                          />
+                        )}
+                        <div className="min-w-0">
+                          <div className="font-semibold text-[#111b21] dark:text-[#e9edef] flex items-center gap-1.5 truncate">
+                            <Paperclip className="w-3.5 h-3.5 text-[#00a884] shrink-0" />
+                            <span className="truncate">{attachedFile.fileName}</span>
+                            <span className="text-[11px] font-normal opacity-75 shrink-0">
+                              ({Math.max(1, Math.round(attachedFile.sizeBytes / 1024))} KB)
+                            </span>
+                          </div>
+                          <div className="text-[11px] text-[#667781] dark:text-[#aebac1]">
+                            Tambahkan keterangan di bawah atau tekan Enter untuk langsung mengirim
+                          </div>
+                        </div>
                       </div>
                     )}
                   </div>
@@ -969,7 +1260,7 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
                   <button
                     type="button"
                     onClick={() => fileInputRef.current?.click()}
-                    title="Lampirkan Gambar / Dokumen (maks 15 MB)"
+                    title="Lampirkan Gambar / Dokumen (maks 15 MB) atau Paste Screenshot (Ctrl+V)"
                     className="p-2.5 rounded-xl hover:bg-black/5 dark:hover:bg-white/10 text-[#54656f] dark:text-[#aebac1]"
                   >
                     <Paperclip className="w-4 h-4" />
@@ -979,13 +1270,20 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
                   rows={1}
                   value={draftText}
                   onChange={(e) => setDraftText(e.target.value)}
+                  onPaste={handleChatPaste}
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
                       void handleSend();
                     }
                   }}
-                  placeholder={editingMsg ? 'Ubah isi pesan...' : 'Ketik pesan WhatsApp... (Enter untuk kirim)'}
+                  placeholder={
+                    editingMsg
+                      ? 'Ubah isi pesan...'
+                      : attachedFile
+                        ? 'Tulis keterangan gambar/lampiran (opsional)... lalu Enter'
+                        : 'Ketik pesan WhatsApp atau tempel screenshot (Ctrl+V)...'
+                  }
                   className="flex-1 resize-none rounded-xl px-3.5 py-2 text-xs sm:text-sm bg-white dark:bg-[#2a3942] text-[#111b21] dark:text-[#e9edef] border border-transparent focus:border-[#00a884] focus:outline-none max-h-28"
                 />
                 <button
@@ -1014,10 +1312,14 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
             </div>
             <div className="p-4 space-y-4">
               <div className="text-center">
-                {activeChat.avatarUrl || avatarCache[activeChat.jid] ? (
+                {!failedAvatars[activeChat.jid] && (activeChat.avatarUrl || avatarCache[activeChat.jid]) ? (
                   <img
                     src={activeChat.avatarUrl || avatarCache[activeChat.jid]}
                     alt={activeChat.name}
+                    referrerPolicy="no-referrer"
+                    onError={() =>
+                      setFailedAvatars((prev) => ({ ...prev, [activeChat.jid]: true }))
+                    }
                     className="w-20 h-20 rounded-full object-cover mx-auto mb-2"
                   />
                 ) : (

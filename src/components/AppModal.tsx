@@ -22,6 +22,12 @@ let modalStackSeq = 0;
 const openModalStack: StackEntry[] = [];
 let savedBodyOverflow: string | null = null;
 
+/** Mengembalikan z-index tertinggi dari modal yang sedang terbuka (atau 190 jika tidak ada modal). */
+export function getTopModalZIndex(): number {
+  if (openModalStack.length === 0) return MODAL_BASE_Z - MODAL_Z_STEP;
+  return openModalStack[openModalStack.length - 1].zIndex;
+}
+
 function syncModalBodyScrollLock(): void {
   if (typeof document === 'undefined') return;
   if (openModalStack.length > 0) {

@@ -983,7 +983,7 @@ export const INITIAL_SUPERADMIN_SUITE: SuperAdminSuiteState = {
       'Afwan, layanan sedang beristirahat sementara. Silakan coba kembali pada {reset_wita} WITA.',
 
     emailNotificationEnabled: true,
-    emailSenderAlias: '',
+    emailSenderAlias: 'lajnahdai.dpp@gmail.com',
     emailSenderName: 'SAPADAI — Sistem Administrasi Dai Utusan',
     passwordTokenTtlMinutes: 5,
     notifyEmailOnReport: true,

@@ -170,10 +170,13 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   const [genderFilter, setGenderFilter] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'AKTIF' | 'NONAKTIF'>('AKTIF');
   const [passFilter, setPassFilter] = useState<'ALL' | 'CUSTOM' | 'DEFAULT'>('ALL');
+  const [onlyDuplicateWa, setOnlyDuplicateWa] = useState(false);
+  const [showHistoryPasswords, setShowHistoryPasswords] = useState(true);
 
   // Edit Modal
   const [editingRow, setEditingRow] = useState<MergedAccountRow | null>(null);
   const [editWa, setEditWa] = useState('');
+  const [editEmail, setEditEmail] = useState('');
   const [editPass, setEditPass] = useState('');
   const [showEditPass, setShowEditPass] = useState(true);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved'>('idle');
@@ -422,6 +425,30 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
     return list;
   }, [accountRows, allUsers, isKelompokFiltered]);
 
+  const duplicateWaMap = useMemo(() => {
+    const byWa = new Map<string, MergedAccountRow[]>();
+    for (const r of mergedRows) {
+      const w = normalizeWhatsApp(r.wa);
+      if (!w || w.length < 8) continue;
+      const list = byWa.get(w) || [];
+      list.push(r);
+      byWa.set(w, list);
+    }
+    const dups = new Map<string, MergedAccountRow[]>();
+    byWa.forEach((list, w) => {
+      if (list.length > 1) dups.set(w, list);
+    });
+    return dups;
+  }, [mergedRows]);
+
+  const duplicateWaAccountCount = useMemo(() => {
+    let total = 0;
+    duplicateWaMap.forEach((list) => {
+      total += list.length;
+    });
+    return total;
+  }, [duplicateWaMap]);
+
   const stats = useMemo(() => {
     const total = mergedRows.length;
     const aktif = mergedRows.filter((r) => r.isActive).length;
@@ -433,6 +460,10 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   const filteredRows = useMemo(() => {
     const q = search.trim().toLowerCase();
     return mergedRows.filter((r) => {
+      if (onlyDuplicateWa) {
+        const w = normalizeWhatsApp(r.wa);
+        if (!w || !duplicateWaMap.has(w)) return false;
+      }
       if (genderFilter !== 'ALL' && r.genderCode !== genderFilter) return false;
       if (statusFilter === 'AKTIF' && !r.isActive) return false;
       if (statusFilter === 'NONAKTIF' && r.isActive) return false;
@@ -447,7 +478,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         r.updatedAtDisplay.toLowerCase().includes(q)
       );
     });
-  }, [mergedRows, search, genderFilter, statusFilter, passFilter]);
+  }, [mergedRows, search, genderFilter, statusFilter, passFilter, onlyDuplicateWa, duplicateWaMap]);
 
   const getSortValue = useCallback((row: MergedAccountRow, key: AccountSortKey) => {
     switch (key) {
@@ -478,9 +509,22 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
     getSortValue,
   });
 
+  const waConflictRow = useMemo(() => {
+    if (!editingRow) return null;
+    const norm = normalizeWhatsApp(editWa);
+    if (!norm || norm.length < 8) return null;
+    const selfId = editingRow.id.trim().toUpperCase();
+    return (
+      mergedRows.find(
+        (r) => r.id.trim().toUpperCase() !== selfId && normalizeWhatsApp(r.wa) === norm
+      ) || null
+    );
+  }, [editingRow, editWa, mergedRows]);
+
   const openEditModal = (row: MergedAccountRow) => {
     setEditingRow(row);
     setEditWa(row.wa || '');
+    setEditEmail(row.email || '');
     setEditPass(row.password || '');
     setShowEditPass(true);
     setSaveState('idle');
@@ -492,6 +536,12 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
     const normWa = normalizeWhatsApp(editWa);
     if (!normWa || normWa.length < 10) {
       onToast('Nomor WhatsApp wajib diisi minimal 10 digit (format 628...).');
+      return;
+    }
+    if (waConflictRow) {
+      onToast(
+        `Nomor WA ${normWa} sudah dipakai oleh ${waConflictRow.nama} (${waConflictRow.id}). Ganti dulu nomor WA akun tersebut agar tidak terjadi WA ganda.`
+      );
       return;
     }
     if (!editPass.trim()) {
@@ -509,6 +559,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
       id: editingRow.id,
       nama: editingRow.nama,
       wa: normWa,
+      email: editEmail.trim().toLowerCase(),
       password: editPass.trim(),
     });
     if (res.ok) {
@@ -846,6 +897,27 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
             resultCount={filteredHistoryItems.length}
             totalCount={historyItems.length}
             resultLabel="riwayat"
+            trailingSlot={
+              currentUser?.role === 'super_admin' ? (
+                <button
+                  type="button"
+                  onClick={() => setShowHistoryPasswords((v) => !v)}
+                  className="h-9 inline-flex items-center justify-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold cursor-pointer transition-colors whitespace-nowrap shrink-0"
+                  style={{
+                    borderColor: showHistoryPasswords ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                    backgroundColor: showHistoryPasswords ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
+                    color: showHistoryPasswords ? 'var(--accent-primary)' : 'var(--text-primary)',
+                  }}
+                >
+                  {showHistoryPasswords ? (
+                    <EyeOff className="h-3.5 w-3.5 shrink-0" />
+                  ) : (
+                    <Eye className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                  <span>{showHistoryPasswords ? 'Sembunyikan Sandi' : 'Tampilkan Sandi'}</span>
+                </button>
+              ) : undefined
+            }
             onResetAll={() => {
               setHistorySearch('');
               setHistoryFieldFilter('ALL');
@@ -919,27 +991,35 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                               </div>
                             </td>
                             <td className="py-3 px-4">
-                              <div className="flex flex-wrap items-center gap-1.5 font-mono-code text-[11px]">
-                                <span
-                                  className="rounded-md px-2 py-0.5 line-through opacity-75"
-                                  style={{
-                                    backgroundColor: 'var(--bg-surface-muted)',
-                                    color: 'var(--text-secondary)',
-                                  }}
-                                >
-                                  {item.dataAwal || '-'}
-                                </span>
-                                <ArrowRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                                <span
-                                  className="rounded-md px-2 py-0.5 font-bold"
-                                  style={{
-                                    backgroundColor: 'var(--semantic-success-bg)',
-                                    color: 'var(--semantic-success-text)',
-                                  }}
-                                >
-                                  {item.dataPerubahan || '-'}
-                                </span>
-                              </div>
+                              {(() => {
+                                const isPasswordChange = /sandi|password/i.test(item.perubahanData || '');
+                                const hideVal =
+                                  isPasswordChange &&
+                                  (!showHistoryPasswords || currentUser?.role !== 'super_admin');
+                                return (
+                                  <div className="flex flex-wrap items-center gap-1.5 font-mono-code text-[11px]">
+                                    <span
+                                      className="rounded-md px-2 py-0.5 line-through opacity-80"
+                                      style={{
+                                        backgroundColor: 'var(--bg-surface-muted)',
+                                        color: 'var(--text-secondary)',
+                                      }}
+                                    >
+                                      {hideVal ? '••••••••' : item.dataAwal || '-'}
+                                    </span>
+                                    <ArrowRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                                    <span
+                                      className="rounded-md px-2 py-0.5 font-bold"
+                                      style={{
+                                        backgroundColor: 'var(--semantic-success-bg)',
+                                        color: 'var(--semantic-success-text)',
+                                      }}
+                                    >
+                                      {hideVal ? '••••••••' : item.dataPerubahan || '-'}
+                                    </span>
+                                  </div>
+                                );
+                              })()}
                             </td>
                             <td className="py-3 px-4 whitespace-nowrap">
                               <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -1027,6 +1107,50 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         })}
       </div>
 
+      {/* Peringatan Nomor WA Ganda */}
+      {duplicateWaMap.size > 0 && (
+        <div
+          className="rounded-2xl border p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+          style={{
+            borderColor: 'var(--status-danger)',
+            backgroundColor: 'var(--semantic-danger-bg)',
+            color: 'var(--semantic-danger-text)',
+          }}
+        >
+          <div className="flex items-start gap-2.5 text-xs">
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-bold">
+                Terdeteksi {duplicateWaMap.size} Nomor WhatsApp Ganda ({duplicateWaAccountCount} akun terkait)
+              </div>
+              <p className="text-[11px] opacity-90 mt-0.5">
+                Nomor WA yang sama pada 2 akun dapat menyebabkan salah akun saat login via WA. Klik tombol di kanan untuk meninjau dan merapikan nomor WA ganda.
+              </p>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              setOnlyDuplicateWa((prev) => {
+                const next = !prev;
+                if (next) setStatusFilter('ALL');
+                return next;
+              });
+            }}
+            className="shrink-0 rounded-xl px-3.5 py-2 text-xs font-bold cursor-pointer border"
+            style={{
+              backgroundColor: onlyDuplicateWa ? 'var(--status-danger)' : 'var(--bg-surface)',
+              color: onlyDuplicateWa ? '#ffffff' : 'var(--status-danger)',
+              borderColor: 'var(--status-danger)',
+            }}
+          >
+            {onlyDuplicateWa
+              ? 'Tampilkan Semua Akun'
+              : `Tampilkan WA Ganda (${duplicateWaAccountCount})`}
+          </button>
+        </div>
+      )}
+
       {/* Baris Filter Terpadu */}
       <UnifiedFilterBar
         searchValue={search}
@@ -1113,6 +1237,7 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
           setGenderFilter('ALL');
           setStatusFilter('AKTIF');
           setPassFilter('ALL');
+          setOnlyDuplicateWa(false);
         }}
         resetKelompokOnReset
       />
@@ -1220,7 +1345,28 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                         </div>
                       </td>
                       <td className="py-3 px-4 font-mono-code tabular-nums whitespace-nowrap" style={{ color: 'var(--text-primary)' }}>
-                        {row.wa || <span style={{ color: 'var(--text-muted)' }}>Belum diisi</span>}
+                        {row.wa ? (
+                          <div className="flex items-center gap-1.5">
+                            <span>{row.wa}</span>
+                            {duplicateWaMap.has(normalizeWhatsApp(row.wa)) && (
+                              <span
+                                className="rounded-md px-1.5 py-0.5 text-[10px] font-sans font-bold"
+                                style={{
+                                  backgroundColor: 'var(--semantic-danger-bg)',
+                                  color: 'var(--semantic-danger-text)',
+                                }}
+                                title={`Dipakai bersama: ${(duplicateWaMap.get(normalizeWhatsApp(row.wa)) || [])
+                                  .filter((x) => x.id !== row.id)
+                                  .map((x) => `${x.nama} (${x.id})`)
+                                  .join(', ')}`}
+                              >
+                                WA Ganda
+                              </span>
+                            )}
+                          </div>
+                        ) : (
+                          <span style={{ color: 'var(--text-muted)' }}>Belum diisi</span>
+                        )}
                       </td>
                       <td className="py-3 px-4 font-mono-code text-[11px]" style={{ color: 'var(--text-secondary)' }}>
                         {row.email || <span style={{ color: 'var(--text-muted)' }}>-</span>}
@@ -1392,7 +1538,38 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                 className="input-field w-full px-3.5 py-2.5 font-mono-code tabular-nums"
                 required
               />
+              {waConflictRow && (
+                <div
+                  className="mt-1.5 rounded-xl border p-2.5 text-[11px] flex items-start gap-2 font-semibold"
+                  style={{
+                    borderColor: 'var(--status-danger)',
+                    backgroundColor: 'var(--semantic-danger-bg)',
+                    color: 'var(--semantic-danger-text)',
+                  }}
+                >
+                  <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5" />
+                  <span>
+                    Nomor ini sudah dipakai oleh <strong>{waConflictRow.nama}</strong> ({waConflictRow.id}). Sistem menolak WA ganda agar tidak menimpa/salah akun saat login.
+                  </span>
+                </div>
+              )}
               <WaNumberValidatorInline phone={editWa} compact />
+            </div>
+
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Alamat Email (Opsional)
+              </label>
+              <input
+                type="email"
+                value={editEmail}
+                onChange={(e) => setEditEmail(e.target.value)}
+                placeholder="Contoh: nama@domain.org"
+                className="input-field w-full px-3.5 py-2.5 font-mono-code"
+              />
+              <p className="mt-1 text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                Perubahan WA, email, dan kata sandi (lama → baru) otomatis tercatat di Riwayat Edit Akun &amp; Riwayat Aktivitas.
+              </p>
             </div>
 
             <div>
@@ -1604,7 +1781,11 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         open={Boolean(historyModalRow)}
         onClose={() => setHistoryModalRow(null)}
         title={historyModalRow ? `Riwayat Edit Akun — ${historyModalRow.nama}` : 'Riwayat Edit Akun'}
-        subtitle={historyModalRow ? `ID: ${historyModalRow.id} · Log perubahan WA, kata sandi (termasking), email, nama & status` : ''}
+        subtitle={
+          historyModalRow
+            ? `ID: ${historyModalRow.id} · Log perubahan WA, kata sandi (lama → baru), email, nama & status`
+            : ''
+        }
         maxWidthClass="max-w-3xl"
       >
         {historyModalLoading && historyModalItems.length === 0 ? (
@@ -1634,46 +1815,52 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                 </tr>
               </thead>
               <tbody>
-                {historyModalItems.map((it) => (
-                  <tr key={it.id} className="border-b last:border-b-0" style={{ borderColor: 'var(--border-subtle)' }}>
-                    <td className="py-2.5 px-3 font-mono-code text-[11px] tabular-nums whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
-                      {it.timestamp || '-'}
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                        {it.perubahanData || '-'}
-                      </div>
-                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                        {it.sumber || '-'}
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3">
-                      <div className="flex flex-wrap items-center gap-1.5 font-mono-code text-[11px]">
-                        <span
-                          className="rounded-md px-2 py-0.5 line-through opacity-75"
-                          style={{ backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-secondary)' }}
-                        >
-                          {it.dataAwal || '-'}
-                        </span>
-                        <ArrowRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
-                        <span
-                          className="rounded-md px-2 py-0.5 font-bold"
-                          style={{ backgroundColor: 'var(--semantic-success-bg)', color: 'var(--semantic-success-text)' }}
-                        >
-                          {it.dataPerubahan || '-'}
-                        </span>
-                      </div>
-                    </td>
-                    <td className="py-2.5 px-3 whitespace-nowrap">
-                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        {it.actorName || 'Sistem'}
-                      </div>
-                      <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                        {it.actorRole ? roleLabel(it.actorRole as never) || it.actorRole : '-'}
-                      </div>
-                    </td>
-                  </tr>
-                ))}
+                {historyModalItems.map((it) => {
+                  const isPasswordChange = /sandi|password/i.test(it.perubahanData || '');
+                  const hideVal =
+                    isPasswordChange &&
+                    (!showHistoryPasswords || currentUser?.role !== 'super_admin');
+                  return (
+                    <tr key={it.id} className="border-b last:border-b-0" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <td className="py-2.5 px-3 font-mono-code text-[11px] tabular-nums whitespace-nowrap" style={{ color: 'var(--text-secondary)' }}>
+                        {it.timestamp || '-'}
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                          {it.perubahanData || '-'}
+                        </div>
+                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          {it.sumber || '-'}
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3">
+                        <div className="flex flex-wrap items-center gap-1.5 font-mono-code text-[11px]">
+                          <span
+                            className="rounded-md px-2 py-0.5 line-through opacity-80"
+                            style={{ backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-secondary)' }}
+                          >
+                            {hideVal ? '••••••••' : it.dataAwal || '-'}
+                          </span>
+                          <ArrowRight className="h-3 w-3 shrink-0" style={{ color: 'var(--text-muted)' }} />
+                          <span
+                            className="rounded-md px-2 py-0.5 font-bold"
+                            style={{ backgroundColor: 'var(--semantic-success-bg)', color: 'var(--semantic-success-text)' }}
+                          >
+                            {hideVal ? '••••••••' : it.dataPerubahan || '-'}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-2.5 px-3 whitespace-nowrap">
+                        <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {it.actorName || 'Sistem'}
+                        </div>
+                        <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                          {it.actorRole ? roleLabel(it.actorRole as never) || it.actorRole : '-'}
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>

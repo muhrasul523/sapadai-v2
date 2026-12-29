@@ -104,6 +104,10 @@ import {
   backgroundSyncQueue,
   type BackgroundSyncExecutionResult,
 } from './backgroundSyncQueue';
+import {
+  broadcastRealtimeUpdate,
+  subscribeRealtimeUpdates,
+} from '../utils/realtimeSync';
 
 export type DomainSyncEvent =
   | { type: 'tanggungan'; items: KafalahTanggunganRule[]; config?: KafalahTanggunganConfig }
@@ -122,8 +126,10 @@ const snapshotUpdateListeners = new Set<(snap: SapadaiStateSnapshot) => void>();
 const domainSyncListeners = new Set<(event: DomainSyncEvent) => void>();
 const tempToRealPhotoIdMap = new Map<string, string>();
 let waKickHandlerBound = false;
+let directWaKickTimer: number | null = null;
+let realtimeCrossTabBound = false;
 
-function emitSnapshotUpdated(snap: SapadaiStateSnapshot): void {
+function emitSnapshotUpdated(snap: SapadaiStateSnapshot, fromRemote = false): void {
   snapshotUpdateListeners.forEach((fn) => {
     try {
       fn(snap);
@@ -131,9 +137,57 @@ function emitSnapshotUpdated(snap: SapadaiStateSnapshot): void {
       // ignore listener errors
     }
   });
+  if (!fromRemote) {
+    broadcastRealtimeUpdate({ kind: 'snapshot_saved', updatedAt: Date.now() });
+  }
 }
 
-function emitDomainSyncUpdated(event: DomainSyncEvent): void {
+function mirrorDomainEventToLocalCache(event: DomainSyncEvent): void {
+  try {
+    switch (event.type) {
+      case 'tanggungan':
+        localStorage.setItem('sapadai_kafalah_tanggungan_rules_v1', JSON.stringify(event.items));
+        if (event.config) {
+          localStorage.setItem('sapadai_kafalah_tanggungan_config_v1', JSON.stringify(event.config));
+        }
+        break;
+      case 'penyaluran':
+        localStorage.setItem('sapadai_penyaluran_kafalah_v1', JSON.stringify(event.items));
+        break;
+      case 'tanggungan_config':
+        localStorage.setItem('sapadai_kafalah_tanggungan_config_v1', JSON.stringify(event.config));
+        break;
+      case 'leave_config':
+        localStorage.setItem('sapadai_leave_config_v1', JSON.stringify(event.config));
+        break;
+      case 'ui_config':
+        localStorage.setItem('sapadai_ui_experience_v1', JSON.stringify(event.config));
+        setLiveUiExperienceConfig(event.config);
+        break;
+      case 'maintenance_config':
+        saveCachedMaintenanceConfigSafe(event.config);
+        break;
+      case 'scoring_config':
+        localStorage.setItem('sapadai_kinerja_scoring_config_v1', JSON.stringify(event.config));
+        break;
+      case 'kinerja_init':
+        localStorage.setItem('sapadai_kinerja_init_v1', JSON.stringify(event.data));
+        break;
+      case 'kelompok':
+        localStorage.setItem('sapadai_kelompok_dai_v1', JSON.stringify(event.items));
+        break;
+      default:
+        break;
+    }
+  } catch {
+    // ignore storage quota errors
+  }
+}
+
+function emitDomainSyncUpdated(event: DomainSyncEvent, fromRemote = false): void {
+  if (fromRemote) {
+    mirrorDomainEventToLocalCache(event);
+  }
   domainSyncListeners.forEach((fn) => {
     try {
       fn(event);
@@ -141,6 +195,13 @@ function emitDomainSyncUpdated(event: DomainSyncEvent): void {
       // ignore listener errors
     }
   });
+  if (!fromRemote) {
+    broadcastRealtimeUpdate({
+      kind: 'domain_event',
+      event: event as unknown as Record<string, unknown>,
+      updatedAt: Date.now(),
+    });
+  }
 }
 
 const MAINTENANCE_CONFIG_CACHE_KEY = 'sapadai_maintenance_config_v1';
@@ -588,10 +649,14 @@ export const apiService = {
     return null;
   },
 
-  saveLocalSnapshot(snapshot: SapadaiStateSnapshot): void {
+  saveLocalSnapshot(snapshot: SapadaiStateSnapshot, options?: { silentBroadcast?: boolean }): void {
     const normalized = normalizeSnapshot(snapshot);
     memorySnapshot = normalized;
-    void writeSnapshotToIdb(normalized);
+    void writeSnapshotToIdb(normalized).then(() => {
+      if (!options?.silentBroadcast) {
+        broadcastRealtimeUpdate({ kind: 'snapshot_saved', updatedAt: Date.now() });
+      }
+    });
     try {
       localStorage.setItem(DATA_SOURCE_KEY, 'gas');
       // Only mirror small snapshots to localStorage; large 812+ snapshots live safely in IndexedDB
@@ -607,6 +672,15 @@ export const apiService = {
       } catch {
         // ignore
       }
+    }
+    if (!options?.silentBroadcast) {
+      snapshotUpdateListeners.forEach((fn) => {
+        try {
+          fn(normalized);
+        } catch {
+          // ignore
+        }
+      });
     }
   },
 
@@ -957,6 +1031,23 @@ export const apiService = {
       }
       if (json.ok) {
         this.saveConfig({ lastSyncedAt: new Date().toISOString() });
+        const waQueuedCount = Number(json.waEnqueued ?? json._waEnqueued ?? 0);
+        if (waQueuedCount > 0 && action !== 'processWaNotifQueueNow' && typeof window !== 'undefined') {
+          if (directWaKickTimer !== null) {
+            window.clearTimeout(directWaKickTimer);
+          }
+          directWaKickTimer = window.setTimeout(() => {
+            directWaKickTimer = null;
+            void this.postToGasIfEnabled('processWaNotifQueueNow', {
+              forceNow: false,
+              nearDueWindowMs: 15000,
+              maxPerRun: 6,
+              actorId: 'SYSTEM',
+              actorName: 'Latar Belakang',
+              actorRole: 'super_admin',
+            });
+          }, 2600);
+        }
         return { ok: true, data: json };
       }
       return { ok: false, error: String(json.error || 'Proses belum berhasil. Silakan coba kembali.'), data: json };
@@ -965,7 +1056,38 @@ export const apiService = {
     }
   },
 
+  ensureCrossTabRealtimeSync(): void {
+    if (realtimeCrossTabBound || typeof window === 'undefined') return;
+    realtimeCrossTabBound = true;
+    subscribeRealtimeUpdates((msg) => {
+      if (msg.kind === 'snapshot_saved') {
+        void this.hydrateFromStore().then((fresh) => {
+          if (fresh) {
+            emitSnapshotUpdated(fresh, true);
+          }
+        });
+      } else if (msg.kind === 'domain_event' && msg.event && typeof msg.event === 'object') {
+        emitDomainSyncUpdated(msg.event as unknown as DomainSyncEvent, true);
+      } else if (msg.kind === 'server_mutation_done') {
+        if (msg.action === 'tanggungan') {
+          void this.listKafalahTanggungan().then((r) => {
+            if (r.ok) emitDomainSyncUpdated({ type: 'tanggungan', items: r.items, config: r.config }, true);
+          });
+        } else if (msg.action === 'penyaluran') {
+          void this.listPenyaluranKafalah().then((r) => {
+            if (r.ok) emitDomainSyncUpdated({ type: 'penyaluran', items: r.items }, true);
+          });
+        } else if (msg.action === 'kelompok') {
+          void this.listKelompokDai().then((r) => {
+            if (r.ok) emitDomainSyncUpdated({ type: 'kelompok', items: r.items }, true);
+          });
+        }
+      }
+    });
+  },
+
   onSnapshotUpdated(listener: (snap: SapadaiStateSnapshot) => void): () => void {
+    this.ensureCrossTabRealtimeSync();
     snapshotUpdateListeners.add(listener);
     return () => {
       snapshotUpdateListeners.delete(listener);
@@ -973,6 +1095,7 @@ export const apiService = {
   },
 
   onDomainSyncUpdated(listener: (event: DomainSyncEvent) => void): () => void {
+    this.ensureCrossTabRealtimeSync();
     domainSyncListeners.add(listener);
     return () => {
       domainSyncListeners.delete(listener);
@@ -1022,7 +1145,8 @@ export const apiService = {
       backgroundSyncQueue.setWaQueueKickHandler(() => {
         void this.postToGasIfEnabled('processWaNotifQueueNow', {
           forceNow: false,
-          maxPerRun: 3,
+          nearDueWindowMs: 15000,
+          maxPerRun: 6,
           actorId: 'SYSTEM',
           actorName: 'Latar Belakang',
           actorRole: 'super_admin',
@@ -1905,6 +2029,7 @@ export const apiService = {
     } catch {
       // ignore
     }
+    emitDomainSyncUpdated({ type: 'tanggungan', items: localList });
 
     // Import batch besar tetap ditunggu agar progres import tetap akurat; edit satuan/kecil langsung berjalan di latar belakang
     const isBulkImport = batch.length > 5 || Boolean(options?.skipReturnItems);
@@ -1978,6 +2103,7 @@ export const apiService = {
         } catch {
           // ignore
         }
+        emitDomainSyncUpdated({ type: 'tanggungan', items: synced, config: nextCfg });
         return { ok: true, items: synced, config: nextCfg };
       }
       if (options?.skipReturnItems) {
@@ -2006,6 +2132,7 @@ export const apiService = {
     } catch {
       // ignore
     }
+    emitDomainSyncUpdated({ type: 'tanggungan', items: localList });
 
     const q = this.enqueueGasWrite(
       'deleteKafalahTanggungan',
@@ -2177,6 +2304,7 @@ export const apiService = {
     } catch {
       // ignore
     }
+    emitDomainSyncUpdated({ type: 'penyaluran', items: localList });
 
     // Import Excel massal tetap ditunggu agar ringkasan validasi rekening akurat; input satuan langsung di latar belakang
     if (batch.length <= 3) {
@@ -2268,6 +2396,7 @@ export const apiService = {
       } catch {
         // ignore
       }
+      emitDomainSyncUpdated({ type: 'penyaluran', items: synced });
       return {
         ok: true,
         items: synced,
@@ -2297,6 +2426,7 @@ export const apiService = {
     } catch {
       // ignore
     }
+    emitDomainSyncUpdated({ type: 'penyaluran', items: localList });
 
     const q = this.enqueueGasWrite(
       'deletePenyaluranKafalah',
@@ -3641,37 +3771,105 @@ export const apiService = {
     id: string;
     wa: string;
     password: string;
+    email?: string;
     nama?: string;
   }): Promise<{
     ok: boolean;
     snapshot: SapadaiStateSnapshot;
     message: string;
+    duplicateId?: string;
+    duplicateNama?: string;
   }> {
     const cleanId = params.id.trim().toUpperCase();
     const cleanWa = normalizeWhatsApp(params.wa);
     const cleanPass = cleanPlainText(params.password);
+    const hasEmailParam = params.email !== undefined;
+    const cleanEmail = hasEmailParam ? cleanPlainText(params.email).toLowerCase() : undefined;
     const snap = this.loadLocalSnapshot();
     const actor = readCurrentActorMeta(snap);
 
     const idx = snap.users.findIndex((u) => u.id.toUpperCase() === cleanId);
-    const prevWa = idx >= 0 ? normalizeWhatsApp(snap.users[idx].whatsapp) : '';
-    const targetName = params.nama?.trim() || (idx >= 0 ? snap.users[idx].namaLengkap : cleanId);
+    const cached = this.loadCachedAccounts();
+    const cIdx = cached.findIndex((r) => r.id.toUpperCase() === cleanId);
 
+    const prevWa = normalizeWhatsApp(
+      (cIdx >= 0 ? cached[cIdx].wa : '') || (idx >= 0 ? snap.users[idx].whatsapp : '')
+    );
+    const prevEmail =
+      (cIdx >= 0 ? cached[cIdx].email : '') || (idx >= 0 ? snap.users[idx].email || '' : '');
+    const prevPass = cIdx >= 0 ? cleanPlainText(cached[cIdx].password) : '';
+    const targetName =
+      params.nama?.trim() ||
+      (idx >= 0 ? snap.users[idx].namaLengkap : '') ||
+      (cIdx >= 0 ? cached[cIdx].nama : '') ||
+      cleanId;
+
+    // 1. Validasi cepat nomor WA ganda di cache lokal sebelum mengirim ke server
+    if (cleanWa) {
+      const dupInCache = cached.find(
+        (r) => r.id.trim().toUpperCase() !== cleanId && normalizeWhatsApp(r.wa) === cleanWa
+      );
+      if (dupInCache) {
+        return {
+          ok: false,
+          snapshot: snap,
+          duplicateId: dupInCache.id,
+          duplicateNama: dupInCache.nama,
+          message: `Nomor WhatsApp ${cleanWa} sudah digunakan oleh akun ${dupInCache.nama || dupInCache.id} (${dupInCache.id}). Ubah dulu nomor WA akun tersebut agar tidak terjadi data ganda.`,
+        };
+      }
+      const dupInSnap = snap.users.find(
+        (u) => u.id.trim().toUpperCase() !== cleanId && normalizeWhatsApp(u.whatsapp) === cleanWa
+      );
+      if (dupInSnap) {
+        return {
+          ok: false,
+          snapshot: snap,
+          duplicateId: dupInSnap.id,
+          duplicateNama: dupInSnap.namaLengkap,
+          message: `Nomor WhatsApp ${cleanWa} sudah digunakan oleh akun ${dupInSnap.namaLengkap || dupInSnap.id} (${dupInSnap.id}). Ubah dulu nomor WA akun tersebut agar tidak terjadi data ganda.`,
+        };
+      }
+    }
+
+    // 2. Kirim sinkron ke GAS agar validasi LockService & anti-duplikat WA di server selalu ditegakkan
+    const cfg = this.getConfig();
+    if (cfg.gasEndpointUrl.trim()) {
+      const res = await this.postToGasIfEnabled('adminUpdateAccount', {
+        id: cleanId,
+        nama: targetName,
+        wa: cleanWa,
+        email: cleanEmail,
+        password: cleanPass,
+        actor,
+      });
+      if (!res.ok) {
+        return {
+          ok: false,
+          snapshot: snap,
+          duplicateId: res.data?.duplicateId ? String(res.data.duplicateId) : undefined,
+          duplicateNama: res.data?.duplicateNama ? String(res.data.duplicateNama) : undefined,
+          message:
+            String((res.data && res.data.error) || res.error || 'Gagal menyimpan perubahan akun.'),
+        };
+      }
+    }
+
+    // 3. Hanya perbarui snapshot & cache lokal setelah server menyetujui
     if (idx >= 0) {
       snap.users[idx] = {
         ...snap.users[idx],
         whatsapp: cleanWa,
+        ...(hasEmailParam ? { email: cleanEmail || '' } : {}),
         passwordUpdatedAt: new Date().toISOString().slice(0, 10),
       };
     }
 
-    // Update cached accounts immediately so UI stays instant
-    const cached = this.loadCachedAccounts();
-    const cIdx = cached.findIndex((r) => r.id.toUpperCase() === cleanId);
     if (cIdx >= 0) {
       cached[cIdx] = {
         ...cached[cIdx],
         wa: cleanWa,
+        ...(hasEmailParam ? { email: cleanEmail || '' } : {}),
         password: cleanPass || cached[cIdx].password,
         updatedAt: nowTimestampWita(),
         hasDefaultPassword: isPlaceholderPassword(cleanPass || cached[cIdx].password),
@@ -3679,49 +3877,40 @@ export const apiService = {
       this.saveCachedAccounts(cached);
     }
 
+    const changeParts: string[] = [];
+    const beforeObj: Record<string, string> = {};
+    const afterObj: Record<string, string> = {};
+    if (prevWa !== cleanWa) {
+      changeParts.push(`WA: ${prevWa || '(kosong)'} → ${cleanWa}`);
+      beforeObj.wa = prevWa || '(kosong)';
+      afterObj.wa = cleanWa;
+    }
+    if (hasEmailParam && prevEmail.trim().toLowerCase() !== (cleanEmail || '')) {
+      changeParts.push(`Email: ${prevEmail || '(kosong)'} → ${cleanEmail || '(kosong)'}`);
+      beforeObj.email = prevEmail || '(kosong)';
+      afterObj.email = cleanEmail || '(kosong)';
+    }
+    if (cleanPass && cleanPass !== prevPass) {
+      changeParts.push(`Kata Sandi: ${prevPass || '(default/kosong)'} → ${cleanPass}`);
+      beforeObj.kata_sandi = prevPass || '(default/kosong)';
+      afterObj.kata_sandi = cleanPass;
+    }
+
     pushLocalActivity(snap, {
       ...actor,
       module: 'Kelola Akun',
       action: 'EDIT',
       targetId: cleanId,
-      summary: `Super Admin memperbarui akun ${targetName} (${cleanId})`,
-      beforeJson: JSON.stringify({
-        wa: prevWa,
-        kata_sandi: '••••••••',
-      }),
-      afterJson: JSON.stringify({
-        wa: cleanWa,
-        kata_sandi: cleanPass ? 'Diperbarui' : 'Tetap',
-      }),
+      summary:
+        changeParts.length > 0
+          ? `${actor.actorName || 'Super Admin'} mengubah akun ${targetName} (${cleanId}): ${changeParts.join(' | ')}`
+          : `${actor.actorName || 'Super Admin'} memperbarui akun ${targetName} (${cleanId})`,
+      beforeJson: JSON.stringify(beforeObj),
+      afterJson: JSON.stringify(afterObj),
       status: 'BERHASIL',
       waInfo: cleanWa,
     });
     this.saveLocalSnapshot(snap);
-
-    const cfg = this.getConfig();
-    if (cfg.gasEndpointUrl.trim()) {
-      const q = this.enqueueGasWrite(
-        'adminUpdateAccount',
-        {
-          id: cleanId,
-          nama: targetName,
-          wa: cleanWa,
-          password: cleanPass,
-          actor,
-        },
-        {
-          label: `Akun ${targetName} (${cleanId})`,
-          dedupeKey: `adminUpdateAccount:${cleanId}`,
-        }
-      );
-      if (!q.ok) {
-        return {
-          ok: false,
-          snapshot: snap,
-          message: q.error || 'Gagal menyimpan perubahan akun.',
-        };
-      }
-    }
 
     return {
       ok: true,
@@ -5522,26 +5711,48 @@ export const apiService = {
     });
     if (res.ok && res.data) {
       const rawItems = Array.isArray(res.data.items) ? (res.data.items as Record<string, unknown>[]) : [];
+      const toFlag = (v: unknown): boolean => v === true || v === 1 || v === '1' || v === 'true';
       const items: WaChatListItem[] = rawItems.map((it) => {
-        const jid = String(it.jid || it.chatJid || it.id || '');
-        const rawTs = it.lastTimestampMs || it.lastMessageAt || it.timestamp || it.updatedAt || 0;
-        const tsMs = typeof rawTs === 'number'
-          ? (rawTs < 1e12 ? rawTs * 1000 : rawTs)
-          : (rawTs ? Date.parse(String(rawTs)) || 0 : 0);
+        const jid = String(it.jid || it.chatJid || it.chat_jid || it.id || '');
+        const rawTs =
+          it.lastTimestampMs ??
+          it.last_message_ts ??
+          it.lastMessageTs ??
+          it.lastMessageAt ??
+          it.last_message_at ??
+          it.timestamp ??
+          it.updatedAt ??
+          it.updated_at ??
+          0;
+        const numTs = Number(rawTs);
+        const tsMs =
+          Number.isFinite(numTs) && numTs > 0
+            ? numTs < 1e12
+              ? numTs * 1000
+              : numTs
+            : rawTs
+              ? Date.parse(String(rawTs)) || 0
+              : 0;
         return {
           jid,
-          name: String(it.name || it.pushName || it.subject || jid.split('@')[0] || 'Kontak WA'),
+          name: String(
+            it.name || it.pushName || it.push_name || it.subject || jid.split('@')[0] || 'Kontak WA'
+          ),
           phone: String(it.phone || (jid.includes('@s.whatsapp.net') ? jid.split('@')[0] : '')),
-          isGroup: Boolean(it.isGroup || jid.endsWith('@g.us')),
-          unreadCount: Number(it.unreadCount || 0),
-          lastMessage: String(it.lastMessage || it.lastMessageText || it.preview || ''),
-          lastMessageType: String(it.lastMessageType || ''),
-          lastMessageAt: String(it.lastMessageAt || it.updatedAt || ''),
+          isGroup: toFlag(it.isGroup ?? it.is_group) || jid.endsWith('@g.us'),
+          unreadCount: Number(it.unreadCount ?? it.unread_count ?? 0),
+          lastMessage: String(
+            it.lastMessage ?? it.last_message ?? it.lastMessageText ?? it.last_message_text ?? it.preview ?? ''
+          ),
+          lastMessageType: String(it.lastMessageType ?? it.last_message_type ?? it.msg_type ?? ''),
+          lastMessageAt: String(it.lastMessageAt ?? it.last_message_at ?? it.updatedAt ?? it.updated_at ?? ''),
           lastTimestampMs: tsMs,
-          isPinned: Boolean(it.isPinned),
-          isArchived: Boolean(it.isArchived),
-          isMuted: Boolean(it.isMuted),
-          avatarUrl: String(it.avatarUrl || it.avatar || ''),
+          isPinned: toFlag(it.isPinned ?? it.is_pinned),
+          isArchived: toFlag(it.isArchived ?? it.is_archived),
+          isMuted: toFlag(it.isMuted ?? it.is_muted),
+          avatarUrl: String(
+            it.avatarUrl || it.avatar_url || it.profilePicUrl || it.profile_pic_url || it.avatar || ''
+          ),
         };
       });
       return {
@@ -5580,7 +5791,7 @@ export const apiService = {
     const res = await this.postToGasIfEnabled('waChatMessages', {
       sessionId: params.sessionId || '',
       jid: params.jid,
-      limit: params.limit || 50,
+      limit: params.limit || 80,
       beforeId: params.beforeId || 0,
       search: params.search || '',
       actorId: params.actorId || SUPER_ADMIN_PRIMARY_ID,
@@ -5589,38 +5800,94 @@ export const apiService = {
     });
     if (res.ok && res.data) {
       const rawItems = Array.isArray(res.data.items) ? (res.data.items as Record<string, unknown>[]) : [];
+      const toFlag = (v: unknown): boolean => v === true || v === 1 || v === '1' || v === 'true';
       const items: WaChatMessageItem[] = rawItems.map((m) => {
-        const rawTs = m.timestampMs || m.timestamp || m.createdAt || 0;
-        const tsMs = typeof rawTs === 'number'
-          ? (rawTs < 1e12 ? rawTs * 1000 : rawTs)
-          : (rawTs ? Date.parse(String(rawTs)) || 0 : 0);
-        const msgId = String(m.messageId || m.msgId || m.waMessageId || m.id || '');
-        const quoted = (m.quotedMessage && typeof m.quotedMessage === 'object')
-          ? (m.quotedMessage as { id?: string; senderName?: string; text?: string })
-          : null;
+        const rawTs = m.timestampMs ?? m.timestamp_ms ?? m.timestamp ?? m.createdAt ?? m.created_at ?? 0;
+        const numTs = Number(rawTs);
+        const tsMs =
+          Number.isFinite(numTs) && numTs > 0
+            ? numTs < 1e12
+              ? numTs * 1000
+              : numTs
+            : rawTs
+              ? Date.parse(String(rawTs)) || 0
+              : 0;
+        const msgId = String(m.msg_id || m.messageId || m.msgId || m.waMessageId || m.id || '');
+
+        let quoted: { id?: string; senderName?: string; text?: string } | null = null;
+        if (m.quotedMessage && typeof m.quotedMessage === 'object') {
+          quoted = m.quotedMessage as { id?: string; senderName?: string; text?: string };
+        } else if (m.quoted_message && typeof m.quoted_message === 'object') {
+          const qm = m.quoted_message as Record<string, unknown>;
+          quoted = {
+            id: String(qm.id || qm.msg_id || ''),
+            senderName: String(qm.senderName || qm.sender_name || ''),
+            text: String(qm.text || qm.body || ''),
+          };
+        } else if (m.quoted_body || m.quoted_msg_id || m.quotedBody) {
+          quoted = {
+            id: String(m.quoted_msg_id || m.quotedMsgId || ''),
+            senderName: String(m.quoted_sender || m.quotedSender || ''),
+            text: String(m.quoted_body || m.quotedBody || ''),
+          };
+        }
+
+        // Parse reactions: can be array OR map { senderKey: emoji } OR JSON string
+        let parsedReactions: Array<{ emoji: string; count?: number; sender?: string }> = [];
+        let rawReact = m.reactions;
+        if (typeof rawReact === 'string' && rawReact.trim().startsWith('{')) {
+          try {
+            rawReact = JSON.parse(rawReact);
+          } catch {
+            // ignore
+          }
+        }
+        if (Array.isArray(rawReact)) {
+          parsedReactions = rawReact as Array<{ emoji: string; count?: number; sender?: string }>;
+        } else if (rawReact && typeof rawReact === 'object') {
+          const counts = new Map<string, number>();
+          Object.values(rawReact as Record<string, unknown>).forEach((em) => {
+            const s = String(em || '').trim();
+            if (s) counts.set(s, (counts.get(s) || 0) + 1);
+          });
+          parsedReactions = Array.from(counts.entries()).map(([emoji, count]) => ({ emoji, count }));
+        }
+
+        const dirUpper = String(m.direction || '').toUpperCase();
+        const isFromMe =
+          toFlag(m.fromMe) ||
+          toFlag(m.from_me) ||
+          toFlag(m.isFromMe) ||
+          toFlag(m.is_from_me) ||
+          dirUpper === 'OUT' ||
+          dirUpper === 'OUTGOING';
+
+        const rawType = String(m.msg_type || m.type || m.messageType || m.message_type || 'text').toLowerCase();
+        const hasMediaFlag = toFlag(m.has_media ?? m.hasMedia);
+        const resolvedType =
+          hasMediaFlag && (rawType === 'text' || rawType === '') ? 'document' : rawType;
+
         return {
           id: String(m.id || msgId),
           messageId: msgId,
-          chatJid: String(m.chatJid || m.jid || params.jid),
-          fromMe: Boolean(m.fromMe ?? m.direction === 'OUT'),
-          senderJid: String(m.senderJid || m.participant || ''),
-          senderName: String(m.senderName || m.pushName || ''),
-          senderPhone: String(m.senderPhone || ''),
-          type: String(m.type || m.messageType || 'text').toLowerCase(),
-          text: String(m.text || m.body || m.content || m.caption || ''),
+          chatJid: String(m.chatJid || m.chat_jid || m.jid || params.jid),
+          fromMe: isFromMe,
+          senderJid: String(m.senderJid || m.sender_jid || m.participant || ''),
+          senderName: String(m.senderName || m.sender_name || m.pushName || m.push_name || ''),
+          senderPhone: String(m.senderPhone || m.sender_phone || ''),
+          type: resolvedType,
+          text: String(m.body ?? m.text ?? m.content ?? m.caption ?? ''),
           caption: String(m.caption || ''),
-          mediaUrl: String(m.mediaUrl || ''),
-          fileName: String(m.fileName || m.filename || ''),
-          mimeType: String(m.mimeType || m.mimetype || ''),
+          mediaUrl: String(m.mediaUrl || m.media_url || ''),
+          fileName: String(m.fileName || m.file_name || m.filename || m.media_filename || ''),
+          mimeType: String(m.mimeType || m.mime_type || m.mimetype || m.media_mime || ''),
           quotedMessage: quoted,
-          reactions: Array.isArray(m.reactions)
-            ? (m.reactions as Array<{ emoji: string; count?: number; sender?: string }>)
-            : [],
-          status: String(m.status || ''),
-          timestamp: String(m.timestamp || m.createdAt || ''),
+          reactions: parsedReactions,
+          status: String(m.status || '').toLowerCase(),
+          timestamp: String(m.timestamp || m.createdAt || m.created_at || ''),
           timestampMs: tsMs,
-          isEdited: Boolean(m.isEdited),
-          isDeleted: Boolean(m.isDeleted),
+          isEdited: toFlag(m.isEdited ?? m.is_edited),
+          isDeleted: toFlag(m.isDeleted ?? m.is_deleted),
         };
       });
       return {
@@ -7345,21 +7612,32 @@ export const apiService = {
       targetSummary: string;
       targetUserIds: string[];
       recipientCount: number;
+      channels?: ('app' | 'wa' | 'email')[];
     },
     actor?: { actorId?: string; actorName?: string; actorRole?: string }
-  ): Promise<{ ok: boolean; notification?: PushNotificationCampaign; error?: string }> {
+  ): Promise<{
+    ok: boolean;
+    notification?: PushNotificationCampaign;
+    delivery?: Record<string, unknown>;
+    error?: string;
+  }> {
     const res = await this.postToGasIfEnabled('createPushNotification', {
       ...payload,
+      channels: payload.channels && payload.channels.length > 0 ? payload.channels : ['app'],
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Admin',
       actorRole: actor?.actorRole || 'super_admin',
     });
     if (res.ok && res.data && res.data.notification) {
-      return { ok: true, notification: res.data.notification as PushNotificationCampaign };
+      return {
+        ok: true,
+        notification: res.data.notification as PushNotificationCampaign,
+        delivery: (res.data.delivery as Record<string, unknown>) || undefined,
+      };
     }
     return {
       ok: false,
-      error: String((res.data && res.data.error) || res.error || 'Gagal mengirim push notifikasi.'),
+      error: String((res.data && res.data.error) || res.error || 'Gagal mengirim notifikasi.'),
     };
   },
 

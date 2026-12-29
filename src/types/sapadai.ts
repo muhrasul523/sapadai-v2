@@ -1897,6 +1897,13 @@ export interface AppDeviceStatusItem {
 
 export type PushNotificationPriority = 'normal' | 'penting' | 'mendesak';
 export type PushNotificationTargetType = 'all' | 'kelompok' | 'provinsi' | 'person';
+export type NotificationChannelType = 'app' | 'wa' | 'email';
+
+export interface PushNotificationDeliveryResult {
+  app?: { enabled: boolean; ok: boolean; count: number; error?: string };
+  wa?: { enabled: boolean; ok: boolean; sent: number; failed: number; mode?: string; error?: string };
+  email?: { enabled: boolean; ok: boolean; sent: number; failed: number; error?: string };
+}
 
 export interface PushNotificationCampaign {
   id: string;
@@ -1916,6 +1923,8 @@ export interface PushNotificationCampaign {
   createdAt: string;
   createdAtMs: number;
   status: string;
+  channels?: NotificationChannelType[];
+  deliverySummary?: string;
 }
 
 export interface UserPushNotificationItem {

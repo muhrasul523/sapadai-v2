@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { ChevronDown, MapPin, Search, X } from 'lucide-react';
+import { getTopModalZIndex } from './AppModal';
 import {
   compareWilayahCode,
   getUnitLocationMode,
@@ -51,18 +53,56 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
 }) => {
   const [open, setOpen] = useState(false);
   const [query, setQuery] = useState('');
+  const [menuPos, setMenuPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    openUp: boolean;
+  } | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
+  const menuRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
+  const updateMenuPos = () => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < 240 && rect.top > spaceBelow;
+    const width = Math.max(rect.width, 220);
+    const maxLeft = Math.max(8, window.innerWidth - width - 8);
+    setMenuPos({
+      top: openUp ? rect.top - 4 : rect.bottom + 4,
+      left: Math.min(Math.max(8, rect.left), maxLeft),
+      width: Math.min(width, window.innerWidth - 16),
+      openUp,
+    });
+  };
+
   useEffect(() => {
+    if (!open) return;
+    updateMenuPos();
     const handleOutside = (e: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        wrapperRef.current &&
+        !wrapperRef.current.contains(target) &&
+        menuRef.current &&
+        !menuRef.current.contains(target)
+      ) {
         setOpen(false);
       }
     };
+    const handleReposition = () => updateMenuPos();
     document.addEventListener('mousedown', handleOutside);
-    return () => document.removeEventListener('mousedown', handleOutside);
-  }, []);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
+    return () => {
+      document.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
+    };
+  }, [open]);
 
   useEffect(() => {
     if (open) {
@@ -151,14 +191,24 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
         </div>
       </div>
 
-      {open && !disabled && (
-        <div
-          className="absolute left-0 right-0 mt-1.5 rounded-xl border shadow-2xl overflow-hidden z-[60]"
-          style={{
-            backgroundColor: 'var(--bg-popover)',
-            borderColor: 'var(--border-strong)',
-          }}
-        >
+      {open &&
+        !disabled &&
+        menuPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={menuRef}
+            className="ufb-dropdown-in fixed rounded-xl border shadow-2xl overflow-hidden"
+            style={{
+              zIndex: Math.max(950, getTopModalZIndex() + 50),
+              top: menuPos.openUp ? undefined : menuPos.top,
+              bottom: menuPos.openUp ? window.innerHeight - menuPos.top : undefined,
+              left: menuPos.left,
+              width: menuPos.width,
+              backgroundColor: 'var(--bg-popover)',
+              borderColor: 'var(--border-strong)',
+            }}
+          >
           <div
             className="p-2.5 border-b flex items-center gap-2"
             style={{
@@ -230,8 +280,9 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
               })
             )}
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

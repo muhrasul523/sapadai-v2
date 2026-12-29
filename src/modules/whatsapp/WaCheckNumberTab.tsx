@@ -1,13 +1,16 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
+  Clock,
   Download,
   Loader2,
   PhoneCall,
+  Play,
   RefreshCw,
   Search,
   ShieldCheck,
+  Square,
   Users,
   XCircle,
 } from 'lucide-react';
@@ -21,6 +24,17 @@ function isStatusAktif(status?: string): boolean {
   return s === '' || s === 'aktif';
 }
 
+function formatDurationId(totalSec: number): string {
+  const s = Math.max(0, Math.round(totalSec));
+  if (s < 60) return `${s} dtk`;
+  const m = Math.floor(s / 60);
+  const rem = s % 60;
+  if (m < 60) return rem > 0 ? `${m} mnt ${rem} dtk` : `${m} mnt`;
+  const h = Math.floor(m / 60);
+  const remM = m % 60;
+  return remM > 0 ? `${h} jam ${remM} mnt` : `${h} jam`;
+}
+
 interface WaCheckNumberTabProps {
   activeSessionId: string;
   users: UserAccount[];
@@ -28,12 +42,22 @@ interface WaCheckNumberTabProps {
   onToast: (msg: string) => void;
 }
 
+type BulkRowState = 'pending' | 'checking' | 'done';
+
 interface BulkCheckRow {
+  rowKey: string;
   label: string;
   id?: string;
+  kelompok?: string;
   provinsi?: string;
+  rawPhone: string;
+  state: BulkRowState;
   result: WaCheckNumberResult;
 }
+
+const CHUNK_SIZE = 15;
+const EST_SEC_PER_BATCH = 3.2; // estimasi awal ~3,2 detik per batch 15 nomor via GAS -> WAGate
+const BATCH_PAUSE_MS = 300;
 
 export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
   activeSessionId,
@@ -41,7 +65,7 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
   kelompokList,
   onToast,
 }) => {
-  const [mode, setMode] = useState<'single' | 'manual_bulk' | 'audit_dai'>('single');
+  const [mode, setMode] = useState<'single' | 'audit_dai' | 'manual_bulk'>('audit_dai');
 
   // Single check
   const [singlePhone, setSinglePhone] = useState('');
@@ -49,12 +73,26 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
   const [singleResult, setSingleResult] = useState<WaCheckNumberResult | null>(null);
   const [gatewayWarning, setGatewayWarning] = useState('');
 
-  // Manual Bulk
+  // Manual Bulk & Audit Dai shared staged runner
   const [bulkInput, setBulkInput] = useState('');
   const [checkingBulk, setCheckingBulk] = useState(false);
-  const [bulkProgress, setBulkProgress] = useState({ done: 0, total: 0 });
+  const [wasStopped, setWasStopped] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState({
+    done: 0,
+    total: 0,
+    batchIndex: 0,
+    totalBatches: 0,
+    elapsedSec: 0,
+    etaSec: 0,
+  });
   const [bulkRows, setBulkRows] = useState<BulkCheckRow[]>([]);
-  const [resultFilter, setResultFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [bulkSourceMode, setBulkSourceMode] = useState<'audit_dai' | 'manual_bulk' | null>(null);
+  const [resultFilter, setResultFilter] = useState<'all' | 'active' | 'inactive' | 'pending'>('all');
+  const [resultSearch, setResultSearch] = useState('');
+  const [pageSize, setPageSize] = useState<number | 'ALL'>(50);
+  const [page, setPage] = useState(1);
+
+  const abortRef = useRef(false);
 
   // Audit Dai Filter
   const [daiStatusFilter, setDaiStatusFilter] = useState<'Aktif' | 'Semua'>('Aktif');
@@ -69,6 +107,18 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
       ),
     [users]
   );
+
+  const userKelompokMap = useMemo(() => {
+    const map = new Map<string, string[]>();
+    kelompokList.forEach((k) => {
+      (k.memberIds || []).forEach((mid) => {
+        const list = map.get(mid) || [];
+        list.push(k.namaKelompok);
+        map.set(mid, list);
+      });
+    });
+    return map;
+  }, [kelompokList]);
 
   const provinsiOptions = useMemo(() => {
     const set = new Set<string>();
@@ -89,6 +139,53 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
       return Boolean(normalizeWhatsApp(u.whatsapp || ''));
     });
   }, [daiOnlyUsers, daiStatusFilter, daiKategoriFilter, daiProvinsiFilter, daiKelompokFilter, kelompokList]);
+
+  const buildDaiInitialRows = (targets: UserAccount[]): BulkCheckRow[] =>
+    targets.map((u, idx) => {
+      const norm = normalizeWhatsApp(u.whatsapp || '');
+      return {
+        rowKey: `${u.id}-${norm}-${idx}`,
+        label: u.namaLengkap,
+        id: u.id,
+        kelompok: (userKelompokMap.get(u.id) || []).join(', ') || undefined,
+        provinsi: u.provinsiPenempatan,
+        rawPhone: u.whatsapp || '',
+        state: 'pending',
+        result: {
+          phone: norm,
+          validFormat: Boolean(norm && norm.length >= 10),
+          checked: false,
+          isRegistered: null,
+          message: 'Menunggu pemeriksaan',
+        },
+      };
+    });
+
+  // Tampilkan daftar lengkap seluruh Dai sesuai filter saat mode audit_dai aktif (bila tidak sedang memeriksa)
+  useEffect(() => {
+    if (mode !== 'audit_dai' || checkingBulk) return;
+    if (bulkSourceMode === 'manual_bulk') return;
+    // Jika hasil sudah ada dan jumlah target sama persis, pertahankan hasil ceknya
+    const existingCheckedCount = bulkRows.filter((r) => r.state === 'done').length;
+    if (existingCheckedCount > 0 && bulkRows.length === filteredDaiTargets.length) {
+      const sameIds = bulkRows.every((r, i) => r.id === filteredDaiTargets[i]?.id);
+      if (sameIds) return;
+    }
+    setBulkRows(buildDaiInitialRows(filteredDaiTargets));
+    setBulkSourceMode('audit_dai');
+    setWasStopped(false);
+    setPage(1);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, filteredDaiTargets]);
+
+  useEffect(() => {
+    return () => {
+      abortRef.current = true;
+    };
+  }, []);
+
+  const estimatedTotalBatches = Math.ceil(filteredDaiTargets.length / CHUNK_SIZE);
+  const estimatedTotalSeconds = Math.ceil(estimatedTotalBatches * EST_SEC_PER_BATCH);
 
   const handleCheckSingle = async (forceRefresh = false) => {
     if (!singlePhone.trim()) return;
@@ -113,52 +210,140 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
     }
   };
 
-  const runBatchCheck = async (
-    entries: Array<{ phone: string; label: string; id?: string; provinsi?: string }>
+  const runStagedBatchCheck = async (
+    initialRows: BulkCheckRow[],
+    source: 'audit_dai' | 'manual_bulk',
+    onlyPending = false
   ) => {
-    if (entries.length === 0) {
-      onToast('Tidak ada nomor valid untuk diperiksa.');
+    const targetIndices = initialRows
+      .map((row, index) => ({ row, index }))
+      .filter(({ row }) => (!onlyPending ? true : row.state !== 'done' || row.result.isRegistered === null));
+
+    if (targetIndices.length === 0) {
+      onToast('Semua nomor pada daftar ini sudah diperiksa.');
       return;
     }
+
+    abortRef.current = false;
+    setWasStopped(false);
     setCheckingBulk(true);
     setGatewayWarning('');
-    setBulkRows([]);
-    setBulkProgress({ done: 0, total: entries.length });
+    setBulkSourceMode(source);
 
-    const CHUNK = 20;
-    const collected: BulkCheckRow[] = [];
+    const working: BulkCheckRow[] = initialRows.map((r) =>
+      onlyPending && r.state === 'done' && r.result.isRegistered !== null
+        ? r
+        : {
+            ...r,
+            state: 'pending',
+            result: {
+              ...r.result,
+              checked: false,
+              isRegistered: null,
+              message: 'Menunggu giliran tahap...',
+            },
+          }
+    );
+    setBulkRows([...working]);
+
+    const totalToCheck = targetIndices.length;
+    const totalBatches = Math.ceil(totalToCheck / CHUNK_SIZE);
+    const startedAt = Date.now();
+    let processedCount = 0;
+
+    setBulkProgress({
+      done: 0,
+      total: totalToCheck,
+      batchIndex: 0,
+      totalBatches,
+      elapsedSec: 0,
+      etaSec: Math.ceil(totalBatches * EST_SEC_PER_BATCH),
+    });
+
     try {
-      for (let i = 0; i < entries.length; i += CHUNK) {
-        const slice = entries.slice(i, i + CHUNK);
+      for (let b = 0; b < totalBatches; b++) {
+        if (abortRef.current) {
+          setWasStopped(true);
+          onToast(
+            `Pemeriksaan dihentikan pada ${processedCount} dari ${totalToCheck} nomor. Anda dapat melanjutkannya kapan saja.`
+          );
+          break;
+        }
+
+        const batchItems = targetIndices.slice(b * CHUNK_SIZE, (b + 1) * CHUNK_SIZE);
+        // Tandai baris yang sedang dicek
+        batchItems.forEach(({ index }) => {
+          working[index] = {
+            ...working[index],
+            state: 'checking',
+            result: {
+              ...working[index].result,
+              message: `Memeriksa (Tahap ${b + 1}/${totalBatches})...`,
+            },
+          };
+        });
+        setBulkRows([...working]);
+
         const res = await apiService.waCheckNumber({
-          phones: slice.map((s) => s.phone),
+          phones: batchItems.map(({ row }) => row.rawPhone || row.result.phone),
           sessionId: activeSessionId,
         });
-        if (!res.gatewayConnected) {
-          setGatewayWarning(res.message || 'Perangkat WA belum terhubung.');
+
+        if (!res.gatewayConnected && res.message) {
+          setGatewayWarning(res.message);
         }
-        slice.forEach((item, idx) => {
+
+        batchItems.forEach(({ index }, idx) => {
+          const fallbackPhone = normalizeWhatsApp(working[index].rawPhone || working[index].result.phone);
           const r = res.results[idx] || {
-            phone: normalizeWhatsApp(item.phone),
-            validFormat: true,
+            phone: fallbackPhone,
+            validFormat: Boolean(fallbackPhone && fallbackPhone.length >= 10),
             checked: false,
             isRegistered: null,
-            message: res.error || 'Tidak terverifikasi',
+            message: res.error || 'Belum terverifikasi (coba ulang)',
           };
-          collected.push({
-            label: item.label,
-            id: item.id,
-            provinsi: item.provinsi,
+          working[index] = {
+            ...working[index],
+            state: 'done',
             result: r,
-          });
+          };
         });
-        setBulkRows([...collected]);
-        setBulkProgress({ done: Math.min(entries.length, i + CHUNK), total: entries.length });
+
+        processedCount += batchItems.length;
+        const elapsedSec = (Date.now() - startedAt) / 1000;
+        const avgPerBatch = elapsedSec / (b + 1);
+        const remainingBatches = totalBatches - (b + 1);
+        const etaSec = Math.max(0, Math.round(remainingBatches * avgPerBatch));
+
+        setBulkRows([...working]);
+        setBulkProgress({
+          done: processedCount,
+          total: totalToCheck,
+          batchIndex: b + 1,
+          totalBatches,
+          elapsedSec: Math.round(elapsedSec),
+          etaSec,
+        });
+
+        if (b + 1 < totalBatches && !abortRef.current) {
+          await new Promise((resolve) => window.setTimeout(resolve, BATCH_PAUSE_MS));
+        }
       }
-      onToast(`Pengecekan selesai untuk ${collected.length} nomor WhatsApp.`);
+
+      if (!abortRef.current) {
+        const activeCount = working.filter((r) => r.result.isRegistered === true).length;
+        const inactiveCount = working.filter((r) => r.result.isRegistered === false).length;
+        onToast(
+          `Audit selesai (${working.length} nomor): ${activeCount} aktif, ${inactiveCount} tidak aktif.`
+        );
+      }
     } finally {
       setCheckingBulk(false);
     }
+  };
+
+  const handleStopCheck = () => {
+    abortRef.current = true;
   };
 
   const handleRunManualBulk = () => {
@@ -166,60 +351,116 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
       .split(/[\n,;]+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    const unique = Array.from(new Set(rawTokens)).slice(0, 100);
-    void runBatchCheck(unique.map((p) => ({ phone: p, label: p })));
+    const unique = Array.from(new Set(rawTokens));
+    if (unique.length === 0) {
+      onToast('Masukkan minimal satu nomor WA.');
+      return;
+    }
+    const rows: BulkCheckRow[] = unique.map((p, idx) => {
+      const norm = normalizeWhatsApp(p);
+      return {
+        rowKey: `manual-${norm}-${idx}`,
+        label: p,
+        rawPhone: p,
+        state: 'pending',
+        result: {
+          phone: norm || p,
+          validFormat: Boolean(norm && norm.length >= 10),
+          checked: false,
+          isRegistered: null,
+          message: 'Menunggu pemeriksaan',
+        },
+      };
+    });
+    setPage(1);
+    void runStagedBatchCheck(rows, 'manual_bulk', false);
   };
 
-  const handleRunAuditDai = () => {
-    const limited = filteredDaiTargets.slice(0, 120);
-    if (filteredDaiTargets.length > 120) {
-      onToast('Menjalankan pemeriksaan 120 Dai pertama sesuai filter agar tetap cepat.');
+  const handleRunAuditDai = (resumeRemaining = false) => {
+    if (resumeRemaining && bulkSourceMode === 'audit_dai' && bulkRows.length > 0) {
+      void runStagedBatchCheck(bulkRows, 'audit_dai', true);
+      return;
     }
-    void runBatchCheck(
-      limited.map((u) => ({
-        phone: u.whatsapp || '',
-        label: u.namaLengkap,
-        id: u.id,
-        provinsi: u.provinsiPenempatan,
-      }))
-    );
+    const rows = buildDaiInitialRows(filteredDaiTargets);
+    setPage(1);
+    void runStagedBatchCheck(rows, 'audit_dai', false);
   };
 
   const summary = useMemo(() => {
     let active = 0;
     let inactive = 0;
-    let unknown = 0;
+    let pending = 0;
     bulkRows.forEach((r) => {
       if (r.result.isRegistered === true) active++;
       else if (r.result.isRegistered === false) inactive++;
-      else unknown++;
+      else pending++;
     });
-    return { active, inactive, unknown };
+    return { active, inactive, pending };
   }, [bulkRows]);
 
   const visibleRows = useMemo(() => {
+    const q = resultSearch.trim().toLowerCase();
     return bulkRows.filter((r) => {
-      if (resultFilter === 'active') return r.result.isRegistered === true;
-      if (resultFilter === 'inactive') return r.result.isRegistered === false;
-      return true;
+      if (resultFilter === 'active' && r.result.isRegistered !== true) return false;
+      if (resultFilter === 'inactive' && r.result.isRegistered !== false) return false;
+      if (resultFilter === 'pending' && r.result.isRegistered !== null) return false;
+      if (!q) return true;
+      return (
+        r.label.toLowerCase().includes(q) ||
+        (r.id || '').toLowerCase().includes(q) ||
+        (r.provinsi || '').toLowerCase().includes(q) ||
+        (r.kelompok || '').toLowerCase().includes(q) ||
+        (r.result.phone || '').toLowerCase().includes(q) ||
+        (r.result.name || '').toLowerCase().includes(q)
+      );
     });
-  }, [bulkRows, resultFilter]);
+  }, [bulkRows, resultFilter, resultSearch]);
+
+  const numericPageSize = pageSize === 'ALL' ? Math.max(1, visibleRows.length) : pageSize;
+  const totalPages = Math.max(1, Math.ceil(visibleRows.length / numericPageSize));
+  const safePage = Math.min(page, totalPages);
+  const startIdx = (safePage - 1) * numericPageSize;
+  const paginatedRows =
+    pageSize === 'ALL' ? visibleRows : visibleRows.slice(startIdx, startIdx + numericPageSize);
+
+  const progressPct =
+    bulkProgress.total > 0 ? Math.min(100, Math.round((bulkProgress.done / bulkProgress.total) * 100)) : 0;
+
+  const manualTokenCount = useMemo(() => {
+    const raw = bulkInput
+      .split(/[\n,;]+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+    return new Set(raw).size;
+  }, [bulkInput]);
 
   const handleExportCsv = () => {
-    const header = ['Nama/Label', 'ID Dai', 'Provinsi', 'Nomor WA', 'Status WA', 'Nama Profil WA', 'Keterangan'];
+    const header = [
+      'No',
+      'Nama/Label',
+      'ID Dai',
+      'Kelompok',
+      'Provinsi',
+      'Nomor WA',
+      'Status WA',
+      'Nama Profil WA',
+      'Keterangan',
+    ];
     const lines = [
       header.join(','),
-      ...bulkRows.map((r) =>
+      ...bulkRows.map((r, i) =>
         [
+          i + 1,
           `"${(r.label || '').replace(/"/g, '""')}"`,
           `"${r.id || ''}"`,
-          `"${r.provinsi || ''}"`,
+          `"${(r.kelompok || '').replace(/"/g, '""')}"`,
+          `"${(r.provinsi || '').replace(/"/g, '""')}"`,
           `"${r.result.phone}"`,
           r.result.isRegistered === true
             ? 'AKTIF'
             : r.result.isRegistered === false
               ? 'TIDAK AKTIF'
-              : 'BELUM TERVERIFIKASI',
+              : 'BELUM DICEK',
           `"${(r.result.name || '').replace(/"/g, '""')}"`,
           `"${(r.result.message || '').replace(/"/g, '""')}"`,
         ].join(',')
@@ -244,13 +485,13 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
               Cek Nomor WhatsApp Aktif
             </h3>
             <p className="text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
-              Validasi keaktifan nomor WA secara tunggal, massal, atau audit langsung seluruh nomor WA Dai / Daiyah.
+              Validasi keaktifan seluruh nomor WA Dai / Daiyah secara bertahap tanpa batas jumlah, lengkap dengan estimasi durasi &amp; rincian per nama.
             </p>
           </div>
           <div className="flex flex-wrap gap-1.5">
             {[
+              { id: 'audit_dai' as const, label: `Audit Nomor Dai (${filteredDaiTargets.length})`, icon: Users },
               { id: 'single' as const, label: 'Cek Tunggal', icon: PhoneCall },
-              { id: 'audit_dai' as const, label: 'Audit Nomor Dai', icon: Users },
               { id: 'manual_bulk' as const, label: 'Cek Massal Manual', icon: Search },
             ].map((t) => {
               const Icon = t.icon;
@@ -259,10 +500,8 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
                   key={t.id}
                   type="button"
                   onClick={() => setMode(t.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-colors ${
-                    mode === t.id
-                      ? 'bg-[#00a884] text-white border-[#00a884]'
-                      : 'surface-muted'
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold flex items-center gap-1.5 border transition-colors cursor-pointer ${
+                    mode === t.id ? 'bg-[#00a884] text-white border-[#00a884]' : 'surface-muted'
                   }`}
                 >
                   <Icon className="w-3.5 h-3.5" />
@@ -374,13 +613,14 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
           </div>
         )}
 
-        {/* MODE 2: AUDIT DAI */}
+        {/* MODE 2: AUDIT DAI (SELURUH DATA BERTAHAP + ETA) */}
         {mode === 'audit_dai' && (
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
               <select
                 className="input-field text-xs"
                 value={daiStatusFilter}
+                disabled={checkingBulk}
                 onChange={(e) => setDaiStatusFilter(e.target.value as 'Aktif' | 'Semua')}
               >
                 <option value="Aktif">Dai / Daiyah Aktif</option>
@@ -389,15 +629,17 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
               <select
                 className="input-field text-xs"
                 value={daiKategoriFilter}
+                disabled={checkingBulk}
                 onChange={(e) => setDaiKategoriFilter(e.target.value as 'ALL' | 'L' | 'P')}
               >
-                <option value="ALL">Semua (Dai & Daiyah)</option>
+                <option value="ALL">Semua (Dai &amp; Daiyah)</option>
                 <option value="L">Dai (Ikhwan)</option>
                 <option value="P">Daiyah (Akhwat)</option>
               </select>
               <select
                 className="input-field text-xs"
                 value={daiKelompokFilter}
+                disabled={checkingBulk}
                 onChange={(e) => setDaiKelompokFilter(e.target.value)}
               >
                 <option value="">Semua Kelompok</option>
@@ -410,6 +652,7 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
               <select
                 className="input-field text-xs"
                 value={daiProvinsiFilter}
+                disabled={checkingBulk}
                 onChange={(e) => setDaiProvinsiFilter(e.target.value)}
               >
                 <option value="">Semua Provinsi ({provinsiOptions.length})</option>
@@ -420,22 +663,59 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
                 ))}
               </select>
             </div>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Ditemukan <strong>{filteredDaiTargets.length}</strong> Dai/Daiyah memiliki nomor WA sesuai filter.
-              </span>
-              <button
-                type="button"
-                disabled={checkingBulk || filteredDaiTargets.length === 0}
-                onClick={handleRunAuditDai}
-                className="btn-primary text-xs"
-                style={{ backgroundColor: '#00a884', color: '#ffffff' }}
-              >
-                {checkingBulk ? <Loader2 className="w-4 h-4 animate-spin" /> : <ShieldCheck className="w-4 h-4" />}
-                {checkingBulk
-                  ? `Memeriksa (${bulkProgress.done}/${bulkProgress.total})...`
-                  : `Audit ${Math.min(120, filteredDaiTargets.length)} Nomor WA Dai`}
-              </button>
+
+            <div className="rounded-xl border p-3 flex flex-col md:flex-row md:items-center justify-between gap-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+              <div className="space-y-1 text-xs">
+                <div style={{ color: 'var(--text-primary)' }}>
+                  Total target: <strong>{filteredDaiTargets.length.toLocaleString('id-ID')}</strong> Dai / Daiyah memiliki nomor WA sesuai filter.
+                </div>
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                  <span className="inline-flex items-center gap-1">
+                    <Clock className="w-3.5 h-3.5 text-[#00a884]" />
+                    <span>
+                      Estimasi durasi penuh: <strong>± {formatDurationId(estimatedTotalSeconds)}</strong> ({estimatedTotalBatches} tahap × {CHUNK_SIZE} nomor)
+                    </span>
+                  </span>
+                  <span>· Semua nama ditampilkan langsung &amp; status diperbarui real-time per tahap.</span>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {checkingBulk ? (
+                  <button
+                    type="button"
+                    onClick={handleStopCheck}
+                    className="btn-secondary text-xs text-rose-600 border-rose-300"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    Hentikan Sementara
+                  </button>
+                ) : (
+                  <>
+                    {(wasStopped || (summary.pending > 0 && summary.active + summary.inactive > 0)) &&
+                      bulkSourceMode === 'audit_dai' && (
+                        <button
+                          type="button"
+                          onClick={() => handleRunAuditDai(true)}
+                          className="btn-secondary text-xs"
+                        >
+                          <Play className="w-3.5 h-3.5 text-[#00a884]" />
+                          Lanjutkan Sisa ({summary.pending})
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      disabled={filteredDaiTargets.length === 0}
+                      onClick={() => handleRunAuditDai(false)}
+                      className="btn-primary text-xs"
+                      style={{ backgroundColor: '#00a884', color: '#ffffff' }}
+                    >
+                      <ShieldCheck className="w-4 h-4" />
+                      Audit Seluruh {filteredDaiTargets.length.toLocaleString('id-ID')} Nomor WA
+                    </button>
+                  </>
+                )}
+              </div>
             </div>
           </div>
         )}
@@ -446,140 +726,322 @@ export const WaCheckNumberTab: React.FC<WaCheckNumberTabProps> = ({
             <textarea
               rows={4}
               value={bulkInput}
+              disabled={checkingBulk}
               onChange={(e) => setBulkInput(e.target.value)}
-              placeholder={'Tempel daftar nomor WA (pisahkan per baris atau koma), contoh:\n081234567890\n6285299887766'}
+              placeholder={'Tempel daftar nomor WA tanpa batas (pisahkan per baris atau koma), contoh:\n081234567890\n6285299887766'}
               className="input-field text-xs font-mono"
             />
-            <div className="flex justify-end">
-              <button
-                type="button"
-                disabled={checkingBulk || !bulkInput.trim()}
-                onClick={handleRunManualBulk}
-                className="btn-primary text-xs"
-                style={{ backgroundColor: '#00a884', color: '#ffffff' }}
-              >
-                {checkingBulk ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-                {checkingBulk
-                  ? `Memeriksa (${bulkProgress.done}/${bulkProgress.total})...`
-                  : 'Cek Daftar Nomor'}
-              </button>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="text-xs" style={{ color: 'var(--text-secondary)' }}>
+                {manualTokenCount > 0 ? (
+                  <>
+                    <strong>{manualTokenCount.toLocaleString('id-ID')}</strong> nomor unik · Estimasi durasi{' '}
+                    <strong>± {formatDurationId(Math.ceil(manualTokenCount / CHUNK_SIZE) * EST_SEC_PER_BATCH)}</strong>
+                  </>
+                ) : (
+                  'Tempel daftar nomor untuk melihat estimasi durasi.'
+                )}
+              </span>
+              <div className="flex items-center gap-2">
+                {checkingBulk ? (
+                  <button
+                    type="button"
+                    onClick={handleStopCheck}
+                    className="btn-secondary text-xs text-rose-600"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" />
+                    Hentikan
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!bulkInput.trim()}
+                    onClick={handleRunManualBulk}
+                    className="btn-primary text-xs"
+                    style={{ backgroundColor: '#00a884', color: '#ffffff' }}
+                  >
+                    <Search className="w-4 h-4" />
+                    Cek {manualTokenCount > 0 ? `${manualTokenCount} ` : ''}Nomor WA
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* LIVE PROGRESS BAR + ETA */}
+        {(checkingBulk || bulkProgress.total > 0) && (
+          <div
+            className="rounded-xl border p-3 space-y-2"
+            style={{
+              borderColor: checkingBulk ? '#00a884' : 'var(--border-subtle)',
+              backgroundColor: 'var(--bg-surface)',
+            }}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="flex items-center gap-2 font-bold" style={{ color: 'var(--text-primary)' }}>
+                {checkingBulk ? (
+                  <Loader2 className="w-4 h-4 animate-spin text-[#00a884]" />
+                ) : (
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                )}
+                <span>
+                  {checkingBulk
+                    ? `Memeriksa Tahap ${bulkProgress.batchIndex}/${bulkProgress.totalBatches} (${bulkProgress.done.toLocaleString('id-ID')} / ${bulkProgress.total.toLocaleString('id-ID')} nomor · ${progressPct}%)`
+                    : wasStopped
+                      ? `Dihentikan pada ${bulkProgress.done.toLocaleString('id-ID')} / ${bulkProgress.total.toLocaleString('id-ID')} nomor (${progressPct}%)`
+                      : `Selesai memeriksa ${bulkProgress.done.toLocaleString('id-ID')} / ${bulkProgress.total.toLocaleString('id-ID')} nomor (100%)`}
+                </span>
+              </div>
+              <div className="flex flex-wrap items-center gap-3 text-[11px] font-semibold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                <span>Berjalan: {formatDurationId(bulkProgress.elapsedSec)}</span>
+                {checkingBulk && (
+                  <span className="text-[#00a884]">
+                    Estimasi sisa: ± {formatDurationId(bulkProgress.etaSec)}
+                  </span>
+                )}
+              </div>
+            </div>
+            <div className="h-2.5 w-full rounded-full overflow-hidden" style={{ backgroundColor: 'var(--bg-surface-muted)' }}>
+              <div
+                className="h-full transition-all duration-300 rounded-full"
+                style={{
+                  width: `${progressPct}%`,
+                  backgroundColor: wasStopped ? '#f59e0b' : '#00a884',
+                }}
+              />
             </div>
           </div>
         )}
       </div>
 
-      {/* BULK RESULTS TABLE */}
+      {/* BULK RESULTS TABLE — MENAMPILKAN SELURUH 499 DAI BESERTA NAMA & STATUS */}
       {bulkRows.length > 0 && (
         <div className="surface-card p-4 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-2 text-xs">
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
               <button
                 type="button"
-                onClick={() => setResultFilter('all')}
-                className={`px-2.5 py-1 rounded-lg font-bold border ${
+                onClick={() => {
+                  setResultFilter('all');
+                  setPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-lg font-bold border cursor-pointer ${
                   resultFilter === 'all' ? 'bg-[#00a884] text-white border-[#00a884]' : 'surface-muted'
                 }`}
               >
-                Semua ({bulkRows.length})
+                Semua ({bulkRows.length.toLocaleString('id-ID')})
               </button>
               <button
                 type="button"
-                onClick={() => setResultFilter('active')}
-                className={`px-2.5 py-1 rounded-lg font-bold border ${
+                onClick={() => {
+                  setResultFilter('active');
+                  setPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-lg font-bold border cursor-pointer ${
                   resultFilter === 'active'
                     ? 'bg-emerald-600 text-white border-emerald-600'
                     : 'surface-muted text-emerald-700 dark:text-emerald-300'
                 }`}
               >
-                WA Aktif ({summary.active})
+                WA Aktif ({summary.active.toLocaleString('id-ID')})
               </button>
               <button
                 type="button"
-                onClick={() => setResultFilter('inactive')}
-                className={`px-2.5 py-1 rounded-lg font-bold border ${
+                onClick={() => {
+                  setResultFilter('inactive');
+                  setPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-lg font-bold border cursor-pointer ${
                   resultFilter === 'inactive'
                     ? 'bg-rose-600 text-white border-rose-600'
                     : 'surface-muted text-rose-700 dark:text-rose-300'
                 }`}
               >
-                Tidak Aktif ({summary.inactive})
+                Tidak Aktif ({summary.inactive.toLocaleString('id-ID')})
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setResultFilter('pending');
+                  setPage(1);
+                }}
+                className={`px-2.5 py-1 rounded-lg font-bold border cursor-pointer ${
+                  resultFilter === 'pending'
+                    ? 'bg-amber-600 text-white border-amber-600'
+                    : 'surface-muted text-amber-700 dark:text-amber-300'
+                }`}
+              >
+                Belum Dicek ({summary.pending.toLocaleString('id-ID')})
               </button>
             </div>
-            <button type="button" onClick={handleExportCsv} className="btn-secondary text-xs">
-              <Download className="w-3.5 h-3.5" />
-              Unduh CSV
-            </button>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative flex-1 sm:w-56">
+                <Search className="w-3.5 h-3.5 absolute left-2.5 top-1/2 -translate-y-1/2 opacity-60" />
+                <input
+                  type="text"
+                  value={resultSearch}
+                  onChange={(e) => {
+                    setResultSearch(e.target.value);
+                    setPage(1);
+                  }}
+                  placeholder="Cari nama, ID, provinsi, WA..."
+                  className="input-field pl-8 py-1.5 text-xs w-full"
+                />
+              </div>
+              <select
+                className="input-field py-1.5 text-xs w-auto"
+                value={String(pageSize)}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setPageSize(val === 'ALL' ? 'ALL' : Number(val));
+                  setPage(1);
+                }}
+              >
+                <option value="25">25 / halaman</option>
+                <option value="50">50 / halaman</option>
+                <option value="100">100 / halaman</option>
+                <option value="ALL">Tampilkan Semua ({visibleRows.length})</option>
+              </select>
+              <button type="button" onClick={handleExportCsv} className="btn-secondary text-xs py-1.5">
+                <Download className="w-3.5 h-3.5" />
+                Unduh CSV
+              </button>
+            </div>
           </div>
 
-          <div className="overflow-x-auto max-h-[420px]">
+          <div className="overflow-x-auto max-h-[520px] rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
             <table className="w-full text-xs">
-              <thead className="sticky top-0 bg-[var(--bg-surface-muted)]">
-                <tr>
-                  <th className="text-left px-3 py-2 font-semibold">Nama / Label</th>
-                  <th className="text-left px-3 py-2 font-semibold">Nomor WA</th>
-                  <th className="text-left px-3 py-2 font-semibold">Status</th>
-                  <th className="text-left px-3 py-2 font-semibold">Info WhatsApp</th>
+              <thead className="sticky top-0 z-10" style={{ backgroundColor: 'var(--bg-surface-muted)' }}>
+                <tr className="border-b" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                  <th className="text-center px-2.5 py-2.5 font-semibold w-11">No.</th>
+                  <th className="text-left px-3 py-2.5 font-semibold">Nama Dai / Daiyah</th>
+                  <th className="text-left px-3 py-2.5 font-semibold">Kelompok &amp; Provinsi</th>
+                  <th className="text-left px-3 py-2.5 font-semibold">Nomor WA</th>
+                  <th className="text-left px-3 py-2.5 font-semibold">Status WA</th>
+                  <th className="text-left px-3 py-2.5 font-semibold">Info WhatsApp</th>
                 </tr>
               </thead>
               <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                {visibleRows.map((row, idx) => (
-                  <tr key={`${row.result.phone}-${idx}`}>
-                    <td className="px-3 py-2">
-                      <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                        {row.label}
-                      </div>
-                      {(row.id || row.provinsi) && (
-                        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                          {[row.id, row.provinsi].filter(Boolean).join(' · ')}
-                        </div>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 font-mono">{row.result.phone}</td>
-                    <td className="px-3 py-2">
-                      {row.result.isRegistered === true ? (
-                        <span
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold"
-                          style={{
-                            backgroundColor: 'var(--semantic-success-badge-bg)',
-                            color: 'var(--semantic-success-text)',
-                          }}
-                        >
-                          <CheckCircle2 className="w-3 h-3" />
-                          Aktif
-                        </span>
-                      ) : row.result.isRegistered === false ? (
-                        <span
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold"
-                          style={{
-                            backgroundColor: 'var(--semantic-error-badge-bg)',
-                            color: 'var(--semantic-error-text)',
-                          }}
-                        >
-                          <XCircle className="w-3 h-3" />
-                          Tidak Aktif
-                        </span>
-                      ) : (
-                        <span
-                          className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold"
-                          style={{
-                            backgroundColor: 'var(--semantic-warning-badge-bg)',
-                            color: 'var(--semantic-warning-text)',
-                          }}
-                        >
-                          <AlertTriangle className="w-3 h-3" />
-                          Belum Dicek
-                        </span>
-                      )}
-                    </td>
-                    <td className="px-3 py-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      {row.result.name ? <span className="font-semibold mr-1">{row.result.name} ·</span> : null}
-                      {row.result.message}
+                {paginatedRows.length === 0 ? (
+                  <tr>
+                    <td colSpan={6} className="py-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                      Tidak ada nomor yang cocok dengan filter pencarian.
                     </td>
                   </tr>
-                ))}
+                ) : (
+                  paginatedRows.map((row, idx) => (
+                    <tr key={row.rowKey}>
+                      <td className="px-2.5 py-2 text-center tabular-nums font-semibold" style={{ color: 'var(--text-muted)' }}>
+                        {startIdx + idx + 1}
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                          {row.label}
+                        </div>
+                        {row.id && (
+                          <div className="font-mono text-[11px]" style={{ color: 'var(--accent-primary)' }}>
+                            {row.id}
+                          </div>
+                        )}
+                      </td>
+                      <td className="px-3 py-2">
+                        <div className="text-[11px] font-medium" style={{ color: 'var(--text-primary)' }}>
+                          {row.kelompok || '—'}
+                        </div>
+                        <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                          {row.provinsi || '—'}
+                        </div>
+                      </td>
+                      <td className="px-3 py-2 font-mono whitespace-nowrap">{row.result.phone}</td>
+                      <td className="px-3 py-2 whitespace-nowrap">
+                        {row.state === 'checking' ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold"
+                            style={{
+                              backgroundColor: 'var(--semantic-info-bg)',
+                              color: 'var(--semantic-info-text)',
+                            }}
+                          >
+                            <Loader2 className="w-3 h-3 animate-spin" />
+                            Memeriksa...
+                          </span>
+                        ) : row.result.isRegistered === true ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold"
+                            style={{
+                              backgroundColor: 'var(--semantic-success-badge-bg)',
+                              color: 'var(--semantic-success-text)',
+                            }}
+                          >
+                            <CheckCircle2 className="w-3 h-3" />
+                            Aktif
+                          </span>
+                        ) : row.result.isRegistered === false ? (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold"
+                            style={{
+                              backgroundColor: 'var(--semantic-error-badge-bg)',
+                              color: 'var(--semantic-error-text)',
+                            }}
+                          >
+                            <XCircle className="w-3 h-3" />
+                            Tidak Aktif
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-bold"
+                            style={{
+                              backgroundColor: 'var(--semantic-warning-badge-bg)',
+                              color: 'var(--semantic-warning-text)',
+                            }}
+                          >
+                            <AlertTriangle className="w-3 h-3" />
+                            Belum Dicek
+                          </span>
+                        )}
+                      </td>
+                      <td className="px-3 py-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                        {row.result.name ? <span className="font-semibold mr-1">{row.result.name} ·</span> : null}
+                        {row.result.message}
+                      </td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
+
+          {pageSize !== 'ALL' && totalPages > 1 && (
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
+              <span style={{ color: 'var(--text-muted)' }}>
+                Menampilkan {startIdx + 1}–{Math.min(startIdx + numericPageSize, visibleRows.length)} dari{' '}
+                {visibleRows.length.toLocaleString('id-ID')} nomor
+              </span>
+              <div className="flex items-center gap-1.5">
+                <button
+                  type="button"
+                  disabled={safePage <= 1}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="btn-secondary text-xs py-1 px-2.5 disabled:opacity-50"
+                >
+                  Sebelumnya
+                </button>
+                <span className="px-2 font-semibold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                  Hal. {safePage} / {totalPages}
+                </span>
+                <button
+                  type="button"
+                  disabled={safePage >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="btn-secondary text-xs py-1 px-2.5 disabled:opacity-50"
+                >
+                  Berikutnya
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>

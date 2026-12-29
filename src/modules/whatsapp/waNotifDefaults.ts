@@ -265,7 +265,7 @@ export const WA_NOTIF_PLACEHOLDERS: WaNotifPlaceholderMeta[] = [
   { token: '{jam}', label: 'Jam Sekarang (WITA)', category: 'Waktu & Aplikasi', description: 'Format HH:mm WITA', sample: '10:30' },
   { token: '{tahun}', label: 'Tahun Berjalan', category: 'Waktu & Aplikasi', description: 'Tahun 4 digit', sample: '2026' },
   { token: '{nama_aplikasi}', label: 'Nama Aplikasi', category: 'Waktu & Aplikasi', description: 'Nama aplikasi (SAPADAI)', sample: 'SAPADAI' },
-  { token: '{link_aplikasi}', label: 'Tautan Aplikasi', category: 'Waktu & Aplikasi', description: 'URL portal SAPADAI', sample: 'https://sapadai.duwd.web.id' },
+  { token: '{link_aplikasi}', label: 'Tautan Aplikasi', category: 'Waktu & Aplikasi', description: 'URL portal SAPADAI', sample: 'https://sapadai.web.id' },
 ];
 
 export const WA_REMINDER_PLACEHOLDERS: WaNotifPlaceholderMeta[] = [
@@ -284,7 +284,7 @@ export const WA_REMINDER_PLACEHOLDERS: WaNotifPlaceholderMeta[] = [
   { token: '{waktu_wita}', label: 'Timestamp WITA', category: 'Waktu & Aplikasi', description: 'Tanggal & jam lengkap WITA', sample: '03-12-2026 08:00:05 WITA' },
   { token: '{tahun}', label: 'Tahun', category: 'Waktu & Aplikasi', description: 'Tahun 4 digit', sample: '2026' },
   { token: '{nama_aplikasi}', label: 'Nama Aplikasi', category: 'Waktu & Aplikasi', description: 'Nama aplikasi (SAPADAI)', sample: 'SAPADAI' },
-  { token: '{link_aplikasi}', label: 'Link Portal Aplikasi', category: 'Waktu & Aplikasi', description: 'URL login portal SAPADAI', sample: 'https://sapadai.duwd.web.id' },
+  { token: '{link_aplikasi}', label: 'Link Portal Aplikasi', category: 'Waktu & Aplikasi', description: 'URL login portal SAPADAI', sample: 'https://sapadai.web.id' },
 ];
 
 export const DEFAULT_REMINDER_TEMPLATE =
@@ -546,8 +546,8 @@ export const DEFAULT_KINERJA_REMINDER_CONFIG: WaKinerjaReminderConfig = {
 };
 
 export const DEFAULT_WA_NOTIF_CONFIG: WaNotifAutomationConfig = {
-  enabledAdminGroup: false,
-  enabledDai: false,
+  enabledAdminGroup: true,
+  enabledDai: true,
   adminGroupJid: '',
   adminGroupName: '',
   samePersonDelaySec: 60,
@@ -605,8 +605,9 @@ export function mergeClientWaNotifConfig(
   };
 
   return {
-    enabledAdminGroup: Boolean(raw?.enabledAdminGroup),
-    enabledDai: Boolean(raw?.enabledDai),
+    enabledAdminGroup:
+      raw?.enabledAdminGroup !== undefined ? Boolean(raw.enabledAdminGroup) : true,
+    enabledDai: raw?.enabledDai !== undefined ? Boolean(raw.enabledDai) : true,
     adminGroupJid: String(raw?.adminGroupJid || '').trim(),
     adminGroupName: String(raw?.adminGroupName || '').trim(),
     samePersonDelaySec: Math.max(5, Number(raw?.samePersonDelaySec ?? 60) || 60),

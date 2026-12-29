@@ -20,7 +20,7 @@ import {
   getKelompokFilterLabel,
 } from '../utils/kelompokHelpers';
 import { formatNumberId } from '../utils/formatters';
-import { useModalStack } from './AppModal';
+import { getTopModalZIndex, useModalStack } from './AppModal';
 import type { SortDirection } from './DataTableControls';
 
 export interface FilterOption {
@@ -426,8 +426,9 @@ export const SearchableSelectDropdown: React.FC<SearchableSelectDropdownProps> =
           <div
             ref={menuRef}
             role="listbox"
-            className="ufb-dropdown-in fixed z-[140] rounded-xl border shadow-2xl overflow-hidden"
+            className="ufb-dropdown-in fixed rounded-xl border shadow-2xl overflow-hidden"
             style={{
+              zIndex: Math.max(950, getTopModalZIndex() + 50),
               top: menuPos.openUp ? undefined : menuPos.top,
               bottom: menuPos.openUp ? window.innerHeight - menuPos.top : undefined,
               left: menuPos.left,
@@ -529,25 +530,60 @@ const MultiSelectDropdownControl: React.FC<{
   onClose: () => void;
 }> = ({ field, isOpen, onToggleOpen, onClose }) => {
   const [innerQuery, setInnerQuery] = useState('');
+  const [panelPos, setPanelPos] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    openUp: boolean;
+  } | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
+  const panelRef = useRef<HTMLDivElement | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const showSearch = field.searchable ?? field.options.length > 5;
+
+  const updatePanelPos = () => {
+    const el = wrapperRef.current;
+    if (!el) return;
+    const rect = el.getBoundingClientRect();
+    const spaceBelow = window.innerHeight - rect.bottom;
+    const openUp = spaceBelow < 240 && rect.top > spaceBelow;
+    const width = Math.max(rect.width, 240);
+    const maxLeft = Math.max(8, window.innerWidth - width - 8);
+    setPanelPos({
+      top: openUp ? rect.top - 4 : rect.bottom + 4,
+      left: Math.min(Math.max(8, rect.left), maxLeft),
+      width: Math.min(width, window.innerWidth - 16),
+      openUp,
+    });
+  };
 
   useEffect(() => {
     if (!isOpen) {
       setInnerQuery('');
       return;
     }
+    updatePanelPos();
     const timer = window.setTimeout(() => searchInputRef.current?.focus(), 40);
     const handlePointerDown = (e: MouseEvent) => {
-      if (wrapperRef.current && !wrapperRef.current.contains(e.target as Node)) {
+      const target = e.target as Node;
+      if (
+        wrapperRef.current &&
+        !wrapperRef.current.contains(target) &&
+        panelRef.current &&
+        !panelRef.current.contains(target)
+      ) {
         onClose();
       }
     };
+    const handleReposition = () => updatePanelPos();
     document.addEventListener('mousedown', handlePointerDown);
+    window.addEventListener('resize', handleReposition);
+    window.addEventListener('scroll', handleReposition, true);
     return () => {
       window.clearTimeout(timer);
       document.removeEventListener('mousedown', handlePointerDown);
+      window.removeEventListener('resize', handleReposition);
+      window.removeEventListener('scroll', handleReposition, true);
     };
   }, [isOpen, onClose]);
 
@@ -642,15 +678,24 @@ const MultiSelectDropdownControl: React.FC<{
         </div>
       </button>
 
-      {/* Dropdown Checklist Panel */}
-      {isOpen && (
-        <div
-          className="ufb-dropdown-in absolute left-0 right-0 top-full mt-1.5 z-50 rounded-xl border shadow-xl overflow-hidden"
-          style={{
-            backgroundColor: 'var(--bg-popover, var(--bg-surface))',
-            borderColor: 'var(--border-strong, var(--border-subtle))',
-          }}
-        >
+      {/* Dropdown Checklist Panel (Portaled above modals) */}
+      {isOpen &&
+        panelPos &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={panelRef}
+            className="ufb-dropdown-in fixed rounded-xl border shadow-2xl overflow-hidden"
+            style={{
+              zIndex: Math.max(950, getTopModalZIndex() + 50),
+              top: panelPos.openUp ? undefined : panelPos.top,
+              bottom: panelPos.openUp ? window.innerHeight - panelPos.top : undefined,
+              left: panelPos.left,
+              width: panelPos.width,
+              backgroundColor: 'var(--bg-popover, var(--bg-surface))',
+              borderColor: 'var(--border-strong, var(--border-subtle))',
+            }}
+          >
           {showSearch && (
             <div className="p-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
               <div className="relative">
@@ -764,8 +809,9 @@ const MultiSelectDropdownControl: React.FC<{
               })
             )}
           </div>
-        </div>
-      )}
+        </div>,
+          document.body
+        )}
     </div>
   );
 };

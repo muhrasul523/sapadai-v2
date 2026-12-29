@@ -5,15 +5,19 @@ import {
   Bell,
   BellOff,
   BellRing,
+  CalendarClock,
   CheckCircle2,
   Clock,
   Download,
   Eye,
   Filter,
   Globe,
+  Info,
   Layers,
   Loader2,
+  Mail,
   MapPin,
+  MessageCircle,
   RefreshCw,
   Save,
   Search,
@@ -35,13 +39,19 @@ import type {
   AppPushPopupFrequency,
   AuthRole,
   KelompokDai,
+  NotificationChannelType,
   PushNotificationCampaign,
   PushNotificationPriority,
   PushNotificationTargetType,
   UserAccount,
+  WaLiveGroupItem,
+  WaNotifAutomationConfig,
 } from '../types/sapadai';
-import { formatNumberId } from '../utils/formatters';
+import { formatNumberId, normalizeWhatsApp } from '../utils/formatters';
 import { getCanonicalDaiName, isActiveDaiStatus } from '../utils/kinerjaHelpers';
+import { WaAutoNotifTab } from './whatsapp/WaAutoNotifTab';
+import { WaKinerjaReminderTab } from './whatsapp/WaKinerjaReminderTab';
+import { mergeClientWaNotifConfig } from './whatsapp/waNotifDefaults';
 
 interface PushNotificationModuleProps {
   role: AuthRole;
@@ -57,7 +67,7 @@ interface PushNotificationModuleProps {
   onToast: (msg: string) => void;
 }
 
-type ModuleTab = 'compose' | 'device_status' | 'popup_settings';
+type ModuleTab = 'compose' | 'auto_notif' | 'device_status' | 'popup_settings';
 
 const TARGET_MENU_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'dashboard', label: 'Beranda' },
@@ -102,6 +112,7 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
   const [loadingDevices, setLoadingDevices] = useState(false);
 
   // Composer state
+  const [selectedChannels, setSelectedChannels] = useState<NotificationChannelType[]>(['app']);
   const [targetType, setTargetType] = useState<PushNotificationTargetType>('all');
   const [allGenderScope, setAllGenderScope] = useState<'ALL' | 'L' | 'P'>('ALL');
   const [onlyActiveTarget, setOnlyActiveTarget] = useState<boolean>(true);
@@ -116,6 +127,21 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
   const [sending, setSending] = useState(false);
   const [deletingId, setDeletingId] = useState('');
   const [detailCampaign, setDetailCampaign] = useState<PushNotificationCampaign | null>(null);
+
+  // Unified Auto-Notif & Reminder Kinerja state
+  const [autoNotifSubTab, setAutoNotifSubTab] = useState<'events' | 'reminder'>('events');
+  const [notifConfig, setNotifConfig] = useState<WaNotifAutomationConfig>(() =>
+    mergeClientWaNotifConfig(apiService.getCachedWaNotifConfig())
+  );
+  const [triggersStatus, setTriggersStatus] = useState<{
+    queueTriggerActive: boolean;
+    reminderTriggerActive: boolean;
+  } | null>(null);
+  const [loadingNotifConfig, setLoadingNotifConfig] = useState(false);
+  const [savingNotifConfig, setSavingNotifConfig] = useState(false);
+  const [syncingTriggers, setSyncingTriggers] = useState(false);
+  const [waGroups, setWaGroups] = useState<WaLiveGroupItem[]>([]);
+  const [loadingWaGroups, setLoadingWaGroups] = useState(false);
 
   // Device Status filter state
   const [devStatusFilter, setDevStatusFilter] = useState<
@@ -163,10 +189,81 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
     }
   }, [actor]);
 
+  const loadNotifAutomationConfig = useCallback(async () => {
+    setLoadingNotifConfig(true);
+    try {
+      const res = await apiService.getWaNotifConfig(actor);
+      if (res.config) {
+        setNotifConfig(mergeClientWaNotifConfig(res.config));
+      }
+      if (res.triggers) {
+        setTriggersStatus({
+          queueTriggerActive: Boolean(res.triggers.queueTriggerActive),
+          reminderTriggerActive: Boolean(res.triggers.reminderTriggerActive),
+        });
+      }
+    } finally {
+      setLoadingNotifConfig(false);
+    }
+  }, [actor]);
+
+  const loadWaGroups = useCallback(async () => {
+    setLoadingWaGroups(true);
+    try {
+      const res = await apiService.waListGroups(actor);
+      if (res.ok) setWaGroups(res.groups || []);
+    } finally {
+      setLoadingWaGroups(false);
+    }
+  }, [actor]);
+
+  const handleSaveNotifConfig = useCallback(
+    async (next?: WaNotifAutomationConfig) => {
+      const payload = next || notifConfig;
+      setSavingNotifConfig(true);
+      try {
+        const res = await apiService.saveWaNotifConfig(payload, actor);
+        if (res.ok) {
+          if (res.config) setNotifConfig(mergeClientWaNotifConfig(res.config));
+          onToast('Pengaturan notifikasi otomatis berhasil disimpan.');
+        } else {
+          onToast(res.error || 'Gagal menyimpan pengaturan notifikasi otomatis.');
+        }
+      } finally {
+        setSavingNotifConfig(false);
+      }
+    },
+    [actor, notifConfig, onToast]
+  );
+
+  const handleSyncTriggers = useCallback(async () => {
+    setSyncingTriggers(true);
+    try {
+      const res = await apiService.syncWaAutomationTriggers(actor);
+      if (res.ok) {
+        if (res.triggers) setTriggersStatus(res.triggers);
+        onToast(res.message || 'Jadwal pengiriman otomatis berhasil disinkronkan.');
+      } else {
+        onToast(res.error || 'Gagal menyinkronkan jadwal otomatis.');
+      }
+    } finally {
+      setSyncingTriggers(false);
+    }
+  }, [actor, onToast]);
+
   useEffect(() => {
     void loadCampaigns();
     void loadDeviceStatus();
   }, [loadCampaigns, loadDeviceStatus]);
+
+  useEffect(() => {
+    if (activeTab === 'auto_notif') {
+      void loadNotifAutomationConfig();
+      if (waGroups.length === 0 && !loadingWaGroups) {
+        void loadWaGroups();
+      }
+    }
+  }, [activeTab, loadNotifAutomationConfig, loadWaGroups, waGroups.length, loadingWaGroups]);
 
   // Scoped Dai/Daiyah list (already role-scoped by App.tsx; exclude pure non-dai if needed)
   const daiUsers = useMemo(
@@ -309,10 +406,39 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
     });
   }, [daiUsers, onlyActiveTarget, personSearch]);
 
+  const targetChannelStats = useMemo(() => {
+    let hasWa = 0;
+    let hasEmail = 0;
+    resolvedTargets.users.forEach((u) => {
+      const wa = normalizeWhatsApp(u.whatsapp || '');
+      if (wa && wa.length >= 10) hasWa++;
+      const em = String(u.email || '').trim();
+      if (em && em.includes('@') && em.includes('.')) hasEmail++;
+    });
+    return { total: resolvedTargets.users.length, hasWa, hasEmail };
+  }, [resolvedTargets.users]);
+
+  const toggleChannel = (ch: NotificationChannelType) => {
+    setSelectedChannels((prev) => {
+      if (prev.includes(ch)) {
+        if (prev.length === 1) {
+          onToast('Minimal satu jalur notifikasi harus dipilih.');
+          return prev;
+        }
+        return prev.filter((x) => x !== ch);
+      }
+      return [...prev, ch];
+    });
+  };
+
   const handleSendPush = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!title.trim() || !body.trim()) {
-      onToast('Judul dan isi pesan push notifikasi wajib diisi.');
+      onToast('Judul dan isi pesan notifikasi wajib diisi.');
+      return;
+    }
+    if (selectedChannels.length === 0) {
+      onToast('Pilih minimal satu jalur pengiriman notifikasi.');
       return;
     }
     const targetIds = resolvedTargets.users.map((u) => u.id.trim().toUpperCase());
@@ -332,6 +458,7 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
           targetSummary: resolvedTargets.summary,
           targetUserIds: targetIds,
           recipientCount: targetIds.length,
+          channels: selectedChannels,
         },
         actor
       );
@@ -339,12 +466,15 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
         setCampaigns((prev) => [res.notification!, ...prev]);
         setTitle('');
         setBody('');
+        const summaryNote = res.notification.deliverySummary
+          ? ` (${res.notification.deliverySummary})`
+          : '';
         onToast(
-          `Push notifikasi berhasil dikirim ke ${formatNumberId(targetIds.length)} penerima.`
+          `Notifikasi berhasil dikirim ke ${formatNumberId(targetIds.length)} penerima${summaryNote}.`
         );
         onAfterSendPush?.();
       } else {
-        onToast(res.error || 'Gagal mengirim push notifikasi.');
+        onToast(res.error || 'Gagal mengirim notifikasi.');
       }
     } finally {
       setSending(false);
@@ -545,10 +675,10 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
             </div>
             <div className="min-w-0">
               <h1 className="text-base font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-                Push Notifikasi &amp; Aplikasi Mobile
+                Pusat Notifikasi Terpadu
               </h1>
               <p className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
-                Kirim push notifikasi ke Dai/Daiyah, pantau status instalasi &amp; login mobile app, serta atur pop-up Beranda
+                Kirim notifikasi multi-jalur (Aplikasi, WhatsApp, Email), kelola pengingat otomatis, pantau instalasi app, &amp; atur pop-up Beranda
               </p>
             </div>
           </div>
@@ -559,12 +689,13 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
               onClick={() => {
                 void loadCampaigns();
                 void loadDeviceStatus();
+                if (activeTab === 'auto_notif') void loadNotifAutomationConfig();
               }}
-              disabled={loadingCampaigns || loadingDevices}
+              disabled={loadingCampaigns || loadingDevices || loadingNotifConfig}
               className="btn-secondary text-xs py-1.5 px-2.5"
             >
               <RefreshCw
-                className={`h-3.5 w-3.5 ${loadingCampaigns || loadingDevices ? 'animate-spin' : ''}`}
+                className={`h-3.5 w-3.5 ${loadingCampaigns || loadingDevices || loadingNotifConfig ? 'animate-spin' : ''}`}
               />
               <span>Segarkan</span>
             </button>
@@ -586,7 +717,7 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
             }}
           >
             <Send className="h-3.5 w-3.5" />
-            <span>Kirim &amp; Riwayat Push</span>
+            <span>Kirim &amp; Riwayat Notifikasi</span>
             {campaigns.length > 0 && (
               <span
                 className="rounded-md px-1.5 py-0.5 text-[10px] font-extrabold leading-none"
@@ -600,6 +731,22 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
               </span>
             )}
           </button>
+
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => setActiveTab('auto_notif')}
+              className="inline-flex shrink-0 items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold cursor-pointer transition-all"
+              style={{
+                backgroundColor:
+                  activeTab === 'auto_notif' ? 'var(--accent-primary)' : 'var(--bg-subtle)',
+                color: activeTab === 'auto_notif' ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              <CalendarClock className="h-3.5 w-3.5" />
+              <span>Notifikasi Otomatis &amp; Reminder</span>
+            </button>
+          )}
 
           <button
             type="button"
@@ -648,11 +795,11 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
           ================================================================ */}
       {activeTab === 'compose' && (
         <div className="grid grid-cols-1 xl:grid-cols-12 gap-3.5 items-start">
-          {/* Form Kirim */}
+          {/* Form Kirim Multi-Channel */}
           <form onSubmit={handleSendPush} className="xl:col-span-7 panel-card p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                Buat &amp; Kirim Push Notifikasi
+                Buat &amp; Kirim Notifikasi Multi-Jalur
               </div>
               <label className="inline-flex items-center gap-1.5 text-xs cursor-pointer" style={{ color: 'var(--text-secondary)' }}>
                 <input
@@ -665,10 +812,73 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
               </label>
             </div>
 
+            {/* Pilihan Jalur Pengiriman (Bisa 1, 2, atau Ketiganya Sekaligus) */}
+            <div className="space-y-2">
+              <label className="block text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                1. Pilih Jalur Pengiriman (bisa pilih 1, 2, atau ketiganya sekaligus)
+              </label>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(
+                  [
+                    {
+                      key: 'app' as NotificationChannelType,
+                      label: 'Aplikasi / Browser',
+                      sub: `${formatNumberId(targetChannelStats.total)} akun target`,
+                      icon: BellRing,
+                      accentColor: '#0284c7',
+                    },
+                    {
+                      key: 'wa' as NotificationChannelType,
+                      label: 'WhatsApp',
+                      sub: `${formatNumberId(targetChannelStats.hasWa)} punya no. WA`,
+                      icon: MessageCircle,
+                      accentColor: '#00a884',
+                    },
+                    {
+                      key: 'email' as NotificationChannelType,
+                      label: 'Email',
+                      sub: `${formatNumberId(targetChannelStats.hasEmail)} punya email`,
+                      icon: Mail,
+                      accentColor: '#7c3aed',
+                    },
+                  ] as const
+                ).map((ch) => {
+                  const Icon = ch.icon;
+                  const active = selectedChannels.includes(ch.key);
+                  return (
+                    <label
+                      key={ch.key}
+                      className="flex items-start gap-2.5 rounded-xl border p-2.5 cursor-pointer transition-all"
+                      style={{
+                        borderColor: active ? ch.accentColor : 'var(--border-subtle)',
+                        backgroundColor: active ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                      }}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={active}
+                        onChange={() => toggleChannel(ch.key)}
+                        className="mt-0.5 rounded accent-emerald-600 shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5 text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
+                          <Icon className="h-3.5 w-3.5 shrink-0" style={{ color: ch.accentColor }} />
+                          <span>{ch.label}</span>
+                        </div>
+                        <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                          {ch.sub}
+                        </div>
+                      </div>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+
             {/* Pilihan Mode Sasaran */}
             <div className="space-y-2">
               <label className="block text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                1. Pilih Sasaran Penerima
+                2. Pilih Sasaran Penerima
               </label>
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
                 {(
@@ -1023,7 +1233,7 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
             {/* Isi Notifikasi */}
             <div className="space-y-3">
               <label className="block text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                2. Isi Push Notifikasi
+                3. Isi Pesan Notifikasi
               </label>
 
               <div>
@@ -1115,11 +1325,17 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Notifikasi akan muncul di kotak lonceng SAPADAI &amp; notifikasi HP bagi perangkat yang telah mengaktifkan izin notifikasi.
+                Jalur aktif:{' '}
+                <strong>
+                  {selectedChannels
+                    .map((c) => (c === 'app' ? 'Aplikasi' : c === 'wa' ? 'WhatsApp' : 'Email'))
+                    .join(' + ')}
+                </strong>
+                . Email dikirim dari lajnahdai.dpp@gmail.com.
               </span>
               <button
                 type="submit"
-                disabled={sending || resolvedTargets.users.length === 0}
+                disabled={sending || resolvedTargets.users.length === 0 || selectedChannels.length === 0}
                 className="btn-primary text-xs px-4 py-2.5 shrink-0"
               >
                 {sending ? (
@@ -1130,21 +1346,21 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
                 <span>
                   {sending
                     ? 'Mengirim...'
-                    : `Kirim Push (${formatNumberId(resolvedTargets.users.length)})`}
+                    : `Kirim Notifikasi (${formatNumberId(resolvedTargets.users.length)})`}
                 </span>
               </button>
             </div>
           </form>
 
-          {/* Riwayat Push Terkirim */}
+          {/* Riwayat Notifikasi Terkirim */}
           <div className="xl:col-span-5 panel-card p-4 space-y-3">
             <div className="flex items-center justify-between gap-2">
               <div>
                 <div className="text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                  Riwayat Push Notifikasi
+                  Riwayat Notifikasi Terkirim
                 </div>
                 <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Total {campaigns.length} notifikasi terkirim
+                  Total {campaigns.length} notifikasi tercatat
                 </div>
               </div>
               <button
@@ -1235,6 +1451,29 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
                         </div>
                       </div>
 
+                      {/* Channel Badges & Delivery Summary */}
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        {(c.channels && c.channels.length > 0 ? c.channels : (['app'] as NotificationChannelType[])).map((ch) => (
+                          <span
+                            key={ch}
+                            className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${
+                              ch === 'wa'
+                                ? 'bg-emerald-100 text-emerald-700 dark:bg-emerald-900/40 dark:text-emerald-300'
+                                : ch === 'email'
+                                  ? 'bg-violet-100 text-violet-700 dark:bg-violet-900/40 dark:text-violet-300'
+                                  : 'bg-sky-100 text-sky-700 dark:bg-sky-900/40 dark:text-sky-300'
+                            }`}
+                          >
+                            {ch === 'wa' ? 'WhatsApp' : ch === 'email' ? 'Email' : 'Aplikasi'}
+                          </span>
+                        ))}
+                        {c.deliverySummary && (
+                          <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                            · {c.deliverySummary}
+                          </span>
+                        )}
+                      </div>
+
                       <div className="flex flex-wrap items-center justify-between gap-2 pt-1.5 border-t text-[10px]" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}>
                         <span className="truncate">
                           Sasaran: <strong>{c.targetSummary}</strong>
@@ -1260,10 +1499,115 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
       )}
 
       {/* ================================================================
-          TAB 2: STATUS INSTALASI & LOGIN MOBILE APP DAI
+          TAB 2: NOTIFIKASI OTOMATIS & REMINDER KINERJA (TERPADU)
+          ================================================================ */}
+      {activeTab === 'auto_notif' && isSuperAdmin && (
+        <div className="space-y-3">
+          <div className="panel-card p-2.5 flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => setAutoNotifSubTab('events')}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer"
+                style={{
+                  backgroundColor:
+                    autoNotifSubTab === 'events' ? 'var(--accent-soft)' : 'transparent',
+                  color:
+                    autoNotifSubTab === 'events'
+                      ? 'var(--accent-primary)'
+                      : 'var(--text-secondary)',
+                }}
+              >
+                <BellRing className="h-3.5 w-3.5" />
+                Notifikasi Event &amp; Antrean
+              </button>
+              <button
+                type="button"
+                onClick={() => setAutoNotifSubTab('reminder')}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer"
+                style={{
+                  backgroundColor:
+                    autoNotifSubTab === 'reminder' ? 'var(--accent-soft)' : 'transparent',
+                  color:
+                    autoNotifSubTab === 'reminder'
+                      ? 'var(--accent-primary)'
+                      : 'var(--text-secondary)',
+                }}
+              >
+                <CalendarClock className="h-3.5 w-3.5" />
+                Reminder Laporan Kinerja
+              </button>
+            </div>
+            {triggersStatus && (
+              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+                <CheckCircle2 className="h-3.5 w-3.5" />
+                Antrean: {triggersStatus.queueTriggerActive ? 'Aktif' : 'Nonaktif'} • Reminder:{' '}
+                {triggersStatus.reminderTriggerActive ? 'Aktif' : 'Nonaktif'}
+              </span>
+            )}
+          </div>
+
+          <div className={autoNotifSubTab === 'events' ? 'block' : 'hidden'}>
+            <WaAutoNotifTab
+              config={notifConfig}
+              triggersStatus={triggersStatus}
+              loadingConfig={loadingNotifConfig}
+              savingConfig={savingNotifConfig}
+              syncingTriggers={syncingTriggers}
+              groups={waGroups}
+              loadingGroups={loadingWaGroups}
+              actor={actor}
+              onChangeConfig={setNotifConfig}
+              onSaveConfig={handleSaveNotifConfig}
+              onSyncTriggers={handleSyncTriggers}
+              onRefreshGroups={() => loadWaGroups()}
+              onToast={onToast}
+            />
+          </div>
+          <div className={autoNotifSubTab === 'reminder' ? 'block' : 'hidden'}>
+            <WaKinerjaReminderTab
+              config={notifConfig}
+              triggersStatus={triggersStatus}
+              loadingConfig={loadingNotifConfig}
+              savingConfig={savingNotifConfig}
+              syncingTriggers={syncingTriggers}
+              groups={waGroups}
+              loadingGroups={loadingWaGroups}
+              kelompokList={kelompokList}
+              actor={actor}
+              onChangeConfig={setNotifConfig}
+              onSaveConfig={handleSaveNotifConfig}
+              onSyncTriggers={handleSyncTriggers}
+              onRefreshGroups={() => loadWaGroups()}
+              onToast={onToast}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* ================================================================
+          TAB 3: STATUS INSTALASI & LOGIN MOBILE APP DAI
           ================================================================ */}
       {activeTab === 'device_status' && (
         <div className="space-y-3">
+          {/* Penjelasan Mekanisme Pelacakan Install App */}
+          <div
+            className="rounded-xl border p-3 flex items-start gap-2.5 text-xs"
+            style={{
+              backgroundColor: 'var(--semantic-info-bg)',
+              borderColor: 'var(--semantic-info-border)',
+              color: 'var(--semantic-info-text)',
+            }}
+          >
+            <Info className="h-4 w-4 shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <div className="font-bold">Info Pencatatan Status Instalasi Aplikasi Mobile</div>
+              <p className="text-[11px] opacity-90">
+                Jika seorang Dai baru memasang aplikasi SAPADAI di HP namun <strong>belum pernah login</strong> di dalam aplikasi tersebut, sistem belum mengetahui pemilik perangkat sehingga statusnya masih tampil <strong>Belum</strong>. Begitu Dai login minimal 1x melalui aplikasi mobile yang terpasang, status <strong>Install App</strong> dan <strong>Login Mobile App</strong> akan otomatis tercatat <strong>Sudah</strong>.
+              </p>
+            </div>
+          </div>
+
           {/* KPI Cards */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
             <div className="panel-card p-3">

@@ -128,6 +128,10 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
 }) => {
   const isPersonal = role === 'dai' || role === 'daiyah';
   const [dashboardTab, setDashboardTab] = React.useState<'ringkasan' | 'rekap_bulanan'>('ringkasan');
+  const [hasVisitedRekap, setHasVisitedRekap] = React.useState(false);
+  React.useEffect(() => {
+    if (dashboardTab === 'rekap_bulanan') setHasVisitedRekap(true);
+  }, [dashboardTab]);
   const isInactivePersonal =
     isPersonal &&
     (isInactiveAccount || String(currentUser.statusKeaktifan || '').trim().toLowerCase() !== 'aktif');
@@ -404,26 +408,29 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
         </div>
       )}
 
-      {!isPersonal && dashboardTab === 'rekap_bulanan' ? (
-        <DashboardRekapBulananTab
-          role={role}
-          roleScopedUsers={roleScopedUsers && roleScopedUsers.length > 0 ? roleScopedUsers : scopedUsers}
-          kelompokList={kelompokList}
-          kinerjaReports={kinerjaReports}
-          kinerjaVerifikasi={kinerjaVerifikasi}
-          scoringConfig={scoringConfig || DEFAULT_KINERJA_SCORING_CONFIG}
-          tanggunganRules={tanggunganRules}
-          scopedLeaves={scopedLeaves}
-          placementHistory={placementHistory}
-          scopedKafalah={scopedKafalah}
-          disbursements={disbursements}
-          quotaCutiSemester={quotaCutiSemester}
-          branding={branding}
-          onNavigate={onNavigate}
-          onToast={onToast}
-        />
-      ) : (
-        <>
+      {!isPersonal && hasVisitedRekap && (
+        <div className={dashboardTab === 'rekap_bulanan' ? 'block' : 'hidden'}>
+          <DashboardRekapBulananTab
+            role={role}
+            roleScopedUsers={roleScopedUsers && roleScopedUsers.length > 0 ? roleScopedUsers : scopedUsers}
+            kelompokList={kelompokList}
+            kinerjaReports={kinerjaReports}
+            kinerjaVerifikasi={kinerjaVerifikasi}
+            scoringConfig={scoringConfig || DEFAULT_KINERJA_SCORING_CONFIG}
+            tanggunganRules={tanggunganRules}
+            scopedLeaves={scopedLeaves}
+            placementHistory={placementHistory}
+            scopedKafalah={scopedKafalah}
+            disbursements={disbursements}
+            quotaCutiSemester={quotaCutiSemester}
+            branding={branding}
+            onNavigate={onNavigate}
+            onToast={onToast}
+          />
+        </div>
+      )}
+
+      <div className={!isPersonal && dashboardTab === 'rekap_bulanan' ? 'hidden' : 'space-y-4'}>
       {/* Notifikasi Penting untuk Akun Dai / Daiyah Tidak Aktif */}
       {isInactivePersonal && (
         <div
@@ -1083,8 +1090,7 @@ export const DashboardModule: React.FC<DashboardModuleProps> = ({
           </table>
         </div>
       </div>
-        </>
-      )}
+      </div>
     </div>
   );
 };

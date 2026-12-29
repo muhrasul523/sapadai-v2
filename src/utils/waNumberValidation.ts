@@ -284,7 +284,7 @@ export const WA_ADMIN_FEATURE_META: Array<{
   {
     key: 'groups',
     label: 'Grup WA Terkontrol & Audit',
-    description: 'Mengelola grup terpilih, cek Dai belum bergabung, dan audit penyusup.',
+    description: 'Mengelola grup terpilih, cek Dai belum bergabung, dan audit keanggotaan di luar kelompok.',
   },
   {
     key: 'cek_nomor',

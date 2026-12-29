@@ -2,7 +2,7 @@
 <html lang="id" data-theme="glass">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=5.0, viewport-fit=cover" />
     <title>SAPADAI — Sistem Administrasi, Pelayanan, dan Informasi Dai Utusan</title>
     <meta
       name="description"
@@ -52,6 +52,21 @@
             document.documentElement.classList.add('dark');
           } else {
             document.documentElement.classList.remove('dark');
+          }
+          var ua = (navigator.userAgent || '').toLowerCase();
+          var minScreen = Math.min(window.screen.width || 9999, window.screen.height || 9999);
+          var isTouchPhone =
+            (navigator.maxTouchPoints > 0 && minScreen <= 540) ||
+            /iphone|ipod|android.*mobile|windows phone/.test(ua);
+          var isStandalone =
+            (window.matchMedia &&
+              (window.matchMedia('(display-mode: standalone)').matches ||
+                window.matchMedia('(display-mode: fullscreen)').matches ||
+                window.matchMedia('(display-mode: minimal-ui)').matches)) ||
+            navigator.standalone === true ||
+            (document.referrer || '').indexOf('android-app://') === 0;
+          if (isTouchPhone || (isStandalone && minScreen <= 820)) {
+            document.documentElement.setAttribute('data-mobile-app', 'true');
           }
         } catch (e) {}
       })();

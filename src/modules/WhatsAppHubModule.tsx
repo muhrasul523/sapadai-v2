@@ -1,8 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  BellRing,
-  CalendarClock,
-  CheckCircle2,
   History,
   Lock,
   MessageCircle,
@@ -31,7 +28,6 @@ import type {
   WaGatewayMeta,
   WaGroupAuditRule,
   WaLiveGroupItem,
-  WaNotifAutomationConfig,
   WaSpecialContact,
 } from '../types/sapadai';
 import {
@@ -39,15 +35,12 @@ import {
   resolveUserWaPermissions,
 } from '../utils/waNumberValidation';
 import { WaAdminAccessTab } from './whatsapp/WaAdminAccessTab';
-import { WaAutoNotifTab } from './whatsapp/WaAutoNotifTab';
 import { WaBroadcastComposeTab } from './whatsapp/WaBroadcastComposeTab';
 import { WaBroadcastHistoryTab } from './whatsapp/WaBroadcastHistoryTab';
 import { WaCheckNumberTab } from './whatsapp/WaCheckNumberTab';
 import { WaConnectWAGateTab } from './whatsapp/WaConnectWAGateTab';
 import { WaControlledGroupsTab } from './whatsapp/WaControlledGroupsTab';
-import { WaKinerjaReminderTab } from './whatsapp/WaKinerjaReminderTab';
 import { WaLiveChatWAGateTab } from './whatsapp/WaLiveChatWAGateTab';
-import { mergeClientWaNotifConfig } from './whatsapp/waNotifDefaults';
 
 type WaHubTabKey =
   | 'live_chat'
@@ -56,7 +49,6 @@ type WaHubTabKey =
   | 'groups'
   | 'cek_nomor'
   | 'connect'
-  | 'auto_notif'
   | 'admin_access';
 
 interface WhatsAppHubModuleProps {
@@ -161,13 +153,6 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
         allowed: userPerms.flags.connect,
       },
       {
-        key: 'auto_notif',
-        label: 'Notifikasi Otomatis',
-        shortLabel: 'Notif Auto',
-        icon: BellRing,
-        allowed: userPerms.flags.auto_notif,
-      },
-      {
         key: 'admin_access',
         label: 'Hak Akses Admin',
         shortLabel: 'Akses Admin',
@@ -182,14 +167,27 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
     const first = availableTabs[0]?.key;
     return first || 'live_chat';
   });
-  const [autoNotifSubTab, setAutoNotifSubTab] = useState<'events' | 'reminder'>('events');
+  const [visitedTabs, setVisitedTabs] = useState<WaHubTabKey[]>(() => {
+    const first = availableTabs[0]?.key;
+    return [first || 'live_chat'];
+  });
 
-  // Keep activeTab valid when permissions or role change
+  // Keep activeTab valid when permissions or role change, and track visited tabs
   useEffect(() => {
     if (availableTabs.length > 0 && !availableTabs.some((t) => t.key === activeTab)) {
       setActiveTab(availableTabs[0].key);
     }
   }, [availableTabs, activeTab]);
+
+  useEffect(() => {
+    setVisitedTabs((prev) => (prev.includes(activeTab) ? prev : [...prev, activeTab]));
+  }, [activeTab]);
+
+  const isDeviceConnected = useCallback(
+    (d: WaDeviceItem) =>
+      Boolean(d.connected) || String(d.status || '').toUpperCase() === 'CONNECTED',
+    []
+  );
 
   // WAGate Device state
   const [devices, setDevices] = useState<WaDeviceItem[]>([]);
@@ -210,17 +208,6 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
     () => apiService.getCachedWaAuditConfig().specialContacts
   );
 
-  // Auto-Notif & Reminder Kinerja state
-  const [notifConfig, setNotifConfig] = useState<WaNotifAutomationConfig>(() =>
-    mergeClientWaNotifConfig(apiService.getCachedWaNotifConfig())
-  );
-  const [triggersStatus, setTriggersStatus] = useState<{
-    queueTriggerActive: boolean;
-    reminderTriggerActive: boolean;
-  } | null>(null);
-  const [loadingNotifConfig, setLoadingNotifConfig] = useState<boolean>(false);
-  const [savingNotifConfig, setSavingNotifConfig] = useState<boolean>(false);
-  const [syncingTriggers, setSyncingTriggers] = useState<boolean>(false);
   const [historyRefreshNonce, setHistoryRefreshNonce] = useState<number>(0);
 
   const loadDevices = useCallback(async () => {
@@ -235,7 +222,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
         setDevices(list);
         const preferred =
           res.activeSessionId ||
-          list.find((d) => d.status === 'CONNECTED')?.sessionId ||
+          list.find((d) => isDeviceConnected(d))?.sessionId ||
           list[0]?.sessionId ||
           '';
         setActiveSessionId((prev) => {
@@ -246,7 +233,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
     } finally {
       setLoadingDevices(false);
     }
-  }, [actor]);
+  }, [actor, isDeviceConnected]);
 
   const loadGroups = useCallback(
     async (sessionOverride?: string) => {
@@ -291,25 +278,6 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
     }
   }, [actor]);
 
-  const loadNotifConfig = useCallback(async () => {
-    if (!userPerms.flags.auto_notif) return;
-    setLoadingNotifConfig(true);
-    try {
-      const res = await apiService.getWaNotifConfig(actor);
-      if (res.config) {
-        setNotifConfig(mergeClientWaNotifConfig(res.config));
-      }
-      if (res.triggers) {
-        setTriggersStatus({
-          queueTriggerActive: Boolean(res.triggers.queueTriggerActive),
-          reminderTriggerActive: Boolean(res.triggers.reminderTriggerActive),
-        });
-      }
-    } finally {
-      setLoadingNotifConfig(false);
-    }
-  }, [actor, userPerms.flags.auto_notif]);
-
   // Initial load
   useEffect(() => {
     void loadDevices();
@@ -318,23 +286,12 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
 
   // Load groups once activeSessionId resolves or when entering tabs that need groups
   useEffect(() => {
-    if (
-      activeTab === 'groups' ||
-      activeTab === 'kirim_pesan' ||
-      activeTab === 'auto_notif'
-    ) {
+    if (activeTab === 'groups' || activeTab === 'kirim_pesan') {
       if (groups.length === 0 && !loadingGroups) {
         void loadGroups();
       }
     }
   }, [activeTab, groups.length, loadingGroups, loadGroups]);
-
-  // Load Auto-Notif config when entering auto_notif tab
-  useEffect(() => {
-    if (activeTab === 'auto_notif' && userPerms.flags.auto_notif) {
-      void loadNotifConfig();
-    }
-  }, [activeTab, userPerms.flags.auto_notif, loadNotifConfig]);
 
   const handleSelectActiveSession = useCallback(
     async (sessionId: string) => {
@@ -405,52 +362,20 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
     [actor, onToast]
   );
 
-  const handleSaveNotifConfig = useCallback(
-    async (next?: WaNotifAutomationConfig) => {
-      const payload = next || notifConfig;
-      setSavingNotifConfig(true);
-      try {
-        const res = await apiService.saveWaNotifConfig(payload, actor);
-        if (res.ok) {
-          if (res.config) setNotifConfig(mergeClientWaNotifConfig(res.config));
-          onToast('Pengaturan notifikasi otomatis berhasil disimpan.');
-        } else {
-          onToast(res.error || 'Gagal menyimpan pengaturan notifikasi otomatis.');
-        }
-      } finally {
-        setSavingNotifConfig(false);
-      }
-    },
-    [actor, notifConfig, onToast]
-  );
 
-  const handleSyncTriggers = useCallback(async () => {
-    setSyncingTriggers(true);
-    try {
-      const res = await apiService.syncWaAutomationTriggers(actor);
-      if (res.ok) {
-        if (res.triggers) setTriggersStatus(res.triggers);
-        onToast(res.message || 'Jadwal pengiriman otomatis berhasil disinkronkan.');
-      } else {
-        onToast(res.error || 'Gagal menyinkronkan jadwal otomatis.');
-      }
-    } finally {
-      setSyncingTriggers(false);
-    }
-  }, [actor, onToast]);
 
   const activeDevice = useMemo(
     () =>
       devices.find((d) => d.sessionId === activeSessionId) ||
-      devices.find((d) => d.status === 'CONNECTED') ||
+      devices.find((d) => isDeviceConnected(d)) ||
       devices[0] ||
       null,
-    [devices, activeSessionId]
+    [devices, activeSessionId, isDeviceConnected]
   );
 
   const connectedCount = useMemo(
-    () => devices.filter((d) => d.status === 'CONNECTED').length,
-    [devices]
+    () => devices.filter((d) => isDeviceConnected(d)).length,
+    [devices, isDeviceConnected]
   );
 
   if (!userPerms.hasAnyAccess || availableTabs.length === 0) {
@@ -521,7 +446,7 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
               >
                 {devices.map((d) => (
                   <option key={d.sessionId} value={d.sessionId}>
-                    {d.status === 'CONNECTED' ? '🟢 ' : '⚪ '}
+                    {isDeviceConnected(d) ? '🟢 ' : '⚪ '}
                     {d.name || d.sessionId}
                     {d.phone ? ` (${d.phone})` : ''}
                   </option>
@@ -582,183 +507,116 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
         </div>
       </div>
 
-      {/* Active Tab Body */}
-      {activeTab === 'live_chat' && userPerms.flags.live_chat && (
-        <WaLiveChatWAGateTab
-          actor={actor}
-          devices={devices}
-          activeSessionId={activeSessionId}
-          users={users}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'kirim_pesan' && userPerms.flags.kirim_pesan && (
-        <WaBroadcastComposeTab
-          actor={actor}
-          devices={devices}
-          activeSessionId={activeSessionId}
-          users={users}
-          kelompokList={kelompokList}
-          groups={groups}
-          auditRules={auditRules}
-          reports={reports}
-          verifikasiList={verifikasiList}
-          tanggunganRules={tanggunganRules}
-          onSentSuccess={() => {
-            setHistoryRefreshNonce((n) => n + 1);
-            if (userPerms.flags.riwayat_bc) {
-              setActiveTab('riwayat_bc');
-            }
-          }}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'riwayat_bc' && userPerms.flags.riwayat_bc && (
-        <WaBroadcastHistoryTab
-          key={`bc-hist-${historyRefreshNonce}`}
-          actor={actor}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'groups' && userPerms.flags.groups && (
-        <WaControlledGroupsTab
-          actor={actor}
-          activeSessionId={activeSessionId}
-          groups={groups}
-          groupDetailsMap={groupDetailsMap}
-          loadingGroups={loadingGroups}
-          users={users}
-          kelompokList={kelompokList}
-          auditRules={auditRules}
-          specialContacts={specialContacts}
-          onRefreshGroups={() => loadGroups()}
-          onLoadGroupDetail={loadGroupDetail}
-          onSaveRule={handleSaveRule}
-          onDeleteRule={handleDeleteRule}
-          onSaveSpecialContact={handleSaveSpecialContact}
-          onDeleteSpecialContact={handleDeleteSpecialContact}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'cek_nomor' && userPerms.flags.cek_nomor && (
-        <WaCheckNumberTab
-          activeSessionId={activeSessionId}
-          users={users}
-          kelompokList={kelompokList}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'connect' && userPerms.flags.connect && (
-        <WaConnectWAGateTab
-          actor={actor}
-          isSuperAdmin={isSuperAdmin}
-          devices={devices}
-          activeSessionId={activeSessionId}
-          quota={quota}
-          gatewayMeta={gatewayMeta}
-          configured={configured}
-          loading={loadingDevices}
-          onRefresh={loadDevices}
-          onSelectActiveSession={handleSelectActiveSession}
-          onToast={onToast}
-        />
-      )}
-
-      {activeTab === 'auto_notif' && userPerms.flags.auto_notif && (
-        <div className="space-y-3">
-          <div className="panel-card p-2.5 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                onClick={() => setAutoNotifSubTab('events')}
-                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer"
-                style={{
-                  backgroundColor:
-                    autoNotifSubTab === 'events' ? 'var(--accent-soft)' : 'transparent',
-                  color:
-                    autoNotifSubTab === 'events'
-                      ? 'var(--accent-primary)'
-                      : 'var(--text-secondary)',
-                }}
-              >
-                <BellRing className="h-3.5 w-3.5" />
-                Notifikasi Event & Antrean
-              </button>
-              <button
-                type="button"
-                onClick={() => setAutoNotifSubTab('reminder')}
-                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer"
-                style={{
-                  backgroundColor:
-                    autoNotifSubTab === 'reminder' ? 'var(--accent-soft)' : 'transparent',
-                  color:
-                    autoNotifSubTab === 'reminder'
-                      ? 'var(--accent-primary)'
-                      : 'var(--text-secondary)',
-                }}
-              >
-                <CalendarClock className="h-3.5 w-3.5" />
-                Reminder Laporan Kinerja
-              </button>
-            </div>
-            {triggersStatus && (
-              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                Antrean: {triggersStatus.queueTriggerActive ? 'Aktif' : 'Nonaktif'} • Reminder:{' '}
-                {triggersStatus.reminderTriggerActive ? 'Aktif' : 'Nonaktif'}
-              </span>
-            )}
-          </div>
-
-          {autoNotifSubTab === 'events' ? (
-            <WaAutoNotifTab
-              config={notifConfig}
-              triggersStatus={triggersStatus}
-              loadingConfig={loadingNotifConfig}
-              savingConfig={savingNotifConfig}
-              syncingTriggers={syncingTriggers}
-              groups={groups}
-              loadingGroups={loadingGroups}
-              actor={actor}
-              onChangeConfig={setNotifConfig}
-              onSaveConfig={handleSaveNotifConfig}
-              onSyncTriggers={handleSyncTriggers}
-              onRefreshGroups={() => loadGroups()}
-              onToast={onToast}
-            />
-          ) : (
-            <WaKinerjaReminderTab
-              config={notifConfig}
-              triggersStatus={triggersStatus}
-              loadingConfig={loadingNotifConfig}
-              savingConfig={savingNotifConfig}
-              syncingTriggers={syncingTriggers}
-              groups={groups}
-              loadingGroups={loadingGroups}
-              kelompokList={kelompokList}
-              actor={actor}
-              onChangeConfig={setNotifConfig}
-              onSaveConfig={handleSaveNotifConfig}
-              onSyncTriggers={handleSyncTriggers}
-              onRefreshGroups={() => loadGroups()}
-              onToast={onToast}
-            />
-          )}
+      {/* Keep-Alive Visited Tab Bodies (Filter & State Terjaga saat pindah tab) */}
+      {visitedTabs.includes('live_chat') && userPerms.flags.live_chat && (
+        <div className={activeTab === 'live_chat' ? 'block' : 'hidden'}>
+          <WaLiveChatWAGateTab
+            actor={actor}
+            devices={devices}
+            activeSessionId={activeSessionId}
+            users={users}
+            onToast={onToast}
+          />
         </div>
       )}
 
-      {activeTab === 'admin_access' && isSuperAdmin && onSaveWaAdminPermissions && (
-        <WaAdminAccessTab
-          admins={admins}
-          config={normalizedPermissions}
-          onSave={onSaveWaAdminPermissions}
-          onToast={onToast}
-        />
+      {visitedTabs.includes('kirim_pesan') && userPerms.flags.kirim_pesan && (
+        <div className={activeTab === 'kirim_pesan' ? 'block' : 'hidden'}>
+          <WaBroadcastComposeTab
+            actor={actor}
+            devices={devices}
+            activeSessionId={activeSessionId}
+            users={users}
+            kelompokList={kelompokList}
+            groups={groups}
+            auditRules={auditRules}
+            reports={reports}
+            verifikasiList={verifikasiList}
+            tanggunganRules={tanggunganRules}
+            onSentSuccess={() => {
+              setHistoryRefreshNonce((n) => n + 1);
+              if (userPerms.flags.riwayat_bc) {
+                setActiveTab('riwayat_bc');
+              }
+            }}
+            onToast={onToast}
+          />
+        </div>
+      )}
+
+      {visitedTabs.includes('riwayat_bc') && userPerms.flags.riwayat_bc && (
+        <div className={activeTab === 'riwayat_bc' ? 'block' : 'hidden'}>
+          <WaBroadcastHistoryTab
+            key={`bc-hist-${historyRefreshNonce}`}
+            actor={actor}
+            onToast={onToast}
+          />
+        </div>
+      )}
+
+      {visitedTabs.includes('groups') && userPerms.flags.groups && (
+        <div className={activeTab === 'groups' ? 'block' : 'hidden'}>
+          <WaControlledGroupsTab
+            actor={actor}
+            activeSessionId={activeSessionId}
+            groups={groups}
+            groupDetailsMap={groupDetailsMap}
+            loadingGroups={loadingGroups}
+            users={users}
+            kelompokList={kelompokList}
+            auditRules={auditRules}
+            specialContacts={specialContacts}
+            onRefreshGroups={() => loadGroups()}
+            onLoadGroupDetail={loadGroupDetail}
+            onSaveRule={handleSaveRule}
+            onDeleteRule={handleDeleteRule}
+            onSaveSpecialContact={handleSaveSpecialContact}
+            onDeleteSpecialContact={handleDeleteSpecialContact}
+            onToast={onToast}
+          />
+        </div>
+      )}
+
+      {visitedTabs.includes('cek_nomor') && userPerms.flags.cek_nomor && (
+        <div className={activeTab === 'cek_nomor' ? 'block' : 'hidden'}>
+          <WaCheckNumberTab
+            activeSessionId={activeSessionId}
+            users={users}
+            kelompokList={kelompokList}
+            onToast={onToast}
+          />
+        </div>
+      )}
+
+      {visitedTabs.includes('connect') && userPerms.flags.connect && (
+        <div className={activeTab === 'connect' ? 'block' : 'hidden'}>
+          <WaConnectWAGateTab
+            actor={actor}
+            isSuperAdmin={isSuperAdmin}
+            devices={devices}
+            activeSessionId={activeSessionId}
+            quota={quota}
+            gatewayMeta={gatewayMeta}
+            configured={configured}
+            loading={loadingDevices}
+            onRefresh={loadDevices}
+            onSelectActiveSession={handleSelectActiveSession}
+            onToast={onToast}
+          />
+        </div>
+      )}
+
+
+
+      {visitedTabs.includes('admin_access') && isSuperAdmin && onSaveWaAdminPermissions && (
+        <div className={activeTab === 'admin_access' ? 'block' : 'hidden'}>
+          <WaAdminAccessTab
+            admins={admins}
+            config={normalizedPermissions}
+            onSave={onSaveWaAdminPermissions}
+            onToast={onToast}
+          />
+        </div>
       )}
     </div>
   );

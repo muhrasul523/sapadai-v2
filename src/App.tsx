@@ -3,6 +3,7 @@ import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { AppShell, ROLE_LABELS, SIDEBAR_NAV_ITEMS } from './components/AppShell';
 import { AppInstallNotifPopup } from './components/AppInstallNotifPopup';
+import { GlobalAutoSearchSelect } from './components/GlobalAutoSearchSelect';
 import { LoginModal } from './components/LoginModal';
 import {
   MaintenanceBanner,
@@ -118,6 +119,10 @@ import {
   normalizeWaPermissionConfig,
   resolveUserWaPermissions,
 } from './utils/waNumberValidation';
+import {
+  broadcastRealtimeUpdate,
+  subscribeRealtimeUpdates,
+} from './utils/realtimeSync';
 
 const SESSION_KEY = 'sapadai_session_v1';
 
@@ -185,6 +190,9 @@ export default function App() {
   const [activeMenu, setActiveMenu] = useState<MenuKey>(() =>
     readIsPjTransferPortalFromUrl() ? 'penyaluran_kafalah' : 'dashboard'
   );
+  const [visitedMenus, setVisitedMenus] = useState<MenuKey[]>(() => [
+    readIsPjTransferPortalFromUrl() ? 'penyaluran_kafalah' : 'dashboard',
+  ]);
   const [uiExperienceConfig, setUiExperienceConfig] = useState<UiExperienceConfig>(() =>
     apiService.getCachedUiExperienceConfig()
   );
@@ -407,6 +415,15 @@ export default function App() {
           break;
       }
     });
+    const unsubRealtime = subscribeRealtimeUpdates((msg) => {
+      if (msg.kind === 'branding_updated' && msg.branding) {
+        setBranding(msg.branding);
+      } else if (msg.kind === 'wa_permissions_updated' && msg.config) {
+        setWaAdminPermissions(normalizeWaPermissionConfig(msg.config));
+      } else if (msg.kind === 'app_push_config_updated' && msg.config) {
+        setAppPushPopupConfig(msg.config);
+      }
+    });
     const unsubEvents = backgroundSyncQueue.onEvent((ev) => {
       if (ev.type === 'batch_done') {
         if (ev.batchCount === 1) {
@@ -421,9 +438,72 @@ export default function App() {
     return () => {
       unsubSnap();
       unsubDomain();
+      unsubRealtime();
       unsubEvents();
     };
   }, [showToast]);
+
+  // Sinkronisasi diam-diam lintas perangkat saat tab kembali aktif atau berkala tiap 60 detik (saat antrean kosong)
+  const lastSilentCloudSyncRef = useRef<number>(Date.now());
+  useEffect(() => {
+    if (session.role === 'public') return;
+    let cancelled = false;
+
+    const runSilentCloudRefresh = async (minGapMs: number) => {
+      if (cancelled) return;
+      if (document.visibilityState !== 'visible') return;
+      if (backgroundSyncQueue.getPendingCount() > 0) return;
+      const now = Date.now();
+      if (now - lastSilentCloudSyncRef.current < minGapMs) return;
+      lastSilentCloudSyncRef.current = now;
+
+      try {
+        const [bootRes, tangRes, penyaluranRes, repRes, verRes] = await Promise.all([
+          apiService.bootstrap({ lite: true }),
+          apiService.listKafalahTanggungan(),
+          apiService.listPenyaluranKafalah(),
+          apiService.listKinerjaReports(),
+          apiService.listKinerjaVerifikasi(),
+        ]);
+        if (cancelled) return;
+        if (backgroundSyncQueue.getPendingCount() > 0) return;
+        if (bootRes?.data) {
+          setSnapshot(bootRes.data);
+          if (Array.isArray(bootRes.data.kelompokDai)) {
+            setKelompokList(bootRes.data.kelompokDai);
+          }
+          if (bootRes.data.branding) setBranding(bootRes.data.branding);
+          if (bootRes.data.maintenanceConfig) setMaintenanceConfig(bootRes.data.maintenanceConfig);
+        }
+        if (Array.isArray(tangRes.items)) setKafalahTanggunganRules(tangRes.items);
+        if (tangRes.config) setKafalahTanggunganConfig(tangRes.config);
+        if (Array.isArray(penyaluranRes.items)) setPenyaluranKafalahList(penyaluranRes.items);
+        if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
+        if (verRes.ok && Array.isArray(verRes.records)) setKinerjaVerifikasi(verRes.records);
+      } catch {
+        // abaikan jika sedang offline
+      }
+    };
+
+    const handleVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void runSilentCloudRefresh(30000);
+      }
+    };
+
+    const intervalId = window.setInterval(() => {
+      void runSilentCloudRefresh(55000);
+    }, 60000);
+
+    window.addEventListener('focus', handleVisible);
+    document.addEventListener('visibilitychange', handleVisible);
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleVisible);
+      document.removeEventListener('visibilitychange', handleVisible);
+    };
+  }, [session.role]);
 
   // Smooth directional menu selection
   const handleSelectMenu = useCallback(
@@ -708,7 +788,19 @@ export default function App() {
         actorRole: session.role,
       });
       if (res.ok && res.config) {
-        setWaAdminPermissions(normalizeWaPermissionConfig(res.config));
+        const finalCfg = normalizeWaPermissionConfig(res.config);
+        setWaAdminPermissions(finalCfg);
+        broadcastRealtimeUpdate({
+          kind: 'wa_permissions_updated',
+          config: finalCfg,
+          updatedAt: Date.now(),
+        });
+      } else {
+        broadcastRealtimeUpdate({
+          kind: 'wa_permissions_updated',
+          config: normalized,
+          updatedAt: Date.now(),
+        });
       }
       return { ok: res.ok, error: res.error };
     },
@@ -735,6 +827,17 @@ export default function App() {
       });
       if (res.config) {
         setAppPushPopupConfig(res.config);
+        broadcastRealtimeUpdate({
+          kind: 'app_push_config_updated',
+          config: res.config,
+          updatedAt: Date.now(),
+        });
+      } else {
+        broadcastRealtimeUpdate({
+          kind: 'app_push_config_updated',
+          config: nextCfg,
+          updatedAt: Date.now(),
+        });
       }
       return { ok: res.ok, error: res.error };
     },
@@ -1063,6 +1166,18 @@ export default function App() {
       setActiveMenu(allowed[0] || 'dashboard');
     }
   }, [session.role, activeMenu, canAccessWhatsAppHub]);
+
+  // Reset daftar menu yang pernah dibuka saat berganti sesi / akun agar state filter terisolasi per user
+  const sessionMenuOwnerKey = `${session.role}:${currentUser.id.toUpperCase()}`;
+  const prevMenuOwnerKeyRef = useRef<string>(sessionMenuOwnerKey);
+  useEffect(() => {
+    if (prevMenuOwnerKeyRef.current !== sessionMenuOwnerKey) {
+      prevMenuOwnerKeyRef.current = sessionMenuOwnerKey;
+      setVisitedMenus([activeMenu]);
+      return;
+    }
+    setVisitedMenus((prev) => (prev.includes(activeMenu) ? prev : [...prev, activeMenu]));
+  }, [activeMenu, sessionMenuOwnerKey]);
 
   // Strictly RBAC-scoped data views (pre-Kelompok filter)
   const roleScopedUsers = useMemo(
@@ -1493,6 +1608,11 @@ export default function App() {
   const handleSaveBranding = async (nextBranding: Partial<AppBrandingSettings>) => {
     const res = await apiService.saveBranding(nextBranding);
     setBranding(res.branding);
+    broadcastRealtimeUpdate({
+      kind: 'branding_updated',
+      branding: res.branding,
+      updatedAt: Date.now(),
+    });
     showToast(res.message);
     return res;
   };
@@ -1881,10 +2001,10 @@ export default function App() {
     [currentUser.id, currentUser.namaLengkap, showToast]
   );
 
-  const renderActiveStandardModule = () => {
+  const renderStandardModule = (menuKey: MenuKey) => {
     if (session.role === 'public') return null;
 
-    switch (activeMenu) {
+    switch (menuKey) {
       case 'dashboard':
         return (
           <DashboardModule
@@ -2773,7 +2893,7 @@ export default function App() {
                 }}
               >
                 <SmoothPageSlide
-                  pageKey={`${session.role}-${currentUser.id}-${activeMenu}`}
+                  pageKey={`${session.role}-${currentUser.id}`}
                   direction={slideDir}
                 >
                   {isMaintenanceActiveNow && isSuperAdminSession && (
@@ -2871,7 +2991,18 @@ export default function App() {
                       }
                     }}
                   >
-                    {renderActiveStandardModule()}
+                    {visitedMenus.map((menuKey) => {
+                      const isActive = menuKey === activeMenu;
+                      return (
+                        <div
+                          key={`${sessionMenuOwnerKey}-${menuKey}`}
+                          className={isActive ? 'block' : 'hidden'}
+                          aria-hidden={!isActive}
+                        >
+                          {renderStandardModule(menuKey)}
+                        </div>
+                      );
+                    })}
                   </div>
                 </SmoothPageSlide>
               </AppShell>
@@ -2933,6 +3064,7 @@ export default function App() {
         />
       )}
 
+      <GlobalAutoSearchSelect />
       <OfflineIndicator />
       {session.role !== 'public' && <BackgroundSyncIndicator />}
 
