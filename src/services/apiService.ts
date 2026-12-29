@@ -18,6 +18,8 @@ import type {
   ContactPerson,
   DocumentCategoryItem,
   DocumentItem,
+  DpwDpdMasterConfig,
+  DpwDpdMasterSyncData,
   DriveFolderEntry,
   KafalahPenyaluranItem,
   KafalahRecord,
@@ -103,6 +105,7 @@ import {
 import {
   backgroundSyncQueue,
   type BackgroundSyncExecutionResult,
+  type BackgroundSyncSuccessContext,
 } from './backgroundSyncQueue';
 import {
   broadcastRealtimeUpdate,
@@ -866,6 +869,10 @@ export const apiService = {
                     json.data.maintenanceConfig as Partial<MaintenanceConfig>
                   )
                 : loadCachedMaintenanceConfigSafe(),
+              dpwDpdMaster:
+                json.data.dpwDpdMaster && typeof json.data.dpwDpdMaster === 'object'
+                  ? (json.data.dpwDpdMaster as DpwDpdMasterSyncData)
+                  : prevSnap.dpwDpdMaster || null,
               activityLogs: Array.isArray(json.data.activityLogs)
                 ? json.data.activityLogs
                 : prevSnap.activityLogs || [],
@@ -1061,25 +1068,37 @@ export const apiService = {
     realtimeCrossTabBound = true;
     subscribeRealtimeUpdates((msg) => {
       if (msg.kind === 'snapshot_saved') {
+        if (backgroundSyncQueue.getPendingCount() > 0) return;
         void this.hydrateFromStore().then((fresh) => {
-          if (fresh) {
+          if (fresh && backgroundSyncQueue.getPendingCount() === 0) {
             emitSnapshotUpdated(fresh, true);
           }
         });
       } else if (msg.kind === 'domain_event' && msg.event && typeof msg.event === 'object') {
+        const evType = String((msg.event as Record<string, unknown>).type || '');
+        if (evType && backgroundSyncQueue.hasPendingForScope(evType)) return;
         emitDomainSyncUpdated(msg.event as unknown as DomainSyncEvent, true);
       } else if (msg.kind === 'server_mutation_done') {
         if (msg.action === 'tanggungan') {
+          if (backgroundSyncQueue.hasPendingForScope('tanggungan')) return;
           void this.listKafalahTanggungan().then((r) => {
-            if (r.ok) emitDomainSyncUpdated({ type: 'tanggungan', items: r.items, config: r.config }, true);
+            if (r.ok && !backgroundSyncQueue.hasPendingForScope('tanggungan')) {
+              emitDomainSyncUpdated({ type: 'tanggungan', items: r.items, config: r.config }, true);
+            }
           });
         } else if (msg.action === 'penyaluran') {
+          if (backgroundSyncQueue.hasPendingForScope('penyaluran')) return;
           void this.listPenyaluranKafalah().then((r) => {
-            if (r.ok) emitDomainSyncUpdated({ type: 'penyaluran', items: r.items }, true);
+            if (r.ok && !backgroundSyncQueue.hasPendingForScope('penyaluran')) {
+              emitDomainSyncUpdated({ type: 'penyaluran', items: r.items }, true);
+            }
           });
         } else if (msg.action === 'kelompok') {
+          if (backgroundSyncQueue.hasPendingForScope('kelompok')) return;
           void this.listKelompokDai().then((r) => {
-            if (r.ok) emitDomainSyncUpdated({ type: 'kelompok', items: r.items }, true);
+            if (r.ok && !backgroundSyncQueue.hasPendingForScope('kelompok')) {
+              emitDomainSyncUpdated({ type: 'kelompok', items: r.items }, true);
+            }
           });
         }
       }
@@ -1125,8 +1144,9 @@ export const apiService = {
     payloadOrFactory: unknown | (() => unknown),
     options: {
       label: string;
+      scope?: string;
       dedupeKey?: string;
-      onSuccess?: (res: BackgroundSyncExecutionResult) => void;
+      onSuccess?: (res: BackgroundSyncExecutionResult, ctx: BackgroundSyncSuccessContext) => void;
       onError?: (err: string) => void;
     }
   ): { ok: boolean; queued?: boolean; error?: string } {
@@ -1157,6 +1177,7 @@ export const apiService = {
     backgroundSyncQueue.enqueue({
       label: options.label,
       action,
+      scope: options.scope,
       dedupeKey: options.dedupeKey,
       executor: async () => {
         const resolvedPayload =
@@ -1679,8 +1700,10 @@ export const apiService = {
       },
       {
         label: `Perizinan ${leave.namaPemohon || leave.jenisPengajuan}`,
+        scope: `leave:${leave.id}`,
         dedupeKey: `leave:${leave.id}`,
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && res.data.leave) {
             const serverLeave = res.data.leave as LeaveRequest;
             const latest = this.loadLocalSnapshot();
@@ -1784,8 +1807,10 @@ export const apiService = {
       },
       {
         label: 'Pengaturan Perizinan',
+        scope: 'leave_config',
         dedupeKey: 'saveLeaveConfig',
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && res.data.config) {
             const next = res.data.config as LeaveConfig;
             try {
@@ -1850,8 +1875,10 @@ export const apiService = {
       },
       {
         label: 'Pengaturan Tampilan & Tema',
+        scope: 'ui_config',
         dedupeKey: 'saveUiExperienceConfig',
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && res.data.config) {
             const next = setLiveUiExperienceConfig(
               normalizeUiExperienceConfig(res.data.config as Partial<UiExperienceConfig>)
@@ -1921,8 +1948,10 @@ export const apiService = {
       },
       {
         label: 'Pengaturan Mode Pemeliharaan',
+        scope: 'maintenance_config',
         dedupeKey: 'saveMaintenanceConfig',
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && res.data.config) {
             const synced = saveCachedMaintenanceConfigSafe(
               res.data.config as Partial<MaintenanceConfig>
@@ -2049,8 +2078,10 @@ export const apiService = {
             batch.length === 1
               ? `Tanggungan Kafalah ${batch[0].namaDai || batch[0].daiId}`
               : `${batch.length} Data Tanggungan Kafalah`,
+          scope: 'tanggungan',
           dedupeKey: batch.length === 1 ? `tanggungan:${batch[0].id}` : undefined,
-          onSuccess: (res) => {
+          onSuccess: (res, ctx) => {
+            if (ctx.hasMorePendingInScope) return;
             if (res.ok && res.data && Array.isArray(res.data.items)) {
               const synced = res.data.items.map((x: Partial<KafalahTanggunganRule>) =>
                 sanitizeRule(x)
@@ -2144,7 +2175,9 @@ export const apiService = {
       },
       {
         label: 'Hapus Tanggungan Kafalah',
-        onSuccess: (res) => {
+        scope: 'tanggungan',
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && Array.isArray(res.data.items)) {
             const synced = res.data.items.map((x: Partial<KafalahTanggunganRule>) =>
               sanitizeRule(x)
@@ -2322,8 +2355,10 @@ export const apiService = {
             batch.length === 1
               ? `Penyaluran Kafalah ${batch[0].namaDai || batch[0].daiId}`
               : `${batch.length} Data Penyaluran Kafalah`,
+          scope: 'penyaluran',
           dedupeKey: batch.length === 1 ? `penyaluran:${batch[0].id}` : undefined,
-          onSuccess: (res) => {
+          onSuccess: (res, ctx) => {
+            if (ctx.hasMorePendingInScope) return;
             if (res.ok && res.data && Array.isArray(res.data.items)) {
               const synced: KafalahPenyaluranItem[] = res.data.items.map(
                 (x: Partial<KafalahPenyaluranItem>) => ({
@@ -2438,7 +2473,9 @@ export const apiService = {
       },
       {
         label: 'Hapus Penyaluran Kafalah',
-        onSuccess: (res) => {
+        scope: 'penyaluran',
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && Array.isArray(res.data.items)) {
             const synced: KafalahPenyaluranItem[] = res.data.items.map(
               (x: Partial<KafalahPenyaluranItem>) => ({
@@ -2527,8 +2564,10 @@ export const apiService = {
       },
       {
         label: 'Pengaturan Tanggungan Kafalah',
+        scope: 'tanggungan_config',
         dedupeKey: 'saveKafalahTanggunganConfig',
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && res.data.config) {
             const synced = normalizeKafalahTanggunganConfig(res.data.config);
             try {
@@ -2578,14 +2617,16 @@ export const apiService = {
       },
       {
         label: `Dokumen ${doc.judul || doc.id}`,
+        scope: 'documents',
         dedupeKey: `doc:${doc.id}`,
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && res.data.document) {
             const savedDoc = res.data.document as DocumentItem;
             const latest = this.loadLocalSnapshot();
             const dIdx = latest.documents.findIndex((d) => d.id === savedDoc.id);
             if (dIdx >= 0) latest.documents[dIdx] = savedDoc;
-            else latest.documents.unshift(savedDoc);
+            else return;
             this.saveLocalSnapshot(latest);
             emitSnapshotUpdated(latest);
           }
@@ -2615,7 +2656,7 @@ export const apiService = {
         actorName: actor?.actorName,
         actorRole: actor?.actorRole,
       },
-      { label: 'Hapus Dokumen' }
+      { label: 'Hapus Dokumen', scope: 'documents' }
     );
     return snap;
   },
@@ -2651,8 +2692,10 @@ export const apiService = {
       },
       {
         label: 'Kategori Dokumen',
+        scope: 'documents',
         dedupeKey: 'saveDocumentCategories',
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && Array.isArray(res.data.categories)) {
             const latest = this.loadLocalSnapshot();
             latest.documentCategories = res.data.categories as DocumentCategoryItem[];
@@ -2754,6 +2797,7 @@ export const apiService = {
       },
       {
         label: payload.caption ? `Foto "${payload.caption}"` : 'Unggah Foto Halaman Depan',
+        scope: 'landing_photos',
         onSuccess: (res) => {
           const uploadedPhoto = res.data?.photo as
             | import('../types/sapadai').LandingPhotoItem
@@ -2772,12 +2816,10 @@ export const apiService = {
                 active: list[pIdx].active,
                 urutan: list[pIdx].urutan,
               };
-            } else {
-              list.push(uploadedPhoto);
+              latest.landingPhotos = list;
+              this.saveLocalSnapshot(latest);
+              emitSnapshotUpdated(latest);
             }
-            latest.landingPhotos = list;
-            this.saveLocalSnapshot(latest);
-            emitSnapshotUpdated(latest);
           }
         },
       }
@@ -2802,6 +2844,7 @@ export const apiService = {
       }),
       {
         label: 'Daftar Foto Halaman Depan',
+        scope: 'landing_photos',
         dedupeKey: 'updateLandingPhotosBatch',
       }
     );
@@ -2821,7 +2864,7 @@ export const apiService = {
         id: tempToRealPhotoIdMap.get(photoId) || photoId,
         ...(actor || {}),
       }),
-      { label: 'Hapus Foto Halaman Depan' }
+      { label: 'Hapus Foto Halaman Depan', scope: 'landing_photos' }
     );
     return { snapshot: snap, ok: q.ok, error: q.error };
   },
@@ -2845,6 +2888,7 @@ export const apiService = {
       },
       {
         label: 'Pengaturan Foto Halaman Depan',
+        scope: 'landing_photos',
         dedupeKey: 'saveLandingPhotosConfig',
       }
     );
@@ -3023,8 +3067,10 @@ export const apiService = {
       },
       {
         label: `Profil ${finalUser.namaLengkap || finalUser.id}`,
+        scope: `profile:${finalUser.id.toUpperCase()}`,
         dedupeKey: `saveProfile:${finalUser.id.toUpperCase()}`,
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           const json = res.data || {};
           const serverKtp = typeof json.foto_ktp_url === 'string' ? json.foto_ktp_url : '';
           const serverWajah = typeof json.foto_wajah_url === 'string' ? json.foto_wajah_url : '';
@@ -4419,8 +4465,10 @@ export const apiService = {
 
     this.enqueueGasWrite('saveKinerjaLaporan', payload, {
       label: `Laporan Kinerja ${payload.bulan_laporan} (${payload.nama_dai || payload.id_pengguna})`,
+      scope: `kinerja_laporan:${payload.id_pengguna}:${payload.bulan_laporan}`,
       dedupeKey: `kinerjaLaporan:${payload.id_pengguna}:${payload.bulan_laporan}`,
-      onSuccess: (res) => {
+      onSuccess: (res, ctx) => {
+        if (ctx.hasMorePendingInScope) return;
         if (res.ok && res.data && res.data.record) {
           emitDomainSyncUpdated({
             type: 'kinerja_report',
@@ -4516,8 +4564,10 @@ export const apiService = {
 
     this.enqueueGasWrite('saveKinerjaConfig', payload, {
       label: 'Pengaturan Jadwal & Laporan Kinerja',
+      scope: 'kinerja_init',
       dedupeKey: 'saveKinerjaConfig',
-      onSuccess: (res) => {
+      onSuccess: (res, ctx) => {
+        if (ctx.hasMorePendingInScope) return;
         if (res.ok && res.data) {
           const data: KinerjaInitData = {
             bulan: Array.isArray(res.data.bulan) ? (res.data.bulan as string[]) : optimisticData.bulan,
@@ -4673,8 +4723,10 @@ export const apiService = {
       },
       {
         label: 'Bobot Penilaian & Tarif Kafalah',
+        scope: 'scoring_config',
         dedupeKey: 'saveKinerjaScoringConfig',
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && res.data.config) {
             const serverCfg = res.data.config as Partial<KinerjaScoringConfig>;
             const rawServerTariff = serverCfg.kafalahTariff as Record<string, unknown> | undefined;
@@ -4791,8 +4843,10 @@ export const apiService = {
       },
       {
         label: 'Pengaturan Folder Arsip',
+        scope: 'drive_folders',
         dedupeKey: 'saveDriveFolders',
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && Array.isArray(res.data.folders)) {
             try {
               localStorage.setItem(
@@ -4910,12 +4964,23 @@ export const apiService = {
 
     this.enqueueGasWrite('saveKinerjaVerifikasi', payload, {
       label: `Verifikasi ${payload.nama_dai || payload.id_dai} (${payload.status})`,
+      scope: `verif:${payload.id_laporan || payload.id_dai}:${payload.bulan_laporan}`,
       dedupeKey: `verif:${payload.id_laporan || payload.id_dai}:${payload.bulan_laporan}`,
-      onSuccess: (res) => {
+      onSuccess: (res, ctx) => {
+        if (ctx.hasMorePendingInScope) return;
         if (res.ok && res.data && res.data.record) {
           const rec = res.data.record as KinerjaVerifikasiRecord;
           try {
-            const prev = this.loadCachedKinerjaVerifikasi();
+            const prev = this.loadCachedKinerjaVerifikasi().filter(
+              (r) =>
+                !(
+                  r.id_laporan === rec.id_laporan &&
+                  r.bulan_laporan === rec.bulan_laporan &&
+                  r.id_dai === rec.id_dai &&
+                  r.status === rec.status &&
+                  r.catatan === rec.catatan
+                )
+            );
             localStorage.setItem('sapadai_kinerja_verifikasi_v1', JSON.stringify([...prev, rec]));
           } catch {
             // ignore
@@ -4991,8 +5056,10 @@ export const apiService = {
       },
       {
         label: 'Pembagian Verifikator Laporan',
+        scope: 'verifikator_assignments',
         dedupeKey: 'saveVerifikatorAssignments',
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && Array.isArray(res.data.assignments)) {
             try {
               localStorage.setItem(
@@ -5092,8 +5159,10 @@ export const apiService = {
       },
       {
         label: `Admin ${payload.nama || optimisticId}`,
+        scope: 'admins',
         dedupeKey: payload.id ? `saveAdmin:${payload.id}` : undefined,
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && Array.isArray(res.data.admins)) {
             const list = res.data.admins as AdminAccount[];
             try {
@@ -5140,7 +5209,9 @@ export const apiService = {
       },
       {
         label: 'Hapus Data Admin',
-        onSuccess: (res) => {
+        scope: 'admins',
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && Array.isArray(res.data.admins)) {
             const list = res.data.admins as AdminAccount[];
             try {
@@ -5257,8 +5328,10 @@ export const apiService = {
       },
       {
         label: `Kelompok ${cleanInput.namaKelompok}`,
+        scope: 'kelompok',
         dedupeKey: cleanInput.id ? `kelompok:${cleanInput.id}` : undefined,
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && Array.isArray(res.data.items)) {
             const items = res.data.items.map((x: Record<string, unknown>) =>
               normalizeKelompokDai(x)
@@ -5306,7 +5379,9 @@ export const apiService = {
       },
       {
         label: 'Hapus Kelompok Dai',
-        onSuccess: (res) => {
+        scope: 'kelompok',
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && Array.isArray(res.data.items)) {
             const items = res.data.items.map((x: Record<string, unknown>) =>
               normalizeKelompokDai(x)
@@ -6973,8 +7048,10 @@ export const apiService = {
       },
       {
         label: `Aturan Grup WA ${rule.groupName || ''}`.trim(),
+        scope: 'wa_audit',
         dedupeKey: `waGroupRule:${optimisticRule.id}`,
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data) {
             const groupRules = Array.isArray(res.data.groupRules)
               ? (res.data.groupRules as WaGroupAuditRule[])
@@ -7030,7 +7107,9 @@ export const apiService = {
       },
       {
         label: 'Hapus Aturan Grup WA',
-        onSuccess: (res) => {
+        scope: 'wa_audit',
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data) {
             const groupRules = Array.isArray(res.data.groupRules)
               ? (res.data.groupRules as WaGroupAuditRule[])
@@ -7094,8 +7173,10 @@ export const apiService = {
       },
       {
         label: `Kontak Khusus WA ${contact.nama || ''}`.trim(),
+        scope: 'wa_audit',
         dedupeKey: `waSpecialContact:${optimisticContact.id}`,
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data) {
             const groupRules = Array.isArray(res.data.groupRules)
               ? (res.data.groupRules as WaGroupAuditRule[])
@@ -7151,7 +7232,9 @@ export const apiService = {
       },
       {
         label: 'Hapus Kontak Khusus WA',
-        onSuccess: (res) => {
+        scope: 'wa_audit',
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data) {
             const groupRules = Array.isArray(res.data.groupRules)
               ? (res.data.groupRules as WaGroupAuditRule[])
@@ -7257,8 +7340,10 @@ export const apiService = {
       },
       {
         label: 'Pengaturan Notifikasi WhatsApp',
+        scope: 'wa_notif_config',
         dedupeKey: 'saveWaNotifConfig',
-        onSuccess: (res) => {
+        onSuccess: (res, ctx) => {
+          if (ctx.hasMorePendingInScope) return;
           if (res.ok && res.data && res.data.config) {
             this.saveCachedWaNotifConfig(res.data.config as WaNotifAutomationConfig);
           }
@@ -7702,6 +7787,78 @@ export const apiService = {
       return { ok: true, updated: Number(res.data?.updated || 0) };
     }
     return { ok: false, error: res.error };
+  },
+
+  async getDpwDpdMaster(force = false): Promise<{
+    ok: boolean;
+    master?: DpwDpdMasterSyncData;
+    error?: string;
+  }> {
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl) {
+      const snap = this.loadLocalSnapshot();
+      return {
+        ok: Boolean(snap.dpwDpdMaster),
+        master: snap.dpwDpdMaster || undefined,
+        error: 'Endpoint GAS belum dikonfigurasi.',
+      };
+    }
+    try {
+      const sep = cfg.gasEndpointUrl.includes('?') ? '&' : '?';
+      const forceParam = force ? '&force=1' : '';
+      const res = await fetch(
+        `${cfg.gasEndpointUrl}${sep}action=getDpwDpdMaster${forceParam}&_t=${Date.now()}`,
+        { cache: 'no-store' }
+      );
+      if (res.ok) {
+        const json = (await res.json()) as DpwDpdMasterSyncData & { error?: string };
+        if (json && typeof json === 'object' && ('dpwList' in json || 'dpdList' in json)) {
+          const snap = this.loadLocalSnapshot();
+          snap.dpwDpdMaster = json;
+          this.saveLocalSnapshot(snap);
+          return {
+            ok: Boolean(json.ok),
+            master: json,
+            error: json.syncError || json.error,
+          };
+        }
+      }
+      return { ok: false, error: 'Gagal memuat status DPW & DPD dari server.' };
+    } catch (err) {
+      return {
+        ok: false,
+        error: err instanceof Error ? err.message : 'Gagal terhubung ke server GAS.',
+      };
+    }
+  },
+
+  async saveDpwDpdMasterConfig(
+    payload: Partial<DpwDpdMasterConfig> & { actorName?: string }
+  ): Promise<{
+    ok: boolean;
+    master?: DpwDpdMasterSyncData;
+    config?: DpwDpdMasterConfig;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('saveDpwDpdMasterConfig', payload);
+    if (res.ok && res.data) {
+      const master = (res.data.master as DpwDpdMasterSyncData | undefined) || undefined;
+      if (master) {
+        const snap = this.loadLocalSnapshot();
+        snap.dpwDpdMaster = master;
+        this.saveLocalSnapshot(snap);
+      }
+      return {
+        ok: true,
+        master,
+        config: res.data.config as DpwDpdMasterConfig | undefined,
+        error: typeof res.data.syncError === 'string' && res.data.syncError ? res.data.syncError : undefined,
+      };
+    }
+    return {
+      ok: false,
+      error: res.error || 'Gagal menyimpan pengaturan sumber Spreadsheet DPW/DPD.',
+    };
   },
 };
 

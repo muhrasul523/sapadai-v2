@@ -107,12 +107,17 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
       </div>
 
       {/* Ringkasan Identitas Akun Saat Ini */}
-      <div className="surface-card p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-start sm:items-center gap-3.5 min-w-0">
-          <SyariAvatar name={currentUser.namaLengkap} gender={currentUser.gender} size="md" />
-          <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-sm font-extrabold truncate" style={{ color: 'var(--text-primary)' }}>
+      <div className="surface-card p-3.5 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 min-w-0">
+        <div className="flex items-start sm:items-center gap-3 sm:gap-3.5 min-w-0 flex-1">
+          <SyariAvatar
+            name={currentUser.namaLengkap}
+            gender={currentUser.gender}
+            photoUrl={currentUser.profil?.fotoWajahUrl}
+            size="md"
+          />
+          <div className="min-w-0 flex-1 space-y-1">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <p className="text-sm font-extrabold break-words" style={{ color: 'var(--text-primary)' }}>
                 {currentUser.namaLengkap}
               </p>
               <span
@@ -123,15 +128,15 @@ export const AccountManagementView: React.FC<AccountManagementProps> = ({
               </span>
             </div>
             <div
-              className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs"
+              className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs min-w-0"
               style={{ color: 'var(--text-secondary)' }}
             >
               <span className="inline-flex items-center gap-1.5 font-mono-code tabular-nums">
-                <MessageCircle className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+                <MessageCircle className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
                 {currentUser.whatsapp ? normalizeWhatsApp(currentUser.whatsapp) : 'WA belum terdaftar'}
               </span>
-              <span className="inline-flex items-center gap-1.5 font-mono-code">
-                <Mail className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+              <span className="inline-flex items-center gap-1.5 font-mono-code min-w-0 break-all">
+                <Mail className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
                 {currentUser.email || 'Email belum diatur'}
               </span>
             </div>

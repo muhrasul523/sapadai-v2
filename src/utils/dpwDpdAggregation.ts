@@ -1,4 +1,7 @@
 import type {
+  DpdMasterEntry,
+  DpwDpdMasterSyncData,
+  DpwMasterEntry,
   KafalahPenyaluranItem,
   KafalahRecord,
   KafalahTanggunganRule,
@@ -54,6 +57,255 @@ export function normalizeRegionLabel(raw?: string | null, fallback = 'Belum Diis
   return cleaned || fallback;
 }
 
+export type PlacementCategory = 'dpd' | 'non_dpd' | 'dpw' | 'non_dpw' | 'lainnya';
+export type SubRegionType = 'dpd' | 'non_dpd' | 'dpw_direct' | 'non_dpw_direct' | 'unit_lain';
+
+export function isEmptyKabupatenValue(raw?: string | null): boolean {
+  const cleaned = String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/\s+/g, ' ');
+  if (!cleaned) return true;
+  return (
+    cleaned === '-' ||
+    cleaned === '—' ||
+    cleaned === 'belum diisi' ||
+    cleaned === 'belum diatur' ||
+    cleaned === 'tidak ada' ||
+    cleaned === 'n/a' ||
+    cleaned === 'kosong'
+  );
+}
+
+function normalizeNameKey(raw?: string | null): string {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[.,]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeKabExactKey(raw?: string | null): string {
+  const n = normalizeNameKey(raw);
+  return n
+    .replace(/^kabupaten\s+/, 'kab ')
+    .replace(/^kab\s+/, 'kab ')
+    .replace(/^kota\s+adm\s+/, 'kota ')
+    .replace(/^kota\s+administrasi\s+/, 'kota ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function normalizeKabLooseKey(raw?: string | null): string {
+  return normalizeKabExactKey(raw)
+    .replace(/^(kab|kota)\s+/, '')
+    .trim();
+}
+
+function extractProvCodeFromWilayah(idWilayah?: string | null): string {
+  const s = String(idWilayah || '').trim().replace(/^'+/, '');
+  if (!s) return '';
+  const mDot = s.match(/^(\d{1,2})(?:\.|$)/);
+  if (mDot) return mDot[1].length === 1 ? `0${mDot[1]}` : mDot[1];
+  const digits = s.replace(/\D/g, '');
+  if (digits.length >= 2) return digits.slice(0, 2);
+  return '';
+}
+
+function extractKabCodeFromWilayah(idWilayah?: string | null): string {
+  const s = String(idWilayah || '').trim().replace(/^'+/, '');
+  if (!s) return '';
+  const mDot = s.match(/^(\d{1,2})\.(\d{1,2})/);
+  if (mDot) {
+    const p = mDot[1].length === 1 ? `0${mDot[1]}` : mDot[1];
+    const k = mDot[2].length === 1 ? `0${mDot[2]}` : mDot[2];
+    return `${p}.${k}`;
+  }
+  const digits = s.replace(/\D/g, '');
+  if (digits.length >= 4) {
+    return `${digits.slice(0, 2)}.${digits.slice(2, 4)}`;
+  }
+  return '';
+}
+
+export interface DpwDpdMasterLookup {
+  hasMaster: boolean;
+  lookupDpw: (provinsi?: string | null, idWilayah?: string | null) => DpwMasterEntry | null;
+  lookupDpd: (
+    provinsi?: string | null,
+    kabupaten?: string | null,
+    idWilayah?: string | null
+  ) => DpdMasterEntry | null;
+}
+
+export function createDpwDpdMasterLookup(
+  master?: DpwDpdMasterSyncData | null
+): DpwDpdMasterLookup {
+  const dpwList = Array.isArray(master?.dpwList) ? master.dpwList : [];
+  const dpdList = Array.isArray(master?.dpdList) ? master.dpdList : [];
+  const hasMaster = Boolean(master?.config?.enabled !== false && (dpwList.length > 0 || dpdList.length > 0));
+
+  const dpwByCode = new Map<string, DpwMasterEntry>();
+  const dpwByName = new Map<string, DpwMasterEntry>();
+  dpwList.forEach((item) => {
+    const code = extractProvCodeFromWilayah(item.id);
+    if (code) dpwByCode.set(code, item);
+    const pKey = normalizeNameKey(item.provinsi);
+    if (pKey) dpwByName.set(pKey, item);
+  });
+
+  const dpdByCode = new Map<string, DpdMasterEntry>();
+  const dpdByProvKabExact = new Map<string, DpdMasterEntry>();
+  const dpdByProvKabLoose = new Map<string, DpdMasterEntry>();
+  const dpdByKabExact = new Map<string, DpdMasterEntry>();
+
+  dpdList.forEach((item) => {
+    const code = extractKabCodeFromWilayah(item.id);
+    if (code) dpdByCode.set(code, item);
+    const pKey = normalizeNameKey(item.provinsi);
+    const kExact = normalizeKabExactKey(item.kabupaten);
+    const kLoose = normalizeKabLooseKey(item.kabupaten);
+    if (pKey && kExact) dpdByProvKabExact.set(`${pKey}::${kExact}`, item);
+    if (pKey && kLoose && !dpdByProvKabLoose.has(`${pKey}::${kLoose}`)) {
+      dpdByProvKabLoose.set(`${pKey}::${kLoose}`, item);
+    }
+    if (kExact && !dpdByKabExact.has(kExact)) {
+      dpdByKabExact.set(kExact, item);
+    }
+  });
+
+  return {
+    hasMaster,
+    lookupDpw(provinsi, idWilayah) {
+      if (!hasMaster) return null;
+      const code = extractProvCodeFromWilayah(idWilayah);
+      if (code && dpwByCode.has(code)) return dpwByCode.get(code)!;
+      const pKey = normalizeNameKey(provinsi);
+      if (pKey && dpwByName.has(pKey)) return dpwByName.get(pKey)!;
+      return null;
+    },
+    lookupDpd(provinsi, kabupaten, idWilayah) {
+      if (!hasMaster) return null;
+      const code = extractKabCodeFromWilayah(idWilayah);
+      if (code && dpdByCode.has(code)) return dpdByCode.get(code)!;
+      if (isEmptyKabupatenValue(kabupaten)) return null;
+      const pKey = normalizeNameKey(provinsi);
+      const kExact = normalizeKabExactKey(kabupaten);
+      if (pKey && kExact && dpdByProvKabExact.has(`${pKey}::${kExact}`)) {
+        return dpdByProvKabExact.get(`${pKey}::${kExact}`)!;
+      }
+      const kLoose = normalizeKabLooseKey(kabupaten);
+      if (pKey && kLoose && dpdByProvKabLoose.has(`${pKey}::${kLoose}`)) {
+        return dpdByProvKabLoose.get(`${pKey}::${kLoose}`)!;
+      }
+      if (kExact && dpdByKabExact.has(kExact)) {
+        return dpdByKabExact.get(kExact)!;
+      }
+      return null;
+    },
+  };
+}
+
+/**
+ * Mengklasifikasikan unit penempatan Dai/Daiyah secara tegas & otomatis:
+ * - Unit DPW / MWW -> cek database master DPW realtime ('dpw' jika terbentuk, 'non_dpw' jika belum).
+ * - Unit DPD / MWD (dan sub-unit DPC/MWC/DPR/MWR) dengan Kab/Kota valid -> cek database master DPD realtime
+ *   ('dpd' jika terbentuk, 'non_dpd' jika belum terbentuk).
+ * - Unit lainnya (DPP, MWP, Pendidikan/Ponpes WI, STIBA, WIZ, Lajnah Dai, Eksternal, dll)
+ *   TIDAK diubah sama sekali dan tetap dikategorikan sebagai 'lainnya'.
+ */
+export function classifyPlacementUnit(
+  unitPenempatan?: string | null,
+  kabupatenRaw?: string | null,
+  opts?: {
+    provinsi?: string | null;
+    idWilayah?: string | null;
+    masterLookup?: DpwDpdMasterLookup | null;
+  }
+): PlacementCategory {
+  const u = String(unitPenempatan || '')
+    .trim()
+    .toUpperCase()
+    .replace(/\s+/g, ' ');
+  const hasValidKab = !isEmptyKabupatenValue(kabupatenRaw);
+  const lookup = opts?.masterLookup || null;
+
+  if (u === 'DPW' || u === 'MWW' || u === 'NON DPW' || u === 'NON-DPW') {
+    if (lookup && lookup.hasMaster) {
+      const dpwMatch = lookup.lookupDpw(opts?.provinsi, opts?.idWilayah);
+      if (dpwMatch) {
+        return dpwMatch.isFormed ? 'dpw' : 'non_dpw';
+      }
+    }
+    return u.startsWith('NON') ? 'non_dpw' : 'dpw';
+  }
+
+  const isLegacyNonDpd =
+    u === 'NON DPD' ||
+    u === 'NON-DPD' ||
+    u === 'NONDPD' ||
+    u === 'NON MWD' ||
+    u === 'NON-MWD' ||
+    u === 'NONMWD' ||
+    u.startsWith('NON DPD') ||
+    u.startsWith('NON-DPD') ||
+    u.includes('NON DPD') ||
+    u.includes('NON-DPD') ||
+    u.includes('RINTISAN');
+
+  const isStructuralDpdUnit =
+    u === 'DPD' || u === 'MWD' || u === 'DPC' || u === 'MWC' || u === 'DPR' || u === 'MWR';
+
+  if ((isStructuralDpdUnit || isLegacyNonDpd) && hasValidKab) {
+    if (lookup && lookup.hasMaster) {
+      const dpdMatch = lookup.lookupDpd(opts?.provinsi, kabupatenRaw, opts?.idWilayah);
+      if (dpdMatch) {
+        return dpdMatch.isFormed ? 'dpd' : 'non_dpd';
+      }
+    }
+    return isLegacyNonDpd ? 'non_dpd' : 'dpd';
+  }
+
+  if (isLegacyNonDpd) {
+    return 'non_dpd';
+  }
+
+  return 'lainnya';
+}
+
+export function getPlacementCategoryLabel(category: PlacementCategory): string {
+  switch (category) {
+    case 'dpd':
+      return 'DPD';
+    case 'non_dpd':
+      return 'Non DPD';
+    case 'dpw':
+      return 'DPW';
+    case 'non_dpw':
+      return 'Non DPW';
+    default:
+      return 'Unit Lain';
+  }
+}
+
+export function getSubRegionTypeLabel(type?: SubRegionType): string {
+  switch (type) {
+    case 'dpd':
+      return 'DPD';
+    case 'non_dpd':
+      return 'Non DPD';
+    case 'dpw_direct':
+      return 'DPW';
+    case 'non_dpw_direct':
+      return 'Non DPW';
+    case 'unit_lain':
+      return 'Unit Lain';
+    default:
+      return 'DPD';
+  }
+}
+
 export interface DpwDpdDaiDetailRow {
   daiId: string;
   namaDai: string;
@@ -62,7 +314,10 @@ export interface DpwDpdDaiDetailRow {
   isAktif: boolean;
   provinsi: string;
   kabupaten: string;
+  hasValidKabupaten: boolean;
   unitPenempatan: string;
+  placementCategory: PlacementCategory;
+  penempatanLabel: string;
   /** Nominal Tanggungan DPW/DPD langsung dari aturan aktif di Menu Tanggungan Kafalah (atau 100% kafalah jika Full 100%) */
   tanggunganDpwDpdRp: number;
   /** Nominal Tanggungan Persaudaraan langsung dari aturan aktif di Menu Tanggungan Kafalah (atau 100% kafalah jika Full 100%) */
@@ -126,13 +381,35 @@ export interface DpwDpdTrendPoint {
   totalDisalurkan: number;
 }
 
+export interface DpwDpdPengurusInfo {
+  namaKetua?: string;
+  waKetua?: string;
+  namaSekretaris?: string;
+  waSekretaris?: string;
+}
+
 export interface DpwDpdRegionSummary {
   regionType: 'dpw' | 'dpd';
+  /** Jenis sub-wilayah untuk baris Tab 2 (DPD resmi vs Non DPD vs Penempatan Langsung DPW / Non DPW vs Unit Lain) */
+  subRegionType?: SubRegionType;
   regionKey: string;
   provinsi: string;
   kabupaten: string;
   displayName: string;
+  /** Status resmi dari database master DPW/DPD (true = sudah terbentuk DPW/DPD, false = Non DPW / Non DPD) */
+  isDpwFormed: boolean;
+  /** Data Ketua & Sekretaris dari Spreadsheet Master DPW/DPD (jika tersedia) */
+  pengurusInfo?: DpwDpdPengurusInfo | null;
+  /** Jumlah DPD resmi yang sudah terbentuk (hanya unit DPD/MWD/DPC/DPR dengan Kab/Kota valid — TIDAK menghitung DPW/Non DPD/Belum Diisi) */
   jumlahDpd: number;
+  /** Jumlah wilayah Kab/Kota berstatus Non DPD */
+  jumlahNonDpd: number;
+  /** Rincian jumlah Dai berdasarkan kategori penempatan di wilayah ini */
+  jumlahDaiDpd: number;
+  jumlahDaiNonDpd: number;
+  jumlahDaiDpw: number;
+  jumlahDaiNonDpw: number;
+  jumlahDaiUnitLain: number;
   totalDai: number;
   daiAktif: number;
   daiNonAktif: number;
@@ -180,8 +457,20 @@ export interface DpwDpdAggregationResult {
   globalIndicators: DpwDpdIndicatorSummary[];
   globalKaryaUnggulan: DpwDpdKaryaSummary[];
   totals: {
+    /** Jumlah Provinsi yang sudah terbentuk DPW resmi */
     totalDpw: number;
+    /** Jumlah Provinsi dengan penempatan Dai yang belum terbentuk DPW (Non DPW) */
+    totalNonDpw: number;
+    /** Hanya menghitung DPD resmi (subRegionType === 'dpd') */
     totalDpd: number;
+    /** Jumlah wilayah Kab/Kota Non DPD */
+    totalNonDpd: number;
+    /** Jumlah Dai ditempatkan langsung di tingkat DPW (termasuk Non DPW) */
+    totalDaiDpw: number;
+    /** Jumlah Dai ditempatkan di wilayah Non DPD */
+    totalDaiNonDpd: number;
+    /** Jumlah Dai di unit lain (DPP/Ponpes/STIBA/WIZ/dll) */
+    totalDaiUnitLain: number;
     totalDai: number;
     daiAktif: number;
     daiNonAktif: number;
@@ -390,6 +679,7 @@ export function computeDpwDpdAggregation(params: {
   disbursements: KafalahPenyaluranItem[];
   quotaCutiSemester: number;
   verifiedOnly?: boolean;
+  dpwDpdMaster?: DpwDpdMasterSyncData | null;
 }): DpwDpdAggregationResult {
   const {
     users,
@@ -405,8 +695,10 @@ export function computeDpwDpdAggregation(params: {
     disbursements,
     quotaCutiSemester,
     verifiedOnly = true,
+    dpwDpdMaster = null,
   } = params;
 
+  const masterLookup = createDpwDpdMasterLookup(dpwDpdMaster);
   const normalizedScoringCfg = normalizeKinerjaScoringConfig(scoringConfig);
   const reportMaps = buildLatestReportMaps(reports);
 
@@ -439,8 +731,37 @@ export function computeDpwDpdAggregation(params: {
       });
 
       const provinsi = normalizeRegionLabel(calc.provinsiPenempatan || user.provinsiPenempatan);
-      const kabupaten = normalizeRegionLabel(calc.kabupatenPenempatan || user.kabupatenPenempatan);
+      const rawKab = String(calc.kabupatenPenempatan || user.kabupatenPenempatan || '')
+        .trim()
+        .replace(/\s+/g, ' ');
+      const hasValidKabupaten = !isEmptyKabupatenValue(rawKab);
       const unitPenempatan = String(calc.unitPenempatan || user.unitPenempatan || '').trim();
+      const placementCategory = classifyPlacementUnit(unitPenempatan, rawKab, {
+        provinsi,
+        idWilayah: user.idWilayah,
+        masterLookup,
+      });
+      const kabupaten = hasValidKabupaten
+        ? rawKab
+        : placementCategory === 'dpw'
+          ? 'Tingkat Provinsi (DPW)'
+          : placementCategory === 'non_dpw'
+            ? 'Tingkat Provinsi (Non DPW)'
+            : 'Belum Diisi';
+      const penempatanLabel =
+        placementCategory === 'dpw' || placementCategory === 'non_dpw'
+          ? hasValidKabupaten
+            ? `${rawKab} — Tingkat Provinsi`
+            : 'Tingkat Provinsi'
+          : placementCategory === 'dpd'
+            ? rawKab
+            : placementCategory === 'non_dpd'
+              ? hasValidKabupaten
+                ? rawKab
+                : 'Wilayah Non DPD'
+              : hasValidKabupaten
+                ? rawKab
+                : unitPenempatan || 'Belum Diisi';
       const statusKeaktifan = String(user.statusKeaktifan || 'Aktif').trim();
       const isAktif = isActiveDaiStatus(statusKeaktifan);
 
@@ -508,7 +829,10 @@ export function computeDpwDpdAggregation(params: {
         isAktif,
         provinsi,
         kabupaten,
+        hasValidKabupaten,
         unitPenempatan,
+        placementCategory,
+        penempatanLabel,
         tanggunganDpwDpdRp,
         tanggunganPersaudaraanRp,
         isFullTanggungan,
@@ -527,20 +851,80 @@ export function computeDpwDpdAggregation(params: {
 
   const selectedRows = rowsByMonth.get(selectedYm) || [];
 
-  // Kumpulkan semua key DPW dan DPD dari bulan terpilih
+  // Helper penentuan bucket sub-wilayah (Tab 2) agar DPD, Non DPD, DPW, & Unit Lain tidak tercampur
+  function getSubRegionBucket(r: DpwDpdDaiDetailRow): {
+    key: string;
+    subRegionType: SubRegionType;
+    kabupaten: string;
+    displayName: string;
+  } {
+    const provKey = r.provinsi.toUpperCase();
+    if (r.placementCategory === 'dpd') {
+      return {
+        key: `${provKey}::DPD::${r.kabupaten.toUpperCase()}`,
+        subRegionType: 'dpd',
+        kabupaten: r.kabupaten,
+        displayName: r.kabupaten,
+      };
+    }
+    if (r.placementCategory === 'non_dpd') {
+      const kabLabel = r.hasValidKabupaten ? r.kabupaten : 'Wilayah Non DPD';
+      return {
+        key: `${provKey}::NON_DPD::${kabLabel.toUpperCase()}`,
+        subRegionType: 'non_dpd',
+        kabupaten: kabLabel,
+        displayName: kabLabel,
+      };
+    }
+    if (r.placementCategory === 'dpw') {
+      return {
+        key: `${provKey}::DPW_DIRECT`,
+        subRegionType: 'dpw_direct',
+        kabupaten: 'Tingkat Provinsi (DPW)',
+        displayName: `Penempatan Langsung DPW ${r.provinsi}`,
+      };
+    }
+    if (r.placementCategory === 'non_dpw') {
+      return {
+        key: `${provKey}::NON_DPW_DIRECT`,
+        subRegionType: 'non_dpw_direct',
+        kabupaten: 'Tingkat Provinsi (Non DPW)',
+        displayName: `Penempatan Langsung Prov. ${r.provinsi}`,
+      };
+    }
+    const unitLabel = r.unitPenempatan || 'Unit Lainnya';
+    const kabLabel = r.hasValidKabupaten ? r.kabupaten : unitLabel;
+    const disp = r.hasValidKabupaten ? `${r.kabupaten} (${unitLabel})` : unitLabel;
+    return {
+      key: `${provKey}::UNIT_LAIN::${kabLabel.toUpperCase()}::${unitLabel.toUpperCase()}`,
+      subRegionType: 'unit_lain',
+      kabupaten: kabLabel,
+      displayName: disp,
+    };
+  }
+
+  // Kumpulkan semua key DPW dan sub-wilayah dari bulan terpilih
   const dpwKeyToProv = new Map<string, string>();
-  const dpdKeyToMeta = new Map<string, { provinsi: string; kabupaten: string }>();
+  const dpdKeyToMeta = new Map<
+    string,
+    { provinsi: string; kabupaten: string; displayName: string; subRegionType: SubRegionType }
+  >();
 
   selectedRows.forEach((r) => {
     const provKey = r.provinsi.toUpperCase();
     if (!dpwKeyToProv.has(provKey)) dpwKeyToProv.set(provKey, r.provinsi);
-    const dpdKey = `${provKey}::${r.kabupaten.toUpperCase()}`;
-    if (!dpdKeyToMeta.has(dpdKey)) {
-      dpdKeyToMeta.set(dpdKey, { provinsi: r.provinsi, kabupaten: r.kabupaten });
+    const bucket = getSubRegionBucket(r);
+    if (!dpdKeyToMeta.has(bucket.key)) {
+      dpdKeyToMeta.set(bucket.key, {
+        provinsi: r.provinsi,
+        kabupaten: bucket.kabupaten,
+        displayName: bucket.displayName,
+        subRegionType: bucket.subRegionType,
+      });
     }
   });
 
-  // Index baris per bulan untuk DPW & DPD agar kalkulasi tren cepat O(M * N)
+  // Index baris per bulan untuk DPW & sub-wilayah agar kalkulasi tren cepat O(M * N)
   const dpwMonthBuckets = new Map<string, Map<string, DpwDpdDaiDetailRow[]>>();
   const dpdMonthBuckets = new Map<string, Map<string, DpwDpdDaiDetailRow[]>>();
 
@@ -550,11 +934,11 @@ export function computeDpwDpdAggregation(params: {
     const dpdMap = new Map<string, DpwDpdDaiDetailRow[]>();
     for (const r of list) {
       const pKey = r.provinsi.toUpperCase();
-      const dKey = `${pKey}::${r.kabupaten.toUpperCase()}`;
+      const bucket = getSubRegionBucket(r);
       if (!dpwMap.has(pKey)) dpwMap.set(pKey, []);
       dpwMap.get(pKey)!.push(r);
-      if (!dpdMap.has(dKey)) dpdMap.set(dKey, []);
-      dpdMap.get(dKey)!.push(r);
+      if (!dpdMap.has(bucket.key)) dpdMap.set(bucket.key, []);
+      dpdMap.get(bucket.key)!.push(r);
     }
     dpwMonthBuckets.set(ym, dpwMap);
     dpdMonthBuckets.set(ym, dpdMap);
@@ -566,10 +950,55 @@ export function computeDpwDpdAggregation(params: {
     provinsi: string,
     kabupaten: string,
     daiListRaw: DpwDpdDaiDetailRow[],
-    monthBuckets: Map<string, Map<string, DpwDpdDaiDetailRow[]>>
+    monthBuckets: Map<string, Map<string, DpwDpdDaiDetailRow[]>>,
+    subRegionType?: SubRegionType,
+    displayNameOverride?: string
   ): DpwDpdRegionSummary {
     const daiList = [...daiListRaw].sort((a, b) => a.namaDai.localeCompare(b.namaDai, 'id'));
-    const distinctDpd = new Set(daiList.map((d) => d.kabupaten.toUpperCase()));
+    // Hanya menghitung Kabupaten/Kota valid yang berstatus struktural DPD resmi (BUKAN DPW, Non DPD, atau Belum Diisi)
+    const distinctDpd = new Set<string>();
+    const distinctNonDpd = new Set<string>();
+    let jumlahDaiDpd = 0;
+    let jumlahDaiNonDpd = 0;
+    let jumlahDaiDpw = 0;
+    let jumlahDaiNonDpw = 0;
+    let jumlahDaiUnitLain = 0;
+
+    daiList.forEach((d) => {
+      if (d.placementCategory === 'dpd') {
+        jumlahDaiDpd += 1;
+        if (d.hasValidKabupaten) distinctDpd.add(d.kabupaten.toUpperCase());
+      } else if (d.placementCategory === 'non_dpd') {
+        jumlahDaiNonDpd += 1;
+        if (d.hasValidKabupaten) distinctNonDpd.add(d.kabupaten.toUpperCase());
+      } else if (d.placementCategory === 'dpw') {
+        jumlahDaiDpw += 1;
+      } else if (d.placementCategory === 'non_dpw') {
+        jumlahDaiNonDpw += 1;
+      } else {
+        jumlahDaiUnitLain += 1;
+      }
+    });
+    // Hindari penghitungan ganda apabila di kab/kota yang sama sudah ada DPD resmi
+    distinctDpd.forEach((k) => distinctNonDpd.delete(k));
+
+    // Cocokkan status resmi terbentuk & pengurus dari database Spreadsheet Master DPW/DPD
+    const dpwMasterMatch = masterLookup.lookupDpw(provinsi);
+    const dpdMasterMatch =
+      regionType === 'dpd' && (subRegionType === 'dpd' || subRegionType === 'non_dpd')
+        ? masterLookup.lookupDpd(provinsi, kabupaten)
+        : null;
+    const isDpwFormed = dpwMasterMatch ? dpwMasterMatch.isFormed : true;
+    const matchedPengurus = regionType === 'dpw' ? dpwMasterMatch : dpdMasterMatch || (subRegionType === 'dpw_direct' ? dpwMasterMatch : null);
+    const pengurusInfo: DpwDpdPengurusInfo | null =
+      matchedPengurus && (matchedPengurus.namaKetua || matchedPengurus.namaSekretaris)
+        ? {
+            namaKetua: matchedPengurus.namaKetua || '',
+            waKetua: matchedPengurus.waKetua || '',
+            namaSekretaris: matchedPengurus.namaSekretaris || '',
+            waSekretaris: matchedPengurus.waSekretaris || '',
+          }
+        : null;
 
     let daiAktif = 0;
     let daiMelapor = 0;
@@ -675,11 +1104,20 @@ export function computeDpwDpdAggregation(params: {
 
     return {
       regionType,
+      subRegionType: regionType === 'dpd' ? subRegionType || 'dpd' : undefined,
       regionKey,
       provinsi,
       kabupaten,
-      displayName: regionType === 'dpw' ? provinsi : kabupaten,
-      jumlahDpd: regionType === 'dpw' ? distinctDpd.size : 1,
+      displayName: displayNameOverride || (regionType === 'dpw' ? provinsi : kabupaten),
+      isDpwFormed,
+      pengurusInfo,
+      jumlahDpd: regionType === 'dpw' ? distinctDpd.size : subRegionType === 'dpd' ? 1 : 0,
+      jumlahNonDpd: regionType === 'dpw' ? distinctNonDpd.size : subRegionType === 'non_dpd' ? 1 : 0,
+      jumlahDaiDpd,
+      jumlahDaiNonDpd,
+      jumlahDaiDpw,
+      jumlahDaiNonDpw,
+      jumlahDaiUnitLain,
       totalDai,
       daiAktif,
       daiNonAktif,
@@ -726,6 +1164,14 @@ export function computeDpwDpdAggregation(params: {
     )
     .sort((a, b) => b.daiAktif - a.daiAktif || a.provinsi.localeCompare(b.provinsi, 'id'));
 
+  const subRegionOrder: Record<SubRegionType, number> = {
+    dpd: 0,
+    non_dpd: 1,
+    dpw_direct: 2,
+    non_dpw_direct: 3,
+    unit_lain: 4,
+  };
+
   const dpdRows: DpwDpdRegionSummary[] = Array.from(dpdKeyToMeta.entries())
     .map(([dpdKey, meta]) =>
       buildRegionSummary(
@@ -734,12 +1180,15 @@ export function computeDpwDpdAggregation(params: {
         meta.provinsi,
         meta.kabupaten,
         selectedDpdMap.get(dpdKey) || [],
-        dpdMonthBuckets
+        dpdMonthBuckets,
+        meta.subRegionType,
+        meta.displayName
       )
     )
     .sort(
       (a, b) =>
         a.provinsi.localeCompare(b.provinsi, 'id') ||
+        (subRegionOrder[a.subRegionType || 'dpd'] - subRegionOrder[b.subRegionType || 'dpd']) ||
         b.daiAktif - a.daiAktif ||
         a.kabupaten.localeCompare(b.kabupaten, 'id')
     );
@@ -791,6 +1240,16 @@ export function computeDpwDpdAggregation(params: {
   const daiNonAktif = Math.max(0, totalDai - daiAktif);
   const persenAktif = totalDai > 0 ? Math.round((daiAktif / totalDai) * 1000) / 10 : 0;
 
+  const totalDpw = dpwRows.filter((r) => r.isDpwFormed).length;
+  const totalNonDpw = dpwRows.filter((r) => !r.isDpwFormed).length;
+  const totalDpd = dpwRows.reduce((s, r) => s + r.jumlahDpd, 0);
+  const totalNonDpd = dpwRows.reduce((s, r) => s + r.jumlahNonDpd, 0);
+  const totalDaiDpw = selectedRows.filter(
+    (r) => r.placementCategory === 'dpw' || r.placementCategory === 'non_dpw'
+  ).length;
+  const totalDaiNonDpd = selectedRows.filter((r) => r.placementCategory === 'non_dpd').length;
+  const totalDaiUnitLain = selectedRows.filter((r) => r.placementCategory === 'lainnya').length;
+
   return {
     selectedYm,
     previousYm,
@@ -801,8 +1260,13 @@ export function computeDpwDpdAggregation(params: {
     globalIndicators,
     globalKaryaUnggulan,
     totals: {
-      totalDpw: dpwRows.length,
-      totalDpd: dpdRows.length,
+      totalDpw,
+      totalNonDpw,
+      totalDpd,
+      totalNonDpd,
+      totalDaiDpw,
+      totalDaiNonDpd,
+      totalDaiUnitLain,
       totalDai,
       daiAktif,
       daiNonAktif,

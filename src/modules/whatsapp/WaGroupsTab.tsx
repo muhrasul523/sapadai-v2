@@ -98,6 +98,12 @@ interface WaGroupsManagerTabProps {
   onTogglePauseBatchJob?: () => void;
   onStopBatchJob: () => void;
   onOpenRuleEditorForGroup: (group: WaLiveGroupItem) => void;
+  onGroupParticipantAction?: (params: {
+    groupJid: string;
+    target: string;
+    action: 'remove' | 'promote' | 'demote';
+    label?: string;
+  }) => void;
   onToast: (msg: string) => void;
 }
 
@@ -117,6 +123,7 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
   onTogglePauseBatchJob,
   onStopBatchJob,
   onOpenRuleEditorForGroup,
+  onGroupParticipantAction,
   onToast,
 }) => {
   const [groupSearch, setGroupSearch] = useState('');
@@ -128,7 +135,7 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
 
   const [memberSearch, setMemberSearch] = useState('');
   const [memberRoleFilter, setMemberRoleFilter] = useState<'ALL' | 'ADMIN' | 'DAI' | 'NON_AKTIF' | 'SPECIAL' | 'UNKNOWN'>('ALL');
-  const [rowBusyPhone, setRowBusyPhone] = useState('');
+  const [busyPhones, setBusyPhones] = useState<Set<string>>(() => new Set());
   const [confirmRemoveTarget, setConfirmRemoveTarget] = useState<WaLiveGroupParticipant | null>(null);
 
   // Batch Add Modal State (with Source Tabs, Excel Import, Staging List & Full Batch Delay)
@@ -356,7 +363,21 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
       onToast('Nomor peserta tidak valid.');
       return;
     }
-    setRowBusyPhone(targetPhone);
+    if (onGroupParticipantAction) {
+      setConfirmRemoveTarget(null);
+      onGroupParticipantAction({
+        groupJid: activeGroup.jid,
+        target: targetPhone,
+        action,
+        label: participant.displayName || targetPhone,
+      });
+      return;
+    }
+    setBusyPhones((prev) => {
+      const next = new Set(prev);
+      next.add(targetPhone);
+      return next;
+    });
     try {
       const res = await apiService.waGroupParticipantsAction({
         groupJid: activeGroup.jid,
@@ -377,7 +398,11 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
         onToast(res.error || 'Gagal memperbarui status peserta grup.');
       }
     } finally {
-      setRowBusyPhone('');
+      setBusyPhones((prev) => {
+        const next = new Set(prev);
+        next.delete(targetPhone);
+        return next;
+      });
     }
   };
 
@@ -852,7 +877,7 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
                         </tr>
                       ) : (
                         enrichedParticipants.map((item) => {
-                          const busy = rowBusyPhone === item.phone;
+                          const busy = busyPhones.has(item.phone);
                           return (
                             <tr key={item.participant.jid || item.phone}>
                               <td className="py-2 px-3">

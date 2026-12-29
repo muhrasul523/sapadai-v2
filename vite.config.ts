@@ -41,7 +41,7 @@ export default defineConfig(() => {
           background_color: '#f3f6f5',
           display: 'standalone',
           orientation: 'any',
-          start_url: './',
+          start_url: './?source=pwa',
           scope: './',
           lang: 'id',
           categories: ['productivity', 'utilities'],

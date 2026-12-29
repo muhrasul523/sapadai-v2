@@ -14,6 +14,8 @@ export type RealtimeBroadcastPayload =
   | { kind: 'branding_updated'; branding: AppBrandingSettings; updatedAt: number }
   | { kind: 'wa_permissions_updated'; config: WaAdminPermissionConfig; updatedAt: number }
   | { kind: 'app_push_config_updated'; config: AppPushPopupConfig; updatedAt: number }
+  | { kind: 'push_notifications_updated'; updatedAt: number }
+  | { kind: 'app_device_status_updated'; updatedAt: number }
   | { kind: 'server_mutation_done'; action: string; updatedAt: number };
 
 interface WireEnvelope {

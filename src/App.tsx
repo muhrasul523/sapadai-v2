@@ -28,6 +28,7 @@ import {
   detectDevicePlatform,
   readNotificationPermission,
   showSystemNotification,
+  syncAppIconBadge,
   usePWAInstall,
 } from './hooks/usePWAInstall';
 import { useTheme } from './hooks/useTheme';
@@ -422,6 +423,8 @@ export default function App() {
         setWaAdminPermissions(normalizeWaPermissionConfig(msg.config));
       } else if (msg.kind === 'app_push_config_updated' && msg.config) {
         setAppPushPopupConfig(msg.config);
+      } else if (msg.kind === 'push_notifications_updated') {
+        void fetchMyPushNotificationsRef.current(false);
       }
     });
     const unsubEvents = backgroundSyncQueue.onEvent((ev) => {
@@ -453,9 +456,13 @@ export default function App() {
       if (cancelled) return;
       if (document.visibilityState !== 'visible') return;
       if (backgroundSyncQueue.getPendingCount() > 0) return;
+      // Jangan timpa data lokal sesaat setelah antrean simpan baru selesai agar tidak bentrok dengan cache server
+      const bgState = backgroundSyncQueue.getState();
+      if (bgState.lastAllDoneAt > 0 && Date.now() - bgState.lastAllDoneAt < 15000) return;
       const now = Date.now();
       if (now - lastSilentCloudSyncRef.current < minGapMs) return;
       lastSilentCloudSyncRef.current = now;
+      const refreshStartedAt = Date.now();
 
       try {
         const [bootRes, tangRes, penyaluranRes, repRes, verRes] = await Promise.all([
@@ -466,7 +473,9 @@ export default function App() {
           apiService.listKinerjaVerifikasi(),
         ]);
         if (cancelled) return;
-        if (backgroundSyncQueue.getPendingCount() > 0) return;
+        // Jika ada mutasi baru yang masuk atau baru selesai saat refresh berjalan, abaikan hasil refresh lama ini
+        const latestBg = backgroundSyncQueue.getState();
+        if (latestBg.pendingCount > 0 || latestBg.lastAllDoneAt >= refreshStartedAt) return;
         if (bootRes?.data) {
           setSnapshot(bootRes.data);
           if (Array.isArray(bootRes.data.kelompokDai)) {
@@ -844,6 +853,18 @@ export default function App() {
     [currentUser.id, currentUser.namaLengkap, session.role]
   );
 
+  // Penjaga agar polling lama tidak mengembalikan status belum dibaca / badge 1 setelah klik Baca Semua
+  const locallyReadNotifIdsRef = useRef<Set<string>>(new Set());
+  const markedAllReadBeforeMsRef = useRef<number>(0);
+  const pushFetchSeqRef = useRef<number>(0);
+  const fetchMyPushNotificationsRef = useRef<(triggerOsNotify?: boolean) => Promise<void>>(async () => {});
+
+  // Reset penjaga lokal saat berganti pengguna
+  useEffect(() => {
+    locallyReadNotifIdsRef.current = new Set();
+    markedAllReadBeforeMsRef.current = 0;
+  }, [currentUser.id]);
+
   // Laporkan status instalasi PWA, mode login mobile app, & izin notifikasi perangkat pengguna
   const reportCurrentUserDeviceStatus = useCallback(
     async (forceLoginEvent = false) => {
@@ -883,6 +904,18 @@ export default function App() {
           );
         } catch {
           // ignore
+        }
+        broadcastRealtimeUpdate({
+          kind: 'app_device_status_updated',
+          updatedAt: Date.now(),
+        });
+      } else {
+        // Jika gagal terkirim (jaringan/server sibuk), reset signature agar otomatis mencoba ulang saat aktif kembali
+        if (lastDeviceReportKeyRef.current === sig) {
+          lastDeviceReportKeyRef.current = '';
+        }
+        if (isLoginEvent && lastLoginReportUserRef.current === loginKey) {
+          lastLoginReportUserRef.current = '';
         }
       }
     },
@@ -926,6 +959,17 @@ export default function App() {
       return;
     }
     void reportCurrentUserDeviceStatus(false);
+    const handleReReport = () => {
+      if (document.visibilityState === 'visible') {
+        void reportCurrentUserDeviceStatus(false);
+      }
+    };
+    window.addEventListener('focus', handleReReport);
+    document.addEventListener('visibilitychange', handleReReport);
+    return () => {
+      window.removeEventListener('focus', handleReReport);
+      document.removeEventListener('visibilitychange', handleReReport);
+    };
   }, [
     session.role,
     currentUser.id,
@@ -941,18 +985,31 @@ export default function App() {
       if (session.role === 'public' || !currentUser?.id) {
         setMyPushNotifications([]);
         setMyPushUnreadCount(0);
+        void syncAppIconBadge(0);
         return;
       }
+      const seq = ++pushFetchSeqRef.current;
       setLoadingMyPush(true);
       try {
         const res = await apiService.getMyPushNotifications(currentUser.id);
+        if (seq !== pushFetchSeqRef.current) return;
         if (res.ok) {
-          setMyPushNotifications(res.items);
-          setMyPushUnreadCount(res.unreadCount);
+          const mergedItems = res.items.map((item) => {
+            const locallyRead =
+              item.isRead ||
+              locallyReadNotifIdsRef.current.has(item.id) ||
+              (markedAllReadBeforeMsRef.current > 0 &&
+                (item.createdAtMs || 0) <= markedAllReadBeforeMsRef.current);
+            return locallyRead === item.isRead ? item : { ...item, isRead: true };
+          });
+          const mergedUnread = mergedItems.filter((it) => !it.isRead).length;
+          setMyPushNotifications(mergedItems);
+          setMyPushUnreadCount(mergedUnread);
+          void syncAppIconBadge(mergedUnread);
 
           if (triggerOsNotify && readNotificationPermission() === 'granted') {
             let changed = false;
-            const unreadFresh = res.items.filter(
+            const unreadFresh = mergedItems.filter(
               (item) => !item.isRead && !seenOsNotifIdsRef.current.has(item.id)
             );
             for (const item of unreadFresh.slice(0, 3)) {
@@ -977,41 +1034,104 @@ export default function App() {
           }
         }
       } finally {
-        setLoadingMyPush(false);
+        if (seq === pushFetchSeqRef.current) {
+          setLoadingMyPush(false);
+        }
       }
     },
     [session.role, currentUser.id]
   );
 
+  useEffect(() => {
+    fetchMyPushNotificationsRef.current = fetchMyPushNotifications;
+  }, [fetchMyPushNotifications]);
+
   const handleMarkPushRead = useCallback(
     async (notificationId: string) => {
-      if (session.role === 'public' || !currentUser?.id) return;
-      setMyPushNotifications((prev) =>
-        prev.map((item) => (item.id === notificationId ? { ...item, isRead: true } : item))
-      );
-      setMyPushUnreadCount((prev) => Math.max(0, prev - 1));
-      await apiService.markPushNotificationRead({
+      if (session.role === 'public' || !currentUser?.id || !notificationId) return;
+      locallyReadNotifIdsRef.current.add(notificationId);
+      let nextUnread = 0;
+      setMyPushNotifications((prev) => {
+        const nextList = prev.map((item) =>
+          item.id === notificationId ? { ...item, isRead: true } : item
+        );
+        nextUnread = nextList.filter((it) => !it.isRead).length;
+        setMyPushUnreadCount(nextUnread);
+        void syncAppIconBadge(nextUnread, { closeTag: `sapadai-push-${notificationId}` });
+        return nextList;
+      });
+
+      let res = await apiService.markPushNotificationRead({
         userId: currentUser.id,
         notificationId,
       });
+      if (!res.ok) {
+        await new Promise((r) => window.setTimeout(r, 1200));
+        res = await apiService.markPushNotificationRead({
+          userId: currentUser.id,
+          notificationId,
+        });
+      }
+      if (res.ok) {
+        broadcastRealtimeUpdate({
+          kind: 'push_notifications_updated',
+          updatedAt: Date.now(),
+        });
+      }
     },
     [session.role, currentUser.id]
   );
 
   const handleMarkAllPushRead = useCallback(async () => {
     if (session.role === 'public' || !currentUser?.id) return;
-    setMyPushNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
+    markedAllReadBeforeMsRef.current = Date.now() + 5000;
+    setMyPushNotifications((prev) => {
+      prev.forEach((item) => locallyReadNotifIdsRef.current.add(item.id));
+      return prev.map((item) => ({ ...item, isRead: true }));
+    });
     setMyPushUnreadCount(0);
-    await apiService.markPushNotificationRead({
+    void syncAppIconBadge(0, { closeAllWhenZero: true });
+
+    let res = await apiService.markPushNotificationRead({
       userId: currentUser.id,
       markAll: true,
     });
+    if (!res.ok) {
+      await new Promise((r) => window.setTimeout(r, 1200));
+      res = await apiService.markPushNotificationRead({
+        userId: currentUser.id,
+        markAll: true,
+      });
+    }
+    if (res.ok) {
+      broadcastRealtimeUpdate({
+        kind: 'push_notifications_updated',
+        updatedAt: Date.now(),
+      });
+    }
   }, [session.role, currentUser.id]);
+
+  // Jika dibuka dari klik notifikasi OS via ?notifId=..., tandai otomatis sudah dibaca
+  useEffect(() => {
+    if (session.role === 'public' || !currentUser?.id || typeof window === 'undefined') return;
+    try {
+      const url = new URL(window.location.href);
+      const notifId = url.searchParams.get('notifId');
+      if (notifId) {
+        url.searchParams.delete('notifId');
+        window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+        void handleMarkPushRead(notifId);
+      }
+    } catch {
+      // ignore
+    }
+  }, [session.role, currentUser.id, handleMarkPushRead]);
 
   useEffect(() => {
     if (session.role === 'public' || !currentUser?.id) {
       setMyPushNotifications([]);
       setMyPushUnreadCount(0);
+      void syncAppIconBadge(0);
       return;
     }
     void fetchMyPushNotifications(true);
@@ -1019,7 +1139,7 @@ export default function App() {
       if (document.visibilityState === 'visible') {
         void fetchMyPushNotifications(true);
       }
-    }, 45000);
+    }, 20000);
     const handleFocusOrVisible = () => {
       if (document.visibilityState === 'visible') {
         void fetchMyPushNotifications(true);
@@ -2059,6 +2179,7 @@ export default function App() {
             scopedUsers={scopedUsers}
             units={snapshot.units || []}
             placementHistory={effectivePlacementHistory}
+            dpwDpdMaster={snapshot.dpwDpdMaster}
             isLoading={isDataLoading}
             onSavePlacement={handleSavePlacement}
             onBatchImportPlacements={handleBatchImportPlacements}
@@ -2495,18 +2616,54 @@ export default function App() {
             kafalahRecords={scopedKafalah}
             disbursements={effectiveDisbursements}
             quotaCutiSemester={leaveConfig.jatahCutiSemester}
+            dpwDpdMaster={snapshot.dpwDpdMaster}
             isLoading={isDataLoading}
+            onSyncDpwDpdMaster={async (force = true) => {
+              const res = await apiService.getDpwDpdMaster(force);
+              if (res.master) {
+                setSnapshot((prev) => ({ ...prev, dpwDpdMaster: res.master }));
+                const dpwFormed = res.master.dpwList.filter((x) => x.isFormed).length;
+                const dpdFormed = res.master.dpdList.filter((x) => x.isFormed).length;
+                if (res.master.syncError && res.master.dpwList.length === 0 && res.master.dpdList.length === 0) {
+                  showToast(`Gagal sinkron DB DPW/DPD: ${res.master.syncError}`);
+                } else {
+                  showToast(
+                    `DB DPW/DPD tersinkron (${dpwFormed} DPW · ${dpdFormed} DPD resmi).`
+                  );
+                }
+              } else {
+                showToast(res.error || 'Gagal menyinkronkan database DPW/DPD.');
+              }
+            }}
+            onSaveDpwDpdMasterConfig={async (cfg) => {
+              const res = await apiService.saveDpwDpdMasterConfig(cfg);
+              if (res.ok && res.master) {
+                setSnapshot((prev) => ({ ...prev, dpwDpdMaster: res.master }));
+                showToast('Pengaturan Spreadsheet DPW/DPD disimpan & berhasil disinkronkan.');
+                return { ok: true };
+              }
+              return { ok: false, error: res.error || 'Gagal menyimpan pengaturan Spreadsheet DPW/DPD.' };
+            }}
             onRefresh={async () => {
-              const [repRes, verRes, cfgRes, tangRes, penyaluranRes, leaveCfgRes, detailsSnap] =
-                await Promise.all([
-                  apiService.listKinerjaReports(),
-                  apiService.listKinerjaVerifikasi(),
-                  apiService.getKinerjaScoringConfig(),
-                  apiService.listKafalahTanggungan(),
-                  apiService.listPenyaluranKafalah(),
-                  apiService.getLeaveConfig(),
-                  apiService.bootstrapDetails(snapshot),
-                ]);
+              const [
+                repRes,
+                verRes,
+                cfgRes,
+                tangRes,
+                penyaluranRes,
+                leaveCfgRes,
+                detailsSnap,
+                masterRes,
+              ] = await Promise.all([
+                apiService.listKinerjaReports(),
+                apiService.listKinerjaVerifikasi(),
+                apiService.getKinerjaScoringConfig(),
+                apiService.listKafalahTanggungan(),
+                apiService.listPenyaluranKafalah(),
+                apiService.getLeaveConfig(),
+                apiService.bootstrapDetails(snapshot),
+                apiService.getDpwDpdMaster(true),
+              ]);
               if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
               if (verRes.ok && Array.isArray(verRes.records)) setKinerjaVerifikasi(verRes.records);
               if (cfgRes.config) setKinerjaScoringConfig(cfgRes.config);
@@ -2514,7 +2671,14 @@ export default function App() {
               if (tangRes.config) setKafalahTanggunganConfig(tangRes.config);
               if (Array.isArray(penyaluranRes.items)) setPenyaluranKafalahList(penyaluranRes.items);
               if (leaveCfgRes.config) setLeaveConfig(leaveCfgRes.config);
-              if (detailsSnap) setSnapshot(detailsSnap);
+              if (detailsSnap) {
+                setSnapshot({
+                  ...detailsSnap,
+                  dpwDpdMaster: masterRes.master ?? detailsSnap.dpwDpdMaster,
+                });
+              } else if (masterRes.master) {
+                setSnapshot((prev) => ({ ...prev, dpwDpdMaster: masterRes.master }));
+              }
               showToast('Data Rekap DPW & DPD berhasil diperbarui.');
             }}
             onToast={showToast}
@@ -3019,7 +3183,7 @@ export default function App() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -12, scale: 0.96 }}
             transition={{ duration: 0.22, ease: SMOOTH_EASE }}
-            className="fixed top-4 left-1/2 -translate-x-1/2 z-[990] surface-card px-4 py-2.5 shadow-xl border"
+            className="fixed top-4 left-1/2 -translate-x-1/2 max-w-[calc(100vw-1.5rem)] z-[990] surface-card px-4 py-2.5 shadow-xl border"
           >
             <SmartLoader
               userId={currentUser?.id || 'GUEST'}

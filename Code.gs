@@ -1147,6 +1147,20 @@ function colIdx_(hm, colName, altNames) {
   return -1;
 }
 
+/**
+ * Alias kompatibel untuk pencarian kolom header (menerima array nama kandidat).
+ */
+function findHeaderCol_(hm, names) {
+  if (!hm) return -1;
+  if (Array.isArray(names) && names.length > 0) {
+    return colIdx_(hm, names[0], names.slice(1));
+  }
+  if (typeof names === 'string' && names) {
+    return colIdx_(hm, names);
+  }
+  return -1;
+}
+
 function readSheetObjects_(sheetName, createIfMissing, skipHeavyJson) {
   var ss = getSpreadsheet_();
   var sheet = createIfMissing === false
@@ -5064,7 +5078,9 @@ function reportUserAppDeviceStatus_(payload) {
 
     var finalInstalled = prevInstalled || installedNow;
     var finalMobileLogin = prevMobileLogin || loggedViaMobileAppNow;
-    var finalNotifPerm = (prevNotifPerm === 'granted' && notifPerm !== 'denied') ? 'granted' : notifPerm;
+    var finalNotifPerm = (prevNotifPerm === 'granted' && (!isStandalone || notifPerm !== 'denied'))
+      ? 'granted'
+      : notifPerm;
     var nextTotalLogins = prevTotalLogins + (isLoginEvent || !existing ? 1 : 0);
     var nextMobileLogins = prevMobileLogins + ((isLoginEvent || !prevMobileLogin) && loggedViaMobileAppNow ? 1 : 0);
 
@@ -5092,6 +5108,7 @@ function reportUserAppDeviceStatus_(payload) {
     };
 
     writeRowByHeaderMap_(sheet, hm, foundRow, record);
+    try { SpreadsheetApp.flush(); } catch (eFlush) {}
     return {
       ok: true,
       item: {
@@ -5671,6 +5688,9 @@ function markPushNotificationRead_(payload) {
         updated++;
       }
       if (!markAll) break;
+    }
+    if (updated > 0) {
+      try { SpreadsheetApp.flush(); } catch (eFlush) {}
     }
     return { ok: true, updated: updated, timestamp: nowWita_() };
   } finally {
@@ -10064,7 +10084,8 @@ function doGet(e) {
         landingPhotosConfig: pub.landingPhotosConfig,
         publicStats: computePublicLandingStats_(mergedBootUsers),
         branding: pub.branding,
-        maintenanceConfig: getMaintenanceConfig_().config
+        maintenanceConfig: getMaintenanceConfig_().config,
+        dpwDpdMaster: getDpwDpdMasterSafeForBootstrap_()
       },
       timestamp: nowWita_()
     });
@@ -10134,7 +10155,464 @@ function doGet(e) {
   if (action === 'listAccountEditHistory') {
     return jsonOut_(listAccountEditHistory_(e && e.parameter ? e.parameter : {}));
   }
+  if (action === 'getDpwDpdMaster') {
+    var forceDpwSync = Boolean(e && e.parameter && (String(e.parameter.force || '') === '1' || String(e.parameter.force || '').toLowerCase() === 'true'));
+    return jsonOut_(fetchDpwDpdMasterData_(forceDpwSync));
+  }
   return jsonOut_({ ok: false, error: 'Layanan yang diminta tidak tersedia. Silakan muat ulang aplikasi.' });
+}
+
+/* ============================================================================
+   SINKRONISASI REALTIME DATABASE MASTER DPW & DPD EKSTERNAL
+   Membaca status terbentuknya DPW (tab DPW) & DPD (tab DPD) dari Spreadsheet
+   eksternal secara langsung dengan cache 5 menit + cadangan di PengaturanSistem.
+   ============================================================================ */
+
+var DEFAULT_DPW_DPD_SPREADSHEET_ID = '1Stw9GsN1wmwq4KZuyZHH24NhiOcqrrZGpXx9n1lV6Hw';
+
+function extractSpreadsheetIdFromAny_(raw) {
+  var s = String(raw || '').trim();
+  if (!s) return '';
+  var m = s.match(/\/spreadsheets\/d\/([a-zA-Z0-9_-]{20,})/);
+  if (m && m[1]) return m[1];
+  var m2 = s.match(/[?&]id=([a-zA-Z0-9_-]{20,})/);
+  if (m2 && m2[1]) return m2[1];
+  return s.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function getDpwDpdMasterConfig_() {
+  var defaults = {
+    enabled: true,
+    spreadsheetId: getProp_('DPW_DPD_SPREADSHEET_ID', DEFAULT_DPW_DPD_SPREADSHEET_ID) || DEFAULT_DPW_DPD_SPREADSHEET_ID,
+    dpwSheetName: 'DPW',
+    dpdSheetName: 'DPD',
+    cacheTtlSeconds: 300,
+    updatedAt: '',
+    updatedBy: ''
+  };
+  var saved = readSettingJsonFromSheet_('DPW_DPD_MASTER_CONFIG');
+  if (!saved || typeof saved !== 'object') return defaults;
+  return {
+    enabled: saved.enabled !== false,
+    spreadsheetId: extractSpreadsheetIdFromAny_(saved.spreadsheetId || '') || defaults.spreadsheetId,
+    dpwSheetName: String(saved.dpwSheetName || '').trim() || defaults.dpwSheetName,
+    dpdSheetName: String(saved.dpdSheetName || '').trim() || defaults.dpdSheetName,
+    cacheTtlSeconds: Math.max(60, Math.min(3600, Number(saved.cacheTtlSeconds) || 300)),
+    updatedAt: String(saved.updatedAt || ''),
+    updatedBy: String(saved.updatedBy || '')
+  };
+}
+
+function normalizeHeaderKeyDpwDpd_(raw) {
+  return String(raw || '')
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function findColIndexByAliases_(headers, aliases) {
+  for (var a = 0; a < aliases.length; a++) {
+    var target = normalizeHeaderKeyDpwDpd_(aliases[a]);
+    for (var i = 0; i < headers.length; i++) {
+      if (headers[i] === target) return i;
+    }
+  }
+  for (var a2 = 0; a2 < aliases.length; a2++) {
+    var target2 = normalizeHeaderKeyDpwDpd_(aliases[a2]);
+    for (var j = 0; j < headers.length; j++) {
+      if (headers[j] && headers[j].indexOf(target2) >= 0) return j;
+    }
+  }
+  return -1;
+}
+
+function normalizeDpwDpdCodeStr_(raw, isDpd) {
+  var s = String(raw || '').trim().replace(/^'+/, '');
+  if (!s) return '';
+  if (!isDpd) {
+    var digits = s.replace(/\D/g, '');
+    if (digits.length === 1) return '0' + digits;
+    return digits.slice(0, 2);
+  }
+  // DPD Kemendagri format: XX.YY (misal 11.01, 14.10)
+  var cleaned = s.replace(/\s+/g, '');
+  var dotMatch = cleaned.match(/^(\d{1,2})\.(\d{1,2})$/);
+  if (dotMatch) {
+    var p = dotMatch[1].length === 1 ? '0' + dotMatch[1] : dotMatch[1];
+    var k = dotMatch[2].length === 1 ? '0' + dotMatch[2] : dotMatch[2];
+    return p + '.' + k;
+  }
+  var allDigits = cleaned.replace(/\D/g, '');
+  if (allDigits.length === 4) {
+    return allDigits.slice(0, 2) + '.' + allDigits.slice(2, 4);
+  }
+  return cleaned;
+}
+
+function isFormedStatusFlag_(raw, expectedKeyword) {
+  var v = String(raw || '').trim().toLowerCase();
+  if (!v) return false;
+  if (v === expectedKeyword) return true;
+  if (v === 'terbentuk' || v === 'sudah' || v === 'ya' || v === 'aktif' || v === '1' || v === 'true') {
+    return true;
+  }
+  if (v.indexOf('non') >= 0 || v.indexOf('belum') >= 0 || v === 'tidak' || v === '0' || v === 'false') {
+    return false;
+  }
+  return v.indexOf(expectedKeyword) >= 0;
+}
+
+function readDpwDpdMasterFromCache_() {
+  try {
+    var cache = CacheService.getScriptCache();
+    var metaRaw = cache.get('SAPADAI_DPW_DPD_META_V1');
+    var dpwRaw = cache.get('SAPADAI_DPW_DPD_DPW_V1');
+    var dpdCountRaw = cache.get('SAPADAI_DPW_DPD_DPD_CHUNKS_V1');
+    if (!metaRaw || !dpwRaw || !dpdCountRaw) return null;
+    var meta = JSON.parse(metaRaw);
+    var dpwList = JSON.parse(dpwRaw);
+    var chunkCount = Number(dpdCountRaw) || 0;
+    var dpdList = [];
+    for (var c = 0; c < chunkCount; c++) {
+      var chunkStr = cache.get('SAPADAI_DPW_DPD_DPD_V1_' + c);
+      if (!chunkStr) return null;
+      var parsedChunk = JSON.parse(chunkStr);
+      if (Array.isArray(parsedChunk)) {
+        for (var i = 0; i < parsedChunk.length; i++) dpdList.push(parsedChunk[i]);
+      }
+    }
+    return {
+      ok: true,
+      source: 'cache',
+      config: meta.config,
+      syncedAt: meta.syncedAt,
+      spreadsheetTitle: meta.spreadsheetTitle || '',
+      totalProvinsi: dpwList.length,
+      formedDpwCount: meta.formedDpwCount || 0,
+      totalKabupaten: dpdList.length,
+      formedDpdCount: meta.formedDpdCount || 0,
+      dpwList: dpwList,
+      dpdList: dpdList,
+      syncError: ''
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function writeDpwDpdMasterToCache_(data, ttlSeconds) {
+  try {
+    var cache = CacheService.getScriptCache();
+    var ttl = Math.max(60, Math.min(3600, Number(ttlSeconds) || 300));
+    var dpdList = Array.isArray(data.dpdList) ? data.dpdList : [];
+    var chunkSize = 180;
+    var chunkCount = Math.ceil(dpdList.length / chunkSize);
+    var payload = {
+      SAPADAI_DPW_DPD_META_V1: JSON.stringify({
+        config: data.config,
+        syncedAt: data.syncedAt,
+        spreadsheetTitle: data.spreadsheetTitle || '',
+        formedDpwCount: data.formedDpwCount || 0,
+        formedDpdCount: data.formedDpdCount || 0
+      }),
+      SAPADAI_DPW_DPD_DPW_V1: JSON.stringify(data.dpwList || []),
+      SAPADAI_DPW_DPD_DPD_CHUNKS_V1: String(chunkCount)
+    };
+    for (var c = 0; c < chunkCount; c++) {
+      payload['SAPADAI_DPW_DPD_DPD_V1_' + c] = JSON.stringify(dpdList.slice(c * chunkSize, (c + 1) * chunkSize));
+    }
+    cache.putAll(payload, ttl);
+  } catch (e) {}
+}
+
+function saveDpwDpdMasterBackupToSheet_(data) {
+  try {
+    var compactDpw = (data.dpwList || []).map(function(x) {
+      return [x.id, x.provinsi, x.isFormed ? 1 : 0, x.namaKetua || '', x.namaSekretaris || ''];
+    });
+    var compactDpd = (data.dpdList || []).map(function(x) {
+      return [x.id, x.kabupaten, x.provinsi, x.isFormed ? 1 : 0];
+    });
+    var nowStr = data.syncedAt || nowWita_();
+    upsertSettingRowsToSheet_([
+      {
+        kode: 'DPW_DPD_MASTER_BACKUP_DPW',
+        menu: 'Rekap DPW & DPD',
+        nama_pengaturan: 'Cadangan Sinkronisasi Master DPW',
+        ringkasan_nilai: (data.formedDpwCount || 0) + ' DPW terbentuk dari ' + compactDpw.length + ' provinsi (' + nowStr + ')',
+        nilai_json: JSON.stringify({ syncedAt: nowStr, spreadsheetTitle: data.spreadsheetTitle || '', rows: compactDpw }),
+        diperbarui_pada: nowStr,
+        diperbarui_oleh: 'Sinkronisasi Otomatis'
+      },
+      {
+        kode: 'DPW_DPD_MASTER_BACKUP_DPD',
+        menu: 'Rekap DPW & DPD',
+        nama_pengaturan: 'Cadangan Sinkronisasi Master DPD',
+        ringkasan_nilai: (data.formedDpdCount || 0) + ' DPD terbentuk dari ' + compactDpd.length + ' kab/kota (' + nowStr + ')',
+        nilai_json: JSON.stringify({ syncedAt: nowStr, rows: compactDpd }),
+        diperbarui_pada: nowStr,
+        diperbarui_oleh: 'Sinkronisasi Otomatis'
+      }
+    ]);
+  } catch (e) {}
+}
+
+function readDpwDpdMasterBackupFromSheet_(cfg, syncErrorMsg) {
+  try {
+    var dpwBak = readSettingJsonFromSheet_('DPW_DPD_MASTER_BACKUP_DPW');
+    var dpdBak = readSettingJsonFromSheet_('DPW_DPD_MASTER_BACKUP_DPD');
+    if (!dpwBak || !Array.isArray(dpwBak.rows)) return null;
+    var dpwList = dpwBak.rows.map(function(r) {
+      return {
+        id: String(r[0] || ''),
+        provinsi: String(r[1] || ''),
+        pulau: '',
+        isFormed: Number(r[2]) === 1,
+        statusRaw: Number(r[2]) === 1 ? 'dpw' : '',
+        namaKetua: String(r[3] || ''),
+        waKetua: '',
+        namaSekretaris: String(r[4] || ''),
+        waSekretaris: ''
+      };
+    });
+    var dpdList = (dpdBak && Array.isArray(dpdBak.rows) ? dpdBak.rows : []).map(function(r) {
+      return {
+        id: String(r[0] || ''),
+        kabupaten: String(r[1] || ''),
+        provinsi: String(r[2] || ''),
+        pulau: '',
+        isFormed: Number(r[3]) === 1,
+        statusRaw: Number(r[3]) === 1 ? 'dpd' : '',
+        namaKetua: '',
+        waKetua: '',
+        namaSekretaris: '',
+        waSekretaris: ''
+      };
+    });
+    return {
+      ok: true,
+      source: 'backup_sheet',
+      config: cfg,
+      syncedAt: String(dpwBak.syncedAt || ''),
+      spreadsheetTitle: String(dpwBak.spreadsheetTitle || ''),
+      totalProvinsi: dpwList.length,
+      formedDpwCount: dpwList.filter(function(x) { return x.isFormed; }).length,
+      totalKabupaten: dpdList.length,
+      formedDpdCount: dpdList.filter(function(x) { return x.isFormed; }).length,
+      dpwList: dpwList,
+      dpdList: dpdList,
+      syncError: String(syncErrorMsg || '')
+    };
+  } catch (e) {
+    return null;
+  }
+}
+
+function fetchDpwDpdMasterData_(forceRefresh) {
+  var cfg = getDpwDpdMasterConfig_();
+  if (!cfg.enabled || !cfg.spreadsheetId) {
+    return {
+      ok: true,
+      source: 'disabled',
+      config: cfg,
+      syncedAt: '',
+      spreadsheetTitle: '',
+      totalProvinsi: 0,
+      formedDpwCount: 0,
+      totalKabupaten: 0,
+      formedDpdCount: 0,
+      dpwList: [],
+      dpdList: [],
+      syncError: cfg.enabled ? 'ID Spreadsheet database DPW/DPD belum diisi.' : ''
+    };
+  }
+
+  if (!forceRefresh) {
+    var cached = readDpwDpdMasterFromCache_();
+    if (cached && cached.config && cached.config.spreadsheetId === cfg.spreadsheetId) {
+      return cached;
+    }
+  }
+
+  try {
+    var extSs = SpreadsheetApp.openById(cfg.spreadsheetId);
+    var spreadsheetTitle = extSs.getName();
+    var dpwSheet = extSs.getSheetByName(cfg.dpwSheetName) || extSs.getSheetByName('DPW');
+    var dpdSheet = extSs.getSheetByName(cfg.dpdSheetName) || extSs.getSheetByName('DPD');
+    if (!dpwSheet && !dpdSheet) {
+      throw new Error('Tab "' + cfg.dpwSheetName + '" dan "' + cfg.dpdSheetName + '" tidak ditemukan di Spreadsheet eksternal.');
+    }
+
+    var dpwList = [];
+    if (dpwSheet && dpwSheet.getLastRow() >= 2) {
+      var dpwVals = dpwSheet.getDataRange().getDisplayValues();
+      var dpwHeaders = dpwVals[0].map(normalizeHeaderKeyDpwDpd_);
+      var iId = findColIndexByAliases_(dpwHeaders, ['id', 'kode', 'kode provinsi', 'id wilayah']);
+      var iProv = findColIndexByAliases_(dpwHeaders, ['nama provinsi', 'provinsi']);
+      var iPulau = findColIndexByAliases_(dpwHeaders, ['pulau']);
+      var iStat = findColIndexByAliases_(dpwHeaders, ['status', 'stat', 'status dpw']);
+      var iKetua = findColIndexByAliases_(dpwHeaders, ['nama ketua', 'ketua']);
+      var iWaKetua = findColIndexByAliases_(dpwHeaders, ['wa ketua', 'hp ketua']);
+      var iSek = findColIndexByAliases_(dpwHeaders, ['nama sekretaris', 'sekretaris']);
+      var iWaSek = findColIndexByAliases_(dpwHeaders, ['wa sekretaris', 'hp sekretaris']);
+
+      for (var r = 1; r < dpwVals.length; r++) {
+        var row = dpwVals[r];
+        var prov = iProv >= 0 ? String(row[iProv] || '').trim() : '';
+        var idVal = iId >= 0 ? normalizeDpwDpdCodeStr_(row[iId], false) : '';
+        if (!prov && !idVal) continue;
+        var stRaw = iStat >= 0 ? String(row[iStat] || '').trim() : '';
+        dpwList.push({
+          id: idVal,
+          provinsi: prov,
+          pulau: iPulau >= 0 ? String(row[iPulau] || '').trim() : '',
+          isFormed: isFormedStatusFlag_(stRaw, 'dpw'),
+          statusRaw: stRaw,
+          namaKetua: iKetua >= 0 ? String(row[iKetua] || '').trim() : '',
+          waKetua: iWaKetua >= 0 ? String(row[iWaKetua] || '').trim() : '',
+          namaSekretaris: iSek >= 0 ? String(row[iSek] || '').trim() : '',
+          waSekretaris: iWaSek >= 0 ? String(row[iWaSek] || '').trim() : ''
+        });
+      }
+    }
+
+    var dpdList = [];
+    if (dpdSheet && dpdSheet.getLastRow() >= 2) {
+      var dpdVals = dpdSheet.getDataRange().getDisplayValues();
+      var dpdHeaders = dpdVals[0].map(normalizeHeaderKeyDpwDpd_);
+      var jId = findColIndexByAliases_(dpdHeaders, ['id', 'kode', 'kode kabupaten', 'id wilayah']);
+      var jKab = findColIndexByAliases_(dpdHeaders, ['nama kabupaten kota', 'nama kabupaten/kota', 'kabupaten kota', 'kabupaten/kota', 'kabupaten']);
+      var jProv = findColIndexByAliases_(dpdHeaders, ['nama provinsi', 'provinsi']);
+      var jPulau = findColIndexByAliases_(dpdHeaders, ['pulau']);
+      var jStat = findColIndexByAliases_(dpdHeaders, ['stat', 'status', 'status dpd']);
+      var jKetua = findColIndexByAliases_(dpdHeaders, ['nama ketua', 'ketua']);
+      var jWaKetua = findColIndexByAliases_(dpdHeaders, ['wa ketua', 'hp ketua']);
+      var jSek = findColIndexByAliases_(dpdHeaders, ['nama sekretaris', 'sekretaris']);
+      var jWaSek = findColIndexByAliases_(dpdHeaders, ['wa sekretaris', 'hp sekretaris']);
+
+      for (var k = 1; k < dpdVals.length; k++) {
+        var dRow = dpdVals[k];
+        var kab = jKab >= 0 ? String(dRow[jKab] || '').trim() : '';
+        var dId = jId >= 0 ? normalizeDpwDpdCodeStr_(dRow[jId], true) : '';
+        if (!kab && !dId) continue;
+        var dStatRaw = jStat >= 0 ? String(dRow[jStat] || '').trim() : '';
+        dpdList.push({
+          id: dId,
+          kabupaten: kab,
+          provinsi: jProv >= 0 ? String(dRow[jProv] || '').trim() : '',
+          pulau: jPulau >= 0 ? String(dRow[jPulau] || '').trim() : '',
+          isFormed: isFormedStatusFlag_(dStatRaw, 'dpd'),
+          statusRaw: dStatRaw,
+          namaKetua: jKetua >= 0 ? String(dRow[jKetua] || '').trim() : '',
+          waKetua: jWaKetua >= 0 ? String(dRow[jWaKetua] || '').trim() : '',
+          namaSekretaris: jSek >= 0 ? String(dRow[jSek] || '').trim() : '',
+          waSekretaris: jWaSek >= 0 ? String(dRow[jWaSek] || '').trim() : ''
+        });
+      }
+    }
+
+    var syncedAt = nowWita_();
+    var result = {
+      ok: true,
+      source: 'live_sheet',
+      config: cfg,
+      syncedAt: syncedAt,
+      spreadsheetTitle: spreadsheetTitle,
+      totalProvinsi: dpwList.length,
+      formedDpwCount: dpwList.filter(function(x) { return x.isFormed; }).length,
+      totalKabupaten: dpdList.length,
+      formedDpdCount: dpdList.filter(function(x) { return x.isFormed; }).length,
+      dpwList: dpwList,
+      dpdList: dpdList,
+      syncError: ''
+    };
+
+    writeDpwDpdMasterToCache_(result, cfg.cacheTtlSeconds);
+    if (forceRefresh) {
+      saveDpwDpdMasterBackupToSheet_(result);
+    }
+    return result;
+  } catch (err) {
+    var errMsg = 'Gagal membaca Spreadsheet DPW/DPD (' + cfg.spreadsheetId + '): ' + String(err && err.message ? err.message : err) + '. Pastikan akun Google pemilik GAS SAPADAI memiliki akses Viewer ke Spreadsheet tersebut.';
+    var backup = readDpwDpdMasterBackupFromSheet_(cfg, errMsg);
+    if (backup) return backup;
+    return {
+      ok: false,
+      source: 'error',
+      config: cfg,
+      syncedAt: '',
+      spreadsheetTitle: '',
+      totalProvinsi: 0,
+      formedDpwCount: 0,
+      totalKabupaten: 0,
+      formedDpdCount: 0,
+      dpwList: [],
+      dpdList: [],
+      syncError: errMsg,
+      error: errMsg
+    };
+  }
+}
+
+function getDpwDpdMasterSafeForBootstrap_() {
+  try {
+    return fetchDpwDpdMasterData_(false);
+  } catch (e) {
+    return null;
+  }
+}
+
+function saveDpwDpdMasterConfig_(payload) {
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var current = getDpwDpdMasterConfig_();
+    var nextId = extractSpreadsheetIdFromAny_((payload && payload.spreadsheetId) || current.spreadsheetId);
+    if (!nextId) {
+      return { ok: false, error: 'ID Spreadsheet DPW/DPD tidak valid.' };
+    }
+    var actorName = String((payload && payload.actorName) || 'Super Admin').trim();
+    var nowStr = nowWita_();
+    var nextCfg = {
+      enabled: payload && payload.enabled !== undefined ? Boolean(payload.enabled) : true,
+      spreadsheetId: nextId,
+      dpwSheetName: String((payload && payload.dpwSheetName) || current.dpwSheetName || 'DPW').trim() || 'DPW',
+      dpdSheetName: String((payload && payload.dpdSheetName) || current.dpdSheetName || 'DPD').trim() || 'DPD',
+      cacheTtlSeconds: Math.max(60, Math.min(3600, Number((payload && payload.cacheTtlSeconds) || current.cacheTtlSeconds || 300))),
+      updatedAt: nowStr,
+      updatedBy: actorName
+    };
+
+    upsertSettingRowsToSheet_([
+      {
+        kode: 'DPW_DPD_MASTER_CONFIG',
+        menu: 'Rekap DPW & DPD',
+        nama_pengaturan: 'Sumber Spreadsheet Master DPW & DPD',
+        ringkasan_nilai: (nextCfg.enabled ? 'Aktif' : 'Nonaktif') + ' · ID: ' + nextCfg.spreadsheetId + ' (' + nextCfg.dpwSheetName + '/' + nextCfg.dpdSheetName + ')',
+        nilai_json: JSON.stringify(nextCfg),
+        diperbarui_pada: nowStr,
+        diperbarui_oleh: actorName
+      }
+    ]);
+
+    try {
+      CacheService.getScriptCache().remove('SAPADAI_DPW_DPD_META_V1');
+    } catch (eCache) {}
+
+    var synced = fetchDpwDpdMasterData_(true);
+    return {
+      ok: true,
+      config: nextCfg,
+      master: synced,
+      syncError: synced.syncError || ''
+    };
+  } catch (err) {
+    return { ok: false, error: String(err && err.message ? err.message : err) };
+  } finally {
+    lock.releaseLock();
+  }
 }
 
 /* ============================================================================
@@ -16611,7 +17089,14 @@ function doPost(e) {
     getWaNotifQueue: true,
     previewKinerjaReminder: true,
     accountCheckWaForPassword: true,
-    accountSendInfo: true
+    accountSendInfo: true,
+    getDpwDpdMaster: true,
+    getAppPushConfig: true,
+    listAppDeviceStatus: true,
+    listPushNotifications: true,
+    getMyPushNotifications: true,
+    reportUserAppDeviceStatus: true,
+    markPushNotificationRead: true
   };
   if (!MAINTENANCE_READ_EXEMPT[action] && !isSuperAdminRequest_(body, pObj)) {
     var activeMaint = getMaintenanceConfig_().config;
@@ -16678,6 +17163,16 @@ function doPost(e) {
   }
   if (action === 'saveUiExperienceConfig') {
     return finishWrite_(saveUiExperienceConfig_(pObj));
+  }
+  if (action === 'getDpwDpdMaster' || action === 'syncDpwDpdMaster') {
+    var forceSync = action === 'syncDpwDpdMaster' || Boolean(pObj && pObj.force);
+    return jsonOut_(fetchDpwDpdMasterData_(forceSync));
+  }
+  if (action === 'saveDpwDpdMasterConfig') {
+    if (!isSuperAdminRequest_(body, pObj)) {
+      return jsonOut_({ ok: false, error: 'Hanya Super Admin yang dapat mengubah sumber Spreadsheet DPW/DPD.' });
+    }
+    return finishWrite_(saveDpwDpdMasterConfig_(pObj));
   }
   // Tanggungan & Penyesuaian Kafalah Bulanan (16_Tanggungan_Kafalah + Izin Edit Admin Terpisah)
   if (action === 'listKafalahTanggungan') {

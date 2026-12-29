@@ -82,7 +82,7 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
           setOpen(next);
           if (next) onRefresh();
         }}
-        className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0"
+        className="relative inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0"
         style={{
           borderColor: unreadCount > 0 ? 'var(--accent-primary)' : 'var(--border-subtle)',
           backgroundColor: unreadCount > 0 ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
@@ -110,7 +110,11 @@ export const NotificationBellDropdown: React.FC<NotificationBellDropdownProps> =
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: -6, scale: 0.97 }}
             transition={{ duration: 0.16, ease: SMOOTH_EASE }}
-            className="surface-card fixed sm:absolute right-2 left-2 sm:left-auto sm:right-0 mt-2 sm:w-96 z-50 shadow-2xl overflow-hidden flex flex-col max-h-[78vh]"
+            className="surface-card fixed sm:absolute top-13 sm:top-auto right-2 left-2 sm:left-auto sm:right-0 sm:mt-2 sm:w-96 max-w-[calc(100vw-1rem)] z-50 shadow-2xl overflow-hidden flex flex-col max-h-[78vh]"
+            style={{
+              backgroundColor: 'var(--bg-popover)',
+              borderColor: 'var(--border-strong)',
+            }}
           >
             {/* Header */}
             <div

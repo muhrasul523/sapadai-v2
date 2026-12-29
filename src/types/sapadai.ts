@@ -964,6 +964,56 @@ export interface KelompokDai {
 
 export type KelompokFilterValue = 'ALL' | '__MY_PJ__' | '__UNASSIGNED__' | string;
 
+export interface DpwMasterEntry {
+  id: string;
+  provinsi: string;
+  pulau?: string;
+  isFormed: boolean;
+  statusRaw?: string;
+  namaKetua?: string;
+  waKetua?: string;
+  namaSekretaris?: string;
+  waSekretaris?: string;
+}
+
+export interface DpdMasterEntry {
+  id: string;
+  kabupaten: string;
+  provinsi: string;
+  pulau?: string;
+  isFormed: boolean;
+  statusRaw?: string;
+  namaKetua?: string;
+  waKetua?: string;
+  namaSekretaris?: string;
+  waSekretaris?: string;
+}
+
+export interface DpwDpdMasterConfig {
+  enabled: boolean;
+  spreadsheetId: string;
+  dpwSheetName: string;
+  dpdSheetName: string;
+  cacheTtlSeconds?: number;
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface DpwDpdMasterSyncData {
+  ok: boolean;
+  source: 'live_sheet' | 'cache' | 'backup_sheet' | 'disabled' | 'error';
+  config: DpwDpdMasterConfig;
+  syncedAt: string;
+  spreadsheetTitle?: string;
+  totalProvinsi: number;
+  formedDpwCount: number;
+  totalKabupaten: number;
+  formedDpdCount: number;
+  dpwList: DpwMasterEntry[];
+  dpdList: DpdMasterEntry[];
+  syncError?: string;
+}
+
 export interface SapadaiStateSnapshot {
   users: UserAccount[];
   admins?: AdminAccount[];
@@ -981,6 +1031,7 @@ export interface SapadaiStateSnapshot {
   publicStats?: PublicLandingStats;
   branding?: AppBrandingSettings;
   maintenanceConfig?: MaintenanceConfig;
+  dpwDpdMaster?: DpwDpdMasterSyncData | null;
   activityLogs?: ActivityLogItem[];
 }
 

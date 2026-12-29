@@ -63,7 +63,7 @@ export const PWAInstallControl: React.FC<PWAInstallControlProps> = ({
         <button
           type="button"
           onClick={handleClick}
-          className="inline-flex h-9 items-center gap-1.5 rounded-lg px-2.5 sm:px-3 text-xs font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer border"
+          className="inline-flex h-8 w-8 sm:h-9 sm:w-auto items-center justify-center gap-1.5 rounded-lg px-0 sm:px-3 text-xs font-semibold transition-all active:scale-95 whitespace-nowrap shrink-0 cursor-pointer border"
           style={
             isInstallable
               ? {
@@ -78,9 +78,9 @@ export const PWAInstallControl: React.FC<PWAInstallControlProps> = ({
                 }
           }
           title="Pasang SAPADAI ke layar utama perangkat"
+          aria-label="Pasang Aplikasi SAPADAI"
         >
           <Download className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
-          <span className="sm:hidden">Pasang</span>
           <span className="hidden sm:inline">Pasang Aplikasi</span>
         </button>
       )}
@@ -313,7 +313,7 @@ export const OfflineIndicator: React.FC = () => {
   return (
     <div
       role="status"
-      className="fixed bottom-20 lg:bottom-4 right-3 sm:right-4 z-50 flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold shadow-lg border"
+      className="fixed bottom-20 lg:bottom-4 left-3 sm:left-auto right-3 sm:right-4 max-w-[calc(100vw-1.5rem)] z-50 flex items-center gap-2 rounded-xl px-3.5 py-2.5 text-xs font-semibold shadow-lg border"
       style={{
         backgroundColor: '#b45309',
         color: '#ffffff',

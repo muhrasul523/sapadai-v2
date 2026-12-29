@@ -321,7 +321,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({
                           onClick={() => handleQuickHistoryLogin(item)}
                           className="flex items-center gap-2.5 text-left min-w-0 flex-1 cursor-pointer"
                         >
-                          <SyariAvatar name={item.namaLengkap} gender={item.gender} size="sm" />
+                          <SyariAvatar
+                            name={item.namaLengkap}
+                            gender={item.gender}
+                            photoUrl={users.find((u) => u.id === item.userId)?.profil?.fotoWajahUrl}
+                            size="sm"
+                          />
                           <div className="min-w-0">
                             <p
                               className="text-xs font-bold truncate"

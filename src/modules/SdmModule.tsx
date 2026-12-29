@@ -925,7 +925,12 @@ export const SdmModule: React.FC<SdmModuleProps> = ({
                       </td>
                       <td className="py-3.5 px-4">
                         <div className="flex items-center gap-2.5">
-                          <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
+                          <SyariAvatar
+                            name={u.namaLengkap}
+                            gender={u.gender}
+                            photoUrl={u.profil?.fotoWajahUrl}
+                            size="sm"
+                          />
                           <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                             {u.namaLengkap}
                           </span>

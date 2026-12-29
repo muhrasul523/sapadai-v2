@@ -1184,7 +1184,12 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
                       </td>
                       <td className="py-3 px-3">
                         <div className="flex items-center gap-2.5 min-w-[180px]">
-                          <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
+                          <SyariAvatar
+                            name={u.namaLengkap}
+                            gender={u.gender}
+                            photoUrl={u.profil?.fotoWajahUrl}
+                            size="sm"
+                          />
                           <div className="min-w-0">
                             <p className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
                               {u.profil?.namaLengkapBesertaGelar || u.namaLengkap}
@@ -1306,7 +1311,12 @@ export const RekeningBerkahModule: React.FC<RekeningBerkahModuleProps> = ({
         }
         headerLeft={
           editingUser ? (
-            <SyariAvatar name={editingUser.namaLengkap} gender={editingUser.gender} size="sm" />
+            <SyariAvatar
+              name={editingUser.namaLengkap}
+              gender={editingUser.gender}
+              photoUrl={editingUser.profil?.fotoWajahUrl}
+              size="sm"
+            />
           ) : undefined
         }
       >

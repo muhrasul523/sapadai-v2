@@ -1220,7 +1220,7 @@ export const ActivityLogModule: React.FC<ActivityLogModuleProps> = ({
                     <div className="text-[11px] font-bold" style={{ color: 'var(--text-secondary)' }}>
                       Dampak Jika Dikembalikan Seperti Semula:
                     </div>
-                    <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
+                    <div className="rounded-xl border overflow-x-auto" style={{ borderColor: 'var(--border-subtle)' }}>
                       <table className="w-full text-[11px]">
                         <thead>
                           <tr style={{ backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-secondary)' }}>

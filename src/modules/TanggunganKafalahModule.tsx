@@ -1998,7 +1998,12 @@ export const TanggunganKafalahModule: React.FC<TanggunganKafalahModuleProps> = (
                             style={{ borderColor: 'var(--border-subtle)' }}
                           >
                             <div className="flex items-center gap-2.5 min-w-0">
-                              <SyariAvatar name={row.nama} gender={row.user.gender} size="sm" />
+                              <SyariAvatar
+                                name={row.nama}
+                                gender={row.user.gender}
+                                photoUrl={row.user.profil?.fotoWajahUrl}
+                                size="sm"
+                              />
                               <div className="min-w-0">
                                 <div className="font-bold truncate max-w-[170px]" style={{ color: 'var(--text-primary)' }} title={row.nama}>
                                   {row.nama}

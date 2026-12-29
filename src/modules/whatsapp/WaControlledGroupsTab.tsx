@@ -45,8 +45,15 @@ interface WaControlledGroupsTabProps {
   kelompokList: KelompokDai[];
   auditRules: WaGroupAuditRule[];
   specialContacts: WaSpecialContact[];
+  pendingGroupActionCounts?: Record<string, number>;
   onRefreshGroups: () => Promise<void>;
   onLoadGroupDetail: (groupJid: string) => Promise<WaLiveGroupItem | null>;
+  onGroupParticipantAction?: (params: {
+    groupJid: string;
+    target: string;
+    action: 'remove' | 'promote' | 'demote';
+    label?: string;
+  }) => void;
   onSaveRule: (rule: Omit<WaGroupAuditRule, 'id'> & { id?: string }) => Promise<void>;
   onDeleteRule: (ruleId: string) => Promise<void>;
   onSaveSpecialContact: (c: Omit<WaSpecialContact, 'id'> & { id?: string }) => Promise<void>;
@@ -68,6 +75,7 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
   specialContacts,
   onRefreshGroups,
   onLoadGroupDetail,
+  onGroupParticipantAction,
   onSaveRule,
   onDeleteRule,
   onSaveSpecialContact,
@@ -90,7 +98,7 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
   const [batchSize, setBatchSize] = useState(5);
   const [batchDelaySec, setBatchDelaySec] = useState(25);
   const [submittingBatch, setSubmittingBatch] = useState(false);
-  const [kickingPhone, setKickingPhone] = useState('');
+  const [kickingPhones, setKickingPhones] = useState<Set<string>>(() => new Set());
   const [participantJobs, setParticipantJobs] = useState<WaParticipantJob[]>([]);
   const [loadingJobs, setLoadingJobs] = useState(false);
 
@@ -363,7 +371,20 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
 
   const handleKickIntruder = async (phoneOrJid: string, label: string) => {
     if (!activeRule) return;
-    setKickingPhone(phoneOrJid);
+    if (onGroupParticipantAction) {
+      onGroupParticipantAction({
+        groupJid: activeRule.groupJid,
+        target: phoneOrJid,
+        action: 'remove',
+        label,
+      });
+      return;
+    }
+    setKickingPhones((prev) => {
+      const next = new Set(prev);
+      next.add(phoneOrJid);
+      return next;
+    });
     try {
       const res = await apiService.waGroupParticipantsAction({
         groupJid: activeRule.groupJid,
@@ -379,7 +400,11 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
         onToast(res.error || 'Gagal mengeluarkan peserta dari grup (pastikan nomor WA SAPADAI adalah Admin grup).');
       }
     } finally {
-      setKickingPhone('');
+      setKickingPhones((prev) => {
+        const next = new Set(prev);
+        next.delete(phoneOrJid);
+        return next;
+      });
     }
   };
 
@@ -628,7 +653,10 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
                         </div>
                       </div>
                       <span className="text-[11px] font-bold px-2 py-0.5 rounded-md surface-muted shrink-0">
-                        {live?.participantCount || live?.participants?.length || 0} anggota
+                        {live?.participants && live.participants.length > 0
+                          ? live.participants.length
+                          : live?.participantCount || 0}{' '}
+                        anggota
                       </span>
                     </div>
                     {kelNames.length > 0 && (
@@ -971,7 +999,7 @@ export const WaControlledGroupsTab: React.FC<WaControlledGroupsTabProps> = ({
                         ) : (
                           auditResult.intruders.map((p) => {
                             const ph = normalizeWhatsApp(p.phone || p.jid.split('@')[0]);
-                            const busy = kickingPhone === p.jid || kickingPhone === ph;
+                            const busy = kickingPhones.has(p.jid) || kickingPhones.has(ph);
                             return (
                               <div key={p.jid} className="flex flex-wrap items-center justify-between gap-2 py-2 text-xs">
                                 <div className="min-w-0">

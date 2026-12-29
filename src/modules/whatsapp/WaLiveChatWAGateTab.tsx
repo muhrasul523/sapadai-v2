@@ -694,7 +694,7 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
     <div ref={rootRef} className="surface-card overflow-hidden flex flex-col h-[calc(100dvh-13.5rem)] min-h-[560px]">
       {(loadingChats || loadingMessages) && <div className="wa-top-loading-bar shrink-0" />}
 
-      <div className="flex flex-1 min-h-0 overflow-hidden">
+      <div className="relative flex flex-1 min-h-0 overflow-hidden">
         {/* LEFT PANEL: INBOX LIST */}
         <div
           className={`${
@@ -703,7 +703,7 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
         >
           {/* Left Header */}
           <div className="p-3 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-[#e9edef] dark:border-[#222e35] space-y-2.5">
-            <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center justify-between gap-2 min-w-0">
               <select
                 value={selectedSessionId}
                 onChange={(e) => {
@@ -711,7 +711,7 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
                   setActiveChat(null);
                   setMessages([]);
                 }}
-                className="flex-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold bg-white dark:bg-[#111b21] text-[#111b21] dark:text-[#e9edef] border-[#d1d7db] dark:border-[#2a3942]"
+                className="flex-1 min-w-0 rounded-lg border px-2.5 py-1.5 text-xs font-semibold bg-white dark:bg-[#111b21] text-[#111b21] dark:text-[#e9edef] border-[#d1d7db] dark:border-[#2a3942]"
               >
                 {devices.length === 0 && <option value="">Belum ada perangkat WA</option>}
                 {devices.map((d) => (
@@ -1301,7 +1301,7 @@ export const WaLiveChatWAGateTab: React.FC<WaLiveChatWAGateTabProps> = ({
 
         {/* RIGHT DRAWER: CONTACT / GROUP INFO */}
         {showInfoDrawer && activeChat && (
-          <div className="w-72 shrink-0 border-l bg-white dark:bg-[#111b21] border-[#e9edef] dark:border-[#222e35] flex flex-col overflow-y-auto">
+          <div className="absolute inset-y-0 right-0 z-20 w-72 max-w-[92%] shadow-2xl md:static md:max-w-none md:shadow-none shrink-0 border-l bg-white dark:bg-[#111b21] border-[#e9edef] dark:border-[#222e35] flex flex-col overflow-y-auto">
             <div className="px-4 py-3 bg-[#f0f2f5] dark:bg-[#202c33] border-b border-[#e9edef] dark:border-[#222e35] flex items-center justify-between">
               <span className="text-xs font-bold text-[#111b21] dark:text-[#e9edef]">
                 Info {activeChat.isGroup ? 'Grup' : 'Kontak'}

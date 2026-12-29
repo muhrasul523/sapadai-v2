@@ -805,7 +805,7 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
                   </div>
 
                   {/* Stats row */}
-                  <div className="grid grid-cols-4 gap-2 text-center">
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 text-center">
                     <div className="rounded-xl p-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
                       <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>Total</div>
                       <div className="text-sm font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>

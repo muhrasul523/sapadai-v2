@@ -7,10 +7,17 @@ export interface BackgroundSyncExecutionResult {
   maintenanceBlocked?: boolean;
 }
 
+export interface BackgroundSyncSuccessContext {
+  hasMorePending: boolean;
+  hasMorePendingInScope: boolean;
+  hasMorePendingSameAction: boolean;
+}
+
 export interface BackgroundSyncTask {
   id: string;
   label: string;
   action: string;
+  scope?: string;
   dedupeKey?: string;
   status: BackgroundSyncTaskStatus;
   error?: string;
@@ -43,7 +50,7 @@ export type BackgroundSyncEvent =
 
 interface InternalTask extends BackgroundSyncTask {
   executor: () => Promise<BackgroundSyncExecutionResult>;
-  onSuccess?: (res: BackgroundSyncExecutionResult) => void;
+  onSuccess?: (res: BackgroundSyncExecutionResult, ctx: BackgroundSyncSuccessContext) => void;
   onError?: (err: string) => void;
 }
 
@@ -105,11 +112,32 @@ class BackgroundSyncQueueManager {
     return this.tasks.filter((t) => t.status === 'queued' || t.status === 'syncing').length;
   }
 
+  public hasPendingForScope(scope: string): boolean {
+    if (!scope) return this.getPendingCount() > 0;
+    return this.tasks.some(
+      (t) => (t.status === 'queued' || t.status === 'syncing') && t.scope === scope
+    );
+  }
+
+  public hasPendingForAction(action: string): boolean {
+    return this.tasks.some(
+      (t) => (t.status === 'queued' || t.status === 'syncing') && t.action === action
+    );
+  }
+
+  public hasPendingForDedupeKey(dedupeKey: string): boolean {
+    if (!dedupeKey) return false;
+    return this.tasks.some(
+      (t) => (t.status === 'queued' || t.status === 'syncing') && t.dedupeKey === dedupeKey
+    );
+  }
+
   public getState(): BackgroundSyncState {
     const publicTasks: BackgroundSyncTask[] = this.tasks.map((t) => ({
       id: t.id,
       label: t.label,
       action: t.action,
+      scope: t.scope,
       dedupeKey: t.dedupeKey,
       status: t.status,
       error: t.error,
@@ -180,9 +208,10 @@ class BackgroundSyncQueueManager {
   public enqueue(params: {
     label: string;
     action: string;
+    scope?: string;
     dedupeKey?: string;
     executor: () => Promise<BackgroundSyncExecutionResult>;
-    onSuccess?: (res: BackgroundSyncExecutionResult) => void;
+    onSuccess?: (res: BackgroundSyncExecutionResult, ctx: BackgroundSyncSuccessContext) => void;
     onError?: (err: string) => void;
   }): string {
     const cleanLabel = String(params.label || 'Perubahan data').trim();
@@ -195,6 +224,7 @@ class BackgroundSyncQueueManager {
       );
       if (existingQueued) {
         existingQueued.label = cleanLabel;
+        existingQueued.scope = params.scope ?? existingQueued.scope;
         existingQueued.executor = params.executor;
         existingQueued.onSuccess = params.onSuccess;
         existingQueued.onError = params.onError;
@@ -213,6 +243,7 @@ class BackgroundSyncQueueManager {
       id,
       label: cleanLabel,
       action: params.action,
+      scope: params.scope,
       dedupeKey: params.dedupeKey,
       status: 'queued',
       attempts: 0,
@@ -342,7 +373,18 @@ class BackgroundSyncQueueManager {
 
           if (nextTask.onSuccess) {
             try {
-              nextTask.onSuccess(res);
+              const hasMorePending = this.tasks.some((t) => t.status === 'queued');
+              const hasMorePendingInScope = nextTask.scope
+                ? this.tasks.some((t) => t.status === 'queued' && t.scope === nextTask.scope)
+                : hasMorePending;
+              const hasMorePendingSameAction = this.tasks.some(
+                (t) => t.status === 'queued' && t.action === nextTask.action
+              );
+              nextTask.onSuccess(res, {
+                hasMorePending,
+                hasMorePendingInScope,
+                hasMorePendingSameAction,
+              });
             } catch {
               // ignore callback error
             }
@@ -367,6 +409,7 @@ class BackgroundSyncQueueManager {
               id: nextTask.id,
               label: nextTask.label,
               action: nextTask.action,
+              scope: nextTask.scope,
               dedupeKey: nextTask.dedupeKey,
               status: nextTask.status,
               error: nextTask.error,

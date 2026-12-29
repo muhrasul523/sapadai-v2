@@ -12,12 +12,15 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  AlertTriangle,
   Award,
   BarChart3,
   Building2,
   Calendar,
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Database,
   Download,
   Eye,
   HeartHandshake,
@@ -25,8 +28,10 @@ import {
   MapPin,
   RefreshCw,
   Search,
+  Settings2,
   TrendingDown,
   TrendingUp,
+  UserCheck,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -46,6 +51,8 @@ import {
 } from '../services/wilayahService';
 import type {
   AuthRole,
+  DpwDpdMasterConfig,
+  DpwDpdMasterSyncData,
   KafalahPenyaluranItem,
   KafalahRecord,
   KafalahTanggunganRule,
@@ -60,8 +67,12 @@ import type {
 import {
   computeDpwDpdAggregation,
   formatShortYmLabel,
+  getPlacementCategoryLabel,
+  getSubRegionTypeLabel,
   type DpwDpdDaiDetailRow,
   type DpwDpdRegionSummary,
+  type PlacementCategory,
+  type SubRegionType,
 } from '../utils/dpwDpdAggregation';
 import { formatNumberId, formatRupiah } from '../utils/formatters';
 import { getGenderTerms } from '../utils/genderLabels';
@@ -91,8 +102,13 @@ interface RekapDpwDpdModuleProps {
   kafalahRecords: KafalahRecord[];
   disbursements: KafalahPenyaluranItem[];
   quotaCutiSemester: number;
+  dpwDpdMaster?: DpwDpdMasterSyncData | null;
   isLoading?: boolean;
   onRefresh?: () => Promise<void>;
+  onSyncDpwDpdMaster?: (force?: boolean) => Promise<void>;
+  onSaveDpwDpdMasterConfig?: (
+    config: Partial<DpwDpdMasterConfig>
+  ) => Promise<{ ok: boolean; error?: string }>;
   onToast: (msg: string) => void;
 }
 
@@ -108,6 +124,79 @@ function formatCompactRp(value: number): string {
     return `${Math.round(value / 1_000)} rb`;
   }
   return formatNumberId(value);
+}
+
+function formatDpwPlacementBreakdown(row: DpwDpdRegionSummary, daiLabel: string): string {
+  const parts: string[] = [`${formatNumberId(row.jumlahDpd)} DPD`];
+  if (row.jumlahNonDpd > 0) {
+    parts.push(`${formatNumberId(row.jumlahNonDpd)} Non DPD`);
+  }
+  if (row.jumlahDaiDpw > 0) {
+    parts.push(`${formatNumberId(row.jumlahDaiDpw)} ${daiLabel} di DPW`);
+  }
+  if (row.jumlahDaiNonDpw > 0) {
+    parts.push(`${formatNumberId(row.jumlahDaiNonDpw)} ${daiLabel} di Non DPW`);
+  }
+  if (row.jumlahDaiUnitLain > 0) {
+    parts.push(`${formatNumberId(row.jumlahDaiUnitLain)} Unit Lain`);
+  }
+  return parts.join(' • ');
+}
+
+function formatSyncTimestamp(iso?: string): string {
+  if (!iso) return 'Belum pernah';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  try {
+    return d.toLocaleString('id-ID', {
+      day: '2-digit',
+      month: 'short',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return iso;
+  }
+}
+
+function getPlacementBadgeStyle(category: PlacementCategory | SubRegionType): {
+  bg: string;
+  color: string;
+  border: string;
+} {
+  if (category === 'dpd') {
+    return {
+      bg: 'rgba(16, 185, 129, 0.12)',
+      color: '#047857',
+      border: 'rgba(16, 185, 129, 0.28)',
+    };
+  }
+  if (category === 'non_dpd') {
+    return {
+      bg: 'rgba(245, 158, 11, 0.14)',
+      color: '#b45309',
+      border: 'rgba(245, 158, 11, 0.34)',
+    };
+  }
+  if (category === 'dpw' || category === 'dpw_direct') {
+    return {
+      bg: 'rgba(37, 99, 235, 0.12)',
+      color: '#1d4ed8',
+      border: 'rgba(37, 99, 235, 0.28)',
+    };
+  }
+  if (category === 'non_dpw' || category === 'non_dpw_direct') {
+    return {
+      bg: 'rgba(225, 29, 72, 0.11)',
+      color: '#be123c',
+      border: 'rgba(225, 29, 72, 0.28)',
+    };
+  }
+  return {
+    bg: 'rgba(100, 116, 139, 0.13)',
+    color: 'var(--text-secondary)',
+    border: 'rgba(100, 116, 139, 0.26)',
+  };
 }
 
 function DeltaBadge({
@@ -159,8 +248,11 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
   kafalahRecords,
   disbursements,
   quotaCutiSemester,
+  dpwDpdMaster = null,
   isLoading = false,
   onRefresh,
+  onSyncDpwDpdMaster,
+  onSaveDpwDpdMasterConfig,
   onToast,
 }) => {
   const isSuperAdmin = role === 'super_admin';
@@ -258,6 +350,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
   const [onlyWithTanggungan, setOnlyWithTanggungan] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [dpdProvinceFilter, setDpdProvinceFilter] = useState<string>('ALL');
+  const [dpdPlacementTypeFilter, setDpdPlacementTypeFilter] = useState<'ALL' | SubRegionType>('ALL');
   const [refreshing, setRefreshing] = useState(false);
 
   // Sort states
@@ -280,9 +373,77 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
   } | null>(null);
   const [modalSearch, setModalSearch] = useState('');
   const [modalDaiFilter, setModalDaiFilter] = useState<
-    'ALL' | 'AKTIF' | 'NONAKTIF' | 'TERTANGGUNG' | 'MELAPOR'
+    'ALL' | 'AKTIF' | 'NONAKTIF' | 'TERTANGGUNG' | 'MELAPOR' | 'DPD' | 'NON_DPD' | 'DPW' | 'NON_DPW' | 'LAINNYA'
   >('ALL');
   const [expandedDaiIds, setExpandedDaiIds] = useState<Record<string, boolean>>({});
+
+  // Master Spreadsheet sync state
+  const [syncingMaster, setSyncingMaster] = useState(false);
+  const [masterConfigOpen, setMasterConfigOpen] = useState(false);
+  const [masterSaving, setMasterSaving] = useState(false);
+  const [cfgEnabled, setCfgEnabled] = useState(true);
+  const [cfgSpreadsheetId, setCfgSpreadsheetId] = useState('1Stw9GsN1wmwq4KZuyZHH24NhiOcqrrZGpXx9n1lV6Hw');
+  const [cfgDpwSheetName, setCfgDpwSheetName] = useState('DPW');
+  const [cfgDpdSheetName, setCfgDpdSheetName] = useState('DPD');
+  const [cfgCacheMinutes, setCfgCacheMinutes] = useState(5);
+
+  const openMasterConfigModal = () => {
+    const cur = dpwDpdMaster?.config;
+    setCfgEnabled(cur ? cur.enabled !== false : true);
+    setCfgSpreadsheetId(cur?.spreadsheetId || '1Stw9GsN1wmwq4KZuyZHH24NhiOcqrrZGpXx9n1lV6Hw');
+    setCfgDpwSheetName(cur?.dpwSheetName || 'DPW');
+    setCfgDpdSheetName(cur?.dpdSheetName || 'DPD');
+    setCfgCacheMinutes(Math.max(1, Math.round((cur?.cacheTtlSeconds || 300) / 60)));
+    setMasterConfigOpen(true);
+  };
+
+  const handleSyncMasterNow = async () => {
+    if (!onSyncDpwDpdMaster || syncingMaster) return;
+    setSyncingMaster(true);
+    try {
+      await onSyncDpwDpdMaster(true);
+    } finally {
+      setSyncingMaster(false);
+    }
+  };
+
+  const handleSaveMasterConfig = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!onSaveDpwDpdMasterConfig || masterSaving) return;
+    setMasterSaving(true);
+    try {
+      const res = await onSaveDpwDpdMasterConfig({
+        enabled: cfgEnabled,
+        spreadsheetId: cfgSpreadsheetId.trim(),
+        dpwSheetName: cfgDpwSheetName.trim() || 'DPW',
+        dpdSheetName: cfgDpdSheetName.trim() || 'DPD',
+        cacheTtlSeconds: Math.max(1, Math.min(60, Number(cfgCacheMinutes) || 5)) * 60,
+      });
+      if (res.ok) {
+        setMasterConfigOpen(false);
+      } else if (res.error) {
+        onToast(res.error);
+      }
+    } finally {
+      setMasterSaving(false);
+    }
+  };
+
+  const masterStats = useMemo(() => {
+    const dpwList = dpwDpdMaster?.dpwList || [];
+    const dpdList = dpwDpdMaster?.dpdList || [];
+    return {
+      hasData: dpwList.length > 0 || dpdList.length > 0,
+      enabled: dpwDpdMaster?.config?.enabled !== false,
+      dpwTotal: dpwList.length,
+      dpwFormed: dpwList.filter((x) => x.isFormed).length,
+      dpdTotal: dpdList.length,
+      dpdFormed: dpdList.filter((x) => x.isFormed).length,
+      syncedAt: dpwDpdMaster?.syncedAt || '',
+      source: dpwDpdMaster?.source || '',
+      syncError: dpwDpdMaster?.syncError || '',
+    };
+  }, [dpwDpdMaster]);
 
   // Rentang bulan tren berakhir di bulan terpilih
   const trendMonthsAsc = useMemo(() => {
@@ -319,6 +480,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         disbursements,
         quotaCutiSemester,
         verifiedOnly: reportScope === 'VERIFIED',
+        dpwDpdMaster,
       }),
     [
       filteredUsers,
@@ -334,6 +496,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
       disbursements,
       quotaCutiSemester,
       reportScope,
+      dpwDpdMaster,
     ]
   );
 
@@ -383,28 +546,45 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
 
   const kabupatenCodeMap = useMemo(() => buildKabupatenCodeMap(scopedUsers), [scopedUsers]);
 
-  // Filter & Sort DPD
+  // Filter & Sort DPD / Sub-Penempatan
   const filteredDpdRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     const list = aggregation.dpdRows.filter((row) => {
       if (dpdProvinceFilter !== 'ALL' && row.provinsi !== dpdProvinceFilter) return false;
+      if (dpdPlacementTypeFilter !== 'ALL' && (row.subRegionType || 'dpd') !== dpdPlacementTypeFilter) {
+        return false;
+      }
       if (onlyWithTanggungan && row.totalTanggunganDpwDpd <= 0) return false;
       if (!q) return true;
       return (
+        row.displayName.toLowerCase().includes(q) ||
         row.kabupaten.toLowerCase().includes(q) ||
         row.provinsi.toLowerCase().includes(q) ||
+        getSubRegionTypeLabel(row.subRegionType).toLowerCase().includes(q) ||
         row.pihakPenanggungSummary.some((p) => p.nama.toLowerCase().includes(q)) ||
         row.daiList.some(
-          (d) => d.namaDai.toLowerCase().includes(q) || d.daiId.toLowerCase().includes(q)
+          (d) =>
+            d.namaDai.toLowerCase().includes(q) ||
+            d.daiId.toLowerCase().includes(q) ||
+            d.unitPenempatan.toLowerCase().includes(q)
         )
       );
     });
+
+    const subOrder: Record<SubRegionType, number> = {
+      dpd: 0,
+      non_dpd: 1,
+      dpw_direct: 2,
+      non_dpw_direct: 3,
+      unit_lain: 4,
+    };
 
     const dir = dpdSort.dir === 'asc' ? 1 : -1;
     return [...list].sort((a, b) => {
       switch (dpdSort.key) {
         case 'kabupaten':
           return (
+            (subOrder[a.subRegionType || 'dpd'] - subOrder[b.subRegionType || 'dpd']) ||
             compareKabupatenByCode(a.kabupaten, b.kabupaten, {
               provA: a.provinsi,
               provB: b.provinsi,
@@ -414,6 +594,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         case 'provinsi':
           return (
             compareProvinsiByCode(a.provinsi, b.provinsi) * dir ||
+            (subOrder[a.subRegionType || 'dpd'] - subOrder[b.subRegionType || 'dpd']) ||
             compareKabupatenByCode(a.kabupaten, b.kabupaten, {
               provA: a.provinsi,
               provB: b.provinsi,
@@ -436,9 +617,22 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
           return compareProvinsiByCode(a.provinsi, b.provinsi) * dir;
       }
     });
-  }, [aggregation.dpdRows, dpdProvinceFilter, onlyWithTanggungan, searchQuery, dpdSort, kabupatenCodeMap]);
+  }, [
+    aggregation.dpdRows,
+    dpdProvinceFilter,
+    dpdPlacementTypeFilter,
+    onlyWithTanggungan,
+    searchQuery,
+    dpdSort,
+    kabupatenCodeMap,
+  ]);
 
-  // Grouped DPD per Provinsi
+  const filteredDpdOnlyCount = useMemo(
+    () => filteredDpdRows.filter((r) => (r.subRegionType || 'dpd') === 'dpd').length,
+    [filteredDpdRows]
+  );
+
+  // Grouped DPD & Penempatan per Provinsi
   const groupedDpdByProvince = useMemo(() => {
     const map = new Map<
       string,
@@ -446,19 +640,35 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         provinsi: string;
         dpwSummary: DpwDpdRegionSummary | null;
         dpdList: DpwDpdRegionSummary[];
+        dpdCount: number;
+        nonDpdCount: number;
+        dpwDirectDaiCount: number;
+        nonDpwDirectDaiCount: number;
+        unitLainCount: number;
       }
     >();
     const dpwLookup = new Map(aggregation.dpwRows.map((d) => [d.provinsi, d]));
 
     filteredDpdRows.forEach((dpd) => {
+      const subType = dpd.subRegionType || 'dpd';
       const existing = map.get(dpd.provinsi);
       if (existing) {
         existing.dpdList.push(dpd);
+        if (subType === 'dpd') existing.dpdCount += 1;
+        else if (subType === 'non_dpd') existing.nonDpdCount += 1;
+        else if (subType === 'dpw_direct') existing.dpwDirectDaiCount += dpd.totalDai;
+        else if (subType === 'non_dpw_direct') existing.nonDpwDirectDaiCount += dpd.totalDai;
+        else existing.unitLainCount += 1;
       } else {
         map.set(dpd.provinsi, {
           provinsi: dpd.provinsi,
           dpwSummary: dpwLookup.get(dpd.provinsi) || null,
           dpdList: [dpd],
+          dpdCount: subType === 'dpd' ? 1 : 0,
+          nonDpdCount: subType === 'non_dpd' ? 1 : 0,
+          dpwDirectDaiCount: subType === 'dpw_direct' ? dpd.totalDai : 0,
+          nonDpwDirectDaiCount: subType === 'non_dpw_direct' ? dpd.totalDai : 0,
+          unitLainCount: subType === 'unit_lain' ? 1 : 0,
         });
       }
     });
@@ -477,17 +687,39 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
   });
   const dpdFlatPagination = useTablePagination(filteredDpdRows, {
     defaultPageSize: 20,
-    resetDeps: [effectiveSelectedYm, searchQuery, statusKeaktifanFilter, genderFilter, dpdProvinceFilter, onlyWithTanggungan, dpdSort.key, dpdSort.dir],
+    resetDeps: [
+      effectiveSelectedYm,
+      searchQuery,
+      statusKeaktifanFilter,
+      genderFilter,
+      dpdProvinceFilter,
+      dpdPlacementTypeFilter,
+      onlyWithTanggungan,
+      dpdSort.key,
+      dpdSort.dir,
+    ],
   });
   const dpdGroupPagination = useTablePagination(groupedDpdByProvince, {
     defaultPageSize: 10,
-    resetDeps: [effectiveSelectedYm, searchQuery, statusKeaktifanFilter, genderFilter, dpdProvinceFilter, onlyWithTanggungan],
+    resetDeps: [
+      effectiveSelectedYm,
+      searchQuery,
+      statusKeaktifanFilter,
+      genderFilter,
+      dpdProvinceFilter,
+      dpdPlacementTypeFilter,
+      onlyWithTanggungan,
+    ],
   });
 
   const provinceOptions = useMemo(
     () =>
       aggregation.dpwRows
-        .map((r) => ({ value: r.provinsi, label: `${r.provinsi} (${r.jumlahDpd} DPD)`, count: r.daiAktif }))
+        .map((r) => ({
+          value: r.provinsi,
+          label: `${r.provinsi} (${r.jumlahDpd} DPD${r.jumlahNonDpd > 0 ? `, ${r.jumlahNonDpd} Non DPD` : ''})`,
+          count: r.daiAktif,
+        }))
         .sort((a, b) => compareProvinsiByCode(a.value, b.value)),
     [aggregation.dpwRows]
   );
@@ -568,6 +800,24 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         placement: 'inline',
         minWidthClass: 'min-w-[190px]',
       });
+      fields.push({
+        type: 'select',
+        id: 'filter_jenis_penempatan_dpd',
+        label: 'Jenis Penempatan',
+        value: dpdPlacementTypeFilter,
+        defaultValue: 'ALL',
+        options: [
+          { value: 'ALL', label: 'Semua Penempatan' },
+          { value: 'dpd', label: 'DPD Resmi Saja' },
+          { value: 'non_dpd', label: 'Non DPD (Belum Terbentuk)' },
+          { value: 'dpw_direct', label: 'Langsung DPW' },
+          { value: 'non_dpw_direct', label: 'Langsung Non DPW' },
+          { value: 'unit_lain', label: 'Unit Lainnya' },
+        ],
+        onChange: (val) => setDpdPlacementTypeFilter(val as 'ALL' | SubRegionType),
+        placement: 'inline',
+        minWidthClass: 'min-w-[165px]',
+      });
     }
 
     if (isSuperAdmin) {
@@ -607,6 +857,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
     trendRange,
     activeTab,
     dpdProvinceFilter,
+    dpdPlacementTypeFilter,
     provinceOptions,
     isSuperAdmin,
     genderFilter,
@@ -655,7 +906,16 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         const base: Record<string, string | number> = {
           No: idx + 1,
           'DPW / Provinsi': r.provinsi,
+          'Status DPW': r.isDpwFormed ? 'DPW Terbentuk' : 'Non DPW',
+          'Ketua DPW': r.pengurusInfo?.namaKetua || '-',
+          'Sekretaris DPW': r.pengurusInfo?.namaSekretaris || '-',
           'Jumlah DPD': r.jumlahDpd,
+          'Jumlah Non DPD': r.jumlahNonDpd,
+          'Dai di DPD': r.jumlahDaiDpd,
+          'Dai di Non DPD': r.jumlahDaiNonDpd,
+          'Dai di DPW': r.jumlahDaiDpw,
+          'Dai di Non DPW': r.jumlahDaiNonDpw,
+          'Dai di Unit Lain': r.jumlahDaiUnitLain,
           'Total Dai': r.totalDai,
           'Dai Aktif': r.daiAktif,
           'Dai Nonaktif': r.daiNonAktif,
@@ -682,7 +942,8 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         const base: Record<string, string | number> = {
           No: idx + 1,
           'DPW / Provinsi': r.provinsi,
-          'DPD / Kabupaten-Kota': r.kabupaten,
+          'Kategori Penempatan': getSubRegionTypeLabel(r.subRegionType),
+          'DPD / Wilayah Penempatan': r.displayName,
           'Total Dai': r.totalDai,
           'Dai Aktif': r.daiAktif,
           'Dai Nonaktif': r.daiNonAktif,
@@ -739,7 +1000,8 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
           'Nama Lengkap': d.namaDai,
           'L/P': d.gender,
           'Provinsi (DPW)': d.provinsi,
-          'Kabupaten/Kota (DPD)': d.kabupaten,
+          'Kategori Penempatan': getPlacementCategoryLabel(d.placementCategory),
+          'Kabupaten/Kota / Lokasi': d.penempatanLabel,
           'Unit Penempatan': d.unitPenempatan || '-',
           'Status Keaktifan': d.statusKeaktifan,
           'Status Laporan': d.calc.hasReport ? d.calc.verifikasiStatus : 'Belum Melapor',
@@ -811,12 +1073,19 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
       if (modalDaiFilter === 'NONAKTIF' && d.isAktif) return false;
       if (modalDaiFilter === 'TERTANGGUNG' && d.tanggunganDpwDpdRp <= 0 && !d.isFullTanggungan) return false;
       if (modalDaiFilter === 'MELAPOR' && !d.calc.hasReport) return false;
+      if (modalDaiFilter === 'DPD' && d.placementCategory !== 'dpd') return false;
+      if (modalDaiFilter === 'NON_DPD' && d.placementCategory !== 'non_dpd') return false;
+      if (modalDaiFilter === 'DPW' && d.placementCategory !== 'dpw') return false;
+      if (modalDaiFilter === 'NON_DPW' && d.placementCategory !== 'non_dpw') return false;
+      if (modalDaiFilter === 'LAINNYA' && d.placementCategory !== 'lainnya') return false;
       if (!q) return true;
       return (
         d.namaDai.toLowerCase().includes(q) ||
         d.daiId.toLowerCase().includes(q) ||
         d.kabupaten.toLowerCase().includes(q) ||
+        d.penempatanLabel.toLowerCase().includes(q) ||
         d.unitPenempatan.toLowerCase().includes(q) ||
+        getPlacementCategoryLabel(d.placementCategory).toLowerCase().includes(q) ||
         d.tanggunganPihakLainNames.some((n) => n.toLowerCase().includes(q))
       );
     });
@@ -827,6 +1096,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
     setStatusKeaktifanFilter('AKTIF');
     setGenderFilter('ALL');
     setDpdProvinceFilter('ALL');
+    setDpdPlacementTypeFilter('ALL');
     setOnlyWithTanggungan(false);
     setReportScope('VERIFIED');
     setTrendRange('6');
@@ -834,48 +1104,84 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
     setSelectedYm(defaultReportYm);
   };
 
-  const renderRegionRowCells = (row: DpwDpdRegionSummary, showProvinceSub = false) => (
-    <>
-      <td className="px-3 py-3 align-top">
-        <div className="flex items-start gap-2">
-          <div
-            className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
-            style={{
-              backgroundColor: 'var(--accent-soft)',
-              color: 'var(--accent-primary)',
-            }}
-          >
-            {row.regionType === 'dpw' ? (
-              <Building2 className="h-4 w-4" />
-            ) : (
-              <MapPin className="h-4 w-4" />
-            )}
-          </div>
-          <div className="min-w-0">
-            <div className="text-xs sm:text-sm font-bold leading-snug" style={{ color: 'var(--text-primary)' }}>
-              {row.displayName}
-            </div>
-            <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
-              {row.regionType === 'dpw' ? (
-                <span>{formatNumberId(row.jumlahDpd)} DPD / Kab-Kota</span>
-              ) : showProvinceSub ? (
-                <span>DPW {row.provinsi}</span>
-              ) : null}
-              {row.pihakPenanggungSummary.length > 0 && (
-                <span
-                  className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold"
-                  style={{
-                    backgroundColor: 'var(--bg-surface-muted)',
-                    color: 'var(--text-secondary)',
-                  }}
-                >
-                  {row.pihakPenanggungSummary.length} pihak penanggung
-                </span>
+  const renderRegionRowCells = (row: DpwDpdRegionSummary, showProvinceSub = false) => {
+    const subBadgeStyle =
+      row.regionType === 'dpd' && row.subRegionType
+        ? getPlacementBadgeStyle(row.subRegionType)
+        : row.regionType === 'dpw' && !row.isDpwFormed
+          ? getPlacementBadgeStyle('non_dpw')
+          : null;
+    return (
+      <>
+        <td className="px-3 py-3 align-top">
+          <div className="flex items-start gap-2">
+            <div
+              className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg"
+              style={{
+                backgroundColor: subBadgeStyle ? subBadgeStyle.bg : 'var(--accent-soft)',
+                color: subBadgeStyle ? subBadgeStyle.color : 'var(--accent-primary)',
+              }}
+            >
+              {row.regionType === 'dpw' ||
+              row.subRegionType === 'dpw_direct' ||
+              row.subRegionType === 'non_dpw_direct' ? (
+                <Building2 className="h-4 w-4" />
+              ) : (
+                <MapPin className="h-4 w-4" />
               )}
             </div>
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-xs sm:text-sm font-bold leading-snug" style={{ color: 'var(--text-primary)' }}>
+                  {row.displayName}
+                </span>
+                {row.regionType === 'dpw' && !row.isDpwFormed && subBadgeStyle && (
+                  <span
+                    className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold border"
+                    style={{
+                      backgroundColor: subBadgeStyle.bg,
+                      color: subBadgeStyle.color,
+                      borderColor: subBadgeStyle.border,
+                    }}
+                    title="Belum terbentuk DPW resmi berdasarkan database master DPW/DPD"
+                  >
+                    Non DPW
+                  </span>
+                )}
+                {row.regionType === 'dpd' && row.subRegionType && subBadgeStyle && (
+                  <span
+                    className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold border"
+                    style={{
+                      backgroundColor: subBadgeStyle.bg,
+                      color: subBadgeStyle.color,
+                      borderColor: subBadgeStyle.border,
+                    }}
+                  >
+                    {getSubRegionTypeLabel(row.subRegionType)}
+                  </span>
+                )}
+              </div>
+              <div className="text-[11px] mt-0.5 flex flex-wrap items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
+                {row.regionType === 'dpw' ? (
+                  <span>{formatDpwPlacementBreakdown(row, terms.dai)}</span>
+                ) : showProvinceSub ? (
+                  <span>{row.isDpwFormed ? `DPW ${row.provinsi}` : `Non DPW ${row.provinsi}`}</span>
+                ) : null}
+                {row.pihakPenanggungSummary.length > 0 && (
+                  <span
+                    className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-semibold"
+                    style={{
+                      backgroundColor: 'var(--bg-surface-muted)',
+                      color: 'var(--text-secondary)',
+                    }}
+                  >
+                    {row.pihakPenanggungSummary.length} pihak penanggung
+                  </span>
+                )}
+              </div>
+            </div>
           </div>
-        </div>
-      </td>
+        </td>
 
       <td className="px-3 py-3 align-top text-center">
         <div className="text-sm font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
@@ -973,12 +1279,13 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         </div>
       </td>
     </>
-  );
+    );
+  };
 
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* Header */}
-      <div className="surface-card p-4 sm:p-5">
+      <div className="surface-card p-4 sm:p-5 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           <div className="flex items-start gap-3 min-w-0">
             <div
@@ -1013,6 +1320,29 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
           </div>
 
           <div className="flex flex-wrap items-center gap-2 shrink-0">
+            {onSyncDpwDpdMaster && (
+              <button
+                type="button"
+                onClick={handleSyncMasterNow}
+                disabled={syncingMaster || isLoading}
+                className="btn-secondary text-xs py-2 px-3 disabled:opacity-60"
+                title="Ambil ulang status terbaru DPW / Non DPW & DPD / Non DPD langsung dari Spreadsheet sumber"
+              >
+                <Database className={`h-3.5 w-3.5 ${syncingMaster ? 'animate-pulse' : ''}`} />
+                <span>{syncingMaster ? 'Menyinkronkan...' : 'Sinkron DB DPW/DPD'}</span>
+              </button>
+            )}
+            {isSuperAdmin && onSaveDpwDpdMasterConfig && (
+              <button
+                type="button"
+                onClick={openMasterConfigModal}
+                className="btn-secondary text-xs py-2 px-3"
+                title="Atur ID Spreadsheet & nama tab master DPW/DPD"
+              >
+                <Settings2 className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Sumber Sheet</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleExportAllExcel}
@@ -1034,6 +1364,65 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
             )}
           </div>
         </div>
+
+        {/* Status Sinkronisasi Realtime DB DPW/DPD */}
+        <div
+          className="pt-2.5 border-t flex flex-wrap items-center justify-between gap-2 text-[11px]"
+          style={{ borderColor: 'var(--border-subtle)' }}
+        >
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {!masterStats.enabled ? (
+              <span className="inline-flex items-center gap-1.5 font-semibold" style={{ color: 'var(--text-muted)' }}>
+                <AlertTriangle className="h-3.5 w-3.5 text-amber-500" />
+                <span>Sinkronisasi Spreadsheet DB DPW/DPD sedang dinonaktifkan.</span>
+              </span>
+            ) : masterStats.hasData ? (
+              <>
+                <span
+                  className="inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 font-bold"
+                  style={{
+                    backgroundColor: 'rgba(16, 185, 129, 0.12)',
+                    color: '#047857',
+                  }}
+                >
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  <span>Sinkron DB DPW/DPD Aktif</span>
+                </span>
+                <span style={{ color: 'var(--text-secondary)' }}>
+                  Master:{' '}
+                  <strong>
+                    {formatNumberId(masterStats.dpwFormed)}/{formatNumberId(masterStats.dpwTotal)} DPW
+                  </strong>{' '}
+                  •{' '}
+                  <strong>
+                    {formatNumberId(masterStats.dpdFormed)}/{formatNumberId(masterStats.dpdTotal)} DPD
+                  </strong>{' '}
+                  resmi
+                </span>
+                {masterStats.syncedAt && (
+                  <span style={{ color: 'var(--text-muted)' }}>
+                    · Update: {formatSyncTimestamp(masterStats.syncedAt)}
+                    {masterStats.source === 'backup_sheet' ? ' (cadangan)' : ''}
+                  </span>
+                )}
+              </>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 font-semibold text-amber-700 dark:text-amber-400">
+                <AlertTriangle className="h-3.5 w-3.5 shrink-0" />
+                <span>
+                  {masterStats.syncError
+                    ? `Belum tersinkron ke Spreadsheet DPW/DPD: ${masterStats.syncError}`
+                    : 'Status DPW/Non DPW & DPD/Non DPD siap disinkronkan dari Spreadsheet sumber.'}
+                </span>
+              </span>
+            )}
+          </div>
+          {masterStats.hasData && masterStats.syncError && (
+            <span className="text-[10.5px] font-medium text-amber-700 dark:text-amber-400">
+              Catatan sinkron terakhir: {masterStats.syncError}
+            </span>
+          )}
+        </div>
       </div>
 
       {/* Executive KPI Cards */}
@@ -1045,14 +1434,27 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
             </span>
             <Building2 className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
           </div>
-          <div className="text-xl font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-            {formatNumberId(aggregation.totals.totalDpw)}{' '}
-            <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-              DPW
+          <div className="text-xl font-extrabold tabular-nums flex flex-wrap items-baseline gap-1.5" style={{ color: 'var(--text-primary)' }}>
+            <span>
+              {formatNumberId(aggregation.totals.totalDpw)}{' '}
+              <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                DPW
+              </span>
             </span>
+            {aggregation.totals.totalNonDpw > 0 && (
+              <span className="text-xs font-bold" style={{ color: '#be123c' }}>
+                • {formatNumberId(aggregation.totals.totalNonDpw)} Non DPW
+              </span>
+            )}
           </div>
-          <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-            Tersebar di <strong>{formatNumberId(aggregation.totals.totalDpd)}</strong> DPD / Kab-Kota
+          <div className="text-[11px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+            <strong>{formatNumberId(aggregation.totals.totalDpd)}</strong> DPD resmi
+            {aggregation.totals.totalNonDpd > 0
+              ? ` • ${formatNumberId(aggregation.totals.totalNonDpd)} Non DPD`
+              : ''}
+            {aggregation.totals.totalDaiDpw > 0
+              ? ` • ${formatNumberId(aggregation.totals.totalDaiDpw)} ${terms.dai} di DPW`
+              : ''}
           </div>
         </div>
 
@@ -1389,7 +1791,13 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
               }}
             >
               <MapPin className="h-3.5 w-3.5" />
-              <span>Rekap DPD per Provinsi ({formatNumberId(filteredDpdRows.length)})</span>
+              <span>
+                Rekap DPD &amp; Penempatan ({formatNumberId(filteredDpdOnlyCount)} DPD
+                {filteredDpdRows.length > filteredDpdOnlyCount
+                  ? ` · ${formatNumberId(filteredDpdRows.length)} total`
+                  : ''}
+                )
+              </span>
             </button>
           </div>
 
@@ -1601,8 +2009,19 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
                         )}
                         <Building2 className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
                         <span className="text-sm font-extrabold truncate" style={{ color: 'var(--text-primary)' }}>
-                          DPW {group.provinsi}
+                          {dpw && !dpw.isDpwFormed ? `Non DPW ${group.provinsi}` : `DPW ${group.provinsi}`}
                         </span>
+                        {dpw && !dpw.isDpwFormed && (
+                          <span
+                            className="rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0"
+                            style={{
+                              backgroundColor: 'rgba(225, 29, 72, 0.11)',
+                              color: '#be123c',
+                            }}
+                          >
+                            Belum DPW
+                          </span>
+                        )}
                         <span
                           className="rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0"
                           style={{
@@ -1610,8 +2029,41 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
                             color: 'var(--text-secondary)',
                           }}
                         >
-                          {formatNumberId(group.dpdList.length)} DPD
+                          {formatNumberId(group.dpdCount)} DPD
                         </span>
+                        {group.nonDpdCount > 0 && (
+                          <span
+                            className="rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0"
+                            style={{
+                              backgroundColor: 'rgba(245, 158, 11, 0.14)',
+                              color: '#b45309',
+                            }}
+                          >
+                            {formatNumberId(group.nonDpdCount)} Non DPD
+                          </span>
+                        )}
+                        {group.dpwDirectDaiCount > 0 && (
+                          <span
+                            className="rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0"
+                            style={{
+                              backgroundColor: 'rgba(37, 99, 235, 0.12)',
+                              color: '#1d4ed8',
+                            }}
+                          >
+                            {formatNumberId(group.dpwDirectDaiCount)} {terms.dai} di DPW
+                          </span>
+                        )}
+                        {group.nonDpwDirectDaiCount > 0 && (
+                          <span
+                            className="rounded-md px-2 py-0.5 text-[10px] font-bold shrink-0"
+                            style={{
+                              backgroundColor: 'rgba(225, 29, 72, 0.11)',
+                              color: '#be123c',
+                            }}
+                          >
+                            {formatNumberId(group.nonDpwDirectDaiCount)} {terms.dai} di Non DPW
+                          </span>
+                        )}
                       </button>
 
                       {dpw && (
@@ -1814,8 +2266,17 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
             <div className="flex items-center gap-2 flex-wrap">
               <span>
                 {detailState.region.regionType === 'dpw'
-                  ? `Rincian DPW ${detailState.region.provinsi}`
-                  : `Rincian DPD ${detailState.region.kabupaten}`}
+                  ? detailState.region.isDpwFormed
+                    ? `Rincian DPW ${detailState.region.provinsi}`
+                    : `Rincian Non DPW ${detailState.region.provinsi}`
+                  : detailState.region.subRegionType === 'dpw_direct' ||
+                      detailState.region.subRegionType === 'non_dpw_direct'
+                    ? `Rincian ${detailState.region.displayName}`
+                    : detailState.region.subRegionType === 'non_dpd'
+                      ? `Rincian Non DPD ${detailState.region.displayName}`
+                      : detailState.region.subRegionType === 'unit_lain'
+                        ? `Rincian Unit ${detailState.region.displayName}`
+                        : `Rincian DPD ${detailState.region.kabupaten}`}
               </span>
               <span
                 className="rounded-lg px-2 py-0.5 text-[11px] font-bold"
@@ -1832,8 +2293,8 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
         subtitle={
           detailState
             ? detailState.region.regionType === 'dpw'
-              ? `${formatNumberId(detailState.region.jumlahDpd)} DPD • ${formatNumberId(detailState.region.daiAktif)} aktif dari ${formatNumberId(detailState.region.totalDai)} ${terms.daiLong}`
-              : `Provinsi / DPW ${detailState.region.provinsi} • ${formatNumberId(detailState.region.daiAktif)} aktif dari ${formatNumberId(detailState.region.totalDai)} ${terms.daiLong}`
+              ? `${formatDpwPlacementBreakdown(detailState.region, terms.dai)} • ${formatNumberId(detailState.region.daiAktif)} aktif dari ${formatNumberId(detailState.region.totalDai)} ${terms.daiLong}`
+              : `${getSubRegionTypeLabel(detailState.region.subRegionType)} • Provinsi ${detailState.region.provinsi} • ${formatNumberId(detailState.region.daiAktif)} aktif dari ${formatNumberId(detailState.region.totalDai)} ${terms.daiLong}`
             : undefined
         }
         headerExtra={
@@ -1947,6 +2408,47 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
               </div>
             </div>
 
+            {/* Info Pengurus Wilayah/Daerah dari DB DPW/DPD (jika tersedia) */}
+            {detailState.region.pengurusInfo &&
+              (detailState.region.pengurusInfo.namaKetua ||
+                detailState.region.pengurusInfo.namaSekretaris) && (
+                <div
+                  className="rounded-xl p-3 border flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px]"
+                  style={{
+                    backgroundColor: 'var(--bg-surface-muted)',
+                    borderColor: 'var(--border-subtle)',
+                  }}
+                >
+                  <span
+                    className="inline-flex items-center gap-1.5 font-bold"
+                    style={{ color: 'var(--accent-primary)' }}
+                  >
+                    <UserCheck className="h-3.5 w-3.5" />
+                    <span>Pengurus (DB DPW/DPD):</span>
+                  </span>
+                  {detailState.region.pengurusInfo.namaKetua && (
+                    <span style={{ color: 'var(--text-primary)' }}>
+                      Ketua: <strong>{detailState.region.pengurusInfo.namaKetua}</strong>
+                      {detailState.region.pengurusInfo.waKetua ? (
+                        <span className="font-mono-code ml-1" style={{ color: 'var(--text-muted)' }}>
+                          ({detailState.region.pengurusInfo.waKetua})
+                        </span>
+                      ) : null}
+                    </span>
+                  )}
+                  {detailState.region.pengurusInfo.namaSekretaris && (
+                    <span style={{ color: 'var(--text-primary)' }}>
+                      Sekretaris: <strong>{detailState.region.pengurusInfo.namaSekretaris}</strong>
+                      {detailState.region.pengurusInfo.waSekretaris ? (
+                        <span className="font-mono-code ml-1" style={{ color: 'var(--text-muted)' }}>
+                          ({detailState.region.pengurusInfo.waSekretaris})
+                        </span>
+                      ) : null}
+                    </span>
+                  )}
+                </div>
+              )}
+
             {/* Rincian Pihak Penanggung (jika ada) */}
             {detailState.region.pihakPenanggungSummary.length > 0 && (
               <div
@@ -2051,6 +2553,21 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
                         { id: 'NONAKTIF', label: 'Nonaktif' },
                         { id: 'TERTANGGUNG', label: 'Ada Tanggungan' },
                         { id: 'MELAPOR', label: 'Melapor' },
+                        ...(detailState.region.regionType === 'dpw' && detailState.region.jumlahDaiDpd > 0
+                          ? [{ id: 'DPD' as const, label: `DPD (${detailState.region.jumlahDaiDpd})` }]
+                          : []),
+                        ...(detailState.region.regionType === 'dpw' && detailState.region.jumlahDaiNonDpd > 0
+                          ? [{ id: 'NON_DPD' as const, label: `Non DPD (${detailState.region.jumlahDaiNonDpd})` }]
+                          : []),
+                        ...(detailState.region.regionType === 'dpw' && detailState.region.jumlahDaiDpw > 0
+                          ? [{ id: 'DPW' as const, label: `DPW (${detailState.region.jumlahDaiDpw})` }]
+                          : []),
+                        ...(detailState.region.regionType === 'dpw' && detailState.region.jumlahDaiNonDpw > 0
+                          ? [{ id: 'NON_DPW' as const, label: `Non DPW (${detailState.region.jumlahDaiNonDpw})` }]
+                          : []),
+                        ...(detailState.region.regionType === 'dpw' && detailState.region.jumlahDaiUnitLain > 0
+                          ? [{ id: 'LAINNYA' as const, label: `Unit Lain (${detailState.region.jumlahDaiUnitLain})` }]
+                          : []),
                       ] as const
                     ).map((f) => (
                       <button
@@ -2122,8 +2639,33 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
                                   </div>
                                   <div className="text-[10px] mt-0.5 flex flex-wrap items-center gap-1.5" style={{ color: 'var(--text-muted)' }}>
                                     <span className="font-mono-code font-semibold">{d.daiId}</span>
-                                    <span>• {d.kabupaten}</span>
-                                    {d.unitPenempatan ? <span>({d.unitPenempatan})</span> : null}
+                                    <span>• {d.penempatanLabel}</span>
+                                    {(() => {
+                                      const st = getPlacementBadgeStyle(d.placementCategory);
+                                      const badgeText =
+                                        d.placementCategory === 'non_dpd'
+                                          ? 'Non DPD'
+                                          : d.placementCategory === 'non_dpw'
+                                            ? 'Non DPW'
+                                            : d.unitPenempatan || getPlacementCategoryLabel(d.placementCategory);
+                                      return (
+                                        <span
+                                          className="inline-flex items-center rounded px-1.5 py-0.25 text-[9.5px] font-bold border"
+                                          style={{
+                                            backgroundColor: st.bg,
+                                            color: st.color,
+                                            borderColor: st.border,
+                                          }}
+                                          title={
+                                            d.placementCategory === 'non_dpd' || d.placementCategory === 'non_dpw'
+                                              ? `Unit di SAPADAI: ${d.unitPenempatan || '-'} • Status dari DB DPW/DPD: ${getPlacementCategoryLabel(d.placementCategory)}`
+                                              : undefined
+                                          }
+                                        >
+                                          {badgeText}
+                                        </span>
+                                      );
+                                    })()}
                                   </div>
                                 </td>
                                 <td className="px-3 py-2.5 align-top text-center">
@@ -2483,6 +3025,139 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
             )}
           </div>
         )}
+      </AppModal>
+
+      {/* ====================================================================
+          MODAL PENGATURAN SUMBER SPREADSHEET MASTER DPW / DPD (SUPER ADMIN)
+         ==================================================================== */}
+      <AppModal
+        open={masterConfigOpen}
+        onClose={() => !masterSaving && setMasterConfigOpen(false)}
+        maxWidthClass="max-w-xl"
+        title="Sumber Spreadsheet Database DPW & DPD"
+        subtitle="Status terbentuk/belum terbentuk (DPW/Non DPW & DPD/Non DPD) diambil otomatis secara realtime dari spreadsheet ini."
+      >
+        <form onSubmit={handleSaveMasterConfig} className="space-y-4 text-xs">
+          <label
+            className="flex items-start gap-2.5 rounded-xl border p-3 cursor-pointer"
+            style={{
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
+            }}
+          >
+            <input
+              type="checkbox"
+              checked={cfgEnabled}
+              onChange={(e) => setCfgEnabled(e.target.checked)}
+              className="mt-0.5 rounded"
+            />
+            <div>
+              <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                Aktifkan Sinkronisasi Realtime DB DPW &amp; DPD
+              </div>
+              <div className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                Hanya mengatur klasifikasi DPW / Non DPW dan DPD / Non DPD. Unit lain (Pondok, STIBA, WIZ, Eksternal, dll.) tetap berjalan seperti biasa.
+              </div>
+            </div>
+          </label>
+
+          <div>
+            <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+              ID atau URL Google Spreadsheet Sumber
+            </label>
+            <input
+              type="text"
+              value={cfgSpreadsheetId}
+              onChange={(e) => setCfgSpreadsheetId(e.target.value)}
+              placeholder="1Stw9GsN1wmwq4KZuyZHH24NhiOcqrrZGpXx9n1lV6Hw"
+              className="input-field w-full px-3 py-2 font-mono-code text-xs"
+              required
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Nama Tab DPW
+              </label>
+              <input
+                type="text"
+                value={cfgDpwSheetName}
+                onChange={(e) => setCfgDpwSheetName(e.target.value)}
+                placeholder="DPW"
+                className="input-field w-full px-3 py-2 text-xs"
+                required
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Nama Tab DPD
+              </label>
+              <input
+                type="text"
+                value={cfgDpdSheetName}
+                onChange={(e) => setCfgDpdSheetName(e.target.value)}
+                placeholder="DPD"
+                className="input-field w-full px-3 py-2 text-xs"
+                required
+              />
+            </div>
+            <div>
+              <label className="block font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
+                Cache (Menit)
+              </label>
+              <input
+                type="number"
+                min={1}
+                max={60}
+                value={cfgCacheMinutes}
+                onChange={(e) => setCfgCacheMinutes(Number(e.target.value) || 5)}
+                className="input-field w-full px-3 py-2 text-xs tabular-nums"
+              />
+            </div>
+          </div>
+
+          <div
+            className="rounded-xl p-3 border text-[11px] leading-relaxed space-y-1"
+            style={{
+              backgroundColor: 'var(--bg-surface-muted)',
+              borderColor: 'var(--border-subtle)',
+              color: 'var(--text-secondary)',
+            }}
+          >
+            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+              Struktur Kolom yang Dibaca Otomatis:
+            </div>
+            <div>
+              • Tab <strong>DPW</strong>: <code>id</code>, <code>nama provinsi</code>, <code>status</code> (isi <code>dpw</code> = terbentuk, kosong = Non DPW), <code>nama ketua</code>, <code>nama sekretaris</code>.
+            </div>
+            <div>
+              • Tab <strong>DPD</strong>: <code>id</code>, <code>nama kabupaten/kota</code>, <code>nama provinsi</code>, <code>stat</code> (isi <code>dpd</code> = terbentuk, kosong = Non DPD), <code>nama ketua</code>, <code>nama sekretaris</code>.
+            </div>
+            <div style={{ color: 'var(--text-muted)' }}>
+              Pastikan akun Google pemilik Apps Script SAPADAI memiliki minimal akses <strong>Lihat (Viewer)</strong> pada spreadsheet tersebut.
+            </div>
+          </div>
+
+          <div className="flex items-center justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setMasterConfigOpen(false)}
+              disabled={masterSaving}
+              className="btn-secondary text-xs py-2 px-4"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={masterSaving}
+              className="btn-primary text-xs py-2 px-4 disabled:opacity-60"
+            >
+              <Database className={`h-3.5 w-3.5 ${masterSaving ? 'animate-pulse' : ''}`} />
+              <span>{masterSaving ? 'Menyimpan & Menyinkronkan...' : 'Simpan & Sinkronkan'}</span>
+            </button>
+          </div>
+        </form>
       </AppModal>
     </div>
   );

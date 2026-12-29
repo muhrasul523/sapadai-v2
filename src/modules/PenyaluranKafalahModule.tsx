@@ -3627,7 +3627,7 @@ export const PenyaluranKafalahModule: React.FC<PenyaluranKafalahModuleProps> = (
           </div>
 
           <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
-            <div className="max-h-72 overflow-y-auto">
+            <div className="max-h-72 overflow-auto">
               <table className="w-full text-[11px] border-collapse">
                 <thead className="sticky top-0" style={{ backgroundColor: 'var(--bg-surface-muted)' }}>
                   <tr className="border-b" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>

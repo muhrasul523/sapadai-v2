@@ -20,7 +20,18 @@ self.addEventListener('push', function (event) {
       url: data.url || './',
     },
   };
-  event.waitUntil(self.registration.showNotification(title, options));
+  event.waitUntil(
+    self.registration.showNotification(title, options).then(function () {
+      if (self.navigator && typeof self.navigator.setAppBadge === 'function') {
+        return self.registration
+          .getNotifications()
+          .then(function (list) {
+            return self.navigator.setAppBadge(Math.max(1, list.length));
+          })
+          .catch(function () {});
+      }
+    })
+  );
 });
 
 self.addEventListener('notificationclick', function (event) {
@@ -30,25 +41,43 @@ self.addEventListener('notificationclick', function (event) {
   const notificationId = payload.notificationId || '';
 
   event.waitUntil(
-    self.clients
-      .matchAll({ type: 'window', includeUncontrolled: true })
-      .then(function (clientList) {
-        for (let i = 0; i < clientList.length; i++) {
-          const client = clientList[i];
-          if ('focus' in client) {
-            client.focus();
-            client.postMessage({
-              type: 'SAPADAI_PUSH_NAVIGATE',
-              menuKey: menuKey,
-              notificationId: notificationId,
-            });
-            return;
+    Promise.all([
+      self.registration
+        .getNotifications()
+        .then(function (list) {
+          if (self.navigator) {
+            if (list.length === 0 && typeof self.navigator.clearAppBadge === 'function') {
+              return self.navigator.clearAppBadge();
+            }
+            if (list.length > 0 && typeof self.navigator.setAppBadge === 'function') {
+              return self.navigator.setAppBadge(list.length);
+            }
           }
-        }
-        if (self.clients.openWindow) {
-          const targetUrl = './' + (menuKey ? '?menu=' + encodeURIComponent(menuKey) : '');
-          return self.clients.openWindow(targetUrl);
-        }
-      })
+        })
+        .catch(function () {}),
+      self.clients
+        .matchAll({ type: 'window', includeUncontrolled: true })
+        .then(function (clientList) {
+          for (let i = 0; i < clientList.length; i++) {
+            const client = clientList[i];
+            if ('focus' in client) {
+              client.focus();
+              client.postMessage({
+                type: 'SAPADAI_PUSH_NAVIGATE',
+                menuKey: menuKey,
+                notificationId: notificationId,
+              });
+              return;
+            }
+          }
+          if (self.clients.openWindow) {
+            const qs = [];
+            if (menuKey) qs.push('menu=' + encodeURIComponent(menuKey));
+            if (notificationId) qs.push('notifId=' + encodeURIComponent(notificationId));
+            const targetUrl = './' + (qs.length > 0 ? '?' + qs.join('&') : '');
+            return self.clients.openWindow(targetUrl);
+          }
+        }),
+    ])
   );
 });

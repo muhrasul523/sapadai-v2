@@ -1046,10 +1046,18 @@ table th {
     transition: border-color 180ms ease, box-shadow 200ms ease, transform 200ms ease;
   }
 
+  /* Positioned dropdowns/popovers using .surface-card must never be crushed by a narrow relative trigger button */
+  .surface-card.absolute,
+  .surface-card.fixed {
+    max-width: calc(100vw - 1rem);
+  }
+
   .surface-muted {
     background-color: var(--bg-surface-muted);
     border: 1px solid var(--border-subtle);
     border-radius: max(0px, calc(var(--card-radius) - 4px));
+    max-width: 100%;
+    min-width: 0;
   }
 
   .surface-sidebar {

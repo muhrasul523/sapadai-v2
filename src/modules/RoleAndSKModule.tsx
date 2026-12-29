@@ -1031,12 +1031,17 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
         </div>
 
         {/* Personal Placement Summary Card */}
-        <div className="surface-card p-6 space-y-5">
+        <div className="surface-card p-4 sm:p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-            <div className="flex items-center gap-3.5">
-              <SyariAvatar name={currentUser.namaLengkap} gender={currentUser.gender} size="lg" />
-              <div>
-                <h2 className="text-lg font-extrabold" style={{ color: 'var(--text-primary)' }}>
+            <div className="flex items-center gap-3.5 min-w-0">
+              <SyariAvatar
+                name={currentUser.namaLengkap}
+                gender={currentUser.gender}
+                photoUrl={currentUser.profil?.fotoWajahUrl}
+                size="lg"
+              />
+              <div className="min-w-0">
+                <h2 className="text-base sm:text-lg font-extrabold break-words" style={{ color: 'var(--text-primary)' }}>
                   {currentUser.namaLengkap}
                 </h2>
                 <div className="flex flex-wrap items-center gap-2 text-xs mt-0.5" style={{ color: 'var(--text-muted)' }}>
@@ -1663,7 +1668,12 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
                           </td>
                           <td className="py-3.5 px-4 min-w-[230px]">
                             <div className="flex items-start gap-2.5">
-                              <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
+                              <SyariAvatar
+                                name={u.namaLengkap}
+                                gender={u.gender}
+                                photoUrl={u.profil?.fotoWajahUrl}
+                                size="sm"
+                              />
                               <div className="min-w-0">
                                 <div className="font-bold truncate" style={{ color: 'var(--text-primary)' }}>
                                   {u.namaLengkap}
@@ -1864,7 +1874,12 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
                     <tr key={u.id}>
                       <td className="py-3.5 px-5">
                         <div className="flex items-center gap-3">
-                          <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
+                          <SyariAvatar
+                            name={u.namaLengkap}
+                            gender={u.gender}
+                            photoUrl={u.profil?.fotoWajahUrl}
+                            size="sm"
+                          />
                           <div>
                             <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
                               {u.namaLengkap}
@@ -2279,7 +2294,7 @@ export const RoleAndSKModule: React.FC<RoleAndSKModuleProps> = ({
       >
         <div className="space-y-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
+            <div className="inline-flex flex-wrap max-w-full items-center gap-1 p-1 rounded-xl border" style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}>
               {(['Unit', 'Pulau', 'Provinsi', 'Kabupaten'] as RekapTab[]).map((t) => (
                 <button
                   key={t}

@@ -319,11 +319,11 @@ export const ThemeControls: React.FC<ThemeControlsProps> = ({
   ) : null;
 
   return (
-    <div className="flex items-center gap-1.5 shrink-0">
+    <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
       <button
         type="button"
         onClick={toggleMode}
-        className="inline-flex h-9 w-9 items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0"
+        className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0"
         style={{
           borderColor: 'var(--border-subtle)',
           backgroundColor: 'var(--bg-surface-muted)',
@@ -338,7 +338,7 @@ export const ThemeControls: React.FC<ThemeControlsProps> = ({
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="inline-flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+        className="inline-flex h-8 w-8 sm:h-9 sm:w-auto items-center justify-center gap-1.5 rounded-lg border px-0 sm:px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
         style={{
           borderColor: 'var(--border-subtle)',
           backgroundColor: 'var(--bg-surface-muted)',

@@ -845,22 +845,22 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
     errors[key] ? 'border-red-500 ring-1 ring-red-400/40' : '';
 
   return (
-    <form onSubmit={handleRequestSubmit} className="space-y-4">
+    <form onSubmit={handleRequestSubmit} className="space-y-4 min-w-0 max-w-full">
       {/* Banner Identitas & Terakhir Diperbaharui */}
       <div
-        className="rounded-2xl border p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        className="rounded-2xl border p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 min-w-0 max-w-full overflow-hidden"
         style={{
           backgroundColor: 'var(--accent-soft)',
           borderColor: 'var(--border-subtle)',
         }}
       >
-        <div className="flex items-center gap-3 min-w-0">
+        <div className="flex items-start sm:items-center gap-3 min-w-0 flex-1">
           {draft.fotoWajahUrl || pendingWajahBase64 ? (
             <img
               src={pendingWajahBase64 || getDirectDriveLink(draft.fotoWajahUrl)}
               alt={user.namaLengkap}
               referrerPolicy="no-referrer"
-              className="h-12 w-12 rounded-xl object-cover border shrink-0 cursor-zoom-in"
+              className="h-12 w-12 rounded-xl object-cover object-top border shrink-0 cursor-zoom-in"
               style={{ borderColor: 'var(--border-strong)' }}
               onClick={() =>
                 onZoomImage(
@@ -870,21 +870,26 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
               }
             />
           ) : (
-            <SyariAvatar name={user.namaLengkap} gender={user.gender} size="md" />
+            <SyariAvatar
+              name={user.namaLengkap}
+              gender={user.gender}
+              photoUrl={user.profil?.fotoWajahUrl}
+              size="md"
+            />
           )}
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-1.5 sm:gap-2 min-w-0">
+              <h3 className="text-sm font-bold break-words min-w-0" style={{ color: 'var(--text-primary)' }}>
                 {fullNamePreview || user.namaLengkap}
               </h3>
               <span
-                className="text-[11px] font-mono-code font-bold px-2 py-0.5 rounded-md"
+                className="text-[11px] font-mono-code font-bold px-2 py-0.5 rounded-md max-w-full truncate"
                 style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--accent-primary)' }}
               >
                 {user.id}
               </span>
             </div>
-            <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+            <p className="text-xs mt-0.5 break-words leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
               {user.unitPenempatan ? `${user.unitPenempatan} · ` : ''}
               {user.kabupatenPenempatan || user.provinsiPenempatan || 'Penempatan aktif'}
               {user.whatsapp ? ` · WA ${user.whatsapp}` : ''}
@@ -892,22 +897,22 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
           </div>
         </div>
 
-        <div className="flex flex-col sm:items-end gap-1 shrink-0">
+        <div className="flex flex-col sm:items-end gap-1 min-w-0 max-w-full sm:shrink-0">
           {formattedLastUpdate ? (
             <span
-              className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg"
+              className="inline-flex items-start sm:items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 sm:py-1 rounded-lg max-w-full leading-snug"
               style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--accent-primary)' }}
             >
-              <Clock className="h-3.5 w-3.5" />
-              <span>Terakhir diperbaharui: {formattedLastUpdate}</span>
+              <Clock className="h-3.5 w-3.5 shrink-0 mt-0.5 sm:mt-0" />
+              <span className="min-w-0 break-words">Terakhir diperbaharui: {formattedLastUpdate}</span>
             </span>
           ) : (
             <span
-              className="inline-flex items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1 rounded-lg"
+              className="inline-flex items-start sm:items-center gap-1.5 text-[11px] font-semibold px-2.5 py-1.5 sm:py-1 rounded-lg max-w-full leading-snug"
               style={{ backgroundColor: 'var(--bg-surface)', color: 'var(--text-muted)' }}
             >
-              <AlertCircle className="h-3.5 w-3.5" />
-              <span>Profil belum pernah disimpan ke Update_Profil</span>
+              <AlertCircle className="h-3.5 w-3.5 shrink-0 mt-0.5 sm:mt-0" />
+              <span className="min-w-0 break-words">Profil belum pernah disimpan ke Update_Profil</span>
             </span>
           )}
         </div>
@@ -915,7 +920,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
 
       {/* 4-Tab Bar */}
       <div
-        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-xl border"
+        className="grid grid-cols-2 sm:grid-cols-4 gap-1.5 p-1.5 rounded-xl border max-w-full"
         style={{
           backgroundColor: 'var(--bg-surface-muted)',
           borderColor: 'var(--border-subtle)',
@@ -929,7 +934,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
               key={t.key}
               type="button"
               onClick={() => setActiveTab(t.key)}
-              className={`flex items-center justify-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-semibold transition-all cursor-pointer ${
+              className={`flex items-center justify-center gap-1.5 rounded-lg px-2 py-2 text-xs font-semibold transition-all cursor-pointer min-w-0 ${
                 isActive ? 'shadow-xs' : 'opacity-80 hover:opacity-100'
               }`}
               style={{
@@ -952,7 +957,7 @@ const ProfileEditorForm: React.FC<ProfileEditorFormProps> = ({
 
       {/* TAB 1: UTAMA & PENDIDIKAN */}
       {activeTab === 'utama' && (
-        <div className="surface-card p-5 space-y-4">
+        <div className="surface-card p-3.5 sm:p-5 space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <div className="md:col-span-2">
               <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-primary)' }}>
@@ -2074,7 +2079,14 @@ const ProfileDetailModal: React.FC<ProfileDetailModalProps> = ({
       maxWidthClass="max-w-4xl"
       title={fullName || user.namaLengkap}
       subtitle={`${user.id} · ${isFemale ? 'Daiyah' : 'Dai'} · ${user.unitPenempatan || 'Unit'} ${user.kabupatenPenempatan || ''}`}
-      headerLeft={<SyariAvatar name={user.namaLengkap} gender={user.gender} size="md" />}
+      headerLeft={
+        <SyariAvatar
+          name={user.namaLengkap}
+          gender={user.gender}
+          photoUrl={user.profil?.fotoWajahUrl}
+          size="md"
+        />
+      }
       footer={
         <>
           <button
@@ -2594,13 +2606,13 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
   // 1. DAI / DAIYAH SELF-SERVICE VIEW
   if (isDaiSelf) {
     return (
-      <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2">
-          <div>
+      <div className="space-y-4 min-w-0 max-w-full">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-2 min-w-0">
+          <div className="min-w-0">
             <h1 className="text-xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
               Profil {role === 'daiyah' ? 'Daiyah' : 'Dai'}
             </h1>
-            <p className="text-xs mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+            <p className="text-xs mt-0.5 leading-relaxed break-words" style={{ color: 'var(--text-secondary)' }}>
               Perbarui biodata lengkap, foto KTP &amp; wajah formal, alamat domisili/asal, data keluarga, tarbiyah, dan rekening kafalah Anda.
             </p>
           </div>
@@ -3024,7 +3036,12 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
                                   onClick={() => setLightbox({ src: faceUrl, title: `Foto Formal — ${displayName}` })}
                                 />
                               ) : (
-                                <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
+                                <SyariAvatar
+                                  name={u.namaLengkap}
+                                  gender={u.gender}
+                                  photoUrl={u.profil?.fotoWajahUrl}
+                                  size="sm"
+                                />
                               )}
                               <div className="min-w-0">
                                 <p className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
@@ -3171,7 +3188,12 @@ export const ProfileModule: React.FC<ProfileModuleProps> = ({
         subtitle={`Super Admin dapat mengedit seluruh biodata profil ${editingUser?.gender === 'P' ? 'Daiyah' : 'Dai'}. Rekening Berkah Mobile dikelola khusus di menu Rekening Berkah.`}
         headerLeft={
           editingUser ? (
-            <SyariAvatar name={editingUser.namaLengkap} gender={editingUser.gender} size="sm" />
+            <SyariAvatar
+              name={editingUser.namaLengkap}
+              gender={editingUser.gender}
+              photoUrl={editingUser.profil?.fotoWajahUrl}
+              size="sm"
+            />
           ) : undefined
         }
       >

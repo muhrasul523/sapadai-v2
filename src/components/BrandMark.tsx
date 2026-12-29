@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import { getInitials } from '../utils/formatters';
+import { getDirectDriveLink } from '../utils/profileHelpers';
 
 interface BrandMarkProps {
   size?: number;
@@ -95,24 +96,55 @@ export const BrandMark: React.FC<BrandMarkProps> = ({
 interface SyariAvatarProps {
   name: string;
   gender?: 'L' | 'P';
-  size?: 'sm' | 'md' | 'lg';
+  size?: 'xs' | 'sm' | 'md' | 'lg';
+  photoUrl?: string | null;
+  className?: string;
 }
 
 /**
- * Syar'i compliant typographic monogram avatar (strictly initials & geometric frame)
+ * Dai/Daiyah avatar: renders formal face photo (pas foto wajah) when available,
+ * gracefully falling back to a Syar'i typographic monogram if unavailable or failed to load.
  */
 export const SyariAvatar: React.FC<SyariAvatarProps> = ({
   name,
   gender = 'L',
   size = 'md',
+  photoUrl,
+  className = '',
 }) => {
+  const resolvedPhotoUrl = photoUrl && photoUrl.trim().length > 0 ? getDirectDriveLink(photoUrl) : '';
+  const [imgFailed, setImgFailed] = useState(false);
+
+  useEffect(() => {
+    setImgFailed(false);
+  }, [resolvedPhotoUrl]);
+
   const initials = getInitials(name);
   const sizeClass =
-    size === 'sm'
-      ? 'h-8 w-8 text-xs'
-      : size === 'lg'
-        ? 'h-14 w-14 text-lg'
-        : 'h-10 w-10 text-sm';
+    size === 'xs'
+      ? 'h-6 w-6 sm:h-7 sm:w-7 text-[10px] sm:text-[11px] rounded-lg'
+      : size === 'sm'
+        ? 'h-8 w-8 text-xs rounded-xl'
+        : size === 'lg'
+          ? 'h-14 w-14 text-lg rounded-xl'
+          : 'h-10 w-10 text-sm rounded-xl';
+
+  if (resolvedPhotoUrl && !imgFailed) {
+    return (
+      <div
+        className={`${sizeClass} relative shrink-0 overflow-hidden select-none border border-black/10 dark:border-white/20 bg-slate-100 dark:bg-slate-800 shadow-xs ${className}`}
+      >
+        <img
+          src={resolvedPhotoUrl}
+          alt={name}
+          referrerPolicy="no-referrer"
+          onError={() => setImgFailed(true)}
+          className="h-full w-full object-cover object-top"
+        />
+        <span className="pointer-events-none absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-black/5 dark:ring-white/15" />
+      </div>
+    );
+  }
 
   const bgStyle =
     gender === 'P'
@@ -128,12 +160,12 @@ export const SyariAvatar: React.FC<SyariAvatarProps> = ({
   return (
     <div
       style={bgStyle}
-      className={`${sizeClass} relative shrink-0 rounded-xl font-bold tracking-tight flex items-center justify-center select-none border border-white/20`}
+      className={`${sizeClass} relative shrink-0 font-bold tracking-tight flex items-center justify-center select-none border border-white/20 ${className}`}
       aria-hidden="true"
     >
       <span>{initials}</span>
       <span
-        className="pointer-events-none absolute inset-[3px] rounded-[9px] border border-[#ebba06]/35"
+        className="pointer-events-none absolute inset-[2px] rounded-[inherit] border border-[#ebba06]/35"
       />
     </div>
   );

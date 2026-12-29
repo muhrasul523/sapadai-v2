@@ -70,6 +70,12 @@ interface WaAuditMatrixTabProps {
     linkGrup: string;
     namaGrup: string;
   }) => void;
+  onGroupParticipantAction?: (params: {
+    groupJid: string;
+    target: string;
+    action: 'remove' | 'promote' | 'demote';
+    label?: string;
+  }) => void;
   onToast: (msg: string) => void;
 }
 
@@ -104,6 +110,7 @@ export const WaAuditMatrixTab: React.FC<WaAuditMatrixTabProps> = ({
   onLoadGroupDetail,
   onRunBatchAdd,
   onStartInviteBroadcast,
+  onGroupParticipantAction,
   onToast,
 }) => {
   const [subView, setSubView] = useState<'audit' | 'special'>('audit');
@@ -112,7 +119,7 @@ export const WaAuditMatrixTab: React.FC<WaAuditMatrixTabProps> = ({
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedMissingKeys, setSelectedMissingKeys] = useState<Set<string>>(new Set());
   const [syncingGroupJid, setSyncingGroupJid] = useState('');
-  const [removingPhone, setRemovingPhone] = useState('');
+  const [removingPhones, setRemovingPhones] = useState<Set<string>>(() => new Set());
 
   // Rule Editor Modal
   const [ruleModalOpen, setRuleModalOpen] = useState(false);
@@ -417,7 +424,20 @@ export const WaAuditMatrixTab: React.FC<WaAuditMatrixTabProps> = ({
 
   const handleRemoveUnexpected = async (phone: string) => {
     if (!activeAudit) return;
-    setRemovingPhone(phone);
+    if (onGroupParticipantAction) {
+      onGroupParticipantAction({
+        groupJid: activeAudit.rule.groupJid,
+        target: phone,
+        action: 'remove',
+        label: phone,
+      });
+      return;
+    }
+    setRemovingPhones((prev) => {
+      const next = new Set(prev);
+      next.add(phone);
+      return next;
+    });
     try {
       const res = await apiService.waGroupParticipantsAction({
         groupJid: activeAudit.rule.groupJid,
@@ -432,7 +452,11 @@ export const WaAuditMatrixTab: React.FC<WaAuditMatrixTabProps> = ({
         onToast(res.error || 'Gagal mengeluarkan peserta.');
       }
     } finally {
-      setRemovingPhone('');
+      setRemovingPhones((prev) => {
+        const next = new Set(prev);
+        next.delete(phone);
+        return next;
+      });
     }
   };
 
@@ -1167,11 +1191,11 @@ export const WaAuditMatrixTab: React.FC<WaAuditMatrixTabProps> = ({
                                     {!m.participant.isSuperAdmin && (
                                       <button
                                         type="button"
-                                        disabled={removingPhone === m.participant.phone}
+                                        disabled={removingPhones.has(m.participant.phone)}
                                         onClick={() => void handleRemoveUnexpected(m.participant.phone)}
                                         className="px-2.5 py-1 rounded-lg bg-rose-600 text-white text-[11px] font-semibold hover:bg-rose-700 inline-flex items-center gap-1 cursor-pointer"
                                       >
-                                        {removingPhone === m.participant.phone ? (
+                                        {removingPhones.has(m.participant.phone) ? (
                                           <Loader2 className="h-3 w-3 animate-spin" />
                                         ) : (
                                           <Trash2 className="h-3 w-3" />

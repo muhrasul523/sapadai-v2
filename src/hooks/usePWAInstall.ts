@@ -16,12 +16,37 @@ let globalIsInstalled = false;
 let globalInstalledEver = false;
 const subscribers = new Set<() => void>();
 
+const PWA_LAUNCH_SESSION_KEY = 'sapadai_pwa_launched_session_v1';
+
+// Latch ?source=pwa query marker into sessionStorage once and strip it cleanly from URL
+if (typeof window !== 'undefined') {
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get('source') === 'pwa') {
+      sessionStorage.setItem(PWA_LAUNCH_SESSION_KEY, '1');
+      localStorage.setItem(INSTALLED_EVER_KEY, '1');
+      url.searchParams.delete('source');
+      window.history.replaceState({}, '', url.pathname + url.search + url.hash);
+    }
+  } catch {
+    // ignore URL parse/history errors
+  }
+}
+
 export function checkStandaloneMode(): boolean {
   if (typeof window === 'undefined') return false;
+  let launchedFromPwaSession = false;
+  try {
+    launchedFromPwaSession = sessionStorage.getItem(PWA_LAUNCH_SESSION_KEY) === '1';
+  } catch {
+    launchedFromPwaSession = false;
+  }
   return (
+    launchedFromPwaSession ||
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: fullscreen)').matches ||
     window.matchMedia('(display-mode: minimal-ui)').matches ||
+    window.matchMedia('(display-mode: window-controls-overlay)').matches ||
     (window.navigator as unknown as { standalone?: boolean }).standalone === true ||
     (typeof document !== 'undefined' && document.referrer.startsWith('android-app://'))
   );
@@ -131,6 +156,58 @@ export async function showSystemNotification(params: {
   }
 }
 
+/**
+ * Sinkronkan angka badge ikon aplikasi (Android/iOS/Desktop PWA) dan bersihkan
+ * notifikasi OS yang masih menempel di tray ketika semua notifikasi sudah dibaca.
+ */
+export async function syncAppIconBadge(
+  unreadCount: number,
+  options?: { closeTag?: string; closeAllWhenZero?: boolean }
+): Promise<void> {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') return;
+  const count = Math.max(0, Math.floor(Number(unreadCount || 0)));
+  const navAny = navigator as Navigator & {
+    setAppBadge?: (contents?: number) => Promise<void>;
+    clearAppBadge?: () => Promise<void>;
+  };
+  try {
+    if (count > 0) {
+      if (typeof navAny.setAppBadge === 'function') {
+        await navAny.setAppBadge(count);
+      }
+    } else {
+      if (typeof navAny.clearAppBadge === 'function') {
+        await navAny.clearAppBadge();
+      } else if (typeof navAny.setAppBadge === 'function') {
+        await navAny.setAppBadge(0);
+      }
+    }
+  } catch {
+    // ignore unsupported badge errors
+  }
+
+  try {
+    if ('serviceWorker' in navigator) {
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (reg && typeof reg.getNotifications === 'function') {
+        if (options?.closeTag) {
+          const list = await reg.getNotifications({ tag: options.closeTag });
+          list.forEach((n) => n.close());
+        } else if (count === 0 && options?.closeAllWhenZero !== false) {
+          const list = await reg.getNotifications();
+          list.forEach((n) => {
+            if (!n.tag || n.tag.startsWith('sapadai-push')) {
+              n.close();
+            }
+          });
+        }
+      }
+    }
+  } catch {
+    // ignore SW notification cleanup errors
+  }
+}
+
 function markInstalledEver(): void {
   globalInstalledEver = true;
   try {
@@ -178,6 +255,22 @@ if (typeof window !== 'undefined') {
         notifySubscribers();
       }
     });
+  }
+
+  // Deteksi aplikasi PWA yang sudah terpasang via Chrome Android getInstalledRelatedApps
+  const navWithRelated = navigator as Navigator & {
+    getInstalledRelatedApps?: () => Promise<Array<{ platform?: string; url?: string }>>;
+  };
+  if (typeof navWithRelated.getInstalledRelatedApps === 'function') {
+    navWithRelated
+      .getInstalledRelatedApps()
+      .then((apps) => {
+        if (Array.isArray(apps) && apps.length > 0 && !globalInstalledEver) {
+          markInstalledEver();
+          notifySubscribers();
+        }
+      })
+      .catch(() => {});
   }
 }
 

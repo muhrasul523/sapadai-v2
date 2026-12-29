@@ -133,11 +133,26 @@ export function getUnitsForGender(
 export type UnitLocationMode = 'provinsi' | 'kabupaten' | 'kecamatan' | 'kelurahan' | 'pusat_optional';
 
 export function getUnitLocationMode(unitName: string): UnitLocationMode {
-  const u = (unitName || '').trim().toUpperCase();
+  const u = (unitName || '').trim().toUpperCase().replace(/\s+/g, ' ');
   if (u === 'DPW' || u === 'MWW') return 'provinsi';
   if (u === 'DPC' || u === 'MWC') return 'kecamatan';
   if (u === 'DPR' || u === 'MWR') return 'kelurahan';
-  if (['DPD', 'MWD', 'PENDIDIKAN/PONPES WI', 'INTERNAL LAINNYA'].includes(u)) return 'kabupaten';
+  if (
+    [
+      'DPD',
+      'MWD',
+      'NON DPD',
+      'NON-DPD',
+      'NONDPD',
+      'NON MWD',
+      'NON-MWD',
+      'RINTISAN',
+      'PENDIDIKAN/PONPES WI',
+      'INTERNAL LAINNYA',
+    ].includes(u)
+  ) {
+    return 'kabupaten';
+  }
   return 'pusat_optional';
 }
 

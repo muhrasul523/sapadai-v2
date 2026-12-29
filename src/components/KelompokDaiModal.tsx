@@ -672,6 +672,7 @@ export const KelompokDaiModal: React.FC<KelompokDaiModalProps> = ({
                     <SyariAvatar
                       gender={u.gender}
                       name={getCanonicalDaiName(u)}
+                      photoUrl={u.profil?.fotoWajahUrl}
                       size="sm"
                     />
 

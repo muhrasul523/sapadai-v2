@@ -1030,20 +1030,20 @@ export const AppShell: React.FC<AppShellProps> = ({
       </AnimatePresence>
 
       {/* Main Content Area — Header terkunci di atas, area konten bergulir independen di desktop */}
-      <div className={forceMobileLayout ? 'flex-1 flex flex-col min-w-0' : 'flex-1 flex flex-col min-w-0 lg:h-screen lg:overflow-hidden'}>
+      <div className={forceMobileLayout ? 'flex-1 flex flex-col min-w-0 overflow-x-clip' : 'flex-1 flex flex-col min-w-0 overflow-x-clip lg:h-screen lg:overflow-hidden'}>
         {/* Top Bar */}
         <header
-          className={`sticky top-0 ${forceMobileLayout ? '' : 'lg:static'} relative shrink-0 z-30 h-12 sm:h-14 border-b px-2.5 sm:px-4 flex items-center justify-between gap-2.5`}
+          className={`sticky top-0 ${forceMobileLayout ? '' : 'lg:static'} relative shrink-0 z-30 h-12 sm:h-14 border-b px-2 sm:px-4 flex items-center justify-between gap-1.5 sm:gap-2.5`}
           style={{
             backgroundColor: 'var(--bg-surface)',
             borderColor: 'var(--border-subtle)',
           }}
         >
-          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0">
+          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileOpen(true)}
-              className={`${forceMobileLayout ? 'inline-flex' : 'lg:hidden inline-flex'} h-9 w-9 items-center justify-center rounded-xl border cursor-pointer shrink-0 transition-all active:scale-95`}
+              className={`${forceMobileLayout ? 'inline-flex' : 'lg:hidden inline-flex'} h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border cursor-pointer shrink-0 transition-all active:scale-95`}
               style={{
                 borderColor: 'var(--border-subtle)',
                 backgroundColor: 'var(--accent-soft)',
@@ -1052,7 +1052,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               aria-label="Buka menu navigasi"
               title="Tampilkan Menu"
             >
-              <Menu className="h-5 w-5" />
+              <Menu className="h-4 w-4 sm:h-5 sm:w-5" />
             </button>
             {!forceMobileLayout && (
               <button
@@ -1080,11 +1080,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                 )}
               </button>
             )}
-            <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-xs truncate" style={{ color: 'var(--text-muted)' }}>
-                <span>{branding.appShortName || branding.appName || 'SAPADAI'}</span>
-                <span>/</span>
-                <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1 sm:gap-1.5 text-xs truncate" style={{ color: 'var(--text-muted)' }}>
+                <span className="hidden sm:inline shrink-0">{branding.appShortName || branding.appName || 'SAPADAI'}</span>
+                <span className="hidden sm:inline shrink-0">/</span>
+                <span className="font-bold sm:font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
                   {activeNav ? getRoleNavLabel(activeNav) : 'Beranda'}
                 </span>
               </div>
@@ -1094,7 +1094,7 @@ export const AppShell: React.FC<AppShellProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 shrink-0">
             <PWAInstallControl variant="topbar" />
             <ThemeControls
               theme={theme}
@@ -1128,7 +1128,7 @@ export const AppShell: React.FC<AppShellProps> = ({
               <button
                 type="button"
                 onClick={() => setRoleMenuOpen((o) => !o)}
-                className="inline-flex h-9 items-center gap-2 rounded-lg border px-2.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                className="inline-flex h-8 sm:h-9 items-center gap-1 sm:gap-2 rounded-lg border px-1 sm:px-2 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                 style={{
                   borderColor: 'var(--border-subtle)',
                   backgroundColor: 'var(--bg-surface-muted)',
@@ -1139,12 +1139,13 @@ export const AppShell: React.FC<AppShellProps> = ({
                 <SyariAvatar
                   name={getCanonicalDaiName(currentUser)}
                   gender={currentUser.gender}
-                  size="sm"
+                  photoUrl={currentUser.profil?.fotoWajahUrl}
+                  size="xs"
                 />
                 <span className="hidden xl:inline max-w-[140px] truncate">
                   {ROLE_LABELS[role]}
                 </span>
-                <ChevronDown className="h-3.5 w-3.5" style={{ color: 'var(--accent-primary)' }} />
+                <ChevronDown className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
               </button>
 
               <AnimatePresence>
@@ -1154,14 +1155,29 @@ export const AppShell: React.FC<AppShellProps> = ({
                     animate={{ opacity: 1, y: 0, scale: 1 }}
                     exit={{ opacity: 0, y: -6, scale: 0.97 }}
                     transition={{ duration: 0.18, ease: SMOOTH_EASE }}
-                    className="surface-card absolute right-0 mt-2 w-64 p-2.5 z-50 shadow-xl space-y-2"
+                    className="surface-card fixed sm:absolute top-13 sm:top-auto right-2.5 sm:right-0 sm:mt-2 w-[272px] max-w-[calc(100vw-1.25rem)] p-2.5 z-50 shadow-2xl space-y-2"
+                    style={{
+                      backgroundColor: 'var(--bg-popover)',
+                      borderColor: 'var(--border-strong)',
+                    }}
                   >
-                    <div className="px-2 py-1 border-b" style={{ borderColor: 'var(--border-subtle)' }}>
-                      <div className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
-                        {getCanonicalDaiName(currentUser)}
-                      </div>
-                      <div className="font-mono-code text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                        ID: {currentUser.id}
+                    <div className="flex items-center gap-2.5 px-1.5 pb-2 border-b min-w-0" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <SyariAvatar
+                        name={getCanonicalDaiName(currentUser)}
+                        gender={currentUser.gender}
+                        photoUrl={currentUser.profil?.fotoWajahUrl}
+                        size="md"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold truncate" style={{ color: 'var(--text-primary)' }}>
+                          {getCanonicalDaiName(currentUser)}
+                        </div>
+                        <div className="font-mono-code text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
+                          ID: {currentUser.id}
+                        </div>
+                        <div className="text-[10px] font-semibold truncate mt-0.5" style={{ color: 'var(--accent-primary)' }}>
+                          {ROLE_LABELS[role]}
+                        </div>
                       </div>
                     </div>
 
@@ -1179,14 +1195,14 @@ export const AppShell: React.FC<AppShellProps> = ({
                                 onSwitchOwnRole(r);
                                 setRoleMenuOpen(false);
                               }}
-                              className="w-full flex items-center justify-between rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer text-left transition-colors"
+                              className="w-full flex items-center justify-between gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer text-left transition-colors"
                               style={{
                                 backgroundColor: role === r ? 'var(--accent-soft)' : 'transparent',
                                 color: role === r ? 'var(--accent-primary)' : 'var(--text-primary)',
                               }}
                             >
-                              <span>{ROLE_LABELS[r]}</span>
-                              {role === r && <span className="text-[10px]">Aktif</span>}
+                              <span className="truncate">{ROLE_LABELS[r]}</span>
+                              {role === r && <span className="text-[10px] shrink-0">Aktif</span>}
                             </button>
                           ))}
                         </div>
@@ -1200,11 +1216,11 @@ export const AppShell: React.FC<AppShellProps> = ({
                           setRoleMenuOpen(false);
                           onOpenRoleSwitcher();
                         }}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer hover:opacity-80"
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer hover:opacity-80 text-left"
                         style={{ color: 'var(--text-secondary)' }}
                       >
-                        <ArrowLeftRight className="h-3.5 w-3.5" />
-                        <span>Ganti Akun / Portal Login</span>
+                        <ArrowLeftRight className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">Ganti Akun / Portal Login</span>
                       </button>
                       <button
                         type="button"
@@ -1212,10 +1228,10 @@ export const AppShell: React.FC<AppShellProps> = ({
                           setRoleMenuOpen(false);
                           onLogoutToPublic();
                         }}
-                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer text-red-600 dark:text-red-400 hover:bg-red-500/10"
+                        className="w-full flex items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-semibold cursor-pointer text-red-600 dark:text-red-400 hover:bg-red-500/10 text-left"
                       >
-                        <LogOut className="h-3.5 w-3.5" />
-                        <span>Keluar (Log Out)</span>
+                        <LogOut className="h-3.5 w-3.5 shrink-0" />
+                        <span className="truncate">Keluar (Log Out)</span>
                       </button>
                     </div>
                   </motion.div>
@@ -1244,7 +1260,7 @@ export const AppShell: React.FC<AppShellProps> = ({
         <div
           ref={mainScrollRef}
           data-app-scroll-container="true"
-          className={forceMobileLayout ? 'flex-1 min-h-0 flex flex-col' : 'flex-1 min-h-0 flex flex-col lg:overflow-y-auto overscroll-contain'}
+          className={forceMobileLayout ? 'flex-1 min-h-0 flex flex-col overflow-x-clip' : 'flex-1 min-h-0 flex flex-col overflow-x-clip lg:overflow-y-auto overscroll-contain'}
         >
           {/* Peringatan jika browser ponsel menyalakan "Situs Desktop" */}
           {isDesktopModeOnPhone && !dismissDesktopWarn && (

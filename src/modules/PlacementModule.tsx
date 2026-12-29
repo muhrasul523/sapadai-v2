@@ -32,6 +32,7 @@ import { SearchableSelect, WilayahPicker } from '../components/WilayahPicker';
 import {
   computePlacementIds,
   generateAutoSkPenempatan,
+  getUnitLocationMode,
   getUnitsForGender,
   inferUnitFromCodeLevel,
   OFFICIAL_UNITS,
@@ -44,12 +45,14 @@ import {
 } from '../services/wilayahService';
 import type {
   AuthRole,
+  DpwDpdMasterSyncData,
   GenderCode,
   KeaktifanStatus,
   PlacementHistoryItem,
   PlacementUnitItem,
   UserAccount,
 } from '../types/sapadai';
+import { createDpwDpdMasterLookup } from '../utils/dpwDpdAggregation';
 import { formatDateId } from '../utils/formatters';
 import { StatusText } from './DashboardModule';
 
@@ -60,6 +63,7 @@ interface PlacementModuleProps {
   scopedUsers: UserAccount[];
   units: PlacementUnitItem[];
   placementHistory: PlacementHistoryItem[];
+  dpwDpdMaster?: DpwDpdMasterSyncData | null;
   isLoading?: boolean;
   onSavePlacement: (params: {
     user: UserAccount;
@@ -261,6 +265,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
   scopedUsers,
   units,
   placementHistory,
+  dpwDpdMaster = null,
   isLoading = false,
   onSavePlacement,
   onBatchImportPlacements,
@@ -271,6 +276,60 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
   const isSuperAdmin = role === 'super_admin';
   const isDaiSelf = role === 'dai' || role === 'daiyah';
   const unitList = units.length > 0 ? units : OFFICIAL_UNITS;
+
+  const dpwDpdLookup = useMemo(
+    () => createDpwDpdMasterLookup(dpwDpdMaster),
+    [dpwDpdMaster]
+  );
+
+  // Resolves live DPW/Non DPW or DPD/Non DPD formation status strictly for DPW/MWW & DPD/MWD units.
+  // All other placement units (Ponpes, STIBA, WIZ, DPP, Eksternal, etc.) return null and stay untouched.
+  const resolveLiveDpwDpdStatus = (
+    unitName?: string | null,
+    provinsi?: string | null,
+    kabupaten?: string | null,
+    idWilayah?: string | null
+  ): {
+    kind: 'dpw' | 'dpd';
+    isFormed: boolean;
+    namaKetua: string;
+    namaSekretaris: string;
+  } | null => {
+    if (!dpwDpdLookup.hasMaster) return null;
+    const norm = String(unitName || '')
+      .trim()
+      .toUpperCase()
+      .replace(/\s+/g, ' ');
+    if (!norm) return null;
+    if (norm === 'DPW' || norm === 'MWW') {
+      const entry = dpwDpdLookup.lookupDpw(provinsi, idWilayah);
+      if (!entry) return null;
+      return {
+        kind: 'dpw',
+        isFormed: entry.isFormed,
+        namaKetua: entry.namaKetua || '',
+        namaSekretaris: entry.namaSekretaris || '',
+      };
+    }
+    if (
+      norm === 'DPD' ||
+      norm === 'MWD' ||
+      norm === 'DPC' ||
+      norm === 'MWC' ||
+      norm === 'DPR' ||
+      norm === 'MWR'
+    ) {
+      const entry = dpwDpdLookup.lookupDpd(provinsi, kabupaten, idWilayah);
+      if (!entry) return null;
+      return {
+        kind: 'dpd',
+        isFormed: entry.isFormed,
+        namaKetua: entry.namaKetua || '',
+        namaSekretaris: entry.namaSekretaris || '',
+      };
+    }
+    return null;
+  };
 
   const [wilayahMaster, setWilayahMaster] = useState<WilayahMaster | null>(null);
   useEffect(() => {
@@ -531,7 +590,16 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
   };
 
   const handleUnitChange = (nextUnit: string) => {
+    const prevMode = getUnitLocationMode(formUnit);
+    const nextMode = getUnitLocationMode(nextUnit);
     setFormUnit(nextUnit);
+    // Jika tingkat wilayah sama (mis. DPD <-> Non DPD), pertahankan wilayah yang sudah dipilih agar admin tidak perlu memilih ulang
+    if (prevMode === nextMode) {
+      if (!skManuallyEdited) {
+        setFormSk(generateAutoSkPenempatan(nextUnit, formWilayah));
+      }
+      return;
+    }
     // Reset deeper wilayah fields cleanly when changing unit level
     const cleared: WilayahSelection = {
       provId: '',
@@ -744,7 +812,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
         Kolom: 'Unit Penempatan (Opsional)',
         Wajib: 'Opsional',
         Keterangan:
-          'Nama Unit (DPP, DPW, DPD, DPC, DPR, MWP, MWW, MWD, MWC, MWR, STIBA, WIZ, dll) atau Kode Unit 3 digit. Jika dikosongkan, otomatis ditentukan dari tingkat Kode Wilayah & Jenis Kelamin SDM.',
+          'Nama Unit (DPP, DPW, DPD, DPC, DPR, MWP, MWW, MWD, MWC, MWR, STIBA, WIZ, dll) atau Kode Unit 3 digit. Jika dikosongkan, otomatis ditentukan dari tingkat Kode Wilayah & Jenis Kelamin SDM. Status DPW/Non DPW & DPD/Non DPD disinkronkan otomatis dari database DPW/DPD.',
       },
       {
         Kolom: 'Tanggal Mutasi (Opsional)',
@@ -1415,12 +1483,17 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
           </p>
         </div>
 
-        <div className="surface-card p-6 space-y-5">
+        <div className="surface-card p-4 sm:p-6 space-y-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5">
-              <SyariAvatar name={currentUser.namaLengkap} gender={currentUser.gender} size="lg" />
-              <div>
-                <h2 className="text-base font-bold" style={{ color: 'var(--text-primary)' }}>
+            <div className="flex items-center gap-3.5 min-w-0">
+              <SyariAvatar
+                name={currentUser.namaLengkap}
+                gender={currentUser.gender}
+                photoUrl={currentUser.profil?.fotoWajahUrl}
+                size="lg"
+              />
+              <div className="min-w-0">
+                <h2 className="text-base font-bold break-words" style={{ color: 'var(--text-primary)' }}>
                   {currentUser.namaLengkap}
                 </h2>
                 <p className="font-mono-code text-xs mt-0.5" style={{ color: 'var(--accent-primary)' }}>
@@ -1865,7 +1938,12 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                             </td>
                             <td className="py-3.5 px-4">
                               <div className="flex items-center gap-2.5">
-                                <SyariAvatar name={u.namaLengkap} gender={u.gender} size="sm" />
+                                <SyariAvatar
+                                  name={u.namaLengkap}
+                                  gender={u.gender}
+                                  photoUrl={u.profil?.fotoWajahUrl}
+                                  size="sm"
+                                />
                                 <div>
                                   <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
                                     {u.namaLengkap}
@@ -1881,8 +1959,39 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                               </div>
                             </td>
                             <td className="py-3.5 px-4 whitespace-nowrap">
-                              <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                                {u.unitPenempatan || <span style={{ color: 'var(--text-muted)' }}>Belum diatur</span>}
+                              <div className="flex flex-wrap items-center gap-1.5 font-bold" style={{ color: 'var(--text-primary)' }}>
+                                <span>
+                                  {u.unitPenempatan || <span style={{ color: 'var(--text-muted)' }}>Belum diatur</span>}
+                                </span>
+                                {(() => {
+                                  const liveStatus = resolveLiveDpwDpdStatus(
+                                    u.unitPenempatan,
+                                    u.provinsiPenempatan,
+                                    u.kabupatenPenempatan,
+                                    u.idWilayah
+                                  );
+                                  if (!liveStatus || liveStatus.isFormed) return null;
+                                  const label = liveStatus.kind === 'dpd' ? 'Non DPD' : 'Non DPW';
+                                  return (
+                                    <span
+                                      className="inline-flex items-center rounded px-1.5 py-0.5 text-[10px] font-bold border"
+                                      style={{
+                                        backgroundColor:
+                                          liveStatus.kind === 'dpd'
+                                            ? 'rgba(245, 158, 11, 0.14)'
+                                            : 'rgba(225, 29, 72, 0.11)',
+                                        color: liveStatus.kind === 'dpd' ? '#b45309' : '#be123c',
+                                        borderColor:
+                                          liveStatus.kind === 'dpd'
+                                            ? 'rgba(245, 158, 11, 0.34)'
+                                            : 'rgba(225, 29, 72, 0.28)',
+                                      }}
+                                      title={`Status realtime dari database DPW/DPD: Wilayah ini tercatat belum terbentuk sebagai ${liveStatus.kind.toUpperCase()} resmi.`}
+                                    >
+                                      {label}
+                                    </span>
+                                  );
+                                })()}
                               </div>
                               {u.idPenempatan && (
                                 <div className="font-mono-code text-[10px]" style={{ color: 'var(--text-muted)' }}>
@@ -2202,6 +2311,49 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
               <span>ID Penempatan: {computedIds.idPenempatan || '-'}</span>
               <span>ID Wilayah: {computedIds.idWilayah || '-'}</span>
             </div>
+            {(() => {
+              const liveStatus = resolveLiveDpwDpdStatus(
+                formUnit,
+                formWilayah.provinsi,
+                formWilayah.kabupaten,
+                computedIds.idWilayah
+              );
+              if (!liveStatus) return null;
+              const formedLabel = liveStatus.kind === 'dpd' ? 'DPD Terbentuk' : 'DPW Terbentuk';
+              const unformedLabel = liveStatus.kind === 'dpd' ? 'Non DPD (Belum Terbentuk)' : 'Non DPW (Belum Terbentuk)';
+              return (
+                <div
+                  className="mt-1.5 rounded-lg border px-2.5 py-2 text-[11px] flex flex-wrap items-center justify-between gap-1.5"
+                  style={{
+                    backgroundColor: liveStatus.isFormed
+                      ? 'rgba(16, 185, 129, 0.10)'
+                      : 'rgba(245, 158, 11, 0.12)',
+                    borderColor: liveStatus.isFormed
+                      ? 'rgba(16, 185, 129, 0.28)'
+                      : 'rgba(245, 158, 11, 0.34)',
+                    color: liveStatus.isFormed ? '#047857' : '#b45309',
+                  }}
+                >
+                  <div className="flex items-center gap-1.5 font-bold">
+                    {liveStatus.isFormed ? (
+                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    ) : (
+                      <AlertCircle className="h-3.5 w-3.5 shrink-0" />
+                    )}
+                    <span>
+                      Status Realtime DB: {liveStatus.isFormed ? formedLabel : unformedLabel}
+                    </span>
+                  </div>
+                  <span className="text-[10.5px] font-medium">
+                    {liveStatus.isFormed && liveStatus.namaKetua
+                      ? `Ketua: ${liveStatus.namaKetua}`
+                      : !liveStatus.isFormed
+                        ? `Tetap pilih unit ${formUnit} — rekap otomatis mengikuti update DB`
+                        : 'Tersinkron otomatis'}
+                  </span>
+                </div>
+              );
+            })()}
           </div>
 
           {/* 5. SK Penempatan (Auto-filled based on Unit + Wilayah, freely editable) */}

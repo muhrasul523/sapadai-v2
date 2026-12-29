@@ -1106,7 +1106,7 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                 key={field.id}
                 role="group"
                 aria-label={field.label}
-                className="inline-flex h-9 items-center rounded-lg border p-0.5 shrink-0"
+                className="inline-flex h-9 items-center rounded-lg border p-0.5 max-w-full overflow-x-auto"
                 style={{
                   backgroundColor: 'var(--bg-surface-muted)',
                   borderColor: 'var(--border-subtle)',

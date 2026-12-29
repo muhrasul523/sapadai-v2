@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   History,
   Lock,
@@ -14,6 +14,7 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { apiService } from '../services/apiService';
+import { normalizeWhatsApp } from '../utils/formatters';
 import type {
   ActiveGroupJobBanner,
   AdminAccount,
@@ -66,6 +67,42 @@ interface WhatsAppHubModuleProps {
   ) => Promise<{ ok: boolean; error?: string }>;
   onActiveJobChange?: (job: ActiveGroupJobBanner | null) => void;
   onToast: (msg: string) => void;
+}
+
+function extractParticipantMatchKeys(
+  input: { phone?: string; jid?: string } | string
+): string[] {
+  const keys = new Set<string>();
+  const addRaw = (rawVal?: string) => {
+    const raw = String(rawVal || '').trim();
+    if (!raw) return;
+    const lower = raw.toLowerCase();
+    if (lower.includes('@')) {
+      keys.add(lower);
+    }
+    const base = lower.includes('@') ? lower.split('@')[0] : lower;
+    if (!lower.endsWith('@lid')) {
+      const norm = normalizeWhatsApp(base);
+      if (norm && norm.length >= 8) {
+        keys.add(norm);
+        if (norm.length >= 10) keys.add(`tail:${norm.slice(-10)}`);
+      }
+      const digits = base.replace(/\D+/g, '');
+      if (digits.length >= 8) {
+        keys.add(digits);
+        if (digits.length >= 10) keys.add(`tail:${digits.slice(-10)}`);
+      }
+    } else if (base) {
+      keys.add(`lid:${base}`);
+    }
+  };
+  if (typeof input === 'string') {
+    addRaw(input);
+  } else if (input) {
+    addRaw(input.phone);
+    addRaw(input.jid);
+  }
+  return Array.from(keys);
 }
 
 export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
@@ -210,6 +247,51 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
 
   const [historyRefreshNonce, setHistoryRefreshNonce] = useState<number>(0);
 
+  // Anti-bounce & serial queue state for WhatsApp group participant mutations
+  const pendingRemovedByGroupRef = useRef<Map<string, Map<string, number>>>(new Map());
+  const groupActionQueueRef = useRef<Map<string, Promise<void>>>(new Map());
+  const activeGroupMutationCountRef = useRef<Map<string, number>>(new Map());
+  const groupBatchStatsRef = useRef<
+    Map<string, { removeOk: number; promoteOk: number; demoteOk: number; lastLabel: string }>
+  >(new Map());
+  const groupDetailSeqRef = useRef<Map<string, number>>(new Map());
+  const groupRefreshTimerRef = useRef<Map<string, number>>(new Map());
+  const [pendingGroupActionCounts, setPendingGroupActionCounts] = useState<Record<string, number>>(
+    {}
+  );
+
+  useEffect(() => {
+    const timers = groupRefreshTimerRef.current;
+    return () => {
+      timers.forEach((timerId) => window.clearTimeout(timerId));
+      timers.clear();
+    };
+  }, []);
+
+  const filterTombstonedGroup = useCallback(
+    (groupJid: string, group: WaLiveGroupItem): WaLiveGroupItem => {
+      const removedMap = pendingRemovedByGroupRef.current.get(groupJid);
+      if (!removedMap || removedMap.size === 0 || !Array.isArray(group.participants)) {
+        return group;
+      }
+      const now = Date.now();
+      for (const [k, exp] of removedMap.entries()) {
+        if (exp <= now) removedMap.delete(k);
+      }
+      if (removedMap.size === 0) return group;
+      const filteredParticipants = group.participants.filter(
+        (p) => !extractParticipantMatchKeys(p).some((k) => removedMap.has(k))
+      );
+      if (filteredParticipants.length === group.participants.length) return group;
+      return {
+        ...group,
+        participants: filteredParticipants,
+        participantCount: filteredParticipants.length,
+      };
+    },
+    []
+  );
+
   const loadDevices = useCallback(async () => {
     setLoadingDevices(true);
     try {
@@ -256,18 +338,211 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
 
   const loadGroupDetail = useCallback(
     async (groupJid: string): Promise<WaLiveGroupItem | null> => {
+      const seq = (groupDetailSeqRef.current.get(groupJid) || 0) + 1;
+      groupDetailSeqRef.current.set(groupJid, seq);
       const res = await apiService.waGetGroupDetail(groupJid, {
         ...actor,
         sessionId: activeSessionId || undefined,
       });
+      // Abaikan respons lama jika sudah ada mutasi atau muat ulang lebih baru
+      if (groupDetailSeqRef.current.get(groupJid) !== seq) {
+        return null;
+      }
       if (res.ok && res.group) {
-        setGroupDetailsMap((prev) => ({ ...prev, [groupJid]: res.group! }));
-        return res.group;
+        const cleaned = filterTombstonedGroup(groupJid, res.group);
+        setGroupDetailsMap((prev) => ({ ...prev, [groupJid]: cleaned }));
+        setGroups((prev) =>
+          prev.map((g) =>
+            g.jid === groupJid
+              ? {
+                  ...g,
+                  participantCount: cleaned.participants?.length ?? cleaned.participantCount ?? g.participantCount,
+                }
+              : g
+          )
+        );
+        return cleaned;
       }
       if (res.error) onToast(res.error);
       return null;
     },
-    [actor, activeSessionId, onToast]
+    [actor, activeSessionId, filterTombstonedGroup, onToast]
+  );
+
+  const handleGroupParticipantAction = useCallback(
+    (params: {
+      groupJid: string;
+      target: string;
+      action: 'remove' | 'promote' | 'demote';
+      label?: string;
+    }) => {
+      const { groupJid, target, action, label } = params;
+      if (!groupJid || !target) return;
+
+      const targetKeys = extractParticipantMatchKeys(target);
+      const targetKeySet = new Set(targetKeys);
+
+      // 1. Batalkan respons loadGroupDetail in-flight & timer refresh tertunda agar data lama tidak menimpa UI
+      groupDetailSeqRef.current.set(groupJid, (groupDetailSeqRef.current.get(groupJid) || 0) + 1);
+      const existingTimer = groupRefreshTimerRef.current.get(groupJid);
+      if (existingTimer) {
+        window.clearTimeout(existingTimer);
+        groupRefreshTimerRef.current.delete(groupJid);
+      }
+
+      // 2. Perbarui UI seketika secara optimistik + pasang tombstone untuk aksi keluarkan
+      if (action === 'remove') {
+        let removedMap = pendingRemovedByGroupRef.current.get(groupJid);
+        if (!removedMap) {
+          removedMap = new Map<string, number>();
+          pendingRemovedByGroupRef.current.set(groupJid, removedMap);
+        }
+        const inFlightExpiry = Date.now() + 120_000;
+        targetKeys.forEach((k) => removedMap!.set(k, inFlightExpiry));
+
+        setGroupDetailsMap((prev) => {
+          const cur = prev[groupJid];
+          if (!cur || !Array.isArray(cur.participants)) return prev;
+          const nextParticipants = cur.participants.filter(
+            (p) => !extractParticipantMatchKeys(p).some((k) => targetKeySet.has(k))
+          );
+          if (nextParticipants.length === cur.participants.length) return prev;
+          return {
+            ...prev,
+            [groupJid]: {
+              ...cur,
+              participants: nextParticipants,
+              participantCount: nextParticipants.length,
+            },
+          };
+        });
+        setGroups((prev) =>
+          prev.map((g) =>
+            g.jid === groupJid
+              ? { ...g, participantCount: Math.max(0, (g.participantCount || 0) - 1) }
+              : g
+          )
+        );
+      } else {
+        setGroupDetailsMap((prev) => {
+          const cur = prev[groupJid];
+          if (!cur || !Array.isArray(cur.participants)) return prev;
+          const isPromote = action === 'promote';
+          const nextRole: 'Admin' | 'Anggota' = isPromote ? 'Admin' : 'Anggota';
+          const nextParticipants = cur.participants.map((p) =>
+            extractParticipantMatchKeys(p).some((k) => targetKeySet.has(k))
+              ? { ...p, isAdmin: isPromote, role: nextRole }
+              : p
+          );
+          return {
+            ...prev,
+            [groupJid]: { ...cur, participants: nextParticipants },
+          };
+        });
+      }
+
+      // 3. Antrekan eksekusi ke server secara serial per grup agar klik cepat berurutan tidak bentrok
+      const nextCount = (activeGroupMutationCountRef.current.get(groupJid) || 0) + 1;
+      activeGroupMutationCountRef.current.set(groupJid, nextCount);
+      setPendingGroupActionCounts((prev) => ({ ...prev, [groupJid]: nextCount }));
+
+      const prevChain = groupActionQueueRef.current.get(groupJid) || Promise.resolve();
+      const nextChain = prevChain
+        .catch(() => undefined)
+        .then(async () => {
+          try {
+            const res = await apiService.waGroupParticipantsAction({
+              groupJid,
+              participantAction: action,
+              participants: [target],
+              sessionId: activeSessionId || undefined,
+              ...actor,
+            });
+            if (res.ok) {
+              if (action === 'remove') {
+                const removedMap = pendingRemovedByGroupRef.current.get(groupJid);
+                if (removedMap) {
+                  const settledExpiry = Date.now() + 45_000;
+                  targetKeys.forEach((k) => removedMap.set(k, settledExpiry));
+                }
+              }
+              const stats = groupBatchStatsRef.current.get(groupJid) || {
+                removeOk: 0,
+                promoteOk: 0,
+                demoteOk: 0,
+                lastLabel: '',
+              };
+              if (action === 'remove') stats.removeOk += 1;
+              else if (action === 'promote') stats.promoteOk += 1;
+              else stats.demoteOk += 1;
+              stats.lastLabel = label || target;
+              groupBatchStatsRef.current.set(groupJid, stats);
+            } else {
+              if (action === 'remove') {
+                const removedMap = pendingRemovedByGroupRef.current.get(groupJid);
+                if (removedMap) {
+                  targetKeys.forEach((k) => removedMap.delete(k));
+                }
+              }
+              onToast(
+                res.error ||
+                  `Gagal memproses ${label || target} (pastikan nomor WA SAPADAI adalah Admin grup).`
+              );
+            }
+          } finally {
+            const remaining = Math.max(
+              0,
+              (activeGroupMutationCountRef.current.get(groupJid) || 1) - 1
+            );
+            activeGroupMutationCountRef.current.set(groupJid, remaining);
+            setPendingGroupActionCounts((prev) => {
+              if (remaining <= 0) {
+                const copy = { ...prev };
+                delete copy[groupJid];
+                return copy;
+              }
+              return { ...prev, [groupJid]: remaining };
+            });
+
+            if (remaining === 0) {
+              const stats = groupBatchStatsRef.current.get(groupJid);
+              groupBatchStatsRef.current.delete(groupJid);
+              if (stats) {
+                if (stats.removeOk === 1 && stats.promoteOk === 0 && stats.demoteOk === 0) {
+                  onToast(`${stats.lastLabel} berhasil dikeluarkan dari grup.`);
+                } else if (stats.removeOk > 1) {
+                  onToast(`${stats.removeOk} peserta berhasil dikeluarkan dari grup.`);
+                } else if (stats.promoteOk > 0) {
+                  onToast(
+                    stats.promoteOk === 1
+                      ? `${stats.lastLabel} berhasil dijadikan Admin grup.`
+                      : `${stats.promoteOk} peserta berhasil dijadikan Admin grup.`
+                  );
+                } else if (stats.demoteOk > 0) {
+                  onToast(
+                    stats.demoteOk === 1
+                      ? `${stats.lastLabel} diturunkan dari Admin grup.`
+                      : `${stats.demoteOk} peserta diturunkan dari Admin grup.`
+                  );
+                }
+              }
+
+              const oldTimer = groupRefreshTimerRef.current.get(groupJid);
+              if (oldTimer) window.clearTimeout(oldTimer);
+              const timerId = window.setTimeout(() => {
+                groupRefreshTimerRef.current.delete(groupJid);
+                if ((activeGroupMutationCountRef.current.get(groupJid) || 0) === 0) {
+                  void loadGroupDetail(groupJid);
+                }
+              }, 1600);
+              groupRefreshTimerRef.current.set(groupJid, timerId);
+            }
+          }
+        });
+
+      groupActionQueueRef.current.set(groupJid, nextChain);
+    },
+    [actor, activeSessionId, loadGroupDetail, onToast]
   );
 
   const loadAuditConfig = useCallback(async () => {
@@ -566,8 +841,10 @@ export const WhatsAppHubModule: React.FC<WhatsAppHubModuleProps> = ({
             kelompokList={kelompokList}
             auditRules={auditRules}
             specialContacts={specialContacts}
+            pendingGroupActionCounts={pendingGroupActionCounts}
             onRefreshGroups={() => loadGroups()}
             onLoadGroupDetail={loadGroupDetail}
+            onGroupParticipantAction={handleGroupParticipantAction}
             onSaveRule={handleSaveRule}
             onDeleteRule={handleDeleteRule}
             onSaveSpecialContact={handleSaveSpecialContact}

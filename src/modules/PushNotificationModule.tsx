@@ -49,6 +49,10 @@ import type {
 } from '../types/sapadai';
 import { formatNumberId, normalizeWhatsApp } from '../utils/formatters';
 import { getCanonicalDaiName, isActiveDaiStatus } from '../utils/kinerjaHelpers';
+import {
+  broadcastRealtimeUpdate,
+  subscribeRealtimeUpdates,
+} from '../utils/realtimeSync';
 import { WaAutoNotifTab } from './whatsapp/WaAutoNotifTab';
 import { WaKinerjaReminderTab } from './whatsapp/WaKinerjaReminderTab';
 import { mergeClientWaNotifConfig } from './whatsapp/waNotifDefaults';
@@ -169,25 +173,31 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
     setPopupDraft(popupConfig);
   }, [popupConfig]);
 
-  const loadCampaigns = useCallback(async () => {
-    setLoadingCampaigns(true);
-    try {
-      const res = await apiService.listPushNotifications(actor);
-      if (res.ok) setCampaigns(res.items);
-    } finally {
-      setLoadingCampaigns(false);
-    }
-  }, [actor]);
+  const loadCampaigns = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoadingCampaigns(true);
+      try {
+        const res = await apiService.listPushNotifications(actor);
+        if (res.ok) setCampaigns(res.items);
+      } finally {
+        if (!silent) setLoadingCampaigns(false);
+      }
+    },
+    [actor]
+  );
 
-  const loadDeviceStatus = useCallback(async () => {
-    setLoadingDevices(true);
-    try {
-      const res = await apiService.listAppDeviceStatus(actor);
-      if (res.ok) setDeviceItems(res.items);
-    } finally {
-      setLoadingDevices(false);
-    }
-  }, [actor]);
+  const loadDeviceStatus = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoadingDevices(true);
+      try {
+        const res = await apiService.listAppDeviceStatus(actor);
+        if (res.ok) setDeviceItems(res.items);
+      } finally {
+        if (!silent) setLoadingDevices(false);
+      }
+    },
+    [actor]
+  );
 
   const loadNotifAutomationConfig = useCallback(async () => {
     setLoadingNotifConfig(true);
@@ -255,6 +265,46 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
     void loadCampaigns();
     void loadDeviceStatus();
   }, [loadCampaigns, loadDeviceStatus]);
+
+  // Sinkronisasi realtime: perbarui riwayat baca notifikasi & status instalasi mobile app secara otomatis
+  useEffect(() => {
+    const unsub = subscribeRealtimeUpdates((msg) => {
+      if (msg.kind === 'push_notifications_updated') {
+        void loadCampaigns(true);
+      } else if (msg.kind === 'app_device_status_updated') {
+        void loadDeviceStatus(true);
+      }
+    });
+    const refreshLive = () => {
+      if (document.visibilityState !== 'visible') return;
+      if (activeTab === 'compose') {
+        void loadCampaigns(true);
+      } else if (activeTab === 'device_status') {
+        void loadDeviceStatus(true);
+      } else {
+        void loadCampaigns(true);
+        void loadDeviceStatus(true);
+      }
+    };
+    const interval = window.setInterval(refreshLive, 20000);
+    window.addEventListener('focus', refreshLive);
+    document.addEventListener('visibilitychange', refreshLive);
+    return () => {
+      unsub();
+      window.clearInterval(interval);
+      window.removeEventListener('focus', refreshLive);
+      document.removeEventListener('visibilitychange', refreshLive);
+    };
+  }, [activeTab, loadCampaigns, loadDeviceStatus]);
+
+  // Jika modal detail pembaca sedang terbuka, ikut perbarui realtime saat daftar kampanye berubah
+  useEffect(() => {
+    if (!detailCampaign) return;
+    const latest = campaigns.find((c) => c.id === detailCampaign.id);
+    if (latest && (latest.readCount !== detailCampaign.readCount || latest.readBy.length !== detailCampaign.readBy.length)) {
+      setDetailCampaign(latest);
+    }
+  }, [campaigns, detailCampaign]);
 
   useEffect(() => {
     if (activeTab === 'auto_notif') {
@@ -472,6 +522,10 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
         onToast(
           `Notifikasi berhasil dikirim ke ${formatNumberId(targetIds.length)} penerima${summaryNote}.`
         );
+        broadcastRealtimeUpdate({
+          kind: 'push_notifications_updated',
+          updatedAt: Date.now(),
+        });
         onAfterSendPush?.();
       } else {
         onToast(res.error || 'Gagal mengirim notifikasi.');
@@ -487,6 +541,10 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
       const res = await apiService.deletePushNotification(id, actor);
       if (res.ok) {
         setCampaigns((prev) => prev.filter((c) => c.id !== id));
+        broadcastRealtimeUpdate({
+          kind: 'push_notifications_updated',
+          updatedAt: Date.now(),
+        });
         onToast('Riwayat push notifikasi dihapus.');
       } else {
         onToast(res.error || 'Gagal menghapus notifikasi.');
