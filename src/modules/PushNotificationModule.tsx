@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
@@ -98,13 +98,14 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
   onToast,
 }) => {
   const isSuperAdmin = role === 'super_admin';
+  const actorNameCanonical = getCanonicalDaiName(currentUser);
   const actor = useMemo(
     () => ({
       actorId: currentUser.id,
-      actorName: getCanonicalDaiName(currentUser),
+      actorName: actorNameCanonical,
       actorRole: role,
     }),
-    [currentUser, role]
+    [currentUser.id, actorNameCanonical, role]
   );
 
   const [activeTab, setActiveTab] = useState<ModuleTab>('compose');
@@ -146,6 +147,11 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
   const [syncingTriggers, setSyncingTriggers] = useState(false);
   const [waGroups, setWaGroups] = useState<WaLiveGroupItem[]>([]);
   const [loadingWaGroups, setLoadingWaGroups] = useState(false);
+  const hasLoadedAutoNotifRef = useRef(false);
+  const hasLoadedWaGroupsRef = useRef(false);
+  const notifConfigDirtyRef = useRef(false);
+  const notifConfigRef = useRef(notifConfig);
+  notifConfigRef.current = notifConfig;
 
   // Device Status filter state
   const [devStatusFilter, setDevStatusFilter] = useState<
@@ -199,12 +205,21 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
     [actor]
   );
 
-  const loadNotifAutomationConfig = useCallback(async () => {
+  const handleChangeNotifConfig = useCallback((next: WaNotifAutomationConfig) => {
+    notifConfigDirtyRef.current = true;
+    notifConfigRef.current = next;
+    setNotifConfig(next);
+    apiService.saveCachedWaNotifConfig(next);
+  }, []);
+
+  const loadNotifAutomationConfig = useCallback(async (forceOverwrite = false) => {
     setLoadingNotifConfig(true);
     try {
       const res = await apiService.getWaNotifConfig(actor);
-      if (res.config) {
-        setNotifConfig(mergeClientWaNotifConfig(res.config));
+      if (res.config && (forceOverwrite || !notifConfigDirtyRef.current)) {
+        const merged = mergeClientWaNotifConfig(res.config);
+        notifConfigRef.current = merged;
+        setNotifConfig(merged);
       }
       if (res.triggers) {
         setTriggersStatus({
@@ -229,21 +244,37 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
 
   const handleSaveNotifConfig = useCallback(
     async (next?: WaNotifAutomationConfig) => {
-      const payload = next || notifConfig;
+      const payload = next || notifConfigRef.current;
       setSavingNotifConfig(true);
       try {
         const res = await apiService.saveWaNotifConfig(payload, actor);
         if (res.ok) {
-          if (res.config) setNotifConfig(mergeClientWaNotifConfig(res.config));
-          onToast('Pengaturan notifikasi otomatis berhasil disimpan.');
+          notifConfigDirtyRef.current = false;
+          if (res.config) {
+            const merged = mergeClientWaNotifConfig(res.config);
+            notifConfigRef.current = merged;
+            setNotifConfig(merged);
+          }
+          if (res.triggers) {
+            setTriggersStatus({
+              queueTriggerActive: Boolean(res.triggers.queueTriggerActive),
+              reminderTriggerActive: Boolean(res.triggers.reminderTriggerActive),
+            });
+          }
+          onToast('Pengaturan notifikasi & reminder berhasil disimpan ke Google Sheets.');
+          return true;
         } else {
           onToast(res.error || 'Gagal menyimpan pengaturan notifikasi otomatis.');
+          return false;
         }
+      } catch (err) {
+        onToast(err instanceof Error ? err.message : 'Gagal menyimpan pengaturan notifikasi otomatis.');
+        return false;
       } finally {
         setSavingNotifConfig(false);
       }
     },
-    [actor, notifConfig, onToast]
+    [actor, onToast]
   );
 
   const handleSyncTriggers = useCallback(async () => {
@@ -307,13 +338,16 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
   }, [campaigns, detailCampaign]);
 
   useEffect(() => {
-    if (activeTab === 'auto_notif') {
-      void loadNotifAutomationConfig();
-      if (waGroups.length === 0 && !loadingWaGroups) {
-        void loadWaGroups();
-      }
+    if (activeTab !== 'auto_notif') return;
+    if (!hasLoadedAutoNotifRef.current) {
+      hasLoadedAutoNotifRef.current = true;
+      void loadNotifAutomationConfig(false);
     }
-  }, [activeTab, loadNotifAutomationConfig, loadWaGroups, waGroups.length, loadingWaGroups]);
+    if (!hasLoadedWaGroupsRef.current) {
+      hasLoadedWaGroupsRef.current = true;
+      void loadWaGroups();
+    }
+  }, [activeTab, loadNotifAutomationConfig, loadWaGroups]);
 
   // Scoped Dai/Daiyah list (already role-scoped by App.tsx; exclude pure non-dai if needed)
   const daiUsers = useMemo(
@@ -1615,7 +1649,7 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
               groups={waGroups}
               loadingGroups={loadingWaGroups}
               actor={actor}
-              onChangeConfig={setNotifConfig}
+              onChangeConfig={handleChangeNotifConfig}
               onSaveConfig={handleSaveNotifConfig}
               onSyncTriggers={handleSyncTriggers}
               onRefreshGroups={() => loadWaGroups()}
@@ -1633,7 +1667,7 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
               loadingGroups={loadingWaGroups}
               kelompokList={kelompokList}
               actor={actor}
-              onChangeConfig={setNotifConfig}
+              onChangeConfig={handleChangeNotifConfig}
               onSaveConfig={handleSaveNotifConfig}
               onSyncTriggers={handleSyncTriggers}
               onRefreshGroups={() => loadWaGroups()}

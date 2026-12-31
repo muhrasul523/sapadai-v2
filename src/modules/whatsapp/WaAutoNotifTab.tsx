@@ -57,7 +57,7 @@ interface WaAutoNotifTabProps {
   loadingGroups: boolean;
   actor: { actorId: string; actorName: string; actorRole: string };
   onChangeConfig: (next: WaNotifAutomationConfig) => void;
-  onSaveConfig: (next?: WaNotifAutomationConfig) => Promise<void>;
+  onSaveConfig: (next?: WaNotifAutomationConfig) => Promise<boolean | void>;
   onSyncTriggers: () => Promise<void>;
   onRefreshGroups: () => Promise<void>;
   onToast: (msg: string) => void;
@@ -369,14 +369,6 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
     backgroundColor: 'var(--bg-surface)',
     color: 'var(--text-primary)',
   };
-
-  if (loadingConfig) {
-    return (
-      <div className="surface-card p-10 flex items-center justify-center">
-        <SmartLoader label="Memuat pengaturan notifikasi WhatsApp otomatis..." />
-      </div>
-    );
-  }
 
   return (
     <div className="space-y-5 text-xs">

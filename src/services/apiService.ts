@@ -7335,34 +7335,39 @@ export const apiService = {
   ): Promise<{
     ok: boolean;
     config?: WaNotifAutomationConfig;
-    triggers?: { queueTriggerActive: boolean; reminderTriggerActive: boolean; totalTriggers: number };
+    triggers?: { queueTriggerActive: boolean; reminderTriggerActive: boolean; totalTriggers?: number };
     error?: string;
   }> {
     this.saveCachedWaNotifConfig(config);
-    const q = this.enqueueGasWrite(
-      'saveWaNotifConfig',
-      {
-        config,
-        actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
-        actorName: actor?.actorName || 'Super Admin',
-        actorRole: actor?.actorRole || 'super_admin',
-      },
-      {
-        label: 'Pengaturan Notifikasi WhatsApp',
-        scope: 'wa_notif_config',
-        dedupeKey: 'saveWaNotifConfig',
-        onSuccess: (res, ctx) => {
-          if (ctx.hasMorePendingInScope) return;
-          if (res.ok && res.data && res.data.config) {
-            this.saveCachedWaNotifConfig(res.data.config as WaNotifAutomationConfig);
-          }
-        },
-      }
-    );
-    if (!q.ok) {
-      return { ok: false, config, error: q.error };
+    const res = await this.postToGasIfEnabled('saveWaNotifConfig', {
+      config,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok) {
+      const savedCfg =
+        res.data && res.data.config
+          ? (res.data.config as WaNotifAutomationConfig)
+          : config;
+      this.saveCachedWaNotifConfig(savedCfg);
+      return {
+        ok: true,
+        config: savedCfg,
+        triggers: res.data?.triggers as
+          | { queueTriggerActive: boolean; reminderTriggerActive: boolean; totalTriggers?: number }
+          | undefined,
+      };
     }
-    return { ok: true, config };
+    return {
+      ok: false,
+      config,
+      error: String(
+        (res.data && res.data.error) ||
+          res.error ||
+          'Gagal menyimpan pengaturan notifikasi ke Google Sheets.'
+      ),
+    };
   },
 
   async getWaNotifQueue(

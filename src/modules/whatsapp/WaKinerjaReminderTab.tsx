@@ -31,7 +31,6 @@ import {
 } from 'lucide-react';
 import { AppModal } from '../../components/AppModal';
 import { NumericInput } from '../../components/NumericInput';
-import { SmartLoader } from '../../components/SmartLoader';
 import { apiService } from '../../services/apiService';
 import type {
   KelompokDai,
@@ -72,7 +71,7 @@ interface WaKinerjaReminderTabProps {
   kelompokList: KelompokDai[];
   actor: { actorId: string; actorName: string; actorRole: string };
   onChangeConfig: (next: WaNotifAutomationConfig) => void;
-  onSaveConfig: (next?: WaNotifAutomationConfig) => Promise<void>;
+  onSaveConfig: (next?: WaNotifAutomationConfig) => Promise<boolean | void>;
   onSyncTriggers: () => Promise<void>;
   onRefreshGroups: () => Promise<void>;
   onToast: (msg: string) => void;
@@ -221,11 +220,15 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
   const [selectedRecapGroupIdx, setSelectedRecapGroupIdx] = useState(0);
   const didAutoLoadRef = useRef(false);
 
-  // Confirm Send Modal
+  // Confirm Send Modal & Save visual feedback
   const [confirmMode, setConfirmMode] = useState<KinerjaReminderSendMode | null>(null);
   const [sendingMode, setSendingMode] = useState<KinerjaReminderSendMode | null>(null);
+  const [hasUnsaved, setHasUnsaved] = useState(false);
+  const [justSaved, setJustSaved] = useState(false);
 
   const updateRem = (patch: Partial<WaKinerjaReminderConfig>) => {
+    setHasUnsaved(true);
+    setJustSaved(false);
     onChangeConfig({
       ...config,
       kinerjaReminder: {
@@ -233,6 +236,15 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
         ...patch,
       },
     });
+  };
+
+  const handleSaveClick = async () => {
+    const ok = await onSaveConfig(config);
+    if (ok !== false) {
+      setHasUnsaved(false);
+      setJustSaved(true);
+      window.setTimeout(() => setJustSaved(false), 3500);
+    }
   };
 
   const updatePreOpen = (patch: Partial<WaKinerjaPreOpenConfig>) => {
@@ -288,11 +300,11 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
   );
 
   useEffect(() => {
-    if (!loadingConfig && !didAutoLoadRef.current) {
+    if (!didAutoLoadRef.current) {
       didAutoLoadRef.current = true;
       void handleLoadPreview(true);
     }
-  }, [loadingConfig, handleLoadPreview]);
+  }, [handleLoadPreview]);
 
   // Base live variables combining real backend data + instant edits
   const liveBaseVars = useMemo<Record<string, string | number>>(() => {
@@ -473,14 +485,6 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
     return Array.from(map.entries());
   }, []);
 
-  if (loadingConfig) {
-    return (
-      <div className="py-12">
-        <SmartLoader label="Memuat pengaturan Reminder Laporan Kinerja..." />
-      </div>
-    );
-  }
-
   const allTriggersActive = Boolean(triggersStatus?.queueTriggerActive && triggersStatus?.reminderTriggerActive);
   const activeGroupCount = rem.targetGroups.length;
   const activePreOpenFormatsCount =
@@ -579,16 +583,46 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
             </button>
             <button
               type="button"
-              onClick={() => void onSaveConfig()}
+              onClick={() => void handleSaveClick()}
               disabled={savingConfig}
-              className="px-4 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 shadow-sm transition hover:opacity-95 disabled:opacity-50"
-              style={{ backgroundColor: 'var(--accent-primary)' }}
+              className="px-4 py-2 rounded-xl text-xs font-bold text-white flex items-center gap-1.5 shadow-sm transition hover:opacity-95 disabled:opacity-60 cursor-pointer"
+              style={{
+                backgroundColor: justSaved
+                  ? 'var(--status-success)'
+                  : 'var(--accent-primary)',
+              }}
             >
-              <Save className="w-3.5 h-3.5" />
-              {savingConfig ? 'Menyimpan...' : 'Simpan Semua Pengaturan'}
+              {savingConfig ? (
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+              ) : justSaved ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : (
+                <Save className="w-3.5 h-3.5" />
+              )}
+              {savingConfig
+                ? 'Menyimpan...'
+                : justSaved
+                  ? 'Tersimpan!'
+                  : hasUnsaved
+                    ? 'Simpan Perubahan •'
+                    : 'Simpan Semua Pengaturan'}
             </button>
           </div>
         </div>
+        {(config.updatedAt || loadingConfig) && (
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] -mt-2" style={{ color: 'var(--text-muted)' }}>
+            <span>
+              {config.updatedAt
+                ? `Terakhir disimpan: ${config.updatedAt}${config.updatedBy ? ` oleh ${config.updatedBy}` : ''}`
+                : 'Belum pernah disimpan ke server'}
+            </span>
+            {loadingConfig && (
+              <span className="inline-flex items-center gap-1" style={{ color: 'var(--accent-primary)' }}>
+                <RefreshCw className="w-3 h-3 animate-spin" /> Menyinkronkan pengaturan server...
+              </span>
+            )}
+          </div>
+        )}
 
         {/* Master Switch + Global Config Bar */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-3">

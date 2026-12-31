@@ -16686,7 +16686,7 @@ function collectKinerjaReminderContext_(payload) {
         unit: unitMap[sid] || '',
         provCode: provInfo.code,
         provName: provInfo.name,
-        wa: colWa >= 0 ? normalizePhoneId_(sr[colWa]) : '',
+        wa: colWa >= 0 ? normalizeKinerjaWaDigits_(sr[colWa]) : '',
         email: colEmail >= 0 ? String(sr[colEmail] || '').trim() : ''
       });
     }
