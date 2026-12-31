@@ -140,6 +140,13 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     groupId: 'utama',
   },
   {
+    key: 'monitoring_admin',
+    label: 'Portal Monitoring',
+    icon: ShieldCheck,
+    roles: ['super_admin'],
+    groupId: 'utama',
+  },
+  {
     key: 'sdm',
     label: 'SDM',
     icon: Users,

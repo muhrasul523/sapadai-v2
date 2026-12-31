@@ -14618,6 +14618,8 @@ function getDefaultWaNotifConfig_() {
   return {
     enabledAdminGroup: true,
     enabledDai: true,
+    enabledDaiEmail: true,
+    enabledDaiApp: true,
     adminGroupJid: '',
     adminGroupName: '',
     samePersonDelaySec: 60,
@@ -14886,10 +14888,18 @@ function getDefaultWaNotifConfig_() {
 
 function mergeWaNotifConfig_(raw) {
   var def = getDefaultWaNotifConfig_();
-  if (!raw || typeof raw !== 'object') return def;
+  if (!raw || typeof raw !== 'object') {
+    Object.keys(def.events).forEach(function(k) {
+      if (def.events[k].enabledDaiEmail === undefined) def.events[k].enabledDaiEmail = true;
+      if (def.events[k].enabledDaiApp === undefined) def.events[k].enabledDaiApp = true;
+    });
+    return def;
+  }
   var merged = Object.assign({}, def, raw);
   merged.enabledAdminGroup = Boolean(merged.enabledAdminGroup);
   merged.enabledDai = Boolean(merged.enabledDai);
+  merged.enabledDaiEmail = raw.enabledDaiEmail !== undefined ? Boolean(raw.enabledDaiEmail) : true;
+  merged.enabledDaiApp = raw.enabledDaiApp !== undefined ? Boolean(raw.enabledDaiApp) : true;
   merged.adminGroupJid = String(merged.adminGroupJid || '').trim();
   merged.adminGroupName = String(merged.adminGroupName || '').trim();
   merged.samePersonDelaySec = Math.max(5, Math.min(3600, Number(merged.samePersonDelaySec) || 60));
@@ -14906,6 +14916,8 @@ function mergeWaNotifConfig_(raw) {
     evMerged[k] = {
       enabledAdminGroup: rEv.enabledAdminGroup !== undefined ? Boolean(rEv.enabledAdminGroup) : dEv.enabledAdminGroup,
       enabledDai: rEv.enabledDai !== undefined ? Boolean(rEv.enabledDai) : dEv.enabledDai,
+      enabledDaiEmail: rEv.enabledDaiEmail !== undefined ? Boolean(rEv.enabledDaiEmail) : (dEv.enabledDaiEmail !== undefined ? Boolean(dEv.enabledDaiEmail) : true),
+      enabledDaiApp: rEv.enabledDaiApp !== undefined ? Boolean(rEv.enabledDaiApp) : (dEv.enabledDaiApp !== undefined ? Boolean(dEv.enabledDaiApp) : true),
       templateAdminGroup: String(rEv.templateAdminGroup || dEv.templateAdminGroup),
       templateDai: String(rEv.templateDai || dEv.templateDai)
     };
@@ -14999,7 +15011,9 @@ function saveWaNotifConfig_(payload) {
     var summary =
       'AdminGrup: ' + (toSave.enabledAdminGroup ? 'AKTIF' : 'OFF') +
       ' (' + (toSave.adminGroupName || toSave.adminGroupJid || '-') + ')' +
-      ' | Dai: ' + (toSave.enabledDai ? 'AKTIF' : 'OFF') +
+      ' | WA Dai: ' + (toSave.enabledDai ? 'AKTIF' : 'OFF') +
+      ' | Email Dai: ' + (toSave.enabledDaiEmail !== false ? 'AKTIF' : 'OFF') +
+      ' | App Dai: ' + (toSave.enabledDaiApp !== false ? 'AKTIF' : 'OFF') +
       ' | Delay: ' + toSave.samePersonDelaySec + 's/' + toSave.crossUserDelaySec + 's' +
       ' | Reminder: ' + (toSave.kinerjaReminder.enabled ? ('Tgl ' + toSave.kinerjaReminder.startDay + '-' + toSave.kinerjaReminder.endDay) : 'OFF');
 
@@ -15244,6 +15258,86 @@ function formatWitaDateTimeFromMs_(ms) {
   return Utilities.formatDate(new Date(ms), 'Asia/Makassar', 'yyyy-MM-dd HH:mm:ss') + ' WITA';
 }
 
+var AUTO_DAI_EVENT_META_ = {
+  profil_edit: { title: 'Pembaruan Profil Dai', menu: 'profil', priority: 'normal' },
+  laporan_input: { title: 'Laporan Kinerja Diterima', menu: 'laporan', priority: 'normal' },
+  laporan_verifikasi: { title: 'Hasil Verifikasi Laporan Kinerja', menu: 'laporan', priority: 'penting' },
+  perizinan_ajukan: { title: 'Pengajuan Perizinan Diterima', menu: 'perizinan', priority: 'normal' },
+  perizinan_keputusan: { title: 'Keputusan Pengajuan Perizinan', menu: 'perizinan', priority: 'penting' },
+  sdm_upsert: { title: 'Pembaruan Data SDM', menu: 'profil', priority: 'normal' },
+  penempatan_mutasi: { title: 'Pembaruan Penempatan / Mutasi', menu: 'penempatan', priority: 'penting' },
+  kafalah_update: { title: 'Pembaruan Informasi Kafalah', menu: 'kafalah', priority: 'penting' },
+  tanggungan_update: { title: 'Pembaruan Tanggungan Kafalah', menu: 'kafalah', priority: 'normal' },
+  akun_ubah_wa: { title: 'Perubahan Nomor WhatsApp Akun', menu: 'profil', priority: 'mendesak' },
+  akun_ubah_sandi: { title: 'Perubahan Kata Sandi Akun', menu: 'profil', priority: 'mendesak' },
+  akun_admin_edit: { title: 'Pembaruan Akun oleh Admin', menu: 'profil', priority: 'penting' },
+  dokumen_update: { title: 'Pembaruan Dokumen Resmi', menu: 'dokumen', priority: 'normal' },
+  admin_kelompok_update: { title: 'Informasi Kelompok Pembinaan', menu: 'dashboard', priority: 'normal' },
+  pengaturan_sistem: { title: 'Pembaruan Sistem SAPADAI', menu: 'dashboard', priority: 'normal' }
+};
+
+function formatAutoDaiEmailHtml_(title, plainText) {
+  var safeTitle = String(title || 'Pemberitahuan SAPADAI')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  var safeBody = String(plainText || '')
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
+    .replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>')
+    .replace(/\n/g, '<br>');
+  return (
+    '<div style="font-family:Montserrat,Arial,sans-serif;max-width:560px;padding:24px;border:1px solid #d5e2df;border-radius:14px;background:#ffffff;">' +
+    '<div style="font-size:11px;font-weight:700;color:#016a5c;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">SAPADAI · Lajnah Dai DPP Wahdah Islamiyah</div>' +
+    '<h2 style="color:#0f172a;margin:0 0 12px;font-size:17px;">' + safeTitle + '</h2>' +
+    '<div style="color:#334155;font-size:13.5px;line-height:1.65;">' + safeBody + '</div>' +
+    '<hr style="border:none;border-top:1px solid #e2e8f0;margin:18px 0;">' +
+    '<div style="font-size:11.5px;color:#64748b;">Notifikasi otomatis dari <a href="https://sapadai.web.id" style="color:#016a5c;font-weight:700;">SAPADAI</a>.</div>' +
+    '</div>'
+  );
+}
+
+function createAutoDaiAppNotification_(eventKey, daiInfo, title, bodyText, targetMenu, priority, actorId, actorName) {
+  if (!daiInfo || !daiInfo.id_dai || daiInfo.id_dai === '-') return false;
+  var cleanBody = String(bodyText || '').replace(/\*([^*\n]+)\*/g, '$1').replace(/_([^_\n]+)_/g, '$1').trim();
+  if (!cleanBody) return false;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(10000)) return false;
+  try {
+    var nowMs = Date.now();
+    var nowStr = nowWita_();
+    var notifId = 'AUTO_' + eventKey.toUpperCase() + '_' + nowMs + '_' + Math.floor(Math.random() * 1000);
+    var record = {
+      id: notifId,
+      title: String(title || 'Pemberitahuan SAPADAI'),
+      body: cleanBody,
+      priority: String(priority || 'normal'),
+      targetMenu: String(targetMenu || 'dashboard'),
+      targetType: 'selected',
+      targetSummary: String(daiInfo.nama_dai || daiInfo.id_dai),
+      targetUserIdsJson: JSON.stringify([String(daiInfo.id_dai)]),
+      recipientCount: 1,
+      readByJson: '[]',
+      readCount: 0,
+      senderId: String(actorId || 'SYSTEM'),
+      senderName: String(actorName || 'Sistem SAPADAI'),
+      senderRole: 'system',
+      createdAt: nowStr,
+      createdAtMs: nowMs,
+      status: 'SENT',
+      channelsJson: JSON.stringify(['app']),
+      deliverySummary: 'Notif Otomatis App (1)'
+    };
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'PushNotifikasi', SAPADAI_SHEETS.PushNotifikasi);
+    var hm = getHeaderMap_(sheet);
+    writeRowByHeaderMap_(sheet, hm, -1, record);
+    return true;
+  } catch (eAppNotif) {
+    Logger.log('createAutoDaiAppNotification_ warn: ' + eAppNotif);
+    return false;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function enqueueWaNotification_(eventKey, ctx) {
   try {
     var cfg = getWaNotifConfig_().config || getDefaultWaNotifConfig_();
@@ -15251,10 +15345,12 @@ function enqueueWaNotification_(eventKey, ctx) {
     if (!evCfg) return { ok: false, skipped: true, reason: 'Event tidak dikenal', queuedCount: 0 };
 
     var sendToAdmin = Boolean(cfg.enabledAdminGroup && evCfg.enabledAdminGroup && cfg.adminGroupJid);
-    var wantDaiNotif = Boolean(cfg.enabledDai && evCfg.enabledDai);
+    var wantDaiWa = Boolean(cfg.enabledDai && evCfg.enabledDai);
+    var wantDaiEmail = Boolean(cfg.enabledDaiEmail !== false && evCfg.enabledDaiEmail !== false);
+    var wantDaiApp = Boolean(cfg.enabledDaiApp !== false && evCfg.enabledDaiApp !== false);
 
-    // Percepat proses simpan: jika kedua jalur notifikasi tidak aktif, langsung kembali tanpa membaca sheet profil/SDM
-    if (!sendToAdmin && !wantDaiNotif) {
+    // Percepat proses simpan: jika seluruh jalur notifikasi nonaktif, langsung kembali tanpa membaca sheet profil/SDM
+    if (!sendToAdmin && !wantDaiWa && !wantDaiEmail && !wantDaiApp) {
       return { ok: true, skipped: true, reason: 'Toggle notifikasi nonaktif', queuedCount: 0 };
     }
 
@@ -15268,10 +15364,13 @@ function enqueueWaNotification_(eventKey, ctx) {
     if (ctx.status_keaktifan && String(ctx.status_keaktifan).trim()) daiInfo.status_keaktifan = String(ctx.status_keaktifan).trim();
     if (ctx.email_dai && String(ctx.email_dai).trim()) daiInfo.email_dai = String(ctx.email_dai).trim();
 
-    var sendToDai = Boolean(wantDaiNotif && daiInfo.wa_dai && daiInfo.wa_dai.length >= 10);
+    var hasRealDai = Boolean(daiInfo.id_dai && daiInfo.id_dai !== '-');
+    var sendToDaiWa = Boolean(wantDaiWa && daiInfo.wa_dai && daiInfo.wa_dai.length >= 10);
+    var sendToDaiEmail = Boolean(wantDaiEmail && daiInfo.email_dai && daiInfo.email_dai.indexOf('@') !== -1);
+    var sendToDaiApp = Boolean(wantDaiApp && hasRealDai);
 
-    if (!sendToAdmin && !sendToDai) {
-      return { ok: true, skipped: true, reason: 'Target WA belum tersedia', queuedCount: 0 };
+    if (!sendToAdmin && !sendToDaiWa && !sendToDaiEmail && !sendToDaiApp) {
+      return { ok: true, skipped: true, reason: 'Target notifikasi belum tersedia', queuedCount: 0 };
     }
 
     var nowDate = new Date();
@@ -15297,6 +15396,11 @@ function enqueueWaNotification_(eventKey, ctx) {
       link_aplikasi: 'https://sapadai.web.id'
     });
 
+    var daiMessage = (sendToDaiWa || sendToDaiEmail || sendToDaiApp)
+      ? interpolateWaNotifTemplate_(evCfg.templateDai, vars)
+      : '';
+    var evMeta = AUTO_DAI_EVENT_META_[eventKey] || { title: 'Pemberitahuan SAPADAI', menu: 'dashboard', priority: 'normal' };
+
     var jobsToAdd = [];
     if (sendToAdmin) {
       jobsToAdd.push({
@@ -15306,30 +15410,74 @@ function enqueueWaNotification_(eventKey, ctx) {
         message: interpolateWaNotifTemplate_(evCfg.templateAdminGroup, vars)
       });
     }
-    if (sendToDai) {
+    if (sendToDaiWa) {
       jobsToAdd.push({
         targetType: 'dai',
         targetJidOrPhone: daiInfo.wa_dai,
         targetName: daiInfo.nama_dai,
-        message: interpolateWaNotifTemplate_(evCfg.templateDai, vars)
+        message: daiMessage
       });
     }
 
-    var enqueuedIds = enqueueRawWaMessages_(jobsToAdd, {
-      eventKey: eventKey,
-      actorId: vars.pelaku_id,
-      actorName: vars.pelaku_nama,
-      daiId: daiInfo.id_dai,
-      daiName: daiInfo.nama_dai,
-      samePersonDelaySec: cfg.samePersonDelaySec,
-      crossUserDelaySec: cfg.crossUserDelaySec
-    });
+    var enqueuedIds = [];
+    if (jobsToAdd.length > 0) {
+      enqueuedIds = enqueueRawWaMessages_(jobsToAdd, {
+        eventKey: eventKey,
+        actorId: vars.pelaku_id,
+        actorName: vars.pelaku_nama,
+        daiId: daiInfo.id_dai,
+        daiName: daiInfo.nama_dai,
+        samePersonDelaySec: cfg.samePersonDelaySec,
+        crossUserDelaySec: cfg.crossUserDelaySec
+      });
+      // Jangan panggil processWaNotifQueue_ secara sinkron di sini agar proses simpan data selesai cepat;
+      // pengiriman WA diproses oleh pemicu terjadwal dan antrean latar belakang aplikasi.
+      _waEnqueuedInThisRequest_ += enqueuedIds.length;
+    }
 
-    // Jangan panggil processWaNotifQueue_ secara sinkron di sini agar proses simpan data selesai cepat;
-    // pengiriman WA diproses oleh pemicu terjadwal dan antrean latar belakang aplikasi.
-    _waEnqueuedInThisRequest_ += enqueuedIds.length;
+    // Kanal Email ke Dai (lajnahdai.dpp@gmail.com)
+    var emailSent = false;
+    if (sendToDaiEmail && daiMessage) {
+      try {
+        var propsEm = PropertiesService.getScriptProperties();
+        var fromAlias = String(propsEm.getProperty('EMAIL_SENDER_ALIAS') || 'lajnahdai.dpp@gmail.com').trim();
+        var senderDisp = String(propsEm.getProperty('EMAIL_SENDER_NAME') || 'SAPADAI — Lajnah Dai DPP WI').trim();
+        var emRes = sendSapadaiEmail_(
+          daiInfo.email_dai,
+          '[SAPADAI] ' + evMeta.title,
+          daiMessage,
+          formatAutoDaiEmailHtml_(evMeta.title, daiMessage),
+          fromAlias,
+          senderDisp
+        );
+        emailSent = Boolean(emRes && emRes.ok);
+      } catch (eEmAuto) {
+        Logger.log('enqueueWaNotification_ email warn: ' + eEmAuto);
+      }
+    }
 
-    return { ok: true, queuedIds: enqueuedIds, queuedCount: enqueuedIds.length };
+    // Kanal Notifikasi Aplikasi (Lonceng & PWA Dai)
+    var appNotified = false;
+    if (sendToDaiApp && daiMessage) {
+      appNotified = createAutoDaiAppNotification_(
+        eventKey,
+        daiInfo,
+        evMeta.title,
+        daiMessage,
+        evMeta.menu,
+        evMeta.priority,
+        vars.pelaku_id,
+        vars.pelaku_nama
+      );
+    }
+
+    return {
+      ok: true,
+      queuedIds: enqueuedIds,
+      queuedCount: enqueuedIds.length,
+      emailSent: emailSent,
+      appNotified: appNotified
+    };
   } catch (err) {
     Logger.log('enqueueWaNotification_ warn: ' + err);
     return { ok: false, error: err.message, queuedCount: 0 };
@@ -17010,6 +17158,744 @@ function rollbackImportBatch_(payload, body) {
   }
 }
 
+/* ============================================================================
+   PORTAL MONITORING KINERJA & KAFALAH DAI (/monitoring)
+   Akses Ketua DPW (otomatis dari Master DPW) & Pengawas Khusus (diatur Super Admin)
+   Keamanan: Password di-hash SHA-256 + salt server, sesi HMAC-SHA256 bertanda tangan,
+   throttling login gagal, & penyaringan data Dai 100% di sisi server.
+   ============================================================================ */
+
+function getMonitoringSecret_(propKey) {
+  var props = PropertiesService.getScriptProperties();
+  var val = String(props.getProperty(propKey) || '').trim();
+  if (!val || val.length < 24) {
+    val = Utilities.getUuid() + '-' + Utilities.getUuid() + '-' + String(Date.now());
+    try { props.setProperty(propKey, val); } catch (eProp) {}
+  }
+  return val;
+}
+
+function bytesToHexLower_(bytes) {
+  var out = [];
+  for (var i = 0; i < bytes.length; i++) {
+    var v = (bytes[i] + 256) % 256;
+    out.push((v < 16 ? '0' : '') + v.toString(16));
+  }
+  return out.join('');
+}
+
+function constantTimeEqual_(a, b) {
+  var sa = String(a || '');
+  var sb = String(b || '');
+  if (!sa || !sb || sa.length !== sb.length) return false;
+  var diff = 0;
+  for (var i = 0; i < sa.length; i++) {
+    diff |= sa.charCodeAt(i) ^ sb.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+function hashMonitoringPassword_(plain) {
+  var raw = String(plain || '').trim();
+  if (!raw) return '';
+  var salt = getMonitoringSecret_('MONITORING_PW_SALT');
+  var digest = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    salt + '::sapadai_mon::' + raw,
+    Utilities.Charset.UTF_8
+  );
+  return 'sha256$' + bytesToHexLower_(digest);
+}
+
+function verifyMonitoringPassword_(plain, storedHash) {
+  var h = String(storedHash || '').trim();
+  if (!h || !plain) return false;
+  var computed = hashMonitoringPassword_(plain);
+  return constantTimeEqual_(computed, h);
+}
+
+function signMonitoringToken_(payloadObj) {
+  var secret = getMonitoringSecret_('MONITORING_TOKEN_SECRET');
+  var bodyB64 = Utilities.base64EncodeWebSafe(JSON.stringify(payloadObj || {})).replace(/=+$/, '');
+  var sigBytes = Utilities.computeHmacSha256Signature(bodyB64, secret, Utilities.Charset.UTF_8);
+  var sigB64 = Utilities.base64EncodeWebSafe(sigBytes).replace(/=+$/, '');
+  return bodyB64 + '.' + sigB64;
+}
+
+function verifyMonitoringToken_(token) {
+  var raw = String(token || '').trim();
+  var parts = raw.split('.');
+  if (parts.length !== 2 || !parts[0] || !parts[1]) {
+    return { ok: false, error: 'Sesi monitoring tidak valid. Silakan login kembali.' };
+  }
+  var secret = getMonitoringSecret_('MONITORING_TOKEN_SECRET');
+  var expectedBytes = Utilities.computeHmacSha256Signature(parts[0], secret, Utilities.Charset.UTF_8);
+  var expectedSig = Utilities.base64EncodeWebSafe(expectedBytes).replace(/=+$/, '');
+  if (!constantTimeEqual_(parts[1], expectedSig)) {
+    return { ok: false, error: 'Sesi monitoring tidak valid. Silakan login kembali.' };
+  }
+  try {
+    var decodedBytes = Utilities.base64DecodeWebSafe(parts[0]);
+    var jsonStr = Utilities.newBlob(decodedBytes).getDataAsString('UTF-8');
+    var parsed = JSON.parse(jsonStr);
+    if (!parsed || typeof parsed !== 'object') {
+      return { ok: false, error: 'Sesi monitoring rusak. Silakan login kembali.' };
+    }
+    if (!parsed.exp || Number(parsed.exp) < Date.now()) {
+      return { ok: false, error: 'Sesi monitoring telah berakhir. Silakan login kembali.' };
+    }
+    return { ok: true, payload: parsed };
+  } catch (err) {
+    return { ok: false, error: 'Sesi monitoring tidak dapat dibaca. Silakan login kembali.' };
+  }
+}
+
+function normalizeProvinceKeyMon_(raw) {
+  var s = String(raw || '')
+    .toLowerCase()
+    .replace(/^(provinsi|prov\.?|dpw\s*wi|dpw)\s+/i, '')
+    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  var aliases = {
+    'nad': 'aceh',
+    'nanggroe aceh darussalam': 'aceh',
+    'daerah istimewa aceh': 'aceh',
+    'diy': 'di yogyakarta',
+    'daerah istimewa yogyakarta': 'di yogyakarta',
+    'yogyakarta': 'di yogyakarta',
+    'dki': 'dki jakarta',
+    'jakarta': 'dki jakarta',
+    'kepri': 'kepulauan riau',
+    'kep riau': 'kepulauan riau',
+    'babel': 'kepulauan bangka belitung',
+    'bangka belitung': 'kepulauan bangka belitung',
+    'ntb': 'nusa tenggara barat',
+    'ntt': 'nusa tenggara timur',
+    'sulsel': 'sulawesi selatan',
+    'sulbar': 'sulawesi barat',
+    'sulteng': 'sulawesi tengah',
+    'sultra': 'sulawesi tenggara',
+    'sulut': 'sulawesi utara',
+    'kalsel': 'kalimantan selatan',
+    'kaltim': 'kalimantan timur',
+    'kalteng': 'kalimantan tengah',
+    'kalbar': 'kalimantan barat',
+    'kaltara': 'kalimantan utara',
+    'sumut': 'sumatera utara',
+    'sumbar': 'sumatera barat',
+    'sumsel': 'sumatera selatan',
+    'jabar': 'jawa barat',
+    'jateng': 'jawa tengah',
+    'jatim': 'jawa timur',
+    'malut': 'maluku utara'
+  };
+  return aliases[s] || s;
+}
+
+function getDefaultMonitoringConfig_() {
+  return {
+    enabled: true,
+    defaultDpwEnabled: true,
+    defaultDpwPasswordHash: '',
+    dpwOverrides: [],
+    customAccounts: [],
+    updatedAt: '',
+    updatedBy: ''
+  };
+}
+
+function readRawMonitoringConfig_() {
+  var def = getDefaultMonitoringConfig_();
+  try {
+    var parsed = readSettingJsonFromSheet_('MONITORING_PORTAL_CONFIG');
+    if (!parsed || typeof parsed !== 'object') {
+      var rawProp = PropertiesService.getScriptProperties().getProperty('MONITORING_PORTAL_CONFIG_JSON');
+      if (rawProp) parsed = JSON.parse(rawProp);
+    }
+    if (!parsed || typeof parsed !== 'object') return def;
+    return {
+      enabled: parsed.enabled !== false,
+      defaultDpwEnabled: parsed.defaultDpwEnabled !== false,
+      defaultDpwPasswordHash: String(parsed.defaultDpwPasswordHash || ''),
+      dpwOverrides: Array.isArray(parsed.dpwOverrides) ? parsed.dpwOverrides : [],
+      customAccounts: Array.isArray(parsed.customAccounts) ? parsed.customAccounts : [],
+      updatedAt: String(parsed.updatedAt || ''),
+      updatedBy: String(parsed.updatedBy || '')
+    };
+  } catch (err) {
+    return def;
+  }
+}
+
+function sanitizeMonitoringConfigForAdmin_(cfg, dpwMasterList) {
+  var overrides = (cfg.dpwOverrides || []).map(function(ov) {
+    return {
+      provId: String(ov.provId || ''),
+      namaProvinsi: String(ov.namaProvinsi || ''),
+      namaKetua: String(ov.namaKetua || ''),
+      waKetua: String(ov.waKetua || ''),
+      enabled: ov.enabled !== false,
+      hasCustomPassword: Boolean(ov.customPasswordHash),
+      extraDaiIds: Array.isArray(ov.extraDaiIds) ? ov.extraDaiIds : [],
+      excludedDaiIds: Array.isArray(ov.excludedDaiIds) ? ov.excludedDaiIds : []
+    };
+  });
+  var customAccounts = (cfg.customAccounts || []).map(function(acc) {
+    return {
+      id: String(acc.id || ''),
+      nama: String(acc.nama || ''),
+      jabatan: String(acc.jabatan || 'Pengawas Khusus'),
+      wa: String(acc.wa || ''),
+      active: acc.active !== false,
+      hasPassword: Boolean(acc.passwordHash),
+      scopeMode: (acc.scopeMode === 'all' || acc.scopeMode === 'provinsi') ? acc.scopeMode : 'selected_dai',
+      daiIds: Array.isArray(acc.daiIds) ? acc.daiIds : [],
+      provinsiList: Array.isArray(acc.provinsiList) ? acc.provinsiList : [],
+      catatan: String(acc.catatan || ''),
+      updatedAt: String(acc.updatedAt || '')
+    };
+  });
+  return {
+    enabled: cfg.enabled !== false,
+    defaultDpwEnabled: cfg.defaultDpwEnabled !== false,
+    defaultDpwPasswordSet: Boolean(cfg.defaultDpwPasswordHash),
+    dpwOverrides: overrides,
+    customAccounts: customAccounts,
+    dpwMasterList: Array.isArray(dpwMasterList) ? dpwMasterList : [],
+    updatedAt: cfg.updatedAt || '',
+    updatedBy: cfg.updatedBy || ''
+  };
+}
+
+function getMonitoringConfig_(payload, body) {
+  if (!isSuperAdminRequest_(body, payload)) {
+    return { ok: false, error: 'Akses ditolak: hanya Super Admin yang dapat mengelola pengaturan Portal Monitoring.' };
+  }
+  var cfg = readRawMonitoringConfig_();
+  var master = fetchDpwDpdMasterData_(false);
+  var dpwList = (master && Array.isArray(master.dpwList)) ? master.dpwList : [];
+  return {
+    ok: true,
+    config: sanitizeMonitoringConfigForAdmin_(cfg, dpwList),
+    timestamp: nowWita_()
+  };
+}
+
+function saveMonitoringConfig_(payload, body) {
+  if (!isSuperAdminRequest_(body, payload)) {
+    return { ok: false, error: 'Akses ditolak: hanya Super Admin yang dapat menyimpan pengaturan Portal Monitoring.' };
+  }
+  var lock = LockService.getScriptLock();
+  lock.waitLock(20000);
+  try {
+    var existing = readRawMonitoringConfig_();
+    var incoming = (payload && payload.config) ? payload.config : (payload || {});
+    var nowStr = nowWita_();
+    var actorName = String((payload && payload.actorName) || (body && body._actorName) || 'Super Admin').trim();
+    var actorId = String((payload && payload.actorId) || (body && body._actorId) || SUPER_ADMIN_PRIMARY_ID).trim();
+
+    var nextDefaultHash = existing.defaultDpwPasswordHash || '';
+    if (incoming.newDefaultDpwPassword && String(incoming.newDefaultDpwPassword).trim()) {
+      var rawDefPw = String(incoming.newDefaultDpwPassword).trim();
+      if (rawDefPw.length < 4) {
+        return { ok: false, error: 'Kata sandi default Ketua DPW minimal 4 karakter.' };
+      }
+      nextDefaultHash = hashMonitoringPassword_(rawDefPw);
+    }
+
+    var existingOvByKey = {};
+    (existing.dpwOverrides || []).forEach(function(ov) {
+      var k = normalizeProvinceKeyMon_(ov.namaProvinsi);
+      if (k) existingOvByKey[k] = ov;
+    });
+
+    var nextOverrides = [];
+    if (Array.isArray(incoming.dpwOverrides)) {
+      incoming.dpwOverrides.forEach(function(ov) {
+        if (!ov || !String(ov.namaProvinsi || '').trim()) return;
+        var provName = String(ov.namaProvinsi).trim();
+        var k = normalizeProvinceKeyMon_(provName);
+        var prevOv = existingOvByKey[k] || {};
+        var pwHash = prevOv.customPasswordHash || '';
+        if (ov.clearCustomPassword) {
+          pwHash = '';
+        } else if (ov.newPassword && String(ov.newPassword).trim()) {
+          if (String(ov.newPassword).trim().length < 4) {
+            throw new Error('Kata sandi khusus DPW ' + provName + ' minimal 4 karakter.');
+          }
+          pwHash = hashMonitoringPassword_(String(ov.newPassword).trim());
+        }
+        var extraIds = Array.isArray(ov.extraDaiIds)
+          ? ov.extraDaiIds.map(function(x) { return String(x || '').trim().toUpperCase(); }).filter(Boolean)
+          : [];
+        var exclIds = Array.isArray(ov.excludedDaiIds)
+          ? ov.excludedDaiIds.map(function(x) { return String(x || '').trim().toUpperCase(); }).filter(Boolean)
+          : [];
+        nextOverrides.push({
+          provId: String(ov.provId || '').trim(),
+          namaProvinsi: provName,
+          namaKetua: String(ov.namaKetua || '').trim(),
+          waKetua: normalizeWhatsApp_(ov.waKetua || ''),
+          enabled: ov.enabled !== false,
+          customPasswordHash: pwHash,
+          extraDaiIds: extraIds,
+          excludedDaiIds: exclIds
+        });
+      });
+    } else {
+      nextOverrides = existing.dpwOverrides || [];
+    }
+
+    var existingAccById = {};
+    (existing.customAccounts || []).forEach(function(a) {
+      if (a && a.id) existingAccById[String(a.id)] = a;
+    });
+
+    var nextCustom = [];
+    if (Array.isArray(incoming.customAccounts)) {
+      incoming.customAccounts.forEach(function(acc, idx) {
+        if (!acc) return;
+        var accId = String(acc.id || ('MON_' + Date.now() + '_' + idx)).trim();
+        var nama = String(acc.nama || '').trim();
+        var waNorm = normalizeWhatsApp_(acc.wa || '');
+        if (!nama || !waNorm || waNorm.length < 10) return;
+        var prevAcc = existingAccById[accId] || {};
+        var pwHash = prevAcc.passwordHash || '';
+        if (acc.newPassword && String(acc.newPassword).trim()) {
+          if (String(acc.newPassword).trim().length < 4) {
+            throw new Error('Kata sandi akun "' + nama + '" minimal 4 karakter.');
+          }
+          pwHash = hashMonitoringPassword_(String(acc.newPassword).trim());
+        }
+        var scopeMode = (acc.scopeMode === 'all' || acc.scopeMode === 'provinsi') ? acc.scopeMode : 'selected_dai';
+        var daiIds = Array.isArray(acc.daiIds)
+          ? acc.daiIds.map(function(x) { return String(x || '').trim().toUpperCase(); }).filter(Boolean)
+          : [];
+        var provList = Array.isArray(acc.provinsiList)
+          ? acc.provinsiList.map(function(x) { return String(x || '').trim(); }).filter(Boolean)
+          : [];
+        nextCustom.push({
+          id: accId,
+          nama: nama,
+          jabatan: String(acc.jabatan || 'Pengawas Khusus').trim(),
+          wa: waNorm,
+          passwordHash: pwHash,
+          active: acc.active !== false,
+          scopeMode: scopeMode,
+          daiIds: daiIds,
+          provinsiList: provList,
+          catatan: String(acc.catatan || '').trim(),
+          updatedAt: nowStr
+        });
+      });
+    } else {
+      nextCustom = existing.customAccounts || [];
+    }
+
+    var toSave = {
+      enabled: incoming.enabled !== undefined ? Boolean(incoming.enabled) : existing.enabled,
+      defaultDpwEnabled: incoming.defaultDpwEnabled !== undefined ? Boolean(incoming.defaultDpwEnabled) : existing.defaultDpwEnabled,
+      defaultDpwPasswordHash: nextDefaultHash,
+      dpwOverrides: nextOverrides,
+      customAccounts: nextCustom,
+      updatedAt: nowStr,
+      updatedBy: actorName
+    };
+
+    var summary =
+      'Portal: ' + (toSave.enabled ? 'AKTIF' : 'OFF') +
+      ' | Ketua DPW: ' + (toSave.defaultDpwEnabled ? 'AKTIF' : 'OFF') +
+      ' | Override DPW: ' + nextOverrides.length +
+      ' | Pengawas Khusus: ' + nextCustom.length;
+
+    upsertSettingRowsToSheet_([{
+      kode: 'MONITORING_PORTAL_CONFIG',
+      menu: 'Portal Monitoring',
+      nama_pengaturan: 'Hak Akses Portal Monitoring Ketua DPW & Pengawas Khusus (/monitoring)',
+      ringkasan_nilai: summary,
+      nilai_json: JSON.stringify(toSave),
+      diperbarui_pada: nowStr,
+      diperbarui_oleh: actorName
+    }]);
+    try {
+      PropertiesService.getScriptProperties().setProperty('MONITORING_PORTAL_CONFIG_JSON', JSON.stringify(toSave));
+    } catch (eProp) {}
+
+    logActivity_({
+      actorId: actorId,
+      actorName: actorName,
+      actorRole: 'super_admin',
+      module: 'Portal Monitoring',
+      action: 'EDIT',
+      targetId: 'MONITORING_PORTAL_CONFIG',
+      summary: 'Memperbarui konfigurasi Portal Monitoring: ' + summary,
+      status: 'BERHASIL'
+    });
+
+    var master = fetchDpwDpdMasterData_(false);
+    var dpwList = (master && Array.isArray(master.dpwList)) ? master.dpwList : [];
+
+    return {
+      ok: true,
+      config: sanitizeMonitoringConfigForAdmin_(toSave, dpwList),
+      timestamp: nowStr
+    };
+  } catch (err) {
+    return { ok: false, error: 'Gagal menyimpan pengaturan Portal Monitoring: ' + err.message };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function resolveMonitoringAccountByWa_(cleanWa, cfg, dpwList) {
+  // 1. Cek Pengawas Khusus (customAccounts) lebih dulu agar bisa override / multi-provinsi
+  var customList = Array.isArray(cfg.customAccounts) ? cfg.customAccounts : [];
+  for (var i = 0; i < customList.length; i++) {
+    var acc = customList[i];
+    if (!acc || acc.active === false) continue;
+    if (normalizeWhatsApp_(acc.wa || '') === cleanWa) {
+      return {
+        accountId: String(acc.id),
+        accountType: 'custom',
+        nama: String(acc.nama || 'Pengawas Khusus'),
+        jabatan: String(acc.jabatan || 'Pengawas Khusus'),
+        wa: cleanWa,
+        passwordHash: String(acc.passwordHash || ''),
+        scopeMode: (acc.scopeMode === 'all' || acc.scopeMode === 'provinsi') ? acc.scopeMode : 'selected_dai',
+        provinsiList: Array.isArray(acc.provinsiList) ? acc.provinsiList : [],
+        daiIds: Array.isArray(acc.daiIds) ? acc.daiIds : [],
+        excludedDaiIds: []
+      };
+    }
+  }
+
+  // 2. Cek Ketua DPW (hasil penggabungan Master DPW + dpwOverrides)
+  var ovByKey = {};
+  (cfg.dpwOverrides || []).forEach(function(ov) {
+    var k = normalizeProvinceKeyMon_(ov.namaProvinsi);
+    if (k) ovByKey[k] = ov;
+  });
+
+  var seenKeys = {};
+  var mergedDpw = [];
+  (dpwList || []).forEach(function(item) {
+    if (!item || !item.provinsi) return;
+    var k = normalizeProvinceKeyMon_(item.provinsi);
+    if (!k) return;
+    seenKeys[k] = true;
+    var ov = ovByKey[k] || null;
+    mergedDpw.push({
+      provId: String(item.id || (ov && ov.provId) || k),
+      provinsi: String(item.provinsi).trim(),
+      isFormed: Boolean(item.isFormed),
+      namaKetua: (ov && ov.namaKetua) ? ov.namaKetua : String(item.namaKetua || '').trim(),
+      waKetua: normalizeWhatsApp_((ov && ov.waKetua) ? ov.waKetua : (item.waKetua || '')),
+      enabled: ov ? (ov.enabled !== false) : Boolean(cfg.defaultDpwEnabled && item.isFormed),
+      passwordHash: (ov && ov.customPasswordHash) ? ov.customPasswordHash : (cfg.defaultDpwPasswordHash || ''),
+      extraDaiIds: (ov && Array.isArray(ov.extraDaiIds)) ? ov.extraDaiIds : [],
+      excludedDaiIds: (ov && Array.isArray(ov.excludedDaiIds)) ? ov.excludedDaiIds : []
+    });
+  });
+
+  // Sertakan override DPW tambahan jika ada yang belum ada di sheet master
+  (cfg.dpwOverrides || []).forEach(function(ov) {
+    var k = normalizeProvinceKeyMon_(ov.namaProvinsi);
+    if (!k || seenKeys[k]) return;
+    mergedDpw.push({
+      provId: String(ov.provId || k),
+      provinsi: String(ov.namaProvinsi || '').trim(),
+      isFormed: true,
+      namaKetua: String(ov.namaKetua || '').trim(),
+      waKetua: normalizeWhatsApp_(ov.waKetua || ''),
+      enabled: ov.enabled !== false,
+      passwordHash: ov.customPasswordHash || cfg.defaultDpwPasswordHash || '',
+      extraDaiIds: Array.isArray(ov.extraDaiIds) ? ov.extraDaiIds : [],
+      excludedDaiIds: Array.isArray(ov.excludedDaiIds) ? ov.excludedDaiIds : []
+    });
+  });
+
+  // Bisa jadi 1 nomor WA menjabat Ketua di >= 1 DPW (gabungkan provinsinya)
+  var matchedDpws = mergedDpw.filter(function(d) {
+    return d.enabled && d.waKetua && d.waKetua === cleanWa;
+  });
+  if (matchedDpws.length > 0) {
+    var first = matchedDpws[0];
+    var provs = [];
+    var extraIds = [];
+    var exclIds = [];
+    matchedDpws.forEach(function(d) {
+      if (provs.indexOf(d.provinsi) === -1) provs.push(d.provinsi);
+      (d.extraDaiIds || []).forEach(function(id) { if (extraIds.indexOf(id) === -1) extraIds.push(id); });
+      (d.excludedDaiIds || []).forEach(function(id) { if (exclIds.indexOf(id) === -1) exclIds.push(id); });
+    });
+    return {
+      accountId: 'DPW_' + first.provId,
+      accountType: 'ketua_dpw',
+      nama: first.namaKetua || ('Ketua DPW ' + first.provinsi),
+      jabatan: 'Ketua DPW ' + provs.join(', '),
+      wa: cleanWa,
+      passwordHash: first.passwordHash,
+      scopeMode: 'provinsi',
+      provinsiList: provs,
+      daiIds: extraIds,
+      excludedDaiIds: exclIds
+    };
+  }
+
+  return null;
+}
+
+function buildMonitoringPayload_(account, requestedBulan) {
+  var allUsers = mergeSdmAndPenempatan_({ lite: true });
+  var provKeySet = {};
+  (account.provinsiList || []).forEach(function(p) {
+    var k = normalizeProvinceKeyMon_(p);
+    if (k) provKeySet[k] = true;
+  });
+  var extraIdSet = {};
+  (account.daiIds || []).forEach(function(id) {
+    var u = String(id || '').trim().toUpperCase();
+    if (u) extraIdSet[u] = true;
+  });
+  var excludedIdSet = {};
+  (account.excludedDaiIds || []).forEach(function(id) {
+    var u = String(id || '').trim().toUpperCase();
+    if (u) excludedIdSet[u] = true;
+  });
+
+  var allowedUsers = [];
+  var allowedIdSet = {};
+  for (var i = 0; i < allUsers.length; i++) {
+    var u = allUsers[i];
+    var uid = String(u.id || '').trim().toUpperCase();
+    if (!uid || excludedIdSet[uid]) continue;
+    var match = false;
+    if (account.scopeMode === 'all') {
+      match = true;
+    } else {
+      if (extraIdSet[uid]) match = true;
+      if (!match && (account.scopeMode === 'provinsi' || Object.keys(provKeySet).length > 0)) {
+        var uProvKey = normalizeProvinceKeyMon_(u.provinsiPenempatan || (u.profil && u.profil.provinsiPenempatan) || '');
+        if (uProvKey && provKeySet[uProvKey]) match = true;
+      }
+    }
+    if (!match) continue;
+    allowedIdSet[uid] = true;
+    var p = (u.profil && typeof u.profil === 'object') ? u.profil : {};
+    var tangArr = Array.isArray(u.tanggungan) ? u.tanggungan : [];
+    var istriListArr = Array.isArray(p.istriList) ? p.istriList : [];
+    var jmlIstri = Number(p.jumlahIstri || 0) ||
+      istriListArr.filter(function(it) { return it && String(it.nama || '').trim(); }).length ||
+      tangArr.filter(function(t) { return t && t.hubungan === 'Istri'; }).length;
+    var jmlAnak = Number(p.jumlahAnak || 0) ||
+      istriListArr.reduce(function(s, it) { return s + Math.max(0, Number((it && it.anak) || 0)); }, 0) ||
+      tangArr.filter(function(t) { return t && t.hubungan === 'Anak'; }).length;
+    allowedUsers.push({
+      id: String(u.id || ''),
+      namaLengkap: String(u.namaLengkap || ''),
+      gender: String(u.gender || 'L'),
+      statusKeaktifan: String(u.statusKeaktifan || 'Aktif'),
+      provinsiPenempatan: String(u.provinsiPenempatan || ''),
+      kabupatenPenempatan: String(u.kabupatenPenempatan || ''),
+      kecamatanPenempatan: String(u.kecamatanPenempatan || ''),
+      unitPenempatan: String(u.unitPenempatan || ''),
+      kategoriWilayah: String(u.kategoriWilayah || ''),
+      skPenempatan: String(u.skPenempatan || ''),
+      nomorSK: String(u.nomorSK || u.skPenempatan || ''),
+      tanggalSK: String(u.tanggalSK || u.tanggalMutasi || ''),
+      tanggalMutasi: String(u.tanggalMutasi || ''),
+      profil: {
+        namaLengkapTanpaGelar: String(p.namaLengkapTanpaGelar || ''),
+        gelarDepan: String(p.gelarDepan || ''),
+        gelarBelakang: String(p.gelarBelakang || ''),
+        fotoWajahUrl: String(p.fotoWajahUrl || ''),
+        alumni: String(p.alumni || ''),
+        tahunDiutus: String(p.tahunDiutus || ''),
+        namaPimpinan: String(p.namaPimpinan || ''),
+        statusKeaktifan: String(p.statusKeaktifan || u.statusKeaktifan || 'Aktif'),
+        jumlahIstri: String(u.gender || 'L').toUpperCase() === 'L' ? Math.max(0, Math.floor(jmlIstri)) : 0,
+        jumlahAnak: Math.max(0, Math.floor(jmlAnak))
+      }
+    });
+  }
+
+  var allReports = (listKinerjaReports_('').items || []).filter(function(r) {
+    return allowedIdSet[String(r.dai_id || r.daiId || '').trim().toUpperCase()];
+  });
+  var allVerifs = (listKinerjaVerifikasi_('').items || []).filter(function(v) {
+    return allowedIdSet[String(v.daiId || v.dai_id || '').trim().toUpperCase()];
+  });
+  var allTanggungan = (listKafalahTanggungan_().items || []).filter(function(t) {
+    return allowedIdSet[String(t.daiId || t.dai_id || '').trim().toUpperCase()];
+  });
+  var allPenyaluran = (listPenyaluranKafalah_({}).items || []).filter(function(s) {
+    return allowedIdSet[String(s.daiId || s.dai_id || '').trim().toUpperCase()];
+  });
+  var allPlacementHistory = (readPlacementHistoryForApp_() || []).filter(function(h) {
+    return allowedIdSet[String(h.idDai || h.daiId || '').trim().toUpperCase()];
+  });
+  var allLeaves = (readSheetObjects_('Perizinan') || []).filter(function(lv) {
+    return allowedIdSet[String(lv.userId || lv.daiId || '').trim().toUpperCase()];
+  });
+
+  var scoringRes = getKinerjaScoringConfig_();
+  var initRes = getKinerjaInitData_();
+  var pub = readInformasiPublikForApp_(false);
+
+  var monthSet = {};
+  if (initRes && Array.isArray(initRes.allBulan)) {
+    initRes.allBulan.forEach(function(m) {
+      var val = typeof m === 'string' ? m : (m && (m.value || m.bulan));
+      if (val && /^\d{4}-\d{2}$/.test(String(val))) monthSet[String(val)] = true;
+    });
+  }
+  allReports.forEach(function(r) {
+    var b = String(r.bulan || '').trim();
+    if (/^\d{4}-\d{2}$/.test(b)) monthSet[b] = true;
+  });
+  allPenyaluran.forEach(function(s) {
+    var b = String(s.bulan || '').trim();
+    if (/^\d{4}-\d{2}$/.test(b)) monthSet[b] = true;
+  });
+  var nowYm = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyy-MM');
+  monthSet[nowYm] = true;
+
+  var months = Object.keys(monthSet).sort(function(a, b) { return b.localeCompare(a); });
+  var selectedMonth = (requestedBulan && monthSet[requestedBulan]) ? requestedBulan : months[0];
+
+  return {
+    session: {
+      accountId: account.accountId,
+      accountType: account.accountType,
+      nama: account.nama,
+      jabatan: account.jabatan,
+      wa: account.wa,
+      scopeMode: account.scopeMode,
+      provinsiList: account.provinsiList,
+      daiCount: allowedUsers.length
+    },
+    branding: {
+      appName: (pub && pub.branding && pub.branding.appName) || 'SAPADAI',
+      organizationName: (pub && pub.branding && pub.branding.organizationName) || 'Lajnah Dai DPP Wahdah Islamiyah',
+      logoUrl: (pub && pub.branding && pub.branding.logoUrl) || ''
+    },
+    months: months,
+    selectedMonth: selectedMonth,
+    scoringConfig: (scoringRes && scoringRes.config) || null,
+    daiUsers: allowedUsers,
+    reports: allReports,
+    verifikasiList: allVerifs,
+    tanggunganRules: allTanggungan,
+    penyaluranList: allPenyaluran,
+    placementHistory: allPlacementHistory,
+    leaves: allLeaves,
+    timestamp: nowWita_()
+  };
+}
+
+function monitoringLogin_(payload) {
+  var waRaw = String((payload && payload.wa) || '').trim();
+  var password = String((payload && payload.password) || '').trim();
+  var cleanWa = normalizeWhatsApp_(waRaw);
+
+  if (!cleanWa || cleanWa.length < 10) {
+    return { ok: false, error: 'Masukkan nomor WhatsApp yang valid.' };
+  }
+  if (!password) {
+    return { ok: false, error: 'Masukkan kata sandi terlebih dahulu.' };
+  }
+
+  // Rate limit percobaan login gagal (maks 6x per 15 menit per nomor WA)
+  var cache = CacheService.getScriptCache();
+  var rlKey = 'MON_LOGIN_FAIL_' + cleanWa;
+  var failCount = Number(cache.get(rlKey) || '0');
+  if (failCount >= 6) {
+    return { ok: false, error: 'Terlalu banyak percobaan login gagal. Silakan tunggu 15 menit sebelum mencoba lagi.' };
+  }
+
+  var cfg = readRawMonitoringConfig_();
+  if (!cfg.enabled) {
+    return { ok: false, error: 'Portal Monitoring sedang dinonaktifkan sementara oleh Super Admin.' };
+  }
+
+  var master = fetchDpwDpdMasterData_(false);
+  var dpwList = (master && Array.isArray(master.dpwList)) ? master.dpwList : [];
+  var account = resolveMonitoringAccountByWa_(cleanWa, cfg, dpwList);
+
+  if (!account) {
+    try { cache.put(rlKey, String(failCount + 1), 900); } catch (eRl) {}
+    return { ok: false, error: 'Nomor WhatsApp tidak terdaftar atau akses monitoring belum diaktifkan oleh Super Admin.' };
+  }
+  if (!account.passwordHash) {
+    return { ok: false, error: 'Kata sandi untuk akun ini belum diatur oleh Super Admin. Mohon hubungi Admin Lajnah Dai.' };
+  }
+  if (!verifyMonitoringPassword_(password, account.passwordHash)) {
+    try { cache.put(rlKey, String(failCount + 1), 900); } catch (eRl2) {}
+    return { ok: false, error: 'Nomor WhatsApp atau kata sandi tidak sesuai.' };
+  }
+
+  // Reset penghitung gagal saat berhasil login
+  try { cache.remove(rlKey); } catch (eRm) {}
+
+  var expMs = Date.now() + (24 * 60 * 60 * 1000);
+  var token = signMonitoringToken_({
+    accountId: account.accountId,
+    accountType: account.accountType,
+    wa: account.wa,
+    exp: expMs
+  });
+
+  var data = buildMonitoringPayload_(account, String((payload && payload.bulan) || '').trim());
+
+  try {
+    logActivity_({
+      actorId: account.accountId,
+      actorName: account.nama,
+      actorRole: 'monitoring',
+      module: 'Portal Monitoring',
+      action: 'LOGIN',
+      targetId: account.accountId,
+      summary: account.nama + ' (' + account.jabatan + ') masuk ke Portal Monitoring (/monitoring)',
+      status: 'BERHASIL'
+    });
+  } catch (eLog) {}
+
+  return {
+    ok: true,
+    token: token,
+    expiresAtMs: expMs,
+    data: data
+  };
+}
+
+function getMonitoringData_(payload) {
+  var token = String((payload && payload.token) || '').trim();
+  var verified = verifyMonitoringToken_(token);
+  if (!verified.ok) {
+    return { ok: false, unauthorized: true, error: verified.error };
+  }
+
+  var cfg = readRawMonitoringConfig_();
+  if (!cfg.enabled) {
+    return { ok: false, unauthorized: true, error: 'Portal Monitoring sedang dinonaktifkan oleh Super Admin.' };
+  }
+
+  var cleanWa = normalizeWhatsApp_(verified.payload.wa || '');
+  var master = fetchDpwDpdMasterData_(false);
+  var dpwList = (master && Array.isArray(master.dpwList)) ? master.dpwList : [];
+  var account = resolveMonitoringAccountByWa_(cleanWa, cfg, dpwList);
+  if (!account) {
+    return { ok: false, unauthorized: true, error: 'Akses monitoring akun Anda telah dicabut atau dinonaktifkan.' };
+  }
+
+  var data = buildMonitoringPayload_(account, String((payload && payload.bulan) || '').trim());
+  return {
+    ok: true,
+    data: data
+  };
+}
+
 function doPost(e) {
   var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
   var body = {};
@@ -17096,7 +17982,10 @@ function doPost(e) {
     listPushNotifications: true,
     getMyPushNotifications: true,
     reportUserAppDeviceStatus: true,
-    markPushNotificationRead: true
+    markPushNotificationRead: true,
+    getMonitoringConfig: true,
+    monitoringLogin: true,
+    getMonitoringData: true
   };
   if (!MAINTENANCE_READ_EXEMPT[action] && !isSuperAdminRequest_(body, pObj)) {
     var activeMaint = getMaintenanceConfig_().config;
@@ -17314,6 +18203,12 @@ function doPost(e) {
   if (action === 'deletePushNotification') return jsonOut_(deletePushNotification_(pObj));
   if (action === 'getMyPushNotifications') return jsonOut_(getMyPushNotifications_(pObj));
   if (action === 'markPushNotificationRead') return jsonOut_(markPushNotificationRead_(pObj));
+
+  // Portal Monitoring Ketua DPW & Pengawas Khusus (/monitoring)
+  if (action === 'getMonitoringConfig') return jsonOut_(getMonitoringConfig_(pObj, body));
+  if (action === 'saveMonitoringConfig') return jsonOut_(saveMonitoringConfig_(pObj, body));
+  if (action === 'monitoringLogin') return jsonOut_(monitoringLogin_(pObj));
+  if (action === 'getMonitoringData') return jsonOut_(getMonitoringData_(pObj));
 
   // WhatsApp Gateway WAGate: Perangkat, Obrolan WA, Grup Terkontrol, Broadcast, Riwayat BC & Notifikasi
   if (

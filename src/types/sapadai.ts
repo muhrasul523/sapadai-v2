@@ -166,6 +166,7 @@ export type MenuKey =
   | 'manajemen_role_sk'
   | 'whatsapp_hub'
   | 'push_notifikasi'
+  | 'monitoring_admin'
   // Super Admin Exclusive Control Center Modules (legacy bot keys kept for future re-enablement)
   | 'grup_wa'
   | 'cek_nomor'
@@ -1555,6 +1556,8 @@ export type WaNotifEventKey =
 export interface WaNotifEventConfig {
   enabledAdminGroup: boolean;
   enabledDai: boolean;
+  enabledDaiEmail?: boolean;
+  enabledDaiApp?: boolean;
   templateAdminGroup: string;
   templateDai: string;
 }
@@ -1583,6 +1586,8 @@ export interface WaKinerjaReminderConfig {
 export interface WaNotifAutomationConfig {
   enabledAdminGroup: boolean;
   enabledDai: boolean;
+  enabledDaiEmail?: boolean;
+  enabledDaiApp?: boolean;
   adminGroupJid: string;
   adminGroupName: string;
   samePersonDelaySec: number;
@@ -1990,5 +1995,111 @@ export interface UserPushNotificationItem {
   createdAtMs: number;
   isRead: boolean;
 }
+
+/* ============================================================================
+   PORTAL MONITORING KETUA DPW & PENGAWAS KHUSUS (/monitoring)
+   ============================================================================ */
+
+export type MonitoringScopeMode = 'selected_dai' | 'provinsi' | 'all';
+
+export interface MonitoringDpwOverride {
+  provId?: string;
+  namaProvinsi: string;
+  namaKetua?: string;
+  waKetua?: string;
+  enabled: boolean;
+  hasCustomPassword?: boolean;
+  newPassword?: string;
+  clearCustomPassword?: boolean;
+  extraDaiIds?: string[];
+  excludedDaiIds?: string[];
+}
+
+export interface MonitoringCustomAccount {
+  id: string;
+  nama: string;
+  jabatan: string;
+  wa: string;
+  active: boolean;
+  hasPassword?: boolean;
+  newPassword?: string;
+  scopeMode: MonitoringScopeMode;
+  daiIds: string[];
+  provinsiList: string[];
+  catatan?: string;
+  updatedAt?: string;
+}
+
+export interface MonitoringPortalConfig {
+  enabled: boolean;
+  defaultDpwEnabled: boolean;
+  defaultDpwPasswordSet: boolean;
+  newDefaultDpwPassword?: string;
+  dpwOverrides: MonitoringDpwOverride[];
+  customAccounts: MonitoringCustomAccount[];
+  dpwMasterList?: DpwMasterEntry[];
+  updatedAt?: string;
+  updatedBy?: string;
+}
+
+export interface MonitoringSession {
+  accountId: string;
+  accountType: 'ketua_dpw' | 'custom';
+  nama: string;
+  jabatan: string;
+  wa: string;
+  scopeMode: MonitoringScopeMode;
+  provinsiList: string[];
+  daiCount: number;
+}
+
+export interface MonitoringDaiUser {
+  id: string;
+  namaLengkap: string;
+  gender: 'L' | 'P' | string;
+  statusKeaktifan: string;
+  provinsiPenempatan: string;
+  kabupatenPenempatan: string;
+  kecamatanPenempatan?: string;
+  unitPenempatan: string;
+  kategoriWilayah?: string;
+  skPenempatan?: string;
+  nomorSK?: string;
+  tanggalSK?: string;
+  tanggalMutasi?: string;
+  profil?: {
+    namaLengkapTanpaGelar?: string;
+    gelarDepan?: string;
+    gelarBelakang?: string;
+    fotoWajahUrl?: string;
+    alumni?: string;
+    tahunDiutus?: string;
+    namaPimpinan?: string;
+    statusKeaktifan?: string;
+    jumlahIstri?: number;
+    jumlahAnak?: number;
+  };
+}
+
+export interface MonitoringDataPayload {
+  session: MonitoringSession;
+  branding: {
+    appName: string;
+    organizationName: string;
+    logoUrl: string;
+  };
+  months: string[];
+  selectedMonth: string;
+  scoringConfig: KinerjaScoringConfig | null;
+  daiUsers: MonitoringDaiUser[];
+  reports: KinerjaReportRecord[];
+  verifikasiList: KinerjaVerifikasiRecord[];
+  tanggunganRules: KafalahTanggunganRule[];
+  penyaluranList: KafalahPenyaluranItem[];
+  placementHistory?: PlacementHistoryItem[];
+  leaves?: LeaveRequest[];
+  timestamp?: string;
+}
+
 
 

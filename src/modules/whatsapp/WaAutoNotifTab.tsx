@@ -8,6 +8,8 @@ import {
   Clock,
   Copy,
   ListChecks,
+  Mail,
+  MessageSquare,
   Play,
   RefreshCw,
   RotateCcw,
@@ -15,6 +17,8 @@ import {
   Search,
   Send,
   ShieldAlert,
+  ShieldCheck,
+  Smartphone,
   Sparkles,
   Tag,
   Timer,
@@ -40,6 +44,7 @@ import {
   interpolateClientNotifTemplate,
   WA_NOTIF_EVENT_META,
   WA_NOTIF_PLACEHOLDERS,
+  WA_SAFE_MODE_DAI_EVENTS,
 } from './waNotifDefaults';
 
 interface WaAutoNotifTabProps {
@@ -178,17 +183,88 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
     [currentEventCfg.templateDai, sampleVars]
   );
 
-  const updateEventConfig = (patch: Partial<typeof currentEventCfg>) => {
+  const updateEventConfig = (
+    patch: Partial<typeof currentEventCfg>,
+    targetKey: WaNotifEventKey = selectedEvent
+  ) => {
+    const baseCfg = config.events[targetKey] || DEFAULT_WA_NOTIF_EVENTS[targetKey];
     onChangeConfig({
       ...config,
       events: {
         ...config.events,
-        [selectedEvent]: {
-          ...currentEventCfg,
+        [targetKey]: {
+          ...baseCfg,
           ...patch,
         },
       },
     });
+  };
+
+  const masterEmailEnabled = config.enabledDaiEmail !== false;
+  const masterAppEnabled = config.enabledDaiApp !== false;
+
+  const channelCounts = useMemo(() => {
+    let wa = 0;
+    let email = 0;
+    let app = 0;
+    let admin = 0;
+    for (const meta of WA_NOTIF_EVENT_META) {
+      const ev = config.events[meta.key] || DEFAULT_WA_NOTIF_EVENTS[meta.key];
+      if (ev.enabledAdminGroup) admin++;
+      if (ev.enabledDai) wa++;
+      if (ev.enabledDaiEmail !== false) email++;
+      if (ev.enabledDaiApp !== false) app++;
+    }
+    return { wa, email, app, admin, total: WA_NOTIF_EVENT_META.length };
+  }, [config.events]);
+
+  const applyDaiChannelPreset = (mode: 'safe_wa' | 'all_email_app' | 'mute_all_wa' | 'all_on') => {
+    const nextEvents = { ...config.events };
+    for (const meta of WA_NOTIF_EVENT_META) {
+      const prev = nextEvents[meta.key] || DEFAULT_WA_NOTIF_EVENTS[meta.key];
+      if (mode === 'safe_wa') {
+        nextEvents[meta.key] = {
+          ...prev,
+          enabledDai: WA_SAFE_MODE_DAI_EVENTS.includes(meta.key),
+          enabledDaiEmail: true,
+          enabledDaiApp: true,
+        };
+      } else if (mode === 'all_email_app') {
+        nextEvents[meta.key] = {
+          ...prev,
+          enabledDaiEmail: true,
+          enabledDaiApp: true,
+        };
+      } else if (mode === 'mute_all_wa') {
+        nextEvents[meta.key] = {
+          ...prev,
+          enabledDai: false,
+          enabledDaiEmail: prev.enabledDaiEmail !== false,
+          enabledDaiApp: prev.enabledDaiApp !== false,
+        };
+      } else {
+        nextEvents[meta.key] = {
+          ...prev,
+          enabledDai: true,
+          enabledDaiEmail: true,
+          enabledDaiApp: true,
+        };
+      }
+    }
+    onChangeConfig({
+      ...config,
+      enabledDai: mode === 'mute_all_wa' ? false : true,
+      enabledDaiEmail: true,
+      enabledDaiApp: true,
+      events: nextEvents,
+    });
+    const labelMap = {
+      safe_wa: 'Mode Aman WA (hanya event krusial via WA; semua Email & Aplikasi aktif)',
+      all_email_app: 'Semua notifikasi Email & Aplikasi ke Dai diaktifkan',
+      mute_all_wa: 'Semua WA otomatis ke Dai dinonaktifkan (Email & Aplikasi tetap aktif)',
+      all_on: 'Semua kanal WA, Email & Aplikasi diaktifkan',
+    };
+    onToast(`${labelMap[mode]}. Klik "Simpan Pengaturan Notifikasi" untuk menerapkan ke server.`);
   };
 
   const insertPlaceholderIntoFocused = (token: string) => {
@@ -329,11 +405,11 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
           </button>
         </div>
 
-        {/* 2 Master Toggle Cards */}
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        {/* 4 Master Toggle Cards (WA Grup Admin, WA Dai, Email Dai, Aplikasi Dai) */}
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
           {/* Master Toggle 1: Grup Admin */}
           <div
-            className="rounded-2xl border p-4 flex items-start justify-between gap-3 transition-all"
+            className="rounded-2xl border p-3.5 flex items-start justify-between gap-2.5 transition-all"
             style={{
               borderColor: config.enabledAdminGroup ? 'var(--accent-primary)' : 'var(--border-subtle)',
               backgroundColor: config.enabledAdminGroup ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
@@ -341,7 +417,7 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
           >
             <div className="flex items-start gap-2.5 min-w-0">
               <div
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
                   color: config.enabledAdminGroup ? 'var(--accent-primary)' : 'var(--text-muted)',
@@ -350,20 +426,20 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
                 <Users className="h-4 w-4" />
               </div>
               <div className="min-w-0">
-                <div className="font-bold text-xs flex flex-wrap items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
-                  <span>Notifikasi ke Grup Admin</span>
+                <div className="font-bold text-xs flex flex-wrap items-center gap-1" style={{ color: 'var(--text-primary)' }}>
+                  <span>WA Grup Admin</span>
                   <span
-                    className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                    className="rounded px-1.5 py-0.5 text-[9px] font-bold"
                     style={{
                       backgroundColor: config.enabledAdminGroup ? 'var(--accent-primary)' : 'var(--bg-surface)',
                       color: config.enabledAdminGroup ? '#ffffff' : 'var(--text-muted)',
                     }}
                   >
-                    {config.enabledAdminGroup ? 'AKTIF' : 'NONAKTIF'}
+                    {config.enabledAdminGroup ? 'AKTIF' : 'OFF'}
                   </span>
                 </div>
-                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Admin Lajnah Dai mengirim laporan aktivitas otomatis ke Grup WhatsApp Admin pilihan.
+                <p className="mt-0.5 text-[10px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                  Notifikasi aktivitas ke Grup WA Admin ({channelCounts.admin}/{channelCounts.total} menu).
                 </p>
               </div>
             </div>
@@ -375,7 +451,7 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
                 onChange={(e) => onChangeConfig({ ...config, enabledAdminGroup: e.target.checked })}
               />
               <div
-                className="w-11 h-6 rounded-full transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"
+                className="w-10 h-5 rounded-full transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"
                 style={{
                   backgroundColor: config.enabledAdminGroup ? 'var(--accent-primary)' : 'var(--border-subtle)',
                 }}
@@ -383,9 +459,9 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
             </label>
           </div>
 
-          {/* Master Toggle 2: Dai Terkait */}
+          {/* Master Toggle 2: WA Japri Dai */}
           <div
-            className="rounded-2xl border p-4 flex items-start justify-between gap-3 transition-all"
+            className="rounded-2xl border p-3.5 flex items-start justify-between gap-2.5 transition-all"
             style={{
               borderColor: config.enabledDai ? 'var(--accent-primary)' : 'var(--border-subtle)',
               backgroundColor: config.enabledDai ? 'var(--accent-soft)' : 'var(--bg-surface-muted)',
@@ -393,29 +469,29 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
           >
             <div className="flex items-start gap-2.5 min-w-0">
               <div
-                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl"
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
                 style={{
                   backgroundColor: 'var(--bg-surface)',
-                  color: config.enabledDai ? 'var(--accent-primary)' : 'var(--text-muted)',
+                  color: config.enabledDai ? '#059669' : 'var(--text-muted)',
                 }}
               >
-                <User className="h-4 w-4" />
+                <MessageSquare className="h-4 w-4" />
               </div>
               <div className="min-w-0">
-                <div className="font-bold text-xs flex flex-wrap items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
-                  <span>Notifikasi ke Dai Terkait</span>
+                <div className="font-bold text-xs flex flex-wrap items-center gap-1" style={{ color: 'var(--text-primary)' }}>
+                  <span>WA ke Dai</span>
                   <span
-                    className="rounded-md px-1.5 py-0.5 text-[10px] font-bold"
+                    className="rounded px-1.5 py-0.5 text-[9px] font-bold"
                     style={{
-                      backgroundColor: config.enabledDai ? 'var(--accent-primary)' : 'var(--bg-surface)',
+                      backgroundColor: config.enabledDai ? '#059669' : 'var(--bg-surface)',
                       color: config.enabledDai ? '#ffffff' : 'var(--text-muted)',
                     }}
                   >
-                    {config.enabledDai ? 'AKTIF' : 'NONAKTIF'}
+                    {config.enabledDai ? 'AKTIF' : 'OFF'}
                   </span>
                 </div>
-                <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Admin Lajnah Dai mengirim pesan konfirmasi/pemberitahuan langsung ke nomor WhatsApp Dai terkait.
+                <p className="mt-0.5 text-[10px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                  Japri WhatsApp Dai ({channelCounts.wa}/{channelCounts.total} menu). Batasi agar WA aman dari ban.
                 </p>
               </div>
             </div>
@@ -427,9 +503,113 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
                 onChange={(e) => onChangeConfig({ ...config, enabledDai: e.target.checked })}
               />
               <div
-                className="w-11 h-6 rounded-full transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:after:translate-x-5"
+                className="w-10 h-5 rounded-full transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"
                 style={{
-                  backgroundColor: config.enabledDai ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                  backgroundColor: config.enabledDai ? '#059669' : 'var(--border-subtle)',
+                }}
+              />
+            </label>
+          </div>
+
+          {/* Master Toggle 3: Email Dai */}
+          <div
+            className="rounded-2xl border p-3.5 flex items-start justify-between gap-2.5 transition-all"
+            style={{
+              borderColor: masterEmailEnabled ? '#2563eb' : 'var(--border-subtle)',
+              backgroundColor: masterEmailEnabled ? 'rgba(37,99,235,0.08)' : 'var(--bg-surface-muted)',
+            }}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  color: masterEmailEnabled ? '#2563eb' : 'var(--text-muted)',
+                }}
+              >
+                <Mail className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="font-bold text-xs flex flex-wrap items-center gap-1" style={{ color: 'var(--text-primary)' }}>
+                  <span>Email ke Dai</span>
+                  <span
+                    className="rounded px-1.5 py-0.5 text-[9px] font-bold"
+                    style={{
+                      backgroundColor: masterEmailEnabled ? '#2563eb' : 'var(--bg-surface)',
+                      color: masterEmailEnabled ? '#ffffff' : 'var(--text-muted)',
+                    }}
+                  >
+                    {masterEmailEnabled ? 'AKTIF' : 'OFF'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[10px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                  Kirim via lajnahdai.dpp@gmail.com ({channelCounts.email}/{channelCounts.total} menu).
+                </p>
+              </div>
+            </div>
+            <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
+              <input
+                type="checkbox"
+                className="sr-only peer"
+                checked={masterEmailEnabled}
+                onChange={(e) => onChangeConfig({ ...config, enabledDaiEmail: e.target.checked })}
+              />
+              <div
+                className="w-10 h-5 rounded-full transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"
+                style={{
+                  backgroundColor: masterEmailEnabled ? '#2563eb' : 'var(--border-subtle)',
+                }}
+              />
+            </label>
+          </div>
+
+          {/* Master Toggle 4: Notifikasi Aplikasi Dai */}
+          <div
+            className="rounded-2xl border p-3.5 flex items-start justify-between gap-2.5 transition-all"
+            style={{
+              borderColor: masterAppEnabled ? '#7c3aed' : 'var(--border-subtle)',
+              backgroundColor: masterAppEnabled ? 'rgba(124,58,237,0.08)' : 'var(--bg-surface-muted)',
+            }}
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              <div
+                className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl"
+                style={{
+                  backgroundColor: 'var(--bg-surface)',
+                  color: masterAppEnabled ? '#7c3aed' : 'var(--text-muted)',
+                }}
+              >
+                <Smartphone className="h-4 w-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="font-bold text-xs flex flex-wrap items-center gap-1" style={{ color: 'var(--text-primary)' }}>
+                  <span>Aplikasi (Push)</span>
+                  <span
+                    className="rounded px-1.5 py-0.5 text-[9px] font-bold"
+                    style={{
+                      backgroundColor: masterAppEnabled ? '#7c3aed' : 'var(--bg-surface)',
+                      color: masterAppEnabled ? '#ffffff' : 'var(--text-muted)',
+                    }}
+                  >
+                    {masterAppEnabled ? 'AKTIF' : 'OFF'}
+                  </span>
+                </div>
+                <p className="mt-0.5 text-[10px] leading-snug" style={{ color: 'var(--text-secondary)' }}>
+                  Lonceng &amp; notifikasi app SAPADAI ({channelCounts.app}/{channelCounts.total} menu).
+                </p>
+              </div>
+            </div>
+            <label className="relative inline-flex items-center cursor-pointer shrink-0 mt-0.5">
+              <input
+                type="checkbox"
+                className="sr-only peer"
+                checked={masterAppEnabled}
+                onChange={(e) => onChangeConfig({ ...config, enabledDaiApp: e.target.checked })}
+              />
+              <div
+                className="w-10 h-5 rounded-full transition-colors after:content-[''] after:absolute after:top-0.5 after:left-0.5 after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all peer-checked:after:translate-x-5"
+                style={{
+                  backgroundColor: masterAppEnabled ? '#7c3aed' : 'var(--border-subtle)',
                 }}
               />
             </label>
@@ -728,6 +908,192 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
       </div>
 
       {/* ====================================================================
+          MATRIKS KONTROL KANAL NOTIFIKASI KE DAI (WA · EMAIL · APLIKASI)
+          ==================================================================== */}
+      <div className="surface-card p-5 space-y-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0">
+            <h3 className="text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+              <ShieldCheck className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+              <span>Kontrol Kanal Notifikasi ke Dai (WA · Email · Aplikasi)</span>
+            </h3>
+            <p className="mt-0.5 text-[11px] leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+              Atur notifikasi apa saja yang boleh dikirim ke Dai per saluran. Nonaktifkan <strong>WA</strong> pada aktivitas rutin (seperti edit profil/SDM) agar nomor WhatsApp tidak terkena limit atau disconnect, sementara <strong>Email</strong> dan <strong>Aplikasi</strong> tetap aktif tanpa batas ban.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => applyDaiChannelPreset('safe_wa')}
+              className="btn-primary !min-h-0 rounded-xl px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+              title="Aktifkan WA hanya untuk event penting (akun, verifikasi, izin, kafalah); Email & Aplikasi aktif semua"
+            >
+              Mode Aman WA (Anti-Ban)
+            </button>
+            <button
+              type="button"
+              onClick={() => applyDaiChannelPreset('all_email_app')}
+              className="btn-secondary !min-h-0 rounded-xl px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+            >
+              Aktifkan Semua Email &amp; App
+            </button>
+            <button
+              type="button"
+              onClick={() => applyDaiChannelPreset('mute_all_wa')}
+              className="btn-secondary !min-h-0 rounded-xl px-3 py-1.5 text-[11px] font-bold cursor-pointer"
+            >
+              Matikan Semua WA Dai
+            </button>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto rounded-2xl border" style={{ borderColor: 'var(--border-subtle)' }}>
+          <table className="w-full text-left border-collapse min-w-[640px]">
+            <thead>
+              <tr
+                className="text-[10px] font-bold uppercase tracking-wider border-b"
+                style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+              >
+                <th className="py-2.5 px-3.5">Jenis Aktivitas / Perubahan</th>
+                <th className="py-2.5 px-3 text-center w-24">WA Grup Admin</th>
+                <th className="py-2.5 px-3 text-center w-24">WA Dai</th>
+                <th className="py-2.5 px-3 text-center w-24">Email Dai</th>
+                <th className="py-2.5 px-3 text-center w-24">Aplikasi Dai</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+              {WA_NOTIF_EVENT_META.map((ev) => {
+                const evCfg = config.events[ev.key] || DEFAULT_WA_NOTIF_EVENTS[ev.key];
+                const emailOn = evCfg.enabledDaiEmail !== false;
+                const appOn = evCfg.enabledDaiApp !== false;
+                const isSafeKey = WA_SAFE_MODE_DAI_EVENTS.includes(ev.key);
+                return (
+                  <tr
+                    key={ev.key}
+                    className="transition-colors hover:bg-[var(--bg-surface-muted)]"
+                    style={{ borderColor: 'var(--border-subtle)' }}
+                  >
+                    <td className="py-2.5 px-3.5">
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => setSelectedEvent(ev.key)}
+                          className="font-bold text-xs text-left hover:underline cursor-pointer"
+                          style={{ color: 'var(--text-primary)' }}
+                        >
+                          {ev.label}
+                        </button>
+                        {isSafeKey && (
+                          <span
+                            className="rounded px-1.5 py-0.5 text-[9px] font-bold"
+                            style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+                          >
+                            Prioritas
+                          </span>
+                        )}
+                      </div>
+                      <div className="text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                        {ev.category} · {ev.description}
+                      </div>
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={evCfg.enabledAdminGroup}
+                        aria-label={`Toggle WA Grup Admin untuk ${ev.label}`}
+                        onClick={() => updateEventConfig({ enabledAdminGroup: !evCfg.enabledAdminGroup }, ev.key)}
+                        className="inline-flex items-center justify-center rounded-lg px-2.5 py-1 text-[10px] font-bold cursor-pointer transition-all border"
+                        style={{
+                          backgroundColor: evCfg.enabledAdminGroup ? 'var(--accent-primary)' : 'var(--bg-surface)',
+                          borderColor: evCfg.enabledAdminGroup ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                          color: evCfg.enabledAdminGroup ? '#ffffff' : 'var(--text-muted)',
+                          opacity: config.enabledAdminGroup ? 1 : 0.45,
+                        }}
+                      >
+                        {evCfg.enabledAdminGroup ? 'ON' : 'OFF'}
+                      </button>
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={evCfg.enabledDai}
+                        aria-label={`Toggle WA Dai untuk ${ev.label}`}
+                        onClick={() => updateEventConfig({ enabledDai: !evCfg.enabledDai }, ev.key)}
+                        className="inline-flex items-center justify-center rounded-lg px-2.5 py-1 text-[10px] font-bold cursor-pointer transition-all border"
+                        style={{
+                          backgroundColor: evCfg.enabledDai ? '#059669' : 'var(--bg-surface)',
+                          borderColor: evCfg.enabledDai ? '#059669' : 'var(--border-subtle)',
+                          color: evCfg.enabledDai ? '#ffffff' : 'var(--text-muted)',
+                          opacity: config.enabledDai ? 1 : 0.45,
+                        }}
+                      >
+                        {evCfg.enabledDai ? 'WA ON' : 'WA OFF'}
+                      </button>
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={emailOn}
+                        aria-label={`Toggle Email Dai untuk ${ev.label}`}
+                        onClick={() => updateEventConfig({ enabledDaiEmail: !emailOn }, ev.key)}
+                        className="inline-flex items-center justify-center rounded-lg px-2.5 py-1 text-[10px] font-bold cursor-pointer transition-all border"
+                        style={{
+                          backgroundColor: emailOn ? '#2563eb' : 'var(--bg-surface)',
+                          borderColor: emailOn ? '#2563eb' : 'var(--border-subtle)',
+                          color: emailOn ? '#ffffff' : 'var(--text-muted)',
+                          opacity: masterEmailEnabled ? 1 : 0.45,
+                        }}
+                      >
+                        {emailOn ? 'Email ON' : 'OFF'}
+                      </button>
+                    </td>
+                    <td className="py-2.5 px-3 text-center">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={appOn}
+                        aria-label={`Toggle Notifikasi Aplikasi Dai untuk ${ev.label}`}
+                        onClick={() => updateEventConfig({ enabledDaiApp: !appOn }, ev.key)}
+                        className="inline-flex items-center justify-center rounded-lg px-2.5 py-1 text-[10px] font-bold cursor-pointer transition-all border"
+                        style={{
+                          backgroundColor: appOn ? '#7c3aed' : 'var(--bg-surface)',
+                          borderColor: appOn ? '#7c3aed' : 'var(--border-subtle)',
+                          color: appOn ? '#ffffff' : 'var(--text-muted)',
+                          opacity: masterAppEnabled ? 1 : 0.45,
+                        }}
+                      >
+                        {appOn ? 'App ON' : 'OFF'}
+                      </button>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px]" style={{ color: 'var(--text-muted)' }}>
+          <span>
+            Ringkasan aktif: <strong style={{ color: 'var(--text-primary)' }}>WA Dai {channelCounts.wa}/{channelCounts.total}</strong> ·{' '}
+            <strong style={{ color: 'var(--text-primary)' }}>Email {channelCounts.email}/{channelCounts.total}</strong> ·{' '}
+            <strong style={{ color: 'var(--text-primary)' }}>Aplikasi {channelCounts.app}/{channelCounts.total}</strong>
+          </span>
+          <button
+            type="button"
+            disabled={savingConfig}
+            onClick={() => void onSaveConfig()}
+            className="btn-primary !min-h-0 inline-flex items-center gap-1.5 rounded-xl px-3.5 py-1.5 text-[11px] font-bold cursor-pointer disabled:opacity-60"
+          >
+            <Save className="h-3.5 w-3.5" />
+            <span>{savingConfig ? 'Menyimpan...' : 'Simpan Perubahan Kanal'}</span>
+          </button>
+        </div>
+      </div>
+
+      {/* ====================================================================
           TEMPLATE EDITOR PER JENIS AKTIVITAS (15 EVENT) + PLACEHOLDER MODAL
           ==================================================================== */}
       <div className="surface-card p-5 space-y-4">
@@ -793,26 +1159,46 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
                           {ev.category}
                         </div>
                       </div>
-                      <div className="flex items-center gap-1 shrink-0">
+                      <div className="flex flex-wrap items-center justify-end gap-1 shrink-0">
                         <span
                           className="rounded px-1.5 py-0.5 text-[9px] font-bold"
                           style={{
                             backgroundColor: evCfg.enabledAdminGroup ? 'var(--accent-primary)' : 'var(--bg-surface-muted)',
                             color: evCfg.enabledAdminGroup ? '#ffffff' : 'var(--text-muted)',
                           }}
-                          title="Notifikasi ke Grup Admin"
+                          title="WA Grup Admin"
                         >
-                          Admin
+                          Adm
                         </span>
                         <span
                           className="rounded px-1.5 py-0.5 text-[9px] font-bold"
                           style={{
-                            backgroundColor: evCfg.enabledDai ? 'var(--status-success)' : 'var(--bg-surface-muted)',
+                            backgroundColor: evCfg.enabledDai ? '#059669' : 'var(--bg-surface-muted)',
                             color: evCfg.enabledDai ? '#ffffff' : 'var(--text-muted)',
                           }}
-                          title="Notifikasi ke Dai Terkait"
+                          title="WA ke Dai"
                         >
-                          Dai
+                          WA
+                        </span>
+                        <span
+                          className="rounded px-1.5 py-0.5 text-[9px] font-bold"
+                          style={{
+                            backgroundColor: evCfg.enabledDaiEmail !== false ? '#2563eb' : 'var(--bg-surface-muted)',
+                            color: evCfg.enabledDaiEmail !== false ? '#ffffff' : 'var(--text-muted)',
+                          }}
+                          title="Email ke Dai"
+                        >
+                          Mail
+                        </span>
+                        <span
+                          className="rounded px-1.5 py-0.5 text-[9px] font-bold"
+                          style={{
+                            backgroundColor: evCfg.enabledDaiApp !== false ? '#7c3aed' : 'var(--bg-surface-muted)',
+                            color: evCfg.enabledDaiApp !== false ? '#ffffff' : 'var(--text-muted)',
+                          }}
+                          title="Notifikasi Aplikasi Dai"
+                        >
+                          App
                         </span>
                       </div>
                     </div>
@@ -857,7 +1243,7 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
               </div>
 
               {/* Per-Event Toggles */}
-              <div className="flex flex-wrap items-center gap-4 pt-1">
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-2 pt-1">
                 <label className="inline-flex items-center gap-2 cursor-pointer font-semibold" style={{ color: 'var(--text-primary)' }}>
                   <input
                     type="checkbox"
@@ -865,7 +1251,7 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
                     onChange={(e) => updateEventConfig({ enabledAdminGroup: e.target.checked })}
                     className="h-4 w-4 rounded accent-[var(--accent-primary)]"
                   />
-                  <span>Kirim ke Grup Admin untuk aktivitas ini</span>
+                  <span>WA Grup Admin</span>
                 </label>
 
                 <label className="inline-flex items-center gap-2 cursor-pointer font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -873,9 +1259,29 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
                     type="checkbox"
                     checked={currentEventCfg.enabledDai}
                     onChange={(e) => updateEventConfig({ enabledDai: e.target.checked })}
-                    className="h-4 w-4 rounded accent-[var(--accent-primary)]"
+                    className="h-4 w-4 rounded accent-emerald-600"
                   />
-                  <span>Kirim ke Dai Terkait untuk aktivitas ini</span>
+                  <span>WA Dai</span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 cursor-pointer font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={currentEventCfg.enabledDaiEmail !== false}
+                    onChange={(e) => updateEventConfig({ enabledDaiEmail: e.target.checked })}
+                    className="h-4 w-4 rounded accent-blue-600"
+                  />
+                  <span>Email Dai</span>
+                </label>
+
+                <label className="inline-flex items-center gap-2 cursor-pointer font-semibold" style={{ color: 'var(--text-primary)' }}>
+                  <input
+                    type="checkbox"
+                    checked={currentEventCfg.enabledDaiApp !== false}
+                    onChange={(e) => updateEventConfig({ enabledDaiApp: e.target.checked })}
+                    className="h-4 w-4 rounded accent-violet-600"
+                  />
+                  <span>Aplikasi Dai</span>
                 </label>
               </div>
             </div>

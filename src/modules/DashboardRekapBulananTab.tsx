@@ -1234,108 +1234,95 @@ export const DashboardRekapBulananTab: React.FC<DashboardRekapBulananTabProps> =
           </button>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5">
-          {/* Sudah Disalurkan (Lunas & Sebagian dipisah) */}
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-3.5">
+          {/* Status Penyaluran Gabungan (Lunas + Sebagian + Belum = Total Dai Bertermin & Ada Nominal) */}
           <div
-            className="rounded-xl border p-4 space-y-2.5"
+            className="lg:col-span-6 rounded-xl border p-4 flex flex-col justify-between gap-2.5"
             style={{
               backgroundColor: 'var(--bg-surface-muted)',
               borderColor: 'var(--border-subtle)',
             }}
           >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-                Sudah Disalurkan
-              </span>
-              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+                  Status Penyaluran Penerima
+                </span>
+                <div className="mt-1 flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                  <span className="text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                    {formatNumberId(metrics.daiDikafalahiBulanIni)}
+                    <span className="ml-1.5 text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
+                      {entityLabel}
+                    </span>
+                  </span>
+                  <span className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                    Bertermin &amp; ada nominal
+                  </span>
+                </div>
+              </div>
+              <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0 mt-0.5" />
             </div>
-            <div className="text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
-              {formatNumberId(sudahDisalurkanCount)}
-              <span className="ml-1.5 text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                {entityLabel}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-2 pt-1">
+
+            <div className="grid grid-cols-3 gap-2 pt-0.5">
               <div
                 className="rounded-lg border px-2.5 py-2"
                 style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
               >
-                <div className="text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                <div className="text-[10px] font-semibold truncate" style={{ color: 'var(--text-muted)' }}>
                   Lunas
                 </div>
-                <div className="text-base font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
+                <div className="text-base sm:text-lg font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
                   {formatNumberId(metrics.lunasCount)}
                 </div>
+                <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  {formatPctLabel(metrics.lunasCount, metrics.daiDikafalahiBulanIni)}
+                </div>
               </div>
               <div
                 className="rounded-lg border px-2.5 py-2"
                 style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
               >
-                <div className="text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                <div className="text-[10px] font-semibold truncate" style={{ color: 'var(--text-muted)' }}>
                   Sebagian
                 </div>
-                <div className="text-base font-extrabold tabular-nums text-sky-700 dark:text-sky-400">
+                <div className="text-base sm:text-lg font-extrabold tabular-nums text-sky-700 dark:text-sky-400">
                   {formatNumberId(metrics.sebagianCount)}
+                </div>
+                <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  {formatPctLabel(metrics.sebagianCount, metrics.daiDikafalahiBulanIni)}
+                </div>
+              </div>
+              <div
+                className="rounded-lg border px-2.5 py-2"
+                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+              >
+                <div className="text-[10px] font-semibold truncate" style={{ color: 'var(--text-muted)' }}>
+                  Belum Disalurkan
+                </div>
+                <div className="text-base sm:text-lg font-extrabold tabular-nums text-rose-600 dark:text-rose-400">
+                  {formatNumberId(belumDisalurkanCount)}
+                </div>
+                <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                  {formatPctLabel(belumDisalurkanCount, metrics.daiDikafalahiBulanIni)}
                 </div>
               </div>
             </div>
-          </div>
 
-          {/* Belum Disalurkan (Headline: Belum Sama Sekali agar Sudah + Belum === Dai Dikafalahi) */}
-          <div
-            className="rounded-xl border p-4 space-y-2.5"
-            style={{
-              backgroundColor: 'var(--bg-surface-muted)',
-              borderColor: 'var(--border-subtle)',
-            }}
-          >
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-                Belum Disalurkan
+            <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[10px] tabular-nums pt-0.5" style={{ color: 'var(--text-muted)' }}>
+              <span>
+                Sudah masuk transfer: <strong style={{ color: 'var(--text-primary)' }}>{formatNumberId(sudahDisalurkanCount)}</strong> (Lunas + Sebagian)
               </span>
-              <Clock className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0" />
+              {metrics.sebagianCount > 0 && (
+                <span>
+                  Masih ada sisa: <strong style={{ color: 'var(--text-primary)' }}>{formatNumberId(totalMasihAdaSisaCount)}</strong>
+                </span>
+              )}
             </div>
-            <div className="text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
-              {formatNumberId(belumDisalurkanCount)}
-              <span className="ml-1.5 text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                {entityLabel}
-              </span>
-            </div>
-            <div className="grid grid-cols-2 gap-2 pt-1">
-              <div
-                className="rounded-lg border px-2.5 py-2"
-                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-              >
-                <div className="text-[10px] font-semibold truncate" style={{ color: 'var(--text-muted)' }}>
-                  Belum Sama Sekali
-                </div>
-                <div className="text-base font-extrabold tabular-nums text-rose-600 dark:text-rose-400">
-                  {formatNumberId(metrics.belumSamaSekaliCount)}
-                </div>
-              </div>
-              <div
-                className="rounded-lg border px-2.5 py-2"
-                style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
-                title="Sudah masuk hitungan Sudah Disalurkan (Sebagian), namun masih memiliki sisa tagihan"
-              >
-                <div className="text-[10px] font-semibold truncate" style={{ color: 'var(--text-muted)' }}>
-                  Belum Lunas (Seb.)
-                </div>
-                <div className="text-base font-extrabold tabular-nums text-amber-700 dark:text-amber-400">
-                  {formatNumberId(metrics.sebagianCount)}
-                </div>
-              </div>
-            </div>
-            {metrics.sebagianCount > 0 && (
-              <p className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                Total masih ada sisa: <strong style={{ color: 'var(--text-primary)' }}>{formatNumberId(totalMasihAdaSisaCount)}</strong> ({formatNumberId(metrics.belumSamaSekaliCount)} belum + {formatNumberId(metrics.sebagianCount)} sebagian)
-              </p>
-            )}
           </div>
 
           {/* Total Nominal Disalurkan */}
           <div
-            className="rounded-xl border p-4 flex flex-col justify-between"
+            className="lg:col-span-3 rounded-xl border p-4 flex flex-col justify-between"
             style={{
               backgroundColor: 'var(--semantic-success-bg)',
               borderColor: 'var(--semantic-success-border)',
@@ -1360,7 +1347,7 @@ export const DashboardRekapBulananTab: React.FC<DashboardRekapBulananTabProps> =
 
           {/* Total Nominal Belum Disalurkan */}
           <div
-            className="rounded-xl border p-4 flex flex-col justify-between"
+            className="lg:col-span-3 rounded-xl border p-4 flex flex-col justify-between"
             style={{
               backgroundColor: 'var(--semantic-warning-bg)',
               borderColor: 'var(--semantic-warning-border)',

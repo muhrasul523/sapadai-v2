@@ -46,6 +46,8 @@ import {
   DocumentsModuleView,
 } from './modules/LeaveDocumentsContactsModule';
 import { PenyaluranKafalahModule } from './modules/PenyaluranKafalahModule';
+import { MonitoringAdminModule } from './modules/MonitoringAdminModule';
+import { MonitoringPortalPage } from './modules/MonitoringPortalPage';
 import { PerizinanModule } from './modules/PerizinanModule';
 import { PlacementModule } from './modules/PlacementModule';
 import { ProfileModule } from './modules/ProfileModule';
@@ -184,9 +186,27 @@ function readIsPjTransferPortalFromUrl(): boolean {
   }
 }
 
+function readIsMonitoringPortalFromUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const path = window.location.pathname || '';
+    const hash = window.location.hash || '';
+    const params = new URLSearchParams(window.location.search);
+    if (/(^|\/)monitoring\/?$/i.test(path)) return true;
+    if (/^#\/?monitoring(\/|\?|$)/i.test(hash)) return true;
+    if (params.get('portal') === 'monitoring' || params.get('view') === 'monitoring') return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [isPjTransferPortal, setIsPjTransferPortal] = useState<boolean>(() =>
     readIsPjTransferPortalFromUrl()
+  );
+  const [isMonitoringPortal, setIsMonitoringPortal] = useState<boolean>(() =>
+    readIsMonitoringPortalFromUrl()
   );
   const [activeMenu, setActiveMenu] = useState<MenuKey>(() =>
     readIsPjTransferPortalFromUrl() ? 'penyaluran_kafalah' : 'dashboard'
@@ -344,9 +364,37 @@ export default function App() {
   }, [branding]);
 
   useEffect(() => {
-    const onPopState = () => setIsPjTransferPortal(readIsPjTransferPortalFromUrl());
-    window.addEventListener('popstate', onPopState);
-    return () => window.removeEventListener('popstate', onPopState);
+    const onRouteChange = () => {
+      setIsPjTransferPortal(readIsPjTransferPortalFromUrl());
+      setIsMonitoringPortal(readIsMonitoringPortalFromUrl());
+    };
+    window.addEventListener('popstate', onRouteChange);
+    window.addEventListener('hashchange', onRouteChange);
+    return () => {
+      window.removeEventListener('popstate', onRouteChange);
+      window.removeEventListener('hashchange', onRouteChange);
+    };
+  }, []);
+
+  const handleOpenMonitoringPortal = useCallback(() => {
+    setIsMonitoringPortal(true);
+    try {
+      const base = (import.meta.env.BASE_URL || '/').replace(/\/+$/, '');
+      const target = `${base}/monitoring`;
+      window.history.pushState({}, '', target);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleExitMonitoringPortal = useCallback(() => {
+    setIsMonitoringPortal(false);
+    try {
+      const base = import.meta.env.BASE_URL || '/';
+      window.history.pushState({}, '', base);
+    } catch {
+      // ignore
+    }
   }, []);
 
   const handleExitPjTransferPortal = useCallback(() => {
@@ -2864,6 +2912,20 @@ export default function App() {
             onToast={showToast}
           />
         ) : null;
+      case 'monitoring_admin':
+        return session.role === 'super_admin' ? (
+          <MonitoringAdminModule
+            users={snapshot.users}
+            dpwDpdMaster={snapshot.dpwDpdMaster}
+            actor={{
+              actorId: currentUser.id,
+              actorName: currentUser.namaLengkap,
+              actorRole: session.role,
+            }}
+            onOpenMonitoringPortal={handleOpenMonitoringPortal}
+            onToast={showToast}
+          />
+        ) : null;
       case 'konfigurasi_gas':
         return session.role === 'super_admin' ? (
           <BackendConfigModule
@@ -2940,7 +3002,17 @@ export default function App() {
       <TopTransitionBar active={navTransitioning || syncingOverlay.active || isBootstrapping} />
 
       <AnimatePresence mode="wait" initial={false}>
-        {session.role === 'public' && isPjTransferPortal ? (
+        {isMonitoringPortal ? (
+          <motion.div
+            key="portal-monitoring"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.25, ease: SMOOTH_EASE }}
+          >
+            <MonitoringPortalPage onExitToMain={handleExitMonitoringPortal} />
+          </motion.div>
+        ) : session.role === 'public' && isPjTransferPortal ? (
           <motion.div
             key="portal-pj-transfer"
             initial={{ opacity: 0, y: 10 }}

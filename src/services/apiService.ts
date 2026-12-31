@@ -38,6 +38,8 @@ import type {
   LeaveUploadFile,
   LoginAuthResponse,
   MaintenanceConfig,
+  MonitoringDataPayload,
+  MonitoringPortalConfig,
   MonthlyReport,
   PlacementHistoryItem,
   PlacementUnitItem,
@@ -265,6 +267,9 @@ const MAINTENANCE_CLIENT_READ_EXEMPT = new Set<string>([
   'getMyPushNotifications',
   'reportUserAppDeviceStatus',
   'markPushNotificationRead',
+  'getMonitoringConfig',
+  'monitoringLogin',
+  'getMonitoringData',
 ]);
 
 function readSessionActorQuick(): { userId: string; role: string } {
@@ -7858,6 +7863,107 @@ export const apiService = {
     return {
       ok: false,
       error: res.error || 'Gagal menyimpan pengaturan sumber Spreadsheet DPW/DPD.',
+    };
+  },
+
+  async getMonitoringConfig(actor?: {
+    actorId?: string;
+    actorName?: string;
+    actorRole?: string;
+  }): Promise<{
+    ok: boolean;
+    config?: MonitoringPortalConfig;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('getMonitoringConfig', {
+      actorId: actor?.actorId || '',
+      actorName: actor?.actorName || '',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && res.data.config) {
+      return {
+        ok: true,
+        config: res.data.config as MonitoringPortalConfig,
+      };
+    }
+    return {
+      ok: false,
+      error: res.error || 'Gagal memuat konfigurasi Portal Monitoring.',
+    };
+  },
+
+  async saveMonitoringConfig(
+    config: Partial<MonitoringPortalConfig>,
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{
+    ok: boolean;
+    config?: MonitoringPortalConfig;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('saveMonitoringConfig', {
+      config,
+      actorId: actor?.actorId || '',
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data && res.data.config) {
+      return {
+        ok: true,
+        config: res.data.config as MonitoringPortalConfig,
+      };
+    }
+    return {
+      ok: false,
+      error: res.error || 'Gagal menyimpan konfigurasi Portal Monitoring.',
+    };
+  },
+
+  async monitoringLogin(params: {
+    wa: string;
+    password: string;
+    bulan?: string;
+  }): Promise<{
+    ok: boolean;
+    token?: string;
+    expiresAtMs?: number;
+    data?: MonitoringDataPayload;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('monitoringLogin', params);
+    if (res.ok && res.data && res.data.token && res.data.data) {
+      return {
+        ok: true,
+        token: String(res.data.token),
+        expiresAtMs: Number(res.data.expiresAtMs || 0),
+        data: res.data.data as MonitoringDataPayload,
+      };
+    }
+    return {
+      ok: false,
+      error: res.error || 'Gagal masuk ke Portal Monitoring.',
+    };
+  },
+
+  async getMonitoringData(params: {
+    token: string;
+    bulan?: string;
+  }): Promise<{
+    ok: boolean;
+    unauthorized?: boolean;
+    data?: MonitoringDataPayload;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('getMonitoringData', params);
+    if (res.ok && res.data && res.data.data) {
+      return {
+        ok: true,
+        data: res.data.data as MonitoringDataPayload,
+      };
+    }
+    return {
+      ok: false,
+      unauthorized: Boolean(res.data && res.data.unauthorized),
+      error: res.error || 'Gagal memuat data monitoring.',
     };
   },
 };

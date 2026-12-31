@@ -302,10 +302,22 @@ export const DEFAULT_REMINDER_TEMPLATE =
   'Mohon segera melengkapi laporan di {link_aplikasi}\n' +
   '_Admin Lajnah Dai · {nama_aplikasi}_';
 
+/** Event prioritas tinggi yang direkomendasikan tetap aktif via WA pada Mode Aman WA (Anti-Ban) */
+export const WA_SAFE_MODE_DAI_EVENTS: WaNotifEventKey[] = [
+  'akun_ubah_wa',
+  'akun_ubah_sandi',
+  'akun_admin_edit',
+  'laporan_verifikasi',
+  'perizinan_keputusan',
+  'kafalah_update',
+];
+
 export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig> = {
   profil_edit: {
     enabledAdminGroup: true,
     enabledDai: true,
+    enabledDaiEmail: true,
+    enabledDaiApp: true,
     templateAdminGroup:
       '*[NOTIF ADMIN · EDIT PROFIL]*\n' +
       'Dai/Daiyah: *{nama_dai}* ({id_dai})\n' +
@@ -548,6 +560,8 @@ export const DEFAULT_KINERJA_REMINDER_CONFIG: WaKinerjaReminderConfig = {
 export const DEFAULT_WA_NOTIF_CONFIG: WaNotifAutomationConfig = {
   enabledAdminGroup: true,
   enabledDai: true,
+  enabledDaiEmail: true,
+  enabledDaiApp: true,
   adminGroupJid: '',
   adminGroupName: '',
   samePersonDelaySec: 60,
@@ -564,26 +578,28 @@ export const DEFAULT_WA_NOTIF_CONFIG: WaNotifAutomationConfig = {
 export function mergeClientWaNotifConfig(
   raw?: Partial<WaNotifAutomationConfig> | null
 ): WaNotifAutomationConfig {
-  const mergedEvents = { ...DEFAULT_WA_NOTIF_EVENTS };
-  if (raw?.events && typeof raw.events === 'object') {
-    for (const meta of WA_NOTIF_EVENT_META) {
-      const incoming = raw.events[meta.key];
-      if (incoming) {
-        mergedEvents[meta.key] = {
-          enabledAdminGroup:
-            incoming.enabledAdminGroup !== undefined
-              ? Boolean(incoming.enabledAdminGroup)
-              : DEFAULT_WA_NOTIF_EVENTS[meta.key].enabledAdminGroup,
-          enabledDai:
-            incoming.enabledDai !== undefined
-              ? Boolean(incoming.enabledDai)
-              : DEFAULT_WA_NOTIF_EVENTS[meta.key].enabledDai,
-          templateAdminGroup:
-            incoming.templateAdminGroup || DEFAULT_WA_NOTIF_EVENTS[meta.key].templateAdminGroup,
-          templateDai: incoming.templateDai || DEFAULT_WA_NOTIF_EVENTS[meta.key].templateDai,
-        };
-      }
-    }
+  const mergedEvents = {} as Record<WaNotifEventKey, WaNotifEventConfig>;
+  for (const meta of WA_NOTIF_EVENT_META) {
+    const defEv = DEFAULT_WA_NOTIF_EVENTS[meta.key];
+    const incoming = raw?.events?.[meta.key];
+    mergedEvents[meta.key] = {
+      enabledAdminGroup:
+        incoming?.enabledAdminGroup !== undefined
+          ? Boolean(incoming.enabledAdminGroup)
+          : defEv.enabledAdminGroup,
+      enabledDai:
+        incoming?.enabledDai !== undefined ? Boolean(incoming.enabledDai) : defEv.enabledDai,
+      enabledDaiEmail:
+        incoming?.enabledDaiEmail !== undefined
+          ? Boolean(incoming.enabledDaiEmail)
+          : defEv.enabledDaiEmail !== false,
+      enabledDaiApp:
+        incoming?.enabledDaiApp !== undefined
+          ? Boolean(incoming.enabledDaiApp)
+          : defEv.enabledDaiApp !== false,
+      templateAdminGroup: incoming?.templateAdminGroup || defEv.templateAdminGroup,
+      templateDai: incoming?.templateDai || defEv.templateDai,
+    };
   }
 
   const rawRem = raw?.kinerjaReminder;
@@ -608,6 +624,8 @@ export function mergeClientWaNotifConfig(
     enabledAdminGroup:
       raw?.enabledAdminGroup !== undefined ? Boolean(raw.enabledAdminGroup) : true,
     enabledDai: raw?.enabledDai !== undefined ? Boolean(raw.enabledDai) : true,
+    enabledDaiEmail: raw?.enabledDaiEmail !== undefined ? Boolean(raw.enabledDaiEmail) : true,
+    enabledDaiApp: raw?.enabledDaiApp !== undefined ? Boolean(raw.enabledDaiApp) : true,
     adminGroupJid: String(raw?.adminGroupJid || '').trim(),
     adminGroupName: String(raw?.adminGroupName || '').trim(),
     samePersonDelaySec: Math.max(5, Number(raw?.samePersonDelaySec ?? 60) || 60),
