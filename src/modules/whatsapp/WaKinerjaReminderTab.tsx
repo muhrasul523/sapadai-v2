@@ -2143,7 +2143,7 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
                       onChange={(e) => updateRem({ groupByProvinceCode: e.target.checked })}
                       className="rounded"
                     />
-                    <span>Kelompokkan per Provinsi (urut Kode Wilayah 11–96, nama Dai urut A–Z)</span>
+                    <span>Gabungkan per Provinsi 1x (urut Kode Wilayah 11–96, Pusat → Lainnya paling bawah, ikon status &amp; nama A–Z)</span>
                   </label>
                 </div>
               </div>

@@ -1,4 +1,4 @@
-import type { AppBrandingSettings, LoginHistoryEntry } from '../types/sapadai';
+import type { AppBrandingSettings, LoginHistoryEntry, WaLinkPreviewConfig } from '../types/sapadai';
 
 const BRANDING_STORAGE_KEY = 'sapadai_branding_v1';
 const LOGIN_HISTORY_STORAGE_KEY = 'sapadai_login_history_v1';
@@ -14,7 +14,7 @@ export const DEFAULT_BRANDING: AppBrandingSettings = {
   faviconDataUrl: './favicon.png',
   syncFaviconWithLogo: true,
   ogImageDataUrl: '',
-  ogImagePublicUrl: 'https://sapadai.duwd.web.id/og-preview.png',
+  ogImagePublicUrl: 'https://sapadai.web.id/og-preview.png',
   ogImageWidth: 1200,
   ogImageHeight: 630,
   themeColor: '#016a5c',
@@ -723,7 +723,258 @@ export async function generateOgPreviewDataUrl(branding: AppBrandingSettings): P
 
   ctx.fillStyle = theme.textMuted;
   ctx.font = `600 ${footerFont}px Montserrat, system-ui, sans-serif`;
-  ctx.fillText('sapadai.duwd.web.id  ·  Wahdah Islamiyah', padX + Math.round(18 * u), footerY);
+  ctx.fillText('sapadai.web.id  ·  Wahdah Islamiyah', padX + Math.round(18 * u), footerY);
+
+  return canvas.toDataURL('image/png');
+}
+
+export function resolveLinkPreviewTheme(lp: Partial<WaLinkPreviewConfig>): OgBannerThemeOption {
+  if (lp.themeId === 'custom_palette') {
+    const bgStart = lp.customBgStart || '#014f45';
+    const bgEnd = lp.customBgEnd || '#086575';
+    const accent = lp.customAccentColor || '#ebba06';
+    return {
+      id: 'custom_palette',
+      name: 'Warna Kustom',
+      subtitle: 'Palet warna pilihan Superadmin',
+      isLight: false,
+      swatches: [bgStart, bgEnd, accent],
+      bgStops: [bgStart, bgEnd, bgEnd],
+      accent,
+      secondaryAccent: accent,
+      textPrimary: '#ffffff',
+      textSecondary: 'rgba(255,255,255,0.90)',
+      textMuted: 'rgba(255,255,255,0.74)',
+      logoBoxBg: 'rgba(255,255,255,0.96)',
+      logoBoxBorder: `${accent}66`,
+      ornamentStyle: 'aurora',
+    };
+  }
+  return resolveOgTheme(lp.themeId || 'wahdah_emerald');
+}
+
+/**
+ * Generates a customizable Link Preview Banner PNG Data URL driven by WaLinkPreviewConfig
+ * (frame size, corner style, visual theme/custom colors, badge, title, subtitle, description, CTA, footer, logo).
+ */
+export async function generateLinkPreviewBannerDataUrl(
+  lp: WaLinkPreviewConfig,
+  logoUrl = './logo-official.png'
+): Promise<string> {
+  const W = Math.max(400, Math.min(2400, Math.round(lp.frameWidth || 1200)));
+  const H = Math.max(300, Math.min(2400, Math.round(lp.frameHeight || 630)));
+
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return '';
+
+  const theme = resolveLinkPreviewTheme(lp);
+  const u = Math.min(W / 1200, H / 630);
+  const padX = Math.round(Math.max(34, W * 0.068));
+  const padY = Math.round(Math.max(30, H * 0.075));
+  const frameInset = Math.round(Math.max(14, Math.min(W, H) * 0.038));
+  const cornerR =
+    lp.cornerStyle === 'sharp'
+      ? Math.round(6 * u)
+      : lp.cornerStyle === 'pill_soft'
+        ? Math.round(28 * u)
+        : Math.round(16 * u);
+
+  // Background gradient
+  const bg = ctx.createLinearGradient(0, 0, W, H);
+  bg.addColorStop(0, theme.bgStops[0]);
+  bg.addColorStop(0.55, theme.bgStops[1]);
+  bg.addColorStop(1, theme.bgStops[2]);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, W, H);
+
+  // Subtle decorative geometry matching theme
+  ctx.save();
+  if (theme.ornamentStyle === 'diamond') {
+    ctx.strokeStyle = `${theme.accent}2e`;
+    ctx.lineWidth = Math.max(2, Math.round(3 * u));
+    const ornSize = Math.round(Math.min(W, H) * 0.52);
+    ctx.translate(W - Math.round(ornSize * 0.42), Math.round(H * 0.5));
+    ctx.strokeRect(-ornSize / 2, -ornSize / 2, ornSize, ornSize);
+    ctx.rotate(Math.PI / 4);
+    ctx.strokeRect(-ornSize / 2, -ornSize / 2, ornSize, ornSize);
+  } else if (theme.ornamentStyle === 'waves') {
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.beginPath();
+    ctx.moveTo(0, H * 0.78);
+    ctx.bezierCurveTo(W * 0.3, H * 0.62, W * 0.65, H * 0.96, W, H * 0.68);
+    ctx.lineTo(W, H);
+    ctx.lineTo(0, H);
+    ctx.closePath();
+    ctx.fill();
+  } else if (theme.ornamentStyle === 'grid') {
+    ctx.strokeStyle = 'rgba(255,255,255,0.05)';
+    ctx.lineWidth = 1;
+    const step = Math.max(28, Math.round(48 * u));
+    for (let x = 0; x <= W; x += step) {
+      ctx.beginPath();
+      ctx.moveTo(x, 0);
+      ctx.lineTo(x, H);
+      ctx.stroke();
+    }
+    for (let y = 0; y <= H; y += step) {
+      ctx.beginPath();
+      ctx.moveTo(0, y);
+      ctx.lineTo(W, y);
+      ctx.stroke();
+    }
+  } else {
+    const g1 = ctx.createRadialGradient(W * 0.86, H * 0.2, 10, W * 0.86, H * 0.2, Math.max(W, H) * 0.48);
+    g1.addColorStop(0, `${theme.secondaryAccent}44`);
+    g1.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = g1;
+    ctx.fillRect(0, 0, W, H);
+  }
+  ctx.restore();
+
+  // Inner subtle hairline frame
+  ctx.save();
+  ctx.strokeStyle = theme.isLight ? 'rgba(15,23,42,0.12)' : `${theme.accent}44`;
+  ctx.lineWidth = Math.max(1.5, 2 * u);
+  ctx.beginPath();
+  ctx.roundRect(frameInset, frameInset, W - frameInset * 2, H - frameInset * 2, cornerR);
+  ctx.stroke();
+  ctx.restore();
+
+  // Top accent bar
+  const barY = Math.round(padY + 6 * u);
+  const barH = Math.max(4, Math.round(6 * u));
+  ctx.fillStyle = theme.accent;
+  ctx.fillRect(padX, barY, Math.round(72 * u), barH);
+  ctx.fillStyle = theme.secondaryAccent;
+  ctx.fillRect(padX + Math.round(78 * u), barY, Math.round(24 * u), barH);
+
+  let cursorY = Math.round(barY + 26 * u);
+  const isCompactStack = W / H < 1.15;
+  let textLeftX = padX;
+  let logoBottomY = cursorY;
+
+  if (lp.showLogo && logoUrl) {
+    await new Promise<void>((resolve) => {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = () => {
+        const natW = img.naturalWidth || img.width || 1;
+        const natH = img.naturalHeight || img.height || 1;
+        const maxLogoH = Math.round(Math.max(54, Math.min(108 * u, H * 0.21)));
+        const maxLogoW = Math.round(Math.min(W * 0.3, maxLogoH * 2.4));
+        const scale = Math.min(maxLogoW / natW, maxLogoH / natH);
+        const drawW = Math.max(1, Math.round(natW * scale));
+        const drawH = Math.max(1, Math.round(natH * scale));
+        const boxPad = Math.max(8, Math.round(11 * u));
+        const boxW = drawW + boxPad * 2;
+        const boxH = drawH + boxPad * 2;
+        const boxR = Math.max(10, Math.round(cornerR * 0.9));
+
+        ctx.save();
+        ctx.fillStyle = theme.logoBoxBg;
+        ctx.beginPath();
+        ctx.roundRect(padX, cursorY, boxW, boxH, boxR);
+        ctx.fill();
+        ctx.strokeStyle = theme.logoBoxBorder;
+        ctx.lineWidth = Math.max(1.5, 2 * u);
+        ctx.stroke();
+        ctx.drawImage(img, padX + boxPad, cursorY + boxPad, drawW, drawH);
+        ctx.restore();
+
+        if (!isCompactStack) {
+          textLeftX = padX + boxW + Math.round(24 * u);
+        }
+        logoBottomY = cursorY + boxH;
+        resolve();
+      };
+      img.onerror = () => resolve();
+      img.src = logoUrl;
+    });
+  }
+
+  const badgeFont = Math.max(12, Math.round(19 * u));
+  const titleFont = Math.max(22, Math.round(42 * u));
+  const subFont = Math.max(14, Math.round(23 * u));
+  const descFont = Math.max(13, Math.round(21 * u));
+  const footerFont = Math.max(12, Math.round(18 * u));
+
+  let headerTextY = isCompactStack && lp.showLogo ? logoBottomY + Math.round(30 * u) : cursorY + Math.round(28 * u);
+  if (lp.showBadge && lp.badgeText.trim()) {
+    ctx.fillStyle = theme.accent;
+    ctx.font = `700 ${badgeFont}px Montserrat, system-ui, sans-serif`;
+    ctx.fillText(lp.badgeText.trim().toUpperCase(), textLeftX, headerTextY);
+    headerTextY += Math.round(titleFont * 1.15);
+  } else {
+    headerTextY += Math.round(titleFont * 0.55);
+  }
+
+  const headerMaxW = W - textLeftX - padX;
+  ctx.fillStyle = theme.textPrimary;
+  ctx.font = `800 ${titleFont}px Montserrat, system-ui, sans-serif`;
+  wrapCanvasText(
+    ctx,
+    lp.title.trim() || 'SAPADAI — Layanan Dai Utusan',
+    textLeftX,
+    headerTextY,
+    headerMaxW,
+    Math.round(titleFont * 1.24),
+    2
+  );
+
+  const footerY = H - Math.round(Math.max(frameInset + 22, padY * 0.8));
+  let bodyY = Math.max(logoBottomY, headerTextY + Math.round(titleFont * 1.35)) + Math.round(30 * u);
+  const fullMaxW = W - padX * 2;
+
+  if (lp.showSubtitle && lp.subtitle.trim() && bodyY + subFont < footerY - 40 * u) {
+    ctx.fillStyle = theme.accent;
+    ctx.font = `700 ${subFont}px Montserrat, system-ui, sans-serif`;
+    wrapCanvasText(ctx, lp.subtitle.trim(), padX, bodyY, fullMaxW, Math.round(subFont * 1.35), 1);
+    bodyY += Math.round(subFont * 1.7);
+  }
+
+  if (lp.showDescription && lp.description.trim() && bodyY + descFont < footerY - (lp.showCta ? 58 * u : 24 * u)) {
+    ctx.fillStyle = theme.textSecondary;
+    ctx.font = `500 ${descFont}px Montserrat, system-ui, sans-serif`;
+    const maxDescH = footerY - bodyY - (lp.showCta ? 56 * u : 22 * u);
+    const linesAvail = Math.max(1, Math.min(3, Math.floor(maxDescH / Math.round(descFont * 1.44))));
+    wrapCanvasText(ctx, lp.description.trim(), padX, bodyY, fullMaxW, Math.round(descFont * 1.44), linesAvail);
+  }
+
+  // Footer row: domain on left, CTA pill button on right
+  if (lp.showFooter && lp.footerText.trim()) {
+    ctx.fillStyle = theme.accent;
+    ctx.beginPath();
+    ctx.arc(padX + Math.round(5 * u), footerY - Math.round(6 * u), Math.max(3, Math.round(4.5 * u)), 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = theme.textMuted;
+    ctx.font = `600 ${footerFont}px Montserrat, system-ui, sans-serif`;
+    ctx.fillText(lp.footerText.trim(), padX + Math.round(18 * u), footerY);
+  }
+
+  if (lp.showCta && lp.ctaText.trim()) {
+    const ctaLabel = `${lp.ctaText.trim()}  →`;
+    ctx.font = `700 ${Math.max(12, Math.round(18 * u))}px Montserrat, system-ui, sans-serif`;
+    const tw = ctx.measureText(ctaLabel).width;
+    const btnPadX = Math.round(22 * u);
+    const btnH = Math.max(34, Math.round(44 * u));
+    const btnW = Math.round(tw + btnPadX * 2);
+    const btnX = W - padX - btnW;
+    const btnY = footerY - Math.round(btnH * 0.72);
+    const btnR = lp.cornerStyle === 'sharp' ? 6 : Math.round(btnH / 2);
+
+    ctx.save();
+    ctx.fillStyle = theme.accent;
+    ctx.beginPath();
+    ctx.roundRect(btnX, btnY, btnW, btnH, btnR);
+    ctx.fill();
+    ctx.fillStyle = theme.isLight ? '#ffffff' : '#0f172a';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(ctaLabel, btnX + btnPadX, btnY + btnH / 2 + 1);
+    ctx.restore();
+  }
 
   return canvas.toDataURL('image/png');
 }

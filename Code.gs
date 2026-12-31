@@ -5295,11 +5295,14 @@ function createPushNotification_(payload) {
         }
       });
 
+      var lpPush = getEffectiveLinkPreviewConfig_();
+      var pushPortalUrl = (lpPush && lpPush.defaultUrl) ? lpPush.defaultUrl : 'https://sapadai.web.id';
       var waText =
         '*[SAPADAI — ' + (priority === 'mendesak' ? 'MENDESAK' : (priority === 'penting' ? 'PENTING' : 'PENGUMUMAN')) + ']*\n' +
         '*' + title + '*\n\n' +
         body + '\n\n' +
-        '_Dikirim oleh ' + senderName + ' · https://sapadai.web.id_';
+        '_Dikirim oleh ' + senderName + '_\n' +
+        pushPortalUrl;
 
       if (waRecipients.length > 0) {
         var sessionId = wagateResolveSessionId_(payload);
@@ -5317,14 +5320,16 @@ function createPushNotification_(payload) {
           }
         } else {
           // Gunakan WAGate broadcast agar aman untuk jumlah besar (bertahap dengan jeda anti-blokir)
-          var bcRes = wagateApiRequest_('POST', '/broadcast/create', {
+          var bcPayload = {
             sessionId: sessionId,
             name: ('Notif: ' + title).slice(0, 80),
-            message: waText,
+            message: sanitizeWaMessageLinks_(waText),
             recipients: waRecipients.slice(0, 1000),
             delayMin: 3,
-            delayMax: 7
-          });
+            delayMax: 7,
+            linkPreview: Boolean(lpPush.enabled && lpPush.enableWaJapri)
+          };
+          var bcRes = wagateApiRequest_('POST', '/broadcast/create', bcPayload);
           if (bcRes && bcRes.ok) {
             delivery.waQueued = waRecipients.length;
           } else {
@@ -5362,16 +5367,20 @@ function createPushNotification_(payload) {
         }
       });
 
+      var lpMailPush = getEffectiveLinkPreviewConfig_();
+      var mailPortalUrl = (lpMailPush && lpMailPush.defaultUrl) ? lpMailPush.defaultUrl : 'https://sapadai.web.id';
       var emailSubj = '[SAPADAI' + (priority === 'mendesak' ? ' · MENDESAK' : (priority === 'penting' ? ' · PENTING' : '')) + '] ' + title;
-      var safeTitle = title.replace(/</g, '&lt;').replace(/>/g, '&gt;');
-      var safeBodyHtml = body.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>');
+      var safeTitle = title.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+      var safeBodyHtml = linkifyEmailHtmlUrls_(body.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\n/g, '<br>'));
+      var previewCardsPush = buildEmailLinkPreviewCardsHtml_(body + '\n' + mailPortalUrl, lpMailPush);
       var emailHtml =
-        '<div style="font-family:Montserrat,Arial,sans-serif;max-width:560px;padding:24px;border:1px solid #d5e2df;border-radius:14px;background:#ffffff;">' +
+        '<div style="font-family:Montserrat,Arial,sans-serif;max-width:600px;padding:24px;border:1px solid #d5e2df;border-radius:16px;background:#ffffff;">' +
         '<div style="font-size:11px;font-weight:700;color:#016a5c;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">SAPADAI · Lajnah Dai DPP Wahdah Islamiyah</div>' +
         '<h2 style="color:#0f172a;margin:0 0 12px;font-size:18px;">' + safeTitle + '</h2>' +
         '<div style="color:#334155;font-size:14px;line-height:1.65;">' + safeBodyHtml + '</div>' +
+        previewCardsPush +
         '<hr style="border:none;border-top:1px solid #e2e8f0;margin:18px 0;">' +
-        '<div style="font-size:12px;color:#64748b;">Dikirim oleh <strong>' + senderName + '</strong> melalui <a href="https://sapadai.web.id" style="color:#016a5c;font-weight:700;">SAPADAI</a>.</div>' +
+        '<div style="font-size:12px;color:#64748b;">Dikirim oleh <strong>' + senderName + '</strong> melalui <a href="' + escapeEmailAttr_(mailPortalUrl) + '" style="color:#016a5c;font-weight:700;">SAPADAI</a>.</div>' +
         '</div>';
 
       // Kirim dalam batch BCC (maks 40 email/batch) agar hemat kuota & cepat selesai dalam batas waktu GAS
@@ -5918,6 +5927,208 @@ function wapisenderApiRequest_(method, path, bodyObj, overrideCreds, queryObj) {
   return wagateApiRequest_(method, path, bodyObj, { overrideCreds: overrideCreds, query: queryObj });
 }
 
+var _cachedLinkPreviewCfg_ = null;
+
+function getDefaultLinkPreviewConfig_() {
+  return {
+    enabled: true,
+    enableWaJapri: true,
+    enableWaGroup: true,
+    enableEmail: true,
+    waRenderMode: 'native_og',
+    largeThumbnail: true,
+    frameSize: 'standard',
+    frameWidth: 1200,
+    frameHeight: 630,
+    cornerStyle: 'rounded',
+    themeId: 'wahdah_emerald',
+    customBgStart: '#014f45',
+    customBgEnd: '#086575',
+    customAccentColor: '#ebba06',
+    defaultUrl: 'https://sapadai.web.id',
+    imageUrl: 'https://sapadai.web.id/og-preview.png',
+    imageFileId: '',
+    badgeText: 'PORTAL RESMI LAJNAH DAI DPP WI',
+    title: 'SAPADAI — Sistem Administrasi & Layanan Dai Utusan',
+    subtitle: 'Laporan Kinerja · Kafalah · Perizinan · Data SDM',
+    description: 'Akses cepat pelaporan kinerja bulanan, rincian kafalah, status verifikasi, dan layanan resmi Dai & Daiyah Utusan Wahdah Islamiyah.',
+    ctaText: 'Buka Portal SAPADAI',
+    footerText: 'sapadai.web.id · Wahdah Islamiyah',
+    showLogo: true,
+    showBadge: true,
+    showSubtitle: true,
+    showDescription: true,
+    showCta: true,
+    showFooter: true
+  };
+}
+
+function mergeLinkPreviewConfig_(raw) {
+  var def = getDefaultLinkPreviewConfig_();
+  var r = (raw && typeof raw === 'object') ? raw : {};
+  var fs = String(r.frameSize || def.frameSize);
+  if (fs !== 'compact' && fs !== 'standard' && fs !== 'wide_16_9' && fs !== 'square' && fs !== 'custom') fs = def.frameSize;
+  var wm = String(r.waRenderMode || def.waRenderMode);
+  if (wm !== 'native_og' && wm !== 'rich_banner_image' && wm !== 'auto') wm = def.waRenderMode;
+  var cs = String(r.cornerStyle || def.cornerStyle);
+  if (cs !== 'rounded' && cs !== 'pill_soft' && cs !== 'sharp') cs = def.cornerStyle;
+  return {
+    enabled: r.enabled !== undefined ? Boolean(r.enabled) : def.enabled,
+    enableWaJapri: r.enableWaJapri !== undefined ? Boolean(r.enableWaJapri) : def.enableWaJapri,
+    enableWaGroup: r.enableWaGroup !== undefined ? Boolean(r.enableWaGroup) : def.enableWaGroup,
+    enableEmail: r.enableEmail !== undefined ? Boolean(r.enableEmail) : def.enableEmail,
+    waRenderMode: wm,
+    largeThumbnail: r.largeThumbnail !== undefined ? Boolean(r.largeThumbnail) : def.largeThumbnail,
+    frameSize: fs,
+    frameWidth: Math.max(400, Math.min(2400, Number(r.frameWidth || def.frameWidth) || 1200)),
+    frameHeight: Math.max(300, Math.min(2400, Number(r.frameHeight || def.frameHeight) || 630)),
+    cornerStyle: cs,
+    themeId: String(r.themeId || def.themeId).trim(),
+    customBgStart: String(r.customBgStart || def.customBgStart).trim(),
+    customBgEnd: String(r.customBgEnd || def.customBgEnd).trim(),
+    customAccentColor: String(r.customAccentColor || def.customAccentColor).trim(),
+    defaultUrl: String(r.defaultUrl || def.defaultUrl).trim(),
+    imageUrl: String(r.imageUrl !== undefined ? r.imageUrl : def.imageUrl).trim(),
+    imageFileId: String(r.imageFileId || '').trim(),
+    badgeText: String(r.badgeText !== undefined ? r.badgeText : def.badgeText),
+    title: String(r.title !== undefined ? r.title : def.title),
+    subtitle: String(r.subtitle !== undefined ? r.subtitle : def.subtitle),
+    description: String(r.description !== undefined ? r.description : def.description),
+    ctaText: String(r.ctaText !== undefined ? r.ctaText : def.ctaText),
+    footerText: String(r.footerText !== undefined ? r.footerText : def.footerText),
+    showLogo: r.showLogo !== undefined ? Boolean(r.showLogo) : true,
+    showBadge: r.showBadge !== undefined ? Boolean(r.showBadge) : true,
+    showSubtitle: r.showSubtitle !== undefined ? Boolean(r.showSubtitle) : true,
+    showDescription: r.showDescription !== undefined ? Boolean(r.showDescription) : true,
+    showCta: r.showCta !== undefined ? Boolean(r.showCta) : true,
+    showFooter: r.showFooter !== undefined ? Boolean(r.showFooter) : true
+  };
+}
+
+function getEffectiveLinkPreviewConfig_(overrideObj) {
+  if (overrideObj && typeof overrideObj === 'object') {
+    return mergeLinkPreviewConfig_(overrideObj);
+  }
+  if (_cachedLinkPreviewCfg_) return _cachedLinkPreviewCfg_;
+  try {
+    var parsed = readSettingJsonFromSheet_('WA_NOTIF_CONFIG');
+    if (parsed && typeof parsed === 'object' && parsed.linkPreview) {
+      _cachedLinkPreviewCfg_ = mergeLinkPreviewConfig_(parsed.linkPreview);
+      return _cachedLinkPreviewCfg_;
+    }
+  } catch (eLp) {}
+  _cachedLinkPreviewCfg_ = getDefaultLinkPreviewConfig_();
+  return _cachedLinkPreviewCfg_;
+}
+
+function sanitizeWaMessageLinks_(text) {
+  var s = String(text || '');
+  if (!/https?:\/\//i.test(s)) return s;
+  // Lepaskan tanda format WA (_..._, *...*, ~...~, `...`) yang menempel langsung pada URL agar link preview WA selalu aktif
+  s = s.replace(/([_*~`])(https?:\/\/[^\s<>"'`*_~]+)([_*~`])/gi, '$2');
+  s = s.replace(/(https?:\/\/[^\s<>"'`*_~]+)([_*~`]+)(?=\s|$)/gi, '$1');
+  s = s.replace(/(^|\s)([_*~`]+)(https?:\/\/[^\s<>"'`*_~]+)/gi, '$1$3');
+  return s;
+}
+
+function extractUrlsFromText_(text) {
+  var s = String(text || '');
+  var matches = s.match(/https?:\/\/[^\s<>"'`*_~]+/gi) || [];
+  var out = [];
+  var seen = {};
+  for (var i = 0; i < matches.length; i++) {
+    var u = String(matches[i] || '').replace(/[.,;:!?)}\]]+$/, '');
+    if (!u || seen[u]) continue;
+    seen[u] = true;
+    out.push(u);
+  }
+  return out;
+}
+
+function isPortalRelatedUrl_(url, lpCfg) {
+  var lower = String(url || '').toLowerCase();
+  var defHost = String((lpCfg && lpCfg.defaultUrl) || 'https://sapadai.web.id')
+    .toLowerCase()
+    .replace(/^https?:\/\//, '')
+    .split('/')[0];
+  if (defHost && lower.indexOf(defHost) !== -1) return true;
+  if (lower.indexOf('sapadai.web.id') !== -1 || lower.indexOf('sapadai.duwd.web.id') !== -1 || lower.indexOf('s.wahdah.or.id/sapadai') !== -1) {
+    return true;
+  }
+  return false;
+}
+
+function sendWaWithLinkPreview_(sessionId, rawTarget, isGroup, message, extraOpts) {
+  var opts = extraOpts || {};
+  var lp = getEffectiveLinkPreviewConfig_(opts.linkPreviewOverride);
+  var cleanMsg = sanitizeWaMessageLinks_(message);
+  var urls = extractUrlsFromText_(cleanMsg);
+  var hasLink = urls.length > 0;
+  var channelAllowed = lp.enabled && (isGroup ? lp.enableWaGroup : lp.enableWaJapri);
+  var useLinkPreview = hasLink && channelAllowed;
+  var targetVal = isGroup ? rawTarget : normalizeWhatsApp_(rawTarget);
+  if (!isGroup && !targetVal) {
+    return { ok: false, error: 'Nomor WhatsApp tujuan kosong/tidak valid.' };
+  }
+
+  // Mode Kartu Banner Gambar Kustom + Caption Link (100% pasti tampil visual frame kustom di WA Japri & Grup)
+  if (
+    useLinkPreview &&
+    lp.waRenderMode === 'rich_banner_image' &&
+    !opts.skipMediaMode &&
+    lp.imageUrl &&
+    /^https?:\/\//i.test(lp.imageUrl)
+  ) {
+    var mediaRes = wagateApiRequest_('POST', '/message/send-media', {
+      sessionId: sessionId,
+      to: targetVal,
+      mediaType: 'image',
+      mediaUrl: lp.imageUrl,
+      caption: cleanMsg
+    }, { overrideCreds: opts.overrideCreds });
+    if (mediaRes && mediaRes.ok) {
+      return mediaRes;
+    }
+    // Fallback otomatis ke kirim teks dengan linkPreview: true jika endpoint media ditolak
+  }
+
+  var path = isGroup ? '/group/send' : '/message/send-text';
+  var baseBody = isGroup
+    ? { sessionId: sessionId, groupId: rawTarget, message: cleanMsg }
+    : { sessionId: sessionId, to: targetVal, message: cleanMsg };
+  if (isGroup && opts.tagAll) baseBody.tagAll = true;
+
+  if (useLinkPreview) {
+    var richBody = Object.assign({}, baseBody, {
+      linkPreview: true,
+      renderLargerThumbnail: lp.largeThumbnail !== false
+    });
+    if (isPortalRelatedUrl_(urls[0], lp)) {
+      if (lp.title) richBody.previewTitle = lp.title;
+      if (lp.description) richBody.previewDescription = lp.description;
+      if (lp.imageUrl && /^https?:\/\//i.test(lp.imageUrl)) richBody.previewImage = lp.imageUrl;
+    }
+    var richRes = wagateApiRequest_('POST', path, richBody, { overrideCreds: opts.overrideCreds });
+    if (richRes && (richRes.ok || richRes.status !== 400)) {
+      return richRes;
+    }
+    // Fallback kompatibel jika server WAGate menerapkan validasi field ketat pada body JSON
+    var stdBody = Object.assign({}, baseBody, { linkPreview: true });
+    var stdRes = wagateApiRequest_('POST', path, stdBody, { overrideCreds: opts.overrideCreds });
+    if (stdRes && (stdRes.ok || stdRes.status !== 400)) {
+      return stdRes;
+    }
+  } else if (hasLink && !channelAllowed) {
+    var noLpBody = Object.assign({}, baseBody, { linkPreview: false });
+    var noLpRes = wagateApiRequest_('POST', path, noLpBody, { overrideCreds: opts.overrideCreds });
+    if (noLpRes && (noLpRes.ok || noLpRes.status !== 400)) {
+      return noLpRes;
+    }
+  }
+
+  return wagateApiRequest_('POST', path, baseBody, { overrideCreds: opts.overrideCreds });
+}
+
 function sendWapisenderMessage_(to, message, overrideCreds) {
   var rawTarget = String(to || '').trim();
   if (!rawTarget) return { ok: false, error: 'Tujuan WhatsApp kosong.' };
@@ -5926,22 +6137,7 @@ function sendWapisenderMessage_(to, message, overrideCreds) {
     return { ok: false, error: 'ID Perangkat WA (sessionId) belum diatur atau belum ada perangkat terhubung di WAGate.' };
   }
   var isGroup = rawTarget.indexOf('@g.us') !== -1;
-  if (isGroup) {
-    return wagateApiRequest_('POST', '/group/send', {
-      sessionId: sessionId,
-      groupId: rawTarget,
-      message: String(message || '')
-    }, { overrideCreds: overrideCreds });
-  }
-  var phone = normalizeWhatsApp_(rawTarget);
-  if (!phone) {
-    return { ok: false, error: 'Nomor WhatsApp tujuan kosong/tidak valid.' };
-  }
-  return wagateApiRequest_('POST', '/message/send-text', {
-    sessionId: sessionId,
-    to: phone,
-    message: String(message || '')
-  }, { overrideCreds: overrideCreds });
+  return sendWaWithLinkPreview_(sessionId, rawTarget, isGroup, String(message || ''), { overrideCreds: overrideCreds });
 }
 
 function waExtractObj_(raw) {
@@ -7106,8 +7302,15 @@ function waChatSend_(payload) {
     if (quotedMsgId) form.quotedMsgId = quotedMsgId;
     res = wagateApiRequest_('POST', '/api/chat/' + encodeURIComponent(sid) + '/send', null, { multipartPayload: form });
   } else {
-    var body = { jid: jid, text: text };
+    var cleanChatText = sanitizeWaMessageLinks_(text);
+    var lpChat = getEffectiveLinkPreviewConfig_();
+    var isChatGroup = jid.indexOf('@g.us') !== -1;
+    var hasChatLink = extractUrlsFromText_(cleanChatText).length > 0;
+    var body = { jid: jid, text: cleanChatText };
     if (quotedMsgId) body.quotedMsgId = quotedMsgId;
+    if (hasChatLink && lpChat.enabled && (isChatGroup ? lpChat.enableWaGroup : lpChat.enableWaJapri)) {
+      body.linkPreview = true;
+    }
     res = wagateApiRequest_('POST', '/api/chat/' + encodeURIComponent(sid) + '/send', body);
   }
   if (!res.ok) return { ok: false, error: res.error || 'Gagal mengirim pesan di obrolan.' };
@@ -7223,15 +7426,21 @@ function waCreateBroadcast_(payload) {
     return { ok: false, error: 'Isi pesan broadcast atau lampiran wajib diisi.' };
   }
 
+  var lpBc = getEffectiveLinkPreviewConfig_();
+  var cleanMessages = messages.map(function(m) { return sanitizeWaMessageLinks_(m); });
+  var bcHasLink = cleanMessages.some(function(m) { return extractUrlsFromText_(m).length > 0; });
   var body = {
     sessionId: sid,
     title: String((payload && payload.title) || ('Broadcast SAPADAI ' + nowWita_())).trim().slice(0, 140),
     recipients: recipients,
-    messages: messages,
+    messages: cleanMessages,
     scheduleType: String((payload && payload.scheduleType) || 'now'),
     delayMinSec: Math.max(0, Number((payload && payload.delayMinSec) !== undefined ? payload.delayMinSec : 3)),
     delayMaxSec: Math.max(0, Number((payload && payload.delayMaxSec) !== undefined ? payload.delayMaxSec : 7))
   };
+  if (bcHasLink && lpBc.enabled && lpBc.enableWaJapri) {
+    body.linkPreview = true;
+  }
   if (payload && payload.scheduledAt) body.scheduledAt = String(payload.scheduledAt);
   if (payload && Array.isArray(payload.scheduledTimes) && payload.scheduledTimes.length > 0) {
     body.scheduledTimes = payload.scheduledTimes.slice(0, 50);
@@ -7246,6 +7455,17 @@ function waCreateBroadcast_(payload) {
   if (payload && payload.mediaUrl) {
     body.mediaUrl = String(payload.mediaUrl).trim();
     if (payload.mediaType) body.mediaType = String(payload.mediaType).trim();
+  } else if (
+    !(payload && payload.fileBase64) &&
+    bcHasLink &&
+    lpBc.enabled &&
+    lpBc.enableWaJapri &&
+    lpBc.waRenderMode === 'rich_banner_image' &&
+    lpBc.imageUrl &&
+    /^https?:\/\//i.test(lpBc.imageUrl)
+  ) {
+    body.mediaUrl = lpBc.imageUrl;
+    body.mediaType = 'image';
   }
 
   var res;
@@ -7388,10 +7608,7 @@ function waSendGroupMessage_(payload) {
   if (!sid) return { ok: false, error: 'Perangkat WA belum dipilih atau belum terhubung.' };
   if (!groupId || groupId.indexOf('@g.us') === -1) return { ok: false, error: 'Group ID (@g.us) wajib dipilih.' };
   if (!message) return { ok: false, error: 'Isi pesan ke grup wajib diisi.' };
-  var res = wagateApiRequest_('POST', '/group/send', {
-    sessionId: sid,
-    groupId: groupId,
-    message: message,
+  var res = sendWaWithLinkPreview_(sid, groupId, true, message, {
     tagAll: Boolean(payload && payload.tagAll)
   });
   if (!res.ok) return { ok: false, error: res.error || 'Gagal mengirim pesan ke grup WA.' };
@@ -7492,10 +7709,15 @@ function waUploadAttachment_(payload) {
         ? 'https://drive.google.com/uc?export=view&id=' + fileId
         : 'https://drive.google.com/uc?export=download&id=' + fileId;
 
+    var lh3Url = mediaType === 'image'
+      ? 'https://lh3.googleusercontent.com/d/' + fileId + '=w1600'
+      : directUrl;
+
     return {
       ok: true,
       fileId: fileId,
       url: directUrl,
+      lh3Url: lh3Url,
       fileName: safeName,
       mimeType: detectedMime,
       mediaType: mediaType,
@@ -7543,20 +7765,11 @@ function waSendMessage_(payload) {
       to: cleanTo,
       mediaType: mediaType || 'document',
       mediaUrl: mediaUrl,
-      caption: message
-    });
-  } else if (isGroup) {
-    res = wagateApiRequest_('POST', '/group/send', {
-      sessionId: sid,
-      groupId: rawTarget,
-      message: message,
-      tagAll: Boolean(payload && payload.tagAll)
+      caption: sanitizeWaMessageLinks_(message)
     });
   } else {
-    res = wagateApiRequest_('POST', '/message/send-text', {
-      sessionId: sid,
-      to: cleanTo,
-      message: message
+    res = sendWaWithLinkPreview_(sid, rawTarget, isGroup, message, {
+      tagAll: Boolean(payload && payload.tagAll)
     });
   }
 
@@ -8438,13 +8651,142 @@ function waGetGroupActivityStats_(payload) {
    NOTIFIKASI EMAIL & TOKEN SANDI 5 MENIT
    ============================================================================ */
 
-function sendSapadaiEmail_(toEmail, subject, plainText, htmlBody, aliasOverride, senderNameOverride) {
+function escapeEmailHtml_(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
+
+function escapeEmailAttr_(str) {
+  return escapeEmailHtml_(str).replace(/'/g, '&#39;');
+}
+
+function linkifyEmailHtmlUrls_(escapedHtml) {
+  return String(escapedHtml || '').replace(/(^|[\s(>])(https?:\/\/[^\s<>"'`*_~]+)/gi, function(match, prefix, url) {
+    var cleanUrl = String(url || '').replace(/[.,;:!?)}\]]+$/, '');
+    var trail = String(url || '').slice(cleanUrl.length);
+    return prefix + '<a href="' + escapeEmailAttr_(cleanUrl) + '" target="_blank" rel="noopener noreferrer" style="color:#016a5c;font-weight:600;text-decoration:underline;word-break:break-all;">' + escapeEmailHtml_(cleanUrl) + '</a>' + trail;
+  });
+}
+
+function getLinkPreviewThemePalette_(lp) {
+  var tid = String((lp && lp.themeId) || 'wahdah_emerald');
+  if (tid === 'custom_palette') {
+    var bg1 = (lp && lp.customBgStart) || '#014f45';
+    var bg2 = (lp && lp.customBgEnd) || '#086575';
+    var acc = (lp && lp.customAccentColor) || '#ebba06';
+    return { isLight: false, bgStart: bg1, bgEnd: bg2, accent: acc, cardBg: '#0b2220', textPrimary: '#ffffff', textSecondary: '#d1fae5', textMuted: '#99f6e4', borderColor: acc };
+  }
+  var map = {
+    sync_active_theme: { isLight: false, bgStart: '#014d43', bgEnd: '#086575', accent: '#ebba06', cardBg: '#043c35', textPrimary: '#ffffff', textSecondary: '#e2f4f0', textMuted: '#a7f3d0', borderColor: '#0f766e' },
+    wahdah_emerald: { isLight: false, bgStart: '#014f45', bgEnd: '#086575', accent: '#ebba06', cardBg: '#043b34', textPrimary: '#ffffff', textSecondary: '#e2f4f0', textMuted: '#a7f3d0', borderColor: '#0f766e' },
+    royal_sapphire: { isLight: false, bgStart: '#09203f', bgEnd: '#0369a1', accent: '#38bdf8', cardBg: '#0c2d57', textPrimary: '#ffffff', textSecondary: '#e0f2fe', textMuted: '#bae6fd', borderColor: '#0284c7' },
+    midnight_aurora: { isLight: false, bgStart: '#0f172a', bgEnd: '#134e4a', accent: '#34d399', cardBg: '#111827', textPrimary: '#f8fafc', textSecondary: '#e2e8f0', textMuted: '#94a3b8', borderColor: '#334155' },
+    warm_editorial: { isLight: true, bgStart: '#fdfbf7', bgEnd: '#efe4cf', accent: '#b45309', cardBg: '#faf6ee', textPrimary: '#14332a', textSecondary: '#334155', textMuted: '#64748b', borderColor: '#d6c7ab' },
+    minimal_ivory: { isLight: true, bgStart: '#ffffff', bgEnd: '#eef6ff', accent: '#0284c7', cardBg: '#f8fafc', textPrimary: '#0f172a', textSecondary: '#334155', textMuted: '#64748b', borderColor: '#cbd5e1' },
+    crimson_gold: { isLight: false, bgStart: '#3b0716', bgEnd: '#9f1239', accent: '#fbbf24', cardBg: '#4c0519', textPrimary: '#ffffff', textSecondary: '#ffe4e6', textMuted: '#fecdd3', borderColor: '#9f1239' },
+    deep_obsidian: { isLight: false, bgStart: '#09090b', bgEnd: '#27272a', accent: '#f59e0b', cardBg: '#18181b', textPrimary: '#fafafa', textSecondary: '#e4e4e7', textMuted: '#a1a1aa', borderColor: '#3f3f46' },
+    teal_wave: { isLight: false, bgStart: '#115e59', bgEnd: '#0284c7', accent: '#fde047', cardBg: '#0f5257', textPrimary: '#ffffff', textSecondary: '#f0fdfa', textMuted: '#99f6e4', borderColor: '#0d9488' }
+  };
+  return map[tid] || map.wahdah_emerald;
+}
+
+function buildSingleEmailLinkPreviewCardHtml_(url, lp) {
+  var pal = getLinkPreviewThemePalette_(lp);
+  var isPortal = isPortalRelatedUrl_(url, lp);
+  var domain = String(url || '').replace(/^https?:\/\//i, '').split('/')[0] || 'sapadai.web.id';
+  var radiusPx = lp.cornerStyle === 'sharp' ? 6 : (lp.cornerStyle === 'pill_soft' ? 22 : 14);
+  var ctaBg = pal.accent;
+  var ctaTextCol = pal.isLight ? '#ffffff' : '#0f172a';
+  var cardTitle = isPortal ? (lp.title || 'SAPADAI — Layanan Dai Utusan') : (domain + ' — Tautan Resmi');
+  var cardSub = isPortal ? (lp.subtitle || '') : '';
+  var cardDesc = isPortal ? (lp.description || '') : ('Klik untuk membuka tautan: ' + url);
+  var cardBadge = lp.showBadge ? (isPortal ? (lp.badgeText || 'PORTAL RESMI SAPADAI') : 'TAUTAN TERLAMPIR') : '';
+  var cardCta = lp.showCta ? (isPortal ? (lp.ctaText || 'Buka Portal SAPADAI') : 'Buka Tautan') : '';
+  var cardFooter = lp.showFooter ? (isPortal ? (lp.footerText || domain) : domain) : '';
+  var showImg = isPortal && lp.imageUrl && /^https?:\/\//i.test(lp.imageUrl);
+  var safeUrl = escapeEmailAttr_(url);
+
+  if (lp.frameSize === 'compact') {
+    var thumbCell = showImg
+      ? '<td width="150" valign="middle" style="padding:12px 0 12px 12px;">' +
+        '<a href="' + safeUrl + '" target="_blank" rel="noopener noreferrer" style="display:block;text-decoration:none;">' +
+        '<img src="' + escapeEmailAttr_(lp.imageUrl) + '" alt="' + escapeEmailAttr_(cardTitle) + '" width="138" style="display:block;width:138px;max-width:138px;height:auto;border:0;border-radius:' + Math.max(4, radiusPx - 4) + 'px;" />' +
+        '</a></td>'
+      : '';
+    return (
+      '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="margin:16px 0;border-collapse:separate;border-spacing:0;border:1px solid ' + pal.borderColor + ';border-radius:' + radiusPx + 'px;overflow:hidden;background:' + pal.cardBg + ';background-image:linear-gradient(135deg,' + pal.bgStart + ',' + pal.bgEnd + ');">' +
+      '<tr>' + thumbCell +
+      '<td valign="middle" style="padding:14px 16px;font-family:Montserrat,Arial,sans-serif;">' +
+      (cardBadge ? '<div style="font-size:10px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:' + pal.accent + ';margin-bottom:4px;">' + escapeEmailHtml_(cardBadge) + '</div>' : '') +
+      '<a href="' + safeUrl + '" target="_blank" rel="noopener noreferrer" style="display:block;font-size:14px;font-weight:800;line-height:1.35;color:' + pal.textPrimary + ';text-decoration:none;margin-bottom:4px;">' + escapeEmailHtml_(cardTitle) + '</a>' +
+      (lp.showDescription && cardDesc ? '<div style="font-size:12px;line-height:1.45;color:' + pal.textSecondary + ';margin-bottom:8px;">' + escapeEmailHtml_(cardDesc) + '</div>' : '') +
+      '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>' +
+      '<td style="font-size:11px;color:' + pal.textMuted + ';">' + (cardFooter ? escapeEmailHtml_(cardFooter) : '') + '</td>' +
+      (cardCta ? '<td align="right"><a href="' + safeUrl + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:6px 12px;border-radius:' + (lp.cornerStyle === 'sharp' ? 4 : 999) + 'px;background:' + ctaBg + ';color:' + ctaTextCol + ';font-size:11px;font-weight:700;text-decoration:none;">' + escapeEmailHtml_(cardCta) + ' &rarr;</a></td>' : '') +
+      '</tr></table></td></tr></table>'
+    );
+  }
+
+  var maxCardWidth = lp.frameSize === 'square' ? '380px' : '100%';
+  var imgBlock = showImg
+    ? '<tr><td style="padding:0;background:' + pal.bgStart + ';">' +
+      '<a href="' + safeUrl + '" target="_blank" rel="noopener noreferrer" style="display:block;text-decoration:none;">' +
+      '<img src="' + escapeEmailAttr_(lp.imageUrl) + '" alt="' + escapeEmailAttr_(cardTitle) + '" style="display:block;width:100%;height:auto;border:0;max-height:' + (lp.frameSize === 'square' ? '380px' : '300px') + ';object-fit:cover;" />' +
+      '</a></td></tr>'
+    : '<tr><td style="padding:14px 18px 0;background:' + pal.bgStart + ';background-image:linear-gradient(135deg,' + pal.bgStart + ',' + pal.bgEnd + ');">' +
+      '<div style="height:4px;width:54px;background:' + pal.accent + ';border-radius:4px;"></div></td></tr>';
+
+  return (
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:' + maxCardWidth + ';margin:16px 0;border-collapse:separate;border-spacing:0;border:1px solid ' + pal.borderColor + ';border-radius:' + radiusPx + 'px;overflow:hidden;background:' + pal.cardBg + ';background-image:linear-gradient(155deg,' + pal.bgStart + ',' + pal.bgEnd + ');">' +
+    imgBlock +
+    '<tr><td style="padding:16px 18px;font-family:Montserrat,Arial,sans-serif;">' +
+    (cardBadge ? '<div style="font-size:10px;font-weight:700;letter-spacing:0.08em;text-transform:uppercase;color:' + pal.accent + ';margin-bottom:5px;">' + escapeEmailHtml_(cardBadge) + '</div>' : '') +
+    '<a href="' + safeUrl + '" target="_blank" rel="noopener noreferrer" style="display:block;font-size:15.5px;font-weight:800;line-height:1.35;color:' + pal.textPrimary + ';text-decoration:none;margin-bottom:5px;">' + escapeEmailHtml_(cardTitle) + '</a>' +
+    (lp.showSubtitle && cardSub ? '<div style="font-size:12px;font-weight:700;color:' + pal.accent + ';margin-bottom:6px;">' + escapeEmailHtml_(cardSub) + '</div>' : '') +
+    (lp.showDescription && cardDesc ? '<div style="font-size:12.5px;line-height:1.55;color:' + pal.textSecondary + ';margin-bottom:12px;">' + escapeEmailHtml_(cardDesc) + '</div>' : '') +
+    '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%"><tr>' +
+    '<td valign="middle" style="font-size:11px;font-weight:600;color:' + pal.textMuted + ';">' + (cardFooter ? escapeEmailHtml_(cardFooter) : '') + '</td>' +
+    (cardCta ? '<td align="right" valign="middle"><a href="' + safeUrl + '" target="_blank" rel="noopener noreferrer" style="display:inline-block;padding:8px 16px;border-radius:' + (lp.cornerStyle === 'sharp' ? 6 : 999) + 'px;background:' + ctaBg + ';color:' + ctaTextCol + ';font-size:12px;font-weight:700;text-decoration:none;">' + escapeEmailHtml_(cardCta) + ' &rarr;</a></td>' : '') +
+    '</tr></table></td></tr></table>'
+  );
+}
+
+function buildEmailLinkPreviewCardsHtml_(sourceText, lpOverride) {
+  var lp = getEffectiveLinkPreviewConfig_(lpOverride);
+  if (!lp.enabled || !lp.enableEmail) return '';
+  var urls = extractUrlsFromText_(sourceText);
+  if (urls.length === 0) return '';
+  var cards = urls.slice(0, 3).map(function(u) {
+    return buildSingleEmailLinkPreviewCardHtml_(u, lp);
+  }).join('');
+  return '<!-- SAPADAI_LINK_PREVIEW_CARD -->' + cards;
+}
+
+function sendSapadaiEmail_(toEmail, subject, plainText, htmlBody, aliasOverride, senderNameOverride, linkPreviewOverride) {
   if (!toEmail || String(toEmail).indexOf('@') === -1) {
     return { ok: false, error: 'Alamat email penerima tidak valid.' };
   }
   var alias = String(aliasOverride || getProp_('EMAIL_SENDER_ALIAS', 'lajnahdai.dpp@gmail.com') || 'lajnahdai.dpp@gmail.com').trim();
   var senderName = String(senderNameOverride || getProp_('EMAIL_SENDER_NAME', 'SAPADAI — Sistem Administrasi Dai Utusan')).trim();
-  var html = htmlBody || String(plainText || '').replace(/\n/g, '<br>');
+  var html = htmlBody || (
+    '<div style="font-family:Montserrat,Arial,sans-serif;max-width:600px;padding:24px;border:1px solid #d5e2df;border-radius:16px;background:#ffffff;color:#334155;font-size:13.5px;line-height:1.65;">' +
+    linkifyEmailHtmlUrls_(escapeEmailHtml_(plainText || '').replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>').replace(/\n/g, '<br>')) +
+    '</div>'
+  );
+  // Pastikan setiap email yang mengandung link menampilkan kartu preview link keren sesuai pengaturan Superadmin
+  if (String(html).indexOf('<!-- SAPADAI_LINK_PREVIEW_CARD -->') === -1) {
+    var autoCards = buildEmailLinkPreviewCardsHtml_(String(plainText || '') + '\n' + String(html || ''), linkPreviewOverride);
+    if (autoCards) {
+      if (/<\/div>\s*$/i.test(html)) {
+        html = html.replace(/<\/div>\s*$/i, autoCards + '</div>');
+      } else {
+        html = html + autoCards;
+      }
+    }
+  }
 
   var options = {
     name: senderName,
@@ -14884,10 +15226,9 @@ function getDefaultWaNotifConfig_() {
         '• ⚠️ Ditolak / Revisi: *{jml_ditolak}*\n' +
         '• ⏳ Belum Masuk: *{jml_belum}*\n' +
         '• Progres Masuk: *{persen_sudah}%*\n\n' +
-        '⏳ *BELUM MASUK ({jml_belum}):*\n{rincian_belum}\n\n' +
-        '⚠️ *DITOLAK / PERLU REVISI ({jml_ditolak}):*\n{rincian_ditolak}\n\n' +
-        '🟡 *MENUNGGU VERIFIKASI ({jml_menunggu}):*\n{rincian_menunggu}\n\n' +
-        '✅ *DITERIMA ({jml_diterima}):*\n{rincian_diterima}\n\n' +
+        '📋 *RINCIAN PER PROVINSI:*\n' +
+        '_(✅ Diterima · 🟡 Menunggu · ⚠️ Ditolak/Revisi · ⏳ Belum Masuk)_\n\n' +
+        '{rincian_semua}\n\n' +
         'Silakan segera melengkapi laporan di {link_aplikasi}\n' +
         '_Lajnah Dai DPP WI · {nama_aplikasi}_',
       preOpen: {
@@ -15043,6 +15384,7 @@ function getDefaultWaNotifConfig_() {
       },
       lastSentLog: {}
     },
+    linkPreview: getDefaultLinkPreviewConfig_(),
     updatedAt: '',
     updatedBy: ''
   };
@@ -15192,6 +15534,7 @@ function mergeWaNotifConfig_(raw) {
     },
     lastSentLog: (rawRem.lastSentLog && typeof rawRem.lastSentLog === 'object') ? rawRem.lastSentLog : {}
   };
+  merged.linkPreview = mergeLinkPreviewConfig_(raw.linkPreview);
   return merged;
 }
 
@@ -15238,6 +15581,7 @@ function saveWaNotifConfig_(payload) {
     var actorStr = String((payload && payload.actorName) || 'Super Admin');
     toSave.updatedAt = nowStr;
     toSave.updatedBy = actorStr;
+    _cachedLinkPreviewCfg_ = toSave.linkPreview || null;
 
     var summary =
       'AdminGrup: ' + (toSave.enabledAdminGroup ? 'AKTIF' : 'OFF') +
@@ -15245,6 +15589,7 @@ function saveWaNotifConfig_(payload) {
       ' | WA Dai: ' + (toSave.enabledDai ? 'AKTIF' : 'OFF') +
       ' | Email Dai: ' + (toSave.enabledDaiEmail !== false ? 'AKTIF' : 'OFF') +
       ' | App Dai: ' + (toSave.enabledDaiApp !== false ? 'AKTIF' : 'OFF') +
+      ' | LinkPreview: ' + (toSave.linkPreview && toSave.linkPreview.enabled ? 'AKTIF' : 'OFF') +
       ' | Delay: ' + toSave.samePersonDelaySec + 's/' + toSave.crossUserDelaySec + 's' +
       ' | Reminder: ' + (toSave.kinerjaReminder.enabled ? ('Tgl ' + toSave.kinerjaReminder.startDay + '-' + toSave.kinerjaReminder.endDay) : 'OFF');
 
@@ -15507,20 +15852,28 @@ var AUTO_DAI_EVENT_META_ = {
   pengaturan_sistem: { title: 'Pembaruan Sistem SAPADAI', menu: 'dashboard', priority: 'normal' }
 };
 
-function formatAutoDaiEmailHtml_(title, plainText) {
-  var safeTitle = String(title || 'Pemberitahuan SAPADAI')
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
-  var safeBody = String(plainText || '')
-    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
-    .replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>')
-    .replace(/\n/g, '<br>');
+function formatAutoDaiEmailHtml_(title, plainText, linkPreviewOverride) {
+  var lp = getEffectiveLinkPreviewConfig_(linkPreviewOverride);
+  var portalUrl = (lp && lp.defaultUrl) ? lp.defaultUrl : 'https://sapadai.web.id';
+  var safeTitle = escapeEmailHtml_(title || 'Pemberitahuan SAPADAI');
+  var safeBody = linkifyEmailHtmlUrls_(
+    escapeEmailHtml_(plainText || '')
+      .replace(/\*([^*\n]+)\*/g, '<strong>$1</strong>')
+      .replace(/\n/g, '<br>')
+  );
+  var textForPreview = String(plainText || '');
+  if (extractUrlsFromText_(textForPreview).length === 0) {
+    textForPreview = textForPreview + '\n' + portalUrl;
+  }
+  var previewHtml = buildEmailLinkPreviewCardsHtml_(textForPreview, lp);
   return (
-    '<div style="font-family:Montserrat,Arial,sans-serif;max-width:560px;padding:24px;border:1px solid #d5e2df;border-radius:14px;background:#ffffff;">' +
+    '<div style="font-family:Montserrat,Arial,sans-serif;max-width:600px;padding:24px;border:1px solid #d5e2df;border-radius:16px;background:#ffffff;">' +
     '<div style="font-size:11px;font-weight:700;color:#016a5c;letter-spacing:0.06em;text-transform:uppercase;margin-bottom:6px;">SAPADAI · Lajnah Dai DPP Wahdah Islamiyah</div>' +
     '<h2 style="color:#0f172a;margin:0 0 12px;font-size:17px;">' + safeTitle + '</h2>' +
     '<div style="color:#334155;font-size:13.5px;line-height:1.65;">' + safeBody + '</div>' +
+    previewHtml +
     '<hr style="border:none;border-top:1px solid #e2e8f0;margin:18px 0;">' +
-    '<div style="font-size:11.5px;color:#64748b;">Notifikasi otomatis dari <a href="https://sapadai.web.id" style="color:#016a5c;font-weight:700;">SAPADAI</a>.</div>' +
+    '<div style="font-size:11.5px;color:#64748b;">Notifikasi otomatis dari <a href="' + escapeEmailAttr_(portalUrl) + '" style="color:#016a5c;font-weight:700;">SAPADAI</a>.</div>' +
     '</div>'
   );
 }
@@ -16073,6 +16426,57 @@ function sendTestWaNotif_(payload) {
   };
 }
 
+function sendTestLinkPreview_(payload) {
+  var guard = assertWaRole_(payload, true);
+  if (!guard.ok) return guard;
+  var channel = String((payload && payload.channel) || 'wa_japri').trim();
+  var target = String((payload && payload.target) || '').trim();
+  var lpOverride = (payload && payload.linkPreview && typeof payload.linkPreview === 'object')
+    ? mergeLinkPreviewConfig_(payload.linkPreview)
+    : getEffectiveLinkPreviewConfig_();
+  var testUrl = String((payload && payload.url) || lpOverride.defaultUrl || 'https://sapadai.web.id').trim();
+  var message = String((payload && payload.message) || '').trim();
+  if (!message) {
+    message =
+      'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+      'Ini adalah pesan uji *Preview Link SAPADAI* (' + lpOverride.title + ').\n' +
+      'Silakan klik tautan berikut:\n' +
+      testUrl;
+  } else if (extractUrlsFromText_(message).length === 0) {
+    message = message + '\n' + testUrl;
+  }
+  if (!target) {
+    return { ok: false, error: 'Tujuan uji (Nomor WA, Grup WA, atau Email) wajib diisi.' };
+  }
+
+  if (channel === 'email') {
+    var subj = '[Uji Preview Link] ' + (lpOverride.title || 'SAPADAI');
+    var html = formatAutoDaiEmailHtml_(lpOverride.title || 'Uji Preview Link SAPADAI', message, lpOverride);
+    var emRes = sendSapadaiEmail_(target, subj, message, html, null, null, lpOverride);
+    return {
+      ok: Boolean(emRes && emRes.ok),
+      channel: 'email',
+      target: target,
+      error: (emRes && emRes.error) || '',
+      timestamp: nowWita_()
+    };
+  }
+
+  var sid = wagateResolveSessionId_(payload);
+  if (!sid) {
+    return { ok: false, error: 'Perangkat WA belum terhubung di WAGate.' };
+  }
+  var isGroup = channel === 'wa_group' || target.indexOf('@g.us') !== -1;
+  var waRes = sendWaWithLinkPreview_(sid, target, isGroup, message, { linkPreviewOverride: lpOverride });
+  return {
+    ok: Boolean(waRes && waRes.ok),
+    channel: isGroup ? 'wa_group' : 'wa_japri',
+    target: target,
+    error: (waRes && waRes.error) || '',
+    timestamp: nowWita_()
+  };
+}
+
 function dispatchPostActionWaNotification_(action, payload, result) {
   try {
     if (!result || !result.ok) return;
@@ -16464,6 +16868,30 @@ var WA_DAY_NAMES_ID_ = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sa
 
 function resolveProvinceCodeAndName_(provinsiRaw, kodeWilayahRaw) {
   var rawProv = String(provinsiRaw || '').trim();
+  var norm = rawProv
+    .toLowerCase()
+    .replace(/^prov(insi)?\.?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  // Pusat / DPP / Lainnya / kosong selalu digabung menjadi "Lainnya" dan diletakkan paling bawah (kode 999)
+  if (
+    norm === 'pusat' ||
+    norm.indexOf('pusat ') === 0 ||
+    norm === 'kantor pusat' ||
+    norm === 'dpp' ||
+    norm === 'dpp wi' ||
+    norm === 'dpp wahdah islamiyah' ||
+    norm === 'lainnya' ||
+    norm === 'eksternal' ||
+    norm === 'non provinsi' ||
+    norm === 'belum diisi' ||
+    norm === 'belum diisi provinsi' ||
+    norm === '-'
+  ) {
+    return { code: 999, name: 'Lainnya' };
+  }
+
   var digits = String(kodeWilayahRaw || '').replace(/\D/g, '');
   if (digits.length >= 2) {
     var code2 = Number(digits.slice(0, 2));
@@ -16473,11 +16901,7 @@ function resolveProvinceCodeAndName_(provinsiRaw, kodeWilayahRaw) {
       }
     }
   }
-  var norm = rawProv
-    .toLowerCase()
-    .replace(/^prov(insi)?\.?\s*/i, '')
-    .replace(/\s+/g, ' ')
-    .trim();
+
   if (norm) {
     // Exact alias match first (mencegah "Papua Barat Daya" tertukar dengan "Papua")
     for (var j = 0; j < PROVINCE_CODE_TABLE_.length; j++) {
@@ -16502,7 +16926,14 @@ function resolveProvinceCodeAndName_(provinsiRaw, kodeWilayahRaw) {
     if (best) return { code: best.code, name: best.name };
     return { code: 998, name: rawProv };
   }
-  return { code: 999, name: 'Belum Diisi Provinsi' };
+  return { code: 999, name: 'Lainnya' };
+}
+
+function getDaiStatusIcon_(bucket) {
+  if (bucket === 'diterima') return '✅';
+  if (bucket === 'menunggu') return '🟡';
+  if (bucket === 'ditolak') return '⚠️';
+  return '⏳';
 }
 
 function formatDaiListByProvince_(daiItems, groupByProvince, enabledFlag, emptyText) {
@@ -16517,7 +16948,7 @@ function formatDaiListByProvince_(daiItems, groupByProvince, enabledFlag, emptyT
   var byProv = {};
   sorted.forEach(function(d) {
     var code = Number(d.provCode || 999);
-    var pName = String(d.provName || 'Belum Diisi Provinsi');
+    var pName = String(d.provName || 'Lainnya');
     var key = String(code) + '|' + pName;
     if (!byProv[key]) byProv[key] = { code: code, name: pName, items: [] };
     byProv[key].items.push(d);
@@ -16529,6 +16960,37 @@ function formatDaiListByProvince_(daiItems, groupByProvince, enabledFlag, emptyT
   });
   return groups.map(function(g) {
     var lines = g.items.map(function(d, idx) { return (idx + 1) + '. ' + d.nama; }).join('\n');
+    return '📍 *' + g.name + ' (' + g.items.length + ')*\n' + lines;
+  }).join('\n\n');
+}
+
+function formatDaiUnifiedByProvince_(daiItems, groupByProvince, emptyText) {
+  if (!Array.isArray(daiItems) || daiItems.length === 0) return emptyText;
+  var sorted = daiItems.slice().sort(function(a, b) {
+    return String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' });
+  });
+  if (!groupByProvince) {
+    return sorted.map(function(d, idx) {
+      return (idx + 1) + '. ' + getDaiStatusIcon_(d.bucket) + ' ' + d.nama;
+    }).join('\n');
+  }
+  var byProv = {};
+  sorted.forEach(function(d) {
+    var code = Number(d.provCode || 999);
+    var pName = String(d.provName || 'Lainnya');
+    var key = String(code) + '|' + pName;
+    if (!byProv[key]) byProv[key] = { code: code, name: pName, items: [] };
+    byProv[key].items.push(d);
+  });
+  var groups = Object.keys(byProv).map(function(k) { return byProv[k]; });
+  groups.sort(function(a, b) {
+    if (a.code !== b.code) return a.code - b.code;
+    return a.name.localeCompare(b.name, 'id', { sensitivity: 'base' });
+  });
+  return groups.map(function(g) {
+    var lines = g.items.map(function(d, idx) {
+      return (idx + 1) + '. ' + getDaiStatusIcon_(d.bucket) + ' ' + d.nama;
+    }).join('\n');
     return '📍 *' + g.name + ' (' + g.items.length + ')*\n' + lines;
   }).join('\n\n');
 }
@@ -16885,6 +17347,15 @@ function collectKinerjaReminderContext_(payload) {
     var total = scoped.length;
     var persen = total > 0 ? Math.round((sudahAll.length / total) * 100) : 0;
 
+    var includedUnified = scoped.filter(function(d) {
+      if (d.bucket === 'belum') return rem.includeNotSubmittedNames !== false;
+      if (d.bucket === 'ditolak') return rem.includeRejectedNames !== false;
+      if (d.bucket === 'menunggu') return rem.includePendingNames !== false;
+      if (d.bucket === 'diterima') return rem.includeApprovedNames !== false;
+      return true;
+    });
+
+    var rincianSemua = formatDaiUnifiedByProvince_(includedUnified, groupByProv, '_Tidak ada data Dai yang ditampilkan_');
     var rincianBelum = formatDaiListByProvince_(belum, groupByProv, rem.includeNotSubmittedNames !== false, '_Alhamdulillah semua sudah mengisi_');
     var rincianMenunggu = formatDaiListByProvince_(menunggu, groupByProv, rem.includePendingNames !== false, '_Tidak ada laporan menunggu verifikasi_');
     var rincianDitolak = formatDaiListByProvince_(ditolak, groupByProv, rem.includeRejectedNames !== false, '_Tidak ada laporan ditolak/revisi_');
@@ -16901,6 +17372,7 @@ function collectKinerjaReminderContext_(payload) {
       jml_belum: belum.length,
       jml_ditolak: ditolak.length,
       persen_sudah: persen,
+      rincian_semua: rincianSemua,
       rincian_belum: rincianBelum,
       rincian_menunggu: rincianMenunggu,
       rincian_ditolak: rincianDitolak,
@@ -16910,6 +17382,17 @@ function collectKinerjaReminderContext_(payload) {
       daftar_belum: rincianBelum,
       daftar_ditolak: rincianDitolak
     });
+
+    // Jika template tersimpan masih memakai template default versi terpisah sebelumnya, otomatis gunakan format gabungan
+    var activeRecapTpl = String(rem.template || '');
+    if (
+      activeRecapTpl.indexOf('📊 *[UPDATE REKAP LAPORAN KINERJA · {bulan_kapital}]*') === 0 &&
+      activeRecapTpl.indexOf('{rincian_semua}') === -1 &&
+      activeRecapTpl.indexOf('{rincian_belum}') !== -1 &&
+      activeRecapTpl.indexOf('{rincian_diterima}') !== -1
+    ) {
+      activeRecapTpl = getDefaultWaNotifConfig_().kinerjaReminder.template;
+    }
 
     return {
       groupJid: grp.jid,
@@ -16925,7 +17408,7 @@ function collectKinerjaReminderContext_(payload) {
       jmlDitolak: ditolak.length,
       persenSudah: persen,
       provinceCount: Object.keys(provSet).length,
-      renderedMessage: interpolateWaNotifTemplate_(rem.template, grpVars)
+      renderedMessage: interpolateWaNotifTemplate_(activeRecapTpl, grpVars)
     };
   });
 
@@ -19740,6 +20223,7 @@ function doPost(e) {
     action === 'processWaNotifQueueNow' ||
     action === 'cancelWaNotifQueueItem' ||
     action === 'sendTestWaNotif' ||
+    action === 'sendTestLinkPreview' ||
     action === 'previewKinerjaReminder' ||
     action === 'sendKinerjaReminderNow' ||
     action === 'syncWaAutomationTriggers'
@@ -19819,6 +20303,7 @@ function doPost(e) {
     }
     if (action === 'cancelWaNotifQueueItem') return jsonOut_(cancelWaNotifQueueItem_(pObj));
     if (action === 'sendTestWaNotif') return jsonOut_(sendTestWaNotif_(pObj));
+    if (action === 'sendTestLinkPreview') return jsonOut_(sendTestLinkPreview_(pObj));
     if (action === 'previewKinerjaReminder') return jsonOut_(buildKinerjaReminderPreview_(pObj));
     if (action === 'sendKinerjaReminderNow') return jsonOut_(sendKinerjaReminderNow_(pObj));
     if (action === 'syncWaAutomationTriggers') return jsonOut_(syncWaAutomationTriggers_(pObj));

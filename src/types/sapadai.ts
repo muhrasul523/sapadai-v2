@@ -1650,6 +1650,52 @@ export interface WaKinerjaReminderConfig {
   lastSentLog?: Record<string, string>;
 }
 
+export type WaLinkPreviewFrameSize =
+  | 'compact'
+  | 'standard'
+  | 'wide_16_9'
+  | 'square'
+  | 'custom';
+
+export type WaLinkPreviewRenderMode =
+  | 'native_og'
+  | 'rich_banner_image'
+  | 'auto';
+
+export type WaLinkPreviewCornerStyle = 'rounded' | 'pill_soft' | 'sharp';
+
+export interface WaLinkPreviewConfig {
+  enabled: boolean;
+  enableWaJapri: boolean;
+  enableWaGroup: boolean;
+  enableEmail: boolean;
+  waRenderMode: WaLinkPreviewRenderMode;
+  largeThumbnail: boolean;
+  frameSize: WaLinkPreviewFrameSize;
+  frameWidth: number;
+  frameHeight: number;
+  cornerStyle: WaLinkPreviewCornerStyle;
+  themeId: string;
+  customBgStart?: string;
+  customBgEnd?: string;
+  customAccentColor?: string;
+  defaultUrl: string;
+  imageUrl: string;
+  imageFileId?: string;
+  badgeText: string;
+  title: string;
+  subtitle: string;
+  description: string;
+  ctaText: string;
+  footerText: string;
+  showLogo: boolean;
+  showBadge: boolean;
+  showSubtitle: boolean;
+  showDescription: boolean;
+  showCta: boolean;
+  showFooter: boolean;
+}
+
 export interface WaNotifAutomationConfig {
   enabledAdminGroup: boolean;
   enabledDai: boolean;
@@ -1664,6 +1710,7 @@ export interface WaNotifAutomationConfig {
   otpWindowMinutes: number;
   events: Record<WaNotifEventKey, WaNotifEventConfig>;
   kinerjaReminder: WaKinerjaReminderConfig;
+  linkPreview?: WaLinkPreviewConfig;
   updatedAt?: string;
   updatedBy?: string;
 }

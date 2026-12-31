@@ -6677,6 +6677,7 @@ export const apiService = {
     ok: boolean;
     fileId?: string;
     url?: string;
+    lh3Url?: string;
     fileName?: string;
     mimeType?: string;
     mediaType?: 'image' | 'document' | 'video' | 'audio';
@@ -6696,6 +6697,7 @@ export const apiService = {
         ok: Boolean(res.data.ok),
         fileId: String(res.data.fileId || ''),
         url: String(res.data.url || ''),
+        lh3Url: String(res.data.lh3Url || res.data.url || ''),
         fileName: String(res.data.fileName || params.fileName),
         mimeType: String(res.data.mimeType || params.mimeType),
         mediaType: (res.data.mediaType as 'image' | 'document' | 'video' | 'audio') || 'document',
@@ -7491,6 +7493,39 @@ export const apiService = {
     return {
       ok: false,
       error: String((res.data && res.data.error) || res.error || 'Gagal mengirim pesan uji notifikasi.'),
+    };
+  },
+
+  async sendTestLinkPreview(
+    params: {
+      channel: 'wa_japri' | 'wa_group' | 'email';
+      target: string;
+      url?: string;
+      message?: string;
+      linkPreview?: WaNotifAutomationConfig['linkPreview'];
+    },
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{ ok: boolean; channel?: string; target?: string; error?: string }> {
+    const res = await this.postToGasIfEnabled('sendTestLinkPreview', {
+      channel: params.channel,
+      target: params.target,
+      url: params.url,
+      message: params.message,
+      linkPreview: params.linkPreview,
+      actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data?.ok !== false) {
+      return {
+        ok: true,
+        channel: String(res.data?.channel || params.channel),
+        target: String(res.data?.target || params.target),
+      };
+    }
+    return {
+      ok: false,
+      error: String((res.data && res.data.error) || res.error || 'Gagal mengirim uji preview link.'),
     };
   },
 

@@ -14,6 +14,7 @@ import {
   Globe,
   Info,
   Layers,
+  Link2,
   Loader2,
   Mail,
   MapPin,
@@ -55,6 +56,7 @@ import {
 } from '../utils/realtimeSync';
 import { WaAutoNotifTab } from './whatsapp/WaAutoNotifTab';
 import { WaKinerjaReminderTab } from './whatsapp/WaKinerjaReminderTab';
+import { WaLinkPreviewStudioTab } from './whatsapp/WaLinkPreviewStudioTab';
 import { mergeClientWaNotifConfig } from './whatsapp/waNotifDefaults';
 
 interface PushNotificationModuleProps {
@@ -134,7 +136,7 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
   const [detailCampaign, setDetailCampaign] = useState<PushNotificationCampaign | null>(null);
 
   // Unified Auto-Notif & Reminder Kinerja state
-  const [autoNotifSubTab, setAutoNotifSubTab] = useState<'events' | 'reminder'>('events');
+  const [autoNotifSubTab, setAutoNotifSubTab] = useState<'events' | 'reminder' | 'link_preview'>('events');
   const [notifConfig, setNotifConfig] = useState<WaNotifAutomationConfig>(() =>
     mergeClientWaNotifConfig(apiService.getCachedWaNotifConfig())
   );
@@ -1616,7 +1618,7 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
               <button
                 type="button"
                 onClick={() => setAutoNotifSubTab('reminder')}
-                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer"
+                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
                 style={{
                   backgroundColor:
                     autoNotifSubTab === 'reminder' ? 'var(--accent-soft)' : 'transparent',
@@ -1628,6 +1630,22 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
               >
                 <CalendarClock className="h-3.5 w-3.5" />
                 Reminder Laporan Kinerja
+              </button>
+              <button
+                type="button"
+                onClick={() => setAutoNotifSubTab('link_preview')}
+                className="inline-flex items-center gap-1.5 rounded-xl px-3 py-1.5 text-xs font-bold cursor-pointer whitespace-nowrap"
+                style={{
+                  backgroundColor:
+                    autoNotifSubTab === 'link_preview' ? 'var(--accent-soft)' : 'transparent',
+                  color:
+                    autoNotifSubTab === 'link_preview'
+                      ? 'var(--accent-primary)'
+                      : 'var(--text-secondary)',
+                }}
+              >
+                <Link2 className="h-3.5 w-3.5" />
+                Preview Link (WA &amp; Email)
               </button>
             </div>
             {triggersStatus && (
@@ -1670,6 +1688,19 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
               onChangeConfig={handleChangeNotifConfig}
               onSaveConfig={handleSaveNotifConfig}
               onSyncTriggers={handleSyncTriggers}
+              onRefreshGroups={() => loadWaGroups()}
+              onToast={onToast}
+            />
+          </div>
+          <div className={autoNotifSubTab === 'link_preview' ? 'block' : 'hidden'}>
+            <WaLinkPreviewStudioTab
+              config={notifConfig}
+              savingConfig={savingNotifConfig}
+              groups={waGroups}
+              loadingGroups={loadingWaGroups}
+              actor={actor}
+              onChangeConfig={handleChangeNotifConfig}
+              onSaveConfig={handleSaveNotifConfig}
               onRefreshGroups={() => loadWaGroups()}
               onToast={onToast}
             />

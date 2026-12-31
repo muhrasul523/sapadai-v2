@@ -1,5 +1,6 @@
 import type {
   WaKinerjaReminderConfig,
+  WaLinkPreviewConfig,
   WaNotifAutomationConfig,
   WaNotifEventConfig,
   WaNotifEventKey,
@@ -291,6 +292,7 @@ export const WA_REMINDER_PLACEHOLDERS: WaNotifPlaceholderMeta[] = [
   { token: '{jml_belum}', label: 'Jumlah Belum Masuk', category: 'Rekap Grup', description: 'Jumlah Dai aktif yang belum mengirim laporan', sample: '20' },
   { token: '{jml_ditolak}', label: 'Jumlah Ditolak / Revisi', category: 'Rekap Grup', description: 'Jumlah laporan berstatus ditolak/perlu revisi', sample: '3' },
   { token: '{persen_sudah}', label: 'Persentase Kepatuhan (%)', category: 'Rekap Grup', description: 'Angka persentase sudah masuk tanpa simbol %', sample: '73' },
+  { token: '{rincian_semua}', label: 'Rincian Gabungan Semua Status (Per Provinsi)', category: 'Rekap Grup', description: '1 daftar per Provinsi (urut Kode Wilayah 11–96, Lainnya paling bawah) berisi ikon status (✅ 🟡 ⚠️ ⏳) & nama urut A-Z', sample: '📍 *Aceh (3)*\n1. ⚠️ ABDURROSYID\n2. ⏳ ARDIANSYAH\n3. ✅ ASNADI' },
   { token: '{rincian_belum}', label: 'Rincian Belum Masuk (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai belum masuk dikelompokkan per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Sulawesi Selatan (2)*\n1. Ahmad\n2. Abdullah' },
   { token: '{rincian_menunggu}', label: 'Rincian Menunggu Verifikasi (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai menunggu verifikasi per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Jawa Barat (1)*\n1. Fulan' },
   { token: '{rincian_ditolak}', label: 'Rincian Ditolak / Revisi (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai ditolak/revisi per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Riau (1)*\n1. Fulan' },
@@ -446,10 +448,9 @@ export const DEFAULT_REMINDER_TEMPLATE =
   '• ⚠️ Ditolak / Revisi: *{jml_ditolak}*\n' +
   '• ⏳ Belum Masuk: *{jml_belum}*\n' +
   '• Progres Masuk: *{persen_sudah}%*\n\n' +
-  '⏳ *BELUM MASUK ({jml_belum}):*\n{rincian_belum}\n\n' +
-  '⚠️ *DITOLAK / PERLU REVISI ({jml_ditolak}):*\n{rincian_ditolak}\n\n' +
-  '🟡 *MENUNGGU VERIFIKASI ({jml_menunggu}):*\n{rincian_menunggu}\n\n' +
-  '✅ *DITERIMA ({jml_diterima}):*\n{rincian_diterima}\n\n' +
+  '📋 *RINCIAN PER PROVINSI:*\n' +
+  '_(✅ Diterima · 🟡 Menunggu · ⚠️ Ditolak/Revisi · ⏳ Belum Masuk)_\n\n' +
+  '{rincian_semua}\n\n' +
   'Silakan segera melengkapi laporan di {link_aplikasi}\n' +
   '_Lajnah Dai DPP WI · {nama_aplikasi}_';
 
@@ -757,6 +758,39 @@ export const DEFAULT_KINERJA_REMINDER_CONFIG: WaKinerjaReminderConfig = {
   lastSentLog: {},
 };
 
+export const DEFAULT_LINK_PREVIEW_CONFIG: WaLinkPreviewConfig = {
+  enabled: true,
+  enableWaJapri: true,
+  enableWaGroup: true,
+  enableEmail: true,
+  waRenderMode: 'native_og',
+  largeThumbnail: true,
+  frameSize: 'standard',
+  frameWidth: 1200,
+  frameHeight: 630,
+  cornerStyle: 'rounded',
+  themeId: 'wahdah_emerald',
+  customBgStart: '#014f45',
+  customBgEnd: '#086575',
+  customAccentColor: '#ebba06',
+  defaultUrl: 'https://sapadai.web.id',
+  imageUrl: 'https://sapadai.web.id/og-preview.png',
+  imageFileId: '',
+  badgeText: 'PORTAL RESMI LAJNAH DAI DPP WI',
+  title: 'SAPADAI — Sistem Administrasi & Layanan Dai Utusan',
+  subtitle: 'Laporan Kinerja · Kafalah · Perizinan · Data SDM',
+  description:
+    'Akses cepat pelaporan kinerja bulanan, rincian kafalah, status verifikasi, dan layanan resmi Dai & Daiyah Utusan Wahdah Islamiyah.',
+  ctaText: 'Buka Portal SAPADAI',
+  footerText: 'sapadai.web.id · Wahdah Islamiyah',
+  showLogo: true,
+  showBadge: true,
+  showSubtitle: true,
+  showDescription: true,
+  showCta: true,
+  showFooter: true,
+};
+
 export const DEFAULT_WA_NOTIF_CONFIG: WaNotifAutomationConfig = {
   enabledAdminGroup: true,
   enabledDai: true,
@@ -771,6 +805,7 @@ export const DEFAULT_WA_NOTIF_CONFIG: WaNotifAutomationConfig = {
   otpWindowMinutes: 15,
   events: DEFAULT_WA_NOTIF_EVENTS,
   kinerjaReminder: DEFAULT_KINERJA_REMINDER_CONFIG,
+  linkPreview: DEFAULT_LINK_PREVIEW_CONFIG,
   updatedAt: '',
   updatedBy: '',
 };
@@ -835,7 +870,19 @@ export function mergeClientWaNotifConfig(
     includeRejectedNames: rawRem?.includeRejectedNames !== false,
     groupByProvinceCode: rawRem?.groupByProvinceCode !== false,
     appShortLink: String(rawRem?.appShortLink || 'https://s.wahdah.or.id/sapadai').trim(),
-    template: rawRem?.template || DEFAULT_REMINDER_TEMPLATE,
+    template: (() => {
+      const incomingTpl = String(rawRem?.template || '');
+      if (!incomingTpl) return DEFAULT_REMINDER_TEMPLATE;
+      if (
+        incomingTpl.startsWith('📊 *[UPDATE REKAP LAPORAN KINERJA · {bulan_kapital}]*') &&
+        !incomingTpl.includes('{rincian_semua}') &&
+        incomingTpl.includes('{rincian_belum}') &&
+        incomingTpl.includes('{rincian_diterima}')
+      ) {
+        return DEFAULT_REMINDER_TEMPLATE;
+      }
+      return incomingTpl;
+    })(),
     preOpen: {
       enabled: rawPre?.enabled !== undefined ? Boolean(rawPre.enabled) : defPre.enabled,
       hoursBeforeOpen: Math.max(1, Math.min(48, Number(rawPre?.hoursBeforeOpen ?? defPre.hoursBeforeOpen) || 6)),
@@ -888,6 +935,60 @@ export function mergeClientWaNotifConfig(
     lastSentLog: rawRem?.lastSentLog || {},
   };
 
+  const rawLp = raw?.linkPreview;
+  const frameSize =
+    rawLp?.frameSize === 'compact' ||
+    rawLp?.frameSize === 'standard' ||
+    rawLp?.frameSize === 'wide_16_9' ||
+    rawLp?.frameSize === 'square' ||
+    rawLp?.frameSize === 'custom'
+      ? rawLp.frameSize
+      : DEFAULT_LINK_PREVIEW_CONFIG.frameSize;
+  const waRenderMode =
+    rawLp?.waRenderMode === 'native_og' ||
+    rawLp?.waRenderMode === 'rich_banner_image' ||
+    rawLp?.waRenderMode === 'auto'
+      ? rawLp.waRenderMode
+      : DEFAULT_LINK_PREVIEW_CONFIG.waRenderMode;
+  const cornerStyle =
+    rawLp?.cornerStyle === 'rounded' ||
+    rawLp?.cornerStyle === 'pill_soft' ||
+    rawLp?.cornerStyle === 'sharp'
+      ? rawLp.cornerStyle
+      : DEFAULT_LINK_PREVIEW_CONFIG.cornerStyle;
+
+  const mergedLinkPreview: WaLinkPreviewConfig = {
+    enabled: rawLp?.enabled !== undefined ? Boolean(rawLp.enabled) : true,
+    enableWaJapri: rawLp?.enableWaJapri !== undefined ? Boolean(rawLp.enableWaJapri) : true,
+    enableWaGroup: rawLp?.enableWaGroup !== undefined ? Boolean(rawLp.enableWaGroup) : true,
+    enableEmail: rawLp?.enableEmail !== undefined ? Boolean(rawLp.enableEmail) : true,
+    waRenderMode,
+    largeThumbnail: rawLp?.largeThumbnail !== undefined ? Boolean(rawLp.largeThumbnail) : true,
+    frameSize,
+    frameWidth: Math.max(400, Math.min(2400, Number(rawLp?.frameWidth ?? DEFAULT_LINK_PREVIEW_CONFIG.frameWidth) || 1200)),
+    frameHeight: Math.max(300, Math.min(2400, Number(rawLp?.frameHeight ?? DEFAULT_LINK_PREVIEW_CONFIG.frameHeight) || 630)),
+    cornerStyle,
+    themeId: String(rawLp?.themeId || DEFAULT_LINK_PREVIEW_CONFIG.themeId).trim(),
+    customBgStart: String(rawLp?.customBgStart || DEFAULT_LINK_PREVIEW_CONFIG.customBgStart || '#014f45').trim(),
+    customBgEnd: String(rawLp?.customBgEnd || DEFAULT_LINK_PREVIEW_CONFIG.customBgEnd || '#086575').trim(),
+    customAccentColor: String(rawLp?.customAccentColor || DEFAULT_LINK_PREVIEW_CONFIG.customAccentColor || '#ebba06').trim(),
+    defaultUrl: String(rawLp?.defaultUrl || DEFAULT_LINK_PREVIEW_CONFIG.defaultUrl).trim(),
+    imageUrl: String(rawLp?.imageUrl ?? DEFAULT_LINK_PREVIEW_CONFIG.imageUrl).trim(),
+    imageFileId: String(rawLp?.imageFileId || '').trim(),
+    badgeText: String(rawLp?.badgeText ?? DEFAULT_LINK_PREVIEW_CONFIG.badgeText),
+    title: String(rawLp?.title ?? DEFAULT_LINK_PREVIEW_CONFIG.title),
+    subtitle: String(rawLp?.subtitle ?? DEFAULT_LINK_PREVIEW_CONFIG.subtitle),
+    description: String(rawLp?.description ?? DEFAULT_LINK_PREVIEW_CONFIG.description),
+    ctaText: String(rawLp?.ctaText ?? DEFAULT_LINK_PREVIEW_CONFIG.ctaText),
+    footerText: String(rawLp?.footerText ?? DEFAULT_LINK_PREVIEW_CONFIG.footerText),
+    showLogo: rawLp?.showLogo !== undefined ? Boolean(rawLp.showLogo) : true,
+    showBadge: rawLp?.showBadge !== undefined ? Boolean(rawLp.showBadge) : true,
+    showSubtitle: rawLp?.showSubtitle !== undefined ? Boolean(rawLp.showSubtitle) : true,
+    showDescription: rawLp?.showDescription !== undefined ? Boolean(rawLp.showDescription) : true,
+    showCta: rawLp?.showCta !== undefined ? Boolean(rawLp.showCta) : true,
+    showFooter: rawLp?.showFooter !== undefined ? Boolean(rawLp.showFooter) : true,
+  };
+
   return {
     enabledAdminGroup:
       raw?.enabledAdminGroup !== undefined ? Boolean(raw.enabledAdminGroup) : true,
@@ -903,6 +1004,7 @@ export function mergeClientWaNotifConfig(
     otpWindowMinutes: Math.max(5, Number(raw?.otpWindowMinutes ?? 15) || 15),
     events: mergedEvents,
     kinerjaReminder: mergedReminder,
+    linkPreview: mergedLinkPreview,
     updatedAt: raw?.updatedAt || '',
     updatedBy: raw?.updatedBy || '',
   };
