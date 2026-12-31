@@ -132,9 +132,9 @@ export const BotLogsDiagnosticsModule: React.FC<BotLogsDiagnosticsModuleProps> =
         lastStatusWebhook: {
           timestampWita: getNowWitaString(),
           status: 'ACK_RECEIVED',
-          reason: 'Event status/receipt Wapisender dipisahkan agar tidak menimpa jejak pesan masuk',
+          reason: 'Event status/receipt WAGate dipisahkan agar tidak menimpa jejak pesan masuk',
           chatType: 'status',
-          senderId: 'wapisender-system',
+          senderId: 'wagate-system',
           groupId: '-',
           textPreview: 'message.ack: DELIVERED (quoted_id terverifikasi)',
           payloadKeys: 'event, device_key, ack, message_id, timestamp',

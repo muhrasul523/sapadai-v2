@@ -2,6 +2,7 @@ import React, { useCallback, useMemo, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertCircle,
+  Archive,
   ArrowLeft,
   Award,
   Banknote,
@@ -21,20 +22,42 @@ import {
   RefreshCw,
   Search,
   ShieldCheck,
+  Table2,
   TrendingUp,
   UserCheck,
   Users,
 } from 'lucide-react';
+import {
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Legend,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from 'recharts';
 import { AppModal } from '../components/AppModal';
+import {
+  PeriodRangeControlBar,
+  type DisplayViewMode,
+} from '../components/PeriodRangeControlBar';
 import { SearchableSelect } from '../components/WilayahPicker';
 import { SmartLoader } from '../components/SmartLoader';
 import { apiService } from '../services/apiService';
 import type {
+  HistoricalArchiveRecord,
   MonitoringDaiUser,
   MonitoringDataPayload,
   UserAccount,
 } from '../types/sapadai';
 import { formatNumberId, formatRupiah } from '../utils/formatters';
+import {
+  buildHistoricalKafalahRow,
+  resolveMonthsByRangePreset,
+  type PeriodRangePreset,
+} from '../utils/historicalArchiveHelpers';
 import {
   buildLatestReportMaps,
   computeDaiMonthlyKafalah,
@@ -108,10 +131,19 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
   const [filterKabupaten, setFilterKabupaten] = useState('ALL');
   const [filterStatusLapor, setFilterStatusLapor] = useState<'ALL' | 'SUDAH' | 'BELUM'>('ALL');
   const [filterStatusAktif, setFilterStatusAktif] = useState<'ALL' | 'AKTIF' | 'NONAKTIF'>('ALL');
+  const [mainSectionMode, setMainSectionMode] = useState<'monthly' | 'trend'>('monthly');
+  const [regionalRangePreset, setRegionalRangePreset] = useState<PeriodRangePreset>('6m');
+  const [regionalCustomStartYm, setRegionalCustomStartYm] = useState('');
+  const [regionalCustomEndYm, setRegionalCustomEndYm] = useState('');
+  const [regionalViewMode, setRegionalViewMode] = useState<DisplayViewMode>('both');
 
   // Detail Modal
   const [detailDaiId, setDetailDaiId] = useState<string | null>(null);
   const [detailTab, setDetailTab] = useState<'kinerja' | 'kafalah' | 'riwayat'>('kinerja');
+  const [daiHistoryRangePreset, setDaiHistoryRangePreset] = useState<PeriodRangePreset>('6m');
+  const [daiHistoryCustomStartYm, setDaiHistoryCustomStartYm] = useState('');
+  const [daiHistoryCustomEndYm, setDaiHistoryCustomEndYm] = useState('');
+  const [daiHistoryViewMode, setDaiHistoryViewMode] = useState<DisplayViewMode>('both');
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -186,12 +218,35 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
     [payload?.reports]
   );
 
+  // Peta Arsip Historis (2023-2025+): data laporan aktif SELALU menang jika ada bulan yang sama
+  const historicalByDaiYm = useMemo(() => {
+    const map = new Map<string, HistoricalArchiveRecord>();
+    (payload?.historicalArchive || []).forEach((rec) => {
+      const daiKey = String(rec.daiId || '').trim().toUpperCase();
+      const ym = String(rec.bulanYm || '').trim();
+      if (!daiKey || !/^\d{4}-\d{2}$/.test(ym)) return;
+      const key = `${daiKey}::${ym}`;
+      if (reportMaps.byDaiAndYm.has(key)) return;
+      map.set(key, rec);
+    });
+    return map;
+  }, [payload?.historicalArchive, reportMaps]);
+
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>(payload?.months || []);
+    historicalByDaiYm.forEach((rec) => {
+      if (/^\d{4}-\d{2}$/.test(rec.bulanYm)) set.add(rec.bulanYm);
+    });
+    const list = Array.from(set).sort((a, b) => b.localeCompare(a));
+    return list.length > 0 ? list : [payload?.selectedMonth || '2026-10'];
+  }, [payload?.months, payload?.selectedMonth, historicalByDaiYm]);
+
   const pseudoUsers = useMemo(
     () => (payload?.daiUsers || []).map(toPseudoUserAccount),
     [payload?.daiUsers]
   );
 
-  const activeMonth = selectedMonth || payload?.selectedMonth || payload?.months?.[0] || '2026-10';
+  const activeMonth = selectedMonth || payload?.selectedMonth || availableMonths[0] || '2026-10';
 
   const calculatedRows = useMemo(() => {
     if (!payload) return [] as Array<{ raw: MonitoringDaiUser; calc: DaiKafalahCalculationRow }>;
@@ -199,6 +254,17 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
       const user = pseudoUsers[idx];
       const daiKey = String(user.id || '').trim().toUpperCase();
       const reportForMonth = reportMaps.byDaiAndYm.get(`${daiKey}::${activeMonth}`) || null;
+      const histRec = !reportForMonth ? historicalByDaiYm.get(`${daiKey}::${activeMonth}`) || null : null;
+      if (histRec) {
+        return {
+          raw,
+          calc: buildHistoricalKafalahRow({
+            record: histRec,
+            user,
+            scoringConfig,
+          }),
+        };
+      }
       const latestAnyReport = reportMaps.latestAnyByDai.get(daiKey) || null;
       const calc = computeDaiMonthlyKafalah({
         user,
@@ -214,7 +280,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
       });
       return { raw, calc };
     });
-  }, [payload, pseudoUsers, reportMaps, activeMonth, scoringConfig]);
+  }, [payload, pseudoUsers, reportMaps, historicalByDaiYm, activeMonth, scoringConfig]);
 
   const kabupatenOptions = useMemo(() => {
     const set = new Set<string>();
@@ -300,13 +366,112 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
     [calculatedRows, detailDaiId]
   );
 
-  // Riwayat multi-bulan untuk Dai yang sedang dibuka di modal
-  const selectedDaiHistory = useMemo(() => {
+  // Tren multi-bulan wilayah (mengikuti filter Dai aktif & preset periode — default 6 bulan terakhir)
+  const regionalMonthsAsc = useMemo(
+    () => [...availableMonths].sort((a, b) => a.localeCompare(b)),
+    [availableMonths]
+  );
+
+  const regionalSelectedMonthsAsc = useMemo(
+    () =>
+      resolveMonthsByRangePreset(
+        regionalMonthsAsc,
+        regionalRangePreset,
+        regionalCustomStartYm,
+        regionalCustomEndYm
+      ),
+    [regionalMonthsAsc, regionalRangePreset, regionalCustomStartYm, regionalCustomEndYm]
+  );
+
+  const regionalTrendSeries = useMemo(() => {
+    if (!payload || mainSectionMode !== 'trend') return [];
+    const targetDaiPairs = filteredRows.map(({ raw, calc }) => ({ raw, user: calc.user }));
+    return regionalSelectedMonthsAsc.map((ym) => {
+      let melapor = 0;
+      let sumNilai = 0;
+      let nilaiCount = 0;
+      let totalKafalah = 0;
+      let hasHistorical = false;
+
+      targetDaiPairs.forEach(({ user }) => {
+        const daiKey = String(user.id || '').trim().toUpperCase();
+        const rep = reportMaps.byDaiAndYm.get(`${daiKey}::${ym}`) || null;
+        const histRec = !rep ? historicalByDaiYm.get(`${daiKey}::${ym}`) || null : null;
+        if (!rep && !histRec) return;
+
+        const row = histRec
+          ? buildHistoricalKafalahRow({ record: histRec, user, scoringConfig })
+          : computeDaiMonthlyKafalah({
+              user,
+              monthYm: ym,
+              scoringConfig,
+              tanggunganRules: payload.tanggunganRules || [],
+              verifikasiList: payload.verifikasiList || [],
+              reportForMonth: rep,
+              leaves: payload.leaves || [],
+              placementHistory: payload.placementHistory || [],
+              disbursements: payload.penyaluranList || [],
+            });
+        if (histRec) hasHistorical = true;
+        if (row.hasReport) melapor++;
+        if (row.hasReport && !row.nilaiTersembunyiBelumVerifikasi && row.evaluation) {
+          sumNilai += row.nilaiKinerja;
+          nilaiCount++;
+        }
+        totalKafalah += row.totalKafalah;
+      });
+
+      const fullLabel = formatYearMonthId(ym);
+      const shortParts = fullLabel.split(' ');
+      const shortLabel =
+        shortParts.length >= 2
+          ? `${shortParts[0].slice(0, 3)} ${shortParts[1].slice(2)}`
+          : ym;
+
+      return {
+        monthYm: ym,
+        monthLabel: fullLabel,
+        shortLabel,
+        melapor,
+        nilaiCount,
+        avgNilai: nilaiCount > 0 ? Math.round((sumNilai / nilaiCount) * 100) / 100 : 0,
+        totalKafalah,
+        totalKafalahJuta: Math.round((totalKafalah / 1_000_000) * 100) / 100,
+        hasHistorical,
+      };
+    });
+  }, [
+    payload,
+    mainSectionMode,
+    filteredRows,
+    regionalSelectedMonthsAsc,
+    reportMaps,
+    historicalByDaiYm,
+    scoringConfig,
+  ]);
+
+  // Riwayat multi-bulan untuk Dai yang sedang dibuka di modal (hanya bulan yang punya data aktif/arsip)
+  const selectedDaiAllHistoryAsc = useMemo(() => {
     if (!selectedDetailRow || !payload) return [];
     const user = selectedDetailRow.calc.user;
     const daiKey = String(user.id || '').trim().toUpperCase();
-    return (payload.months || []).slice(0, 12).map((ym) => {
+    const daiMonthsAsc = availableMonths
+      .filter((ym) => {
+        const key = `${daiKey}::${ym}`;
+        return reportMaps.byDaiAndYm.has(key) || historicalByDaiYm.has(key);
+      })
+      .sort((a, b) => a.localeCompare(b));
+
+    return daiMonthsAsc.map((ym) => {
       const rep = reportMaps.byDaiAndYm.get(`${daiKey}::${ym}`) || null;
+      const histRec = !rep ? historicalByDaiYm.get(`${daiKey}::${ym}`) || null : null;
+      if (histRec) {
+        return buildHistoricalKafalahRow({
+          record: histRec,
+          user,
+          scoringConfig,
+        });
+      }
       return computeDaiMonthlyKafalah({
         user,
         monthYm: ym,
@@ -319,10 +484,56 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
         disbursements: payload.penyaluranList || [],
       });
     });
-  }, [selectedDetailRow, payload, reportMaps, scoringConfig]);
+  }, [selectedDetailRow, payload, availableMonths, reportMaps, historicalByDaiYm, scoringConfig]);
 
-  const monthIdx = (payload?.months || []).indexOf(activeMonth);
-  const canPrevMonth = Boolean(payload && monthIdx >= 0 && monthIdx < payload.months.length - 1);
+  const selectedDaiHistoryMonthsAsc = useMemo(
+    () => selectedDaiAllHistoryAsc.map((h) => h.monthYm),
+    [selectedDaiAllHistoryAsc]
+  );
+
+  const selectedDaiFilteredHistoryAsc = useMemo(() => {
+    const allowed = new Set(
+      resolveMonthsByRangePreset(
+        selectedDaiHistoryMonthsAsc,
+        daiHistoryRangePreset,
+        daiHistoryCustomStartYm,
+        daiHistoryCustomEndYm
+      )
+    );
+    return selectedDaiAllHistoryAsc.filter((h) => allowed.has(h.monthYm));
+  }, [
+    selectedDaiAllHistoryAsc,
+    selectedDaiHistoryMonthsAsc,
+    daiHistoryRangePreset,
+    daiHistoryCustomStartYm,
+    daiHistoryCustomEndYm,
+  ]);
+
+  const selectedDaiChartData = useMemo(
+    () =>
+      selectedDaiFilteredHistoryAsc.map((h) => {
+        const fullLabel = formatYearMonthId(h.monthYm);
+        const parts = fullLabel.split(' ');
+        const shortLabel =
+          parts.length >= 2 ? `${parts[0].slice(0, 3)} ${parts[1].slice(2)}` : h.monthYm;
+        return {
+          monthYm: h.monthYm,
+          monthLabel: fullLabel,
+          shortLabel,
+          nilaiKinerja:
+            h.evaluation && !h.nilaiTersembunyiBelumVerifikasi
+              ? Math.round(h.nilaiKinerja * 100) / 100
+              : 0,
+          totalKafalah: h.totalKafalah,
+          totalKafalahJuta: Math.round((h.totalKafalah / 1_000_000) * 100) / 100,
+          isHistoricalArchive: Boolean(h.isHistoricalArchive),
+        };
+      }),
+    [selectedDaiFilteredHistoryAsc]
+  );
+
+  const monthIdx = availableMonths.indexOf(activeMonth);
+  const canPrevMonth = Boolean(payload && monthIdx >= 0 && monthIdx < availableMonths.length - 1);
   const canNextMonth = Boolean(payload && monthIdx > 0);
 
   const handleExportExcel = () => {
@@ -633,7 +844,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
               <button
                 type="button"
                 disabled={!canPrevMonth}
-                onClick={() => canPrevMonth && setSelectedMonth(payload.months[monthIdx + 1])}
+                onClick={() => canPrevMonth && setSelectedMonth(availableMonths[monthIdx + 1])}
                 className="h-7 w-7 inline-flex items-center justify-center rounded-lg disabled:opacity-35 cursor-pointer"
                 style={{ color: 'var(--text-primary)' }}
                 aria-label="Bulan sebelumnya"
@@ -649,7 +860,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                   className="bg-transparent text-xs font-extrabold focus:outline-none cursor-pointer"
                   style={{ color: 'var(--text-primary)' }}
                 >
-                  {(payload.months || [activeMonth]).map((ym) => (
+                  {availableMonths.map((ym) => (
                     <option key={ym} value={ym} style={{ backgroundColor: 'var(--bg-popover)', color: 'var(--text-primary)' }}>
                       {formatYearMonthId(ym)}
                     </option>
@@ -659,7 +870,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
               <button
                 type="button"
                 disabled={!canNextMonth}
-                onClick={() => canNextMonth && setSelectedMonth(payload.months[monthIdx - 1])}
+                onClick={() => canNextMonth && setSelectedMonth(availableMonths[monthIdx - 1])}
                 className="h-7 w-7 inline-flex items-center justify-center rounded-lg disabled:opacity-35 cursor-pointer"
                 style={{ color: 'var(--text-primary)' }}
                 aria-label="Bulan berikutnya"
@@ -817,7 +1028,203 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
           </div>
         </div>
 
+        {/* Mode Switcher: Bulan Aktif (Tabel Dai) vs Tren Multi-Bulan (Grafik & Tabel) */}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div
+            className="inline-flex items-center rounded-xl border p-1"
+            style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
+          >
+            <button
+              type="button"
+              onClick={() => setMainSectionMode('monthly')}
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer"
+              style={{
+                backgroundColor: mainSectionMode === 'monthly' ? 'var(--accent-primary)' : 'transparent',
+                color: mainSectionMode === 'monthly' ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              <Table2 className="h-3.5 w-3.5" />
+              Daftar Dai ({formatYearMonthId(activeMonth)})
+            </button>
+            <button
+              type="button"
+              onClick={() => setMainSectionMode('trend')}
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer"
+              style={{
+                backgroundColor: mainSectionMode === 'trend' ? 'var(--accent-primary)' : 'transparent',
+                color: mainSectionMode === 'trend' ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              <TrendingUp className="h-3.5 w-3.5" />
+              Tren Multi-Bulan (Grafik &amp; Tabel)
+            </button>
+          </div>
+          {historicalByDaiYm.size > 0 && (
+            <span className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 border-indigo-400/40 bg-indigo-500/10">
+              <Archive className="h-3.5 w-3.5" />
+              Mencakup {formatNumberId(historicalByDaiYm.size)} data arsip historis
+            </span>
+          )}
+        </div>
+
+        {/* Tren Multi-Bulan Wilayah (Grafik & Tabel) */}
+        {mainSectionMode === 'trend' && (
+          <div className="space-y-4">
+            <PeriodRangeControlBar
+              availableMonthsAsc={regionalMonthsAsc}
+              preset={regionalRangePreset}
+              onChangePreset={setRegionalRangePreset}
+              customStartYm={regionalCustomStartYm}
+              customEndYm={regionalCustomEndYm}
+              onChangeCustomStart={setRegionalCustomStartYm}
+              onChangeCustomEnd={setRegionalCustomEndYm}
+              viewMode={regionalViewMode}
+              onChangeViewMode={setRegionalViewMode}
+            />
+
+            {(regionalViewMode === 'both' || regionalViewMode === 'chart') && (
+              <div className="surface-card p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-xs sm:text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                      Grafik Tren Rata-rata Nilai Kinerja &amp; Total Kafalah
+                    </h2>
+                    <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                      Berdasarkan {formatNumberId(filteredRows.length)} Dai sesuai filter aktif ({regionalTrendSeries.length} bulan terpilih)
+                    </p>
+                  </div>
+                </div>
+                {regionalTrendSeries.length === 0 ? (
+                  <div className="py-10 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
+                    Belum ada data pada rentang periode terpilih.
+                  </div>
+                ) : (
+                  <div className="h-72 w-full">
+                    <ResponsiveContainer width="100%" height="100%">
+                      <ComposedChart data={regionalTrendSeries} margin={{ top: 10, right: 16, left: 0, bottom: 4 }}>
+                        <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
+                        <XAxis dataKey="shortLabel" tick={{ fontSize: 11, fill: 'var(--text-muted)' }} />
+                        <YAxis
+                          yAxisId="left"
+                          domain={[0, 100]}
+                          tick={{ fontSize: 11, fill: 'var(--text-muted)' }}
+                          label={{ value: 'Nilai', angle: -90, position: 'insideLeft', style: { fontSize: 10, fill: 'var(--text-muted)' } }}
+                        />
+                        <YAxis
+                          yAxisId="right"
+                          orientation="right"
+                          tick={{ fontSize: 11, fill: 'var(--text-muted)' }}
+                          tickFormatter={(v) => `${v} jt`}
+                        />
+                        <Tooltip
+                          contentStyle={{
+                            backgroundColor: 'var(--bg-popover)',
+                            borderColor: 'var(--border-subtle)',
+                            borderRadius: '12px',
+                            fontSize: '12px',
+                          }}
+                          formatter={(value, name) => {
+                            const labelName = String(name ?? '');
+                            if (labelName === 'Total Kafalah (Jt)') {
+                              return [`Rp ${formatNumberId(Math.round(Number(value ?? 0) * 1_000_000))}`, 'Total Kafalah'];
+                            }
+                            return [formatScoreId(Number(value ?? 0)), labelName];
+                          }}
+                          labelFormatter={(label) => {
+                            const found = regionalTrendSeries.find((r) => r.shortLabel === label);
+                            return found ? found.monthLabel : String(label);
+                          }}
+                        />
+                        <Legend wrapperStyle={{ fontSize: '11px' }} />
+                        <Bar
+                          yAxisId="right"
+                          dataKey="totalKafalahJuta"
+                          name="Total Kafalah (Jt)"
+                          fill="#10b981"
+                          fillOpacity={0.35}
+                          radius={[6, 6, 0, 0]}
+                        />
+                        <Line
+                          yAxisId="left"
+                          type="monotone"
+                          dataKey="avgNilai"
+                          name="Rata-rata Nilai Kinerja"
+                          stroke="#0f766e"
+                          strokeWidth={2.5}
+                          dot={{ r: 4 }}
+                          activeDot={{ r: 6 }}
+                        />
+                      </ComposedChart>
+                    </ResponsiveContainer>
+                  </div>
+                )}
+              </div>
+            )}
+
+            {(regionalViewMode === 'both' || regionalViewMode === 'table') && (
+              <div className="surface-card overflow-hidden">
+                <div
+                  className="px-4 py-3 border-b flex items-center justify-between gap-2"
+                  style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                >
+                  <h2 className="text-xs sm:text-sm font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                    Rekap Bulanan Kinerja &amp; Kafalah Wilayah
+                  </h2>
+                  <span className="text-[11px] font-bold tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                    {regionalTrendSeries.length} periode
+                  </span>
+                </div>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left border-collapse text-xs">
+                    <thead>
+                      <tr
+                        className="text-[10px] font-bold uppercase border-b"
+                        style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                      >
+                        <th className="py-2.5 px-4">Periode</th>
+                        <th className="py-2.5 px-3 text-right">Melapor</th>
+                        <th className="py-2.5 px-3 text-right">Dinilai</th>
+                        <th className="py-2.5 px-3 text-right">Rata-rata Kinerja</th>
+                        <th className="py-2.5 px-4 text-right">Total Kafalah</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                      {[...regionalTrendSeries].reverse().map((row) => (
+                        <tr key={row.monthYm} style={{ borderColor: 'var(--border-subtle)' }}>
+                          <td className="py-2.5 px-4 font-bold" style={{ color: 'var(--text-primary)' }}>
+                            <div className="flex items-center gap-1.5">
+                              <span>{row.monthLabel}</span>
+                              {row.hasHistorical && (
+                                <span className="rounded px-1.5 py-0.5 text-[9px] font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
+                                  Arsip
+                                </span>
+                              )}
+                            </div>
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                            {formatNumberId(row.melapor)} Dai
+                          </td>
+                          <td className="py-2.5 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                            {formatNumberId(row.nilaiCount)} Dai
+                          </td>
+                          <td className="py-2.5 px-3 text-right font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                            {row.nilaiCount > 0 ? formatScoreId(row.avgNilai) : '-'}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
+                            {formatRupiah(row.totalKafalah)}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
         {/* Main Data Table (Desktop) + Mobile Card List */}
+        {mainSectionMode === 'monthly' && (
         <div className="surface-card overflow-hidden">
           <div
             className="px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2"
@@ -828,7 +1235,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                 Daftar Kinerja &amp; Kafalah Dai — {formatYearMonthId(activeMonth)}
               </h2>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Klik tombol <strong>Rincian</strong> pada setiap Dai untuk melihat capaian indikator kinerja &amp; breakdown kafalah.
+                Klik tombol <strong>Rincian</strong> pada setiap Dai untuk melihat capaian indikator kinerja, breakdown kafalah &amp; riwayat grafik.
               </p>
             </div>
             <span className="text-[11px] font-bold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
@@ -982,10 +1389,13 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                               {formatRupiah(calc.totalKafalah)}
                             </div>
                             <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                              {calc.tanggunganPihakLain + calc.tanggunganPersaudaraan > 0
-                                ? `Daerah ${formatRupiah(calc.tanggunganPihakLain + calc.tanggunganPersaudaraan)} · `
-                                : ''}
-                              {calc.statusPenyaluran}
+                              {calc.isHistoricalArchive
+                                ? 'Arsip Historis (Final Excel)'
+                                : `${
+                                    calc.tanggunganPihakLain + calc.tanggunganPersaudaraan > 0
+                                      ? `Daerah ${formatRupiah(calc.tanggunganPihakLain + calc.tanggunganPersaudaraan)} · `
+                                      : ''
+                                  }${calc.statusPenyaluran}`}
                             </div>
                           </td>
 
@@ -1092,6 +1502,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
             </>
           )}
         </div>
+        )}
       </main>
 
       {/* ====================================================================
@@ -1325,123 +1736,254 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
 
             {/* TAB 2: RINCIAN KAFALAH */}
             {detailTab === 'kafalah' && (
-              <div className="rounded-xl border divide-y overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
-                {[
-                  selectedDetailRow.calc.isKafalahKhusus
-                    ? { label: 'Nominal Kafalah Khusus', val: selectedDetailRow.calc.kafalahKhususNominal }
-                    : { label: 'Kafalah Pokok', val: selectedDetailRow.calc.kafalahPokok },
-                  ...(!selectedDetailRow.calc.isKafalahKhusus
-                    ? [
-                        { label: 'Tunjangan Kinerja', val: selectedDetailRow.calc.tunjanganKinerja },
-                        { label: 'Tunjangan Amanah', val: selectedDetailRow.calc.tunjanganAmanah },
-                        { label: 'Tunjangan Wilayah', val: selectedDetailRow.calc.tunjanganWilayah },
-                        {
-                          label: `Tunjangan Keluarga (${selectedDetailRow.calc.jumlahIstri} Istri, ${selectedDetailRow.calc.jumlahAnak} Anak)`,
-                          val: selectedDetailRow.calc.tunjanganKeluarga,
-                        },
-                      ]
-                    : []),
-                  { label: 'Bonus Karya Unggulan Dai (KUD)', val: selectedDetailRow.calc.bonusKud },
-                  ...(selectedDetailRow.calc.totalPenambah > 0
-                    ? [{ label: 'Penambah Kafalah', val: selectedDetailRow.calc.totalPenambah }]
-                    : []),
-                  ...(selectedDetailRow.calc.totalPengurang > 0
-                    ? [{ label: 'Pengurang Kafalah', val: -selectedDetailRow.calc.totalPengurang }]
-                    : []),
-                  ...(selectedDetailRow.calc.potonganIzin > 0
-                    ? [{ label: 'Potongan Izin / Cuti', val: -selectedDetailRow.calc.potonganIzin }]
-                    : []),
-                ].map((row) => (
-                  <div
-                    key={row.label}
-                    className="px-4 py-2.5 flex items-center justify-between gap-2"
-                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-                  >
-                    <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>{row.label}</span>
-                    <span
-                      className={`font-bold tabular-nums ${
-                        row.val < 0 ? 'text-rose-600 dark:text-rose-400' : ''
-                      }`}
-                      style={row.val >= 0 ? { color: 'var(--text-primary)' } : undefined}
+              <div className="space-y-3">
+                {selectedDetailRow.calc.isHistoricalArchive ? (
+                  <div className="rounded-xl border border-indigo-400/40 bg-indigo-500/10 p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-extrabold text-indigo-800 dark:text-indigo-200">
+                      <Archive className="h-4 w-4 shrink-0" />
+                      <span>Data Arsip Historis (Impor Excel)</span>
+                    </div>
+                    <p className="text-xs leading-relaxed text-indigo-900/90 dark:text-indigo-200/90">
+                      Nominal kafalah bulan <strong>{formatYearMonthId(selectedDetailRow.calc.monthYm)}</strong> diambil langsung dari catatan arsip historis (tidak memakai rumus pokok, tunjangan, tanggungan, atau potongan sistem saat ini).
+                    </p>
+                    <div
+                      className="rounded-xl border px-4 py-3 flex items-center justify-between gap-2"
+                      style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
                     >
-                      {row.val < 0 ? `- ${formatRupiah(Math.abs(row.val))}` : formatRupiah(row.val)}
-                    </span>
+                      <span className="text-xs font-bold" style={{ color: 'var(--text-secondary)' }}>
+                        Total Kafalah Final (Arsip)
+                      </span>
+                      <span className="text-lg font-black tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {formatRupiah(selectedDetailRow.calc.totalKafalah)}
+                      </span>
+                    </div>
+                    {selectedDetailRow.calc.historicalNote ? (
+                      <div className="text-[11px] text-indigo-900/80 dark:text-indigo-200/80">
+                        Catatan arsip: {selectedDetailRow.calc.historicalNote}
+                      </div>
+                    ) : null}
                   </div>
-                ))}
+                ) : (
+                  <div className="rounded-xl border divide-y overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
+                    {[
+                      selectedDetailRow.calc.isKafalahKhusus
+                        ? { label: 'Nominal Kafalah Khusus', val: selectedDetailRow.calc.kafalahKhususNominal }
+                        : { label: 'Kafalah Pokok', val: selectedDetailRow.calc.kafalahPokok },
+                      ...(!selectedDetailRow.calc.isKafalahKhusus
+                        ? [
+                            { label: 'Tunjangan Kinerja', val: selectedDetailRow.calc.tunjanganKinerja },
+                            { label: 'Tunjangan Amanah', val: selectedDetailRow.calc.tunjanganAmanah },
+                            { label: 'Tunjangan Wilayah', val: selectedDetailRow.calc.tunjanganWilayah },
+                            {
+                              label: `Tunjangan Keluarga (${selectedDetailRow.calc.jumlahIstri} Istri, ${selectedDetailRow.calc.jumlahAnak} Anak)`,
+                              val: selectedDetailRow.calc.tunjanganKeluarga,
+                            },
+                          ]
+                        : []),
+                      { label: 'Bonus Karya Unggulan Dai (KUD)', val: selectedDetailRow.calc.bonusKud },
+                      ...(selectedDetailRow.calc.totalPenambah > 0
+                        ? [{ label: 'Penambah Kafalah', val: selectedDetailRow.calc.totalPenambah }]
+                        : []),
+                      ...(selectedDetailRow.calc.totalPengurang > 0
+                        ? [{ label: 'Pengurang Kafalah', val: -selectedDetailRow.calc.totalPengurang }]
+                        : []),
+                      ...(selectedDetailRow.calc.potonganIzin > 0
+                        ? [{ label: 'Potongan Izin / Cuti', val: -selectedDetailRow.calc.potonganIzin }]
+                        : []),
+                    ].map((row) => (
+                      <div
+                        key={row.label}
+                        className="px-4 py-2.5 flex items-center justify-between gap-2"
+                        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                      >
+                        <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>{row.label}</span>
+                        <span
+                          className={`font-bold tabular-nums ${
+                            row.val < 0 ? 'text-rose-600 dark:text-rose-400' : ''
+                          }`}
+                          style={row.val >= 0 ? { color: 'var(--text-primary)' } : undefined}
+                        >
+                          {row.val < 0 ? `- ${formatRupiah(Math.abs(row.val))}` : formatRupiah(row.val)}
+                        </span>
+                      </div>
+                    ))}
 
-                <div
-                  className="px-4 py-3 flex items-center justify-between gap-2 font-extrabold"
-                  style={{ backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-primary)' }}
-                >
-                  <span>Total Kafalah Bulanan</span>
-                  <span className="text-base tabular-nums text-emerald-700 dark:text-emerald-400">
-                    {formatRupiah(selectedDetailRow.calc.totalKafalah)}
-                  </span>
-                </div>
-                <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Ditanggung DPW / DPD / Pihak Lain</span>
-                  <span className="font-bold tabular-nums text-sky-700 dark:text-sky-400">
-                    {formatRupiah(
-                      selectedDetailRow.calc.tanggunganPihakLain +
-                        selectedDetailRow.calc.tanggunganPersaudaraan
-                    )}
-                  </span>
-                </div>
-                <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Tagihan Lajnah Dai DPP</span>
-                  <span className="font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                    {formatRupiah(selectedDetailRow.calc.tanggunganDpp)}
-                  </span>
-                </div>
-                <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
-                  <span style={{ color: 'var(--text-secondary)' }}>Sudah Disalurkan ({selectedDetailRow.calc.statusPenyaluran})</span>
-                  <span className="font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                    {formatRupiah(selectedDetailRow.calc.kafalahDisalurkan)}
-                  </span>
-                </div>
+                    <div
+                      className="px-4 py-3 flex items-center justify-between gap-2 font-extrabold"
+                      style={{ backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-primary)' }}
+                    >
+                      <span>Total Kafalah Bulanan</span>
+                      <span className="text-base tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {formatRupiah(selectedDetailRow.calc.totalKafalah)}
+                      </span>
+                    </div>
+                    <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>Ditanggung DPW / DPD / Pihak Lain</span>
+                      <span className="font-bold tabular-nums text-sky-700 dark:text-sky-400">
+                        {formatRupiah(
+                          selectedDetailRow.calc.tanggunganPihakLain +
+                            selectedDetailRow.calc.tanggunganPersaudaraan
+                        )}
+                      </span>
+                    </div>
+                    <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>Tagihan Lajnah Dai DPP</span>
+                      <span className="font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                        {formatRupiah(selectedDetailRow.calc.tanggunganDpp)}
+                      </span>
+                    </div>
+                    <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                      <span style={{ color: 'var(--text-secondary)' }}>Sudah Disalurkan ({selectedDetailRow.calc.statusPenyaluran})</span>
+                      <span className="font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {formatRupiah(selectedDetailRow.calc.kafalahDisalurkan)}
+                      </span>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
 
-            {/* TAB 3: RIWAYAT BULANAN */}
+            {/* TAB 3: RIWAYAT BULANAN (GRAFIK & TABEL + FILTER PERIODE) */}
             {detailTab === 'riwayat' && (
-              <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
-                <table className="w-full text-left border-collapse">
-                  <thead>
-                    <tr
-                      className="text-[10px] font-bold uppercase border-b"
-                      style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
-                    >
-                      <th className="py-2 px-3">Periode</th>
-                      <th className="py-2 px-3">Status Laporan</th>
-                      <th className="py-2 px-3 text-right">Nilai Kinerja</th>
-                      <th className="py-2 px-3 text-right">Total Kafalah</th>
-                      <th className="py-2 px-3 text-right">Disalurkan</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {selectedDaiHistory.map((h) => (
-                      <tr key={h.monthYm} style={{ borderColor: 'var(--border-subtle)' }}>
-                        <td className="py-2 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>
-                          {formatYearMonthId(h.monthYm)}
-                        </td>
-                        <td className="py-2 px-3" style={{ color: 'var(--text-secondary)' }}>
-                          {h.hasReport ? h.verifikasiStatus : 'Belum Lapor'}
-                        </td>
-                        <td className="py-2 px-3 text-right font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                          {h.evaluation && !h.nilaiTersembunyiBelumVerifikasi
-                            ? `${formatScoreId(h.nilaiKinerja)} (${h.evaluation.level.nama})`
-                            : '-'}
-                        </td>
-                        <td className="py-2 px-3 text-right font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                          {formatRupiah(h.totalKafalah)}
-                        </td>
-                        <td className="py-2 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
-                          {formatRupiah(h.kafalahDisalurkan)} ({h.statusPenyaluran})
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+              <div className="space-y-3">
+                {selectedDaiAllHistoryAsc.length === 0 ? (
+                  <div
+                    className="rounded-xl border p-6 text-center text-xs"
+                    style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                  >
+                    Belum ada riwayat laporan aktif maupun arsip historis untuk Dai ini.
+                  </div>
+                ) : (
+                  <>
+                    <PeriodRangeControlBar
+                      availableMonthsAsc={selectedDaiHistoryMonthsAsc}
+                      preset={daiHistoryRangePreset}
+                      onChangePreset={setDaiHistoryRangePreset}
+                      customStartYm={daiHistoryCustomStartYm}
+                      customEndYm={daiHistoryCustomEndYm}
+                      onChangeCustomStart={setDaiHistoryCustomStartYm}
+                      onChangeCustomEnd={setDaiHistoryCustomEndYm}
+                      viewMode={daiHistoryViewMode}
+                      onChangeViewMode={setDaiHistoryViewMode}
+                      compact
+                    />
+
+                    {(daiHistoryViewMode === 'both' || daiHistoryViewMode === 'chart') &&
+                      selectedDaiChartData.length > 0 && (
+                        <div
+                          className="rounded-xl border p-3.5 space-y-2"
+                          style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                        >
+                          <div className="text-[11px] font-extrabold" style={{ color: 'var(--text-primary)' }}>
+                            Grafik Nilai Kinerja &amp; Total Kafalah ({selectedDaiChartData.length} bulan dengan data)
+                          </div>
+                          <div className="h-56 w-full">
+                            <ResponsiveContainer width="100%" height="100%">
+                              <ComposedChart data={selectedDaiChartData} margin={{ top: 8, right: 12, left: -8, bottom: 0 }}>
+                                <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" />
+                                <XAxis dataKey="shortLabel" tick={{ fontSize: 10, fill: 'var(--text-muted)' }} />
+                                <YAxis yAxisId="left" domain={[0, 100]} tick={{ fontSize: 10, fill: 'var(--text-muted)' }} />
+                                <YAxis
+                                  yAxisId="right"
+                                  orientation="right"
+                                  tick={{ fontSize: 10, fill: 'var(--text-muted)' }}
+                                  tickFormatter={(v) => `${v} jt`}
+                                />
+                                <Tooltip
+                                  contentStyle={{
+                                    backgroundColor: 'var(--bg-popover)',
+                                    borderColor: 'var(--border-subtle)',
+                                    borderRadius: '10px',
+                                    fontSize: '11px',
+                                  }}
+                                  formatter={(value, name) => {
+                                    const labelName = String(name ?? '');
+                                    if (labelName === 'Total Kafalah (Jt)') {
+                                      return [`Rp ${formatNumberId(Math.round(Number(value ?? 0) * 1_000_000))}`, 'Total Kafalah'];
+                                    }
+                                    return [formatScoreId(Number(value ?? 0)), labelName];
+                                  }}
+                                  labelFormatter={(label) => {
+                                    const found = selectedDaiChartData.find((r) => r.shortLabel === label);
+                                    return found ? found.monthLabel : String(label);
+                                  }}
+                                />
+                                <Legend wrapperStyle={{ fontSize: '11px' }} />
+                                <Bar
+                                  yAxisId="right"
+                                  dataKey="totalKafalahJuta"
+                                  name="Total Kafalah (Jt)"
+                                  fill="#10b981"
+                                  fillOpacity={0.35}
+                                  radius={[5, 5, 0, 0]}
+                                />
+                                <Line
+                                  yAxisId="left"
+                                  type="monotone"
+                                  dataKey="nilaiKinerja"
+                                  name="Nilai Kinerja"
+                                  stroke="#0f766e"
+                                  strokeWidth={2.5}
+                                  dot={{ r: 3.5 }}
+                                />
+                              </ComposedChart>
+                            </ResponsiveContainer>
+                          </div>
+                        </div>
+                      )}
+
+                    {(daiHistoryViewMode === 'both' || daiHistoryViewMode === 'table') && (
+                      <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
+                        <table className="w-full text-left border-collapse">
+                          <thead>
+                            <tr
+                              className="text-[10px] font-bold uppercase border-b"
+                              style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                            >
+                              <th className="py-2 px-3">Periode</th>
+                              <th className="py-2 px-3">Status Laporan</th>
+                              <th className="py-2 px-3 text-right">Nilai Kinerja</th>
+                              <th className="py-2 px-3 text-right">Total Kafalah</th>
+                              <th className="py-2 px-3 text-right">Keterangan</th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                            {[...selectedDaiFilteredHistoryAsc].reverse().map((h) => (
+                              <tr key={h.monthYm} style={{ borderColor: 'var(--border-subtle)' }}>
+                                <td className="py-2 px-3 font-bold" style={{ color: 'var(--text-primary)' }}>
+                                  <div className="flex items-center gap-1.5">
+                                    <span>{formatYearMonthId(h.monthYm)}</span>
+                                    {h.isHistoricalArchive && (
+                                      <span className="rounded px-1.5 py-0.5 text-[9px] font-bold bg-indigo-500/15 text-indigo-700 dark:text-indigo-300">
+                                        Arsip
+                                      </span>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="py-2 px-3" style={{ color: 'var(--text-secondary)' }}>
+                                  {h.hasReport ? h.verifikasiStatus : 'Belum Lapor'}
+                                </td>
+                                <td className="py-2 px-3 text-right font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                                  {h.evaluation && !h.nilaiTersembunyiBelumVerifikasi
+                                    ? `${formatScoreId(h.nilaiKinerja)} (${h.evaluation.level.nama})`
+                                    : '-'}
+                                </td>
+                                <td className="py-2 px-3 text-right font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                  {formatRupiah(h.totalKafalah)}
+                                </td>
+                                <td className="py-2 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                                  {h.isHistoricalArchive
+                                    ? 'Final Arsip Excel'
+                                    : `${formatRupiah(h.kafalahDisalurkan)} (${h.statusPenyaluran})`}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             )}
           </div>

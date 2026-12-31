@@ -12,6 +12,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  Archive,
   Award,
   Banknote,
   BarChart3,
@@ -54,10 +55,15 @@ import {
 } from '../components/DataTableControls';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { NumericInput } from '../components/NumericInput';
+import {
+  PeriodRangeControlBar,
+  type DisplayViewMode,
+} from '../components/PeriodRangeControlBar';
 import { SmartLoader } from '../components/SmartLoader';
 import { KafalahTrendView } from './KafalahTrendView';
 import type {
   AuthRole,
+  HistoricalArchiveRecord,
   KafalahPenyaluranItem,
   KafalahRecord,
   KafalahTanggunganRule,
@@ -69,6 +75,11 @@ import type {
   PlacementHistoryItem,
   UserAccount,
 } from '../types/sapadai';
+import {
+  buildHistoricalKafalahRow,
+  resolveMonthsByRangePreset,
+  type PeriodRangePreset,
+} from '../utils/historicalArchiveHelpers';
 import {
   formatDateId,
   formatNumberId,
@@ -115,9 +126,11 @@ interface KafalahModuleProps {
   onNavigateToSettings?: () => void;
   onNavigateToTanggungan?: () => void;
   disbursements?: KafalahPenyaluranItem[];
+  historicalArchive?: HistoricalArchiveRecord[];
   onNavigateToPenyaluran?: () => void;
   onSaveKafalahCap?: (nextCapRp: number) => Promise<boolean>;
   onToggleShowRincianDai?: (nextShow: boolean) => Promise<boolean>;
+  onOpenHistoricalImport?: () => void;
   onToast: (msg: string) => void;
 }
 
@@ -265,8 +278,10 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   kafalahRecords = [],
   disbursements = [],
   quotaCutiSemester = DEFAULT_SEMESTER_CUTI_QUOTA,
+  historicalArchive = [],
   isLoading,
   onRefresh,
+  onOpenHistoricalImport,
   onNavigateToBobot,
   onNavigateToSettings,
   onNavigateToTanggungan,
@@ -288,9 +303,28 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
 
   const [adminViewTab, setAdminViewTab] = useState<'rekap_bulanan' | 'tren_bulanan'>('rekap_bulanan');
   const [personalChartType, setPersonalChartType] = useState<'area' | 'bar'>('area');
+  const [personalPeriodPreset, setPersonalPeriodPreset] = useState<PeriodRangePreset>('6m');
+  const [personalCustomStartYm, setPersonalCustomStartYm] = useState<string>('');
+  const [personalCustomEndYm, setPersonalCustomEndYm] = useState<string>('');
+  const [personalViewMode, setPersonalViewMode] = useState<DisplayViewMode>('both');
   const [togglingRincian, setTogglingRincian] = useState(false);
 
   const reportMaps = useMemo(() => buildLatestReportMaps(reports), [reports]);
+
+  // Peta Arsip Historis (hanya untuk pasangan Dai+Bulan yang belum ada di data aktif)
+  const historicalByDaiYm = useMemo(() => {
+    const map = new Map<string, HistoricalArchiveRecord>();
+    (historicalArchive || []).forEach((rec) => {
+      const daiKey = String(rec.daiId || '').trim().toUpperCase();
+      const ym = String(rec.bulanYm || '').trim();
+      if (!daiKey || !ym) return;
+      const key = `${daiKey}::${ym}`;
+      if (!reportMaps.byDaiAndYm.has(key)) {
+        map.set(key, rec);
+      }
+    });
+    return map;
+  }, [historicalArchive, reportMaps]);
 
   // Daftar bulan tersedia HANYA untuk bulan yang benar-benar sudah memiliki data laporan / penyaluran
   const availableMonths = useMemo(() => {
@@ -311,8 +345,11 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
         if (ym) ymSet.add(ym);
       }
     });
+    (historicalArchive || []).forEach((rec) => {
+      if (rec.bulanYm && /^\d{4}-\d{2}$/.test(rec.bulanYm)) ymSet.add(rec.bulanYm);
+    });
     return Array.from(ymSet).sort((a, b) => b.localeCompare(a));
-  }, [reports, kafalahRecords, disbursements]);
+  }, [reports, kafalahRecords, disbursements, historicalArchive]);
 
   const availableMonthsAsc = useMemo(
     () => [...availableMonths].sort((a, b) => a.localeCompare(b)),
@@ -325,6 +362,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     const daiKey = String(currentUser.id || '').trim().toUpperCase();
     return availableMonths.filter((ym) => {
       if (reportMaps.byDaiAndYm.has(`${daiKey}::${ym}`)) return true;
+      if (historicalByDaiYm.has(`${daiKey}::${ym}`)) return true;
       const hasDisbursement = kafalahRecords.some(
         (rec) =>
           String(rec.userId || '').trim().toUpperCase() === daiKey &&
@@ -343,7 +381,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
       if (rulesForMonth.khususRule && Number(rulesForMonth.khususRule.nominal) > 0) return true;
       return false;
     });
-  }, [isPersonalRole, availableMonths, currentUser.id, reportMaps, kafalahRecords, disbursements, tanggunganRules]);
+  }, [isPersonalRole, availableMonths, currentUser.id, reportMaps, historicalByDaiYm, kafalahRecords, disbursements, tanggunganRules]);
 
   const personalAvailableMonthsAsc = useMemo(
     () => [...personalAvailableMonths].sort((a, b) => a.localeCompare(b)),
@@ -448,6 +486,16 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     if (isPersonalRole) {
       const daiKey = String(currentUser.id || '').trim().toUpperCase();
       const rep = reportMaps.byDaiAndYm.get(`${daiKey}::${selectedYm}`) || null;
+      const histRec = !rep ? historicalByDaiYm.get(`${daiKey}::${selectedYm}`) : undefined;
+      if (histRec) {
+        return [
+          buildHistoricalKafalahRow({
+            user: currentUser,
+            record: histRec,
+            scoringConfig: normalizedConfig,
+          }),
+        ];
+      }
       return [
         computeDaiMonthlyKafalah({
           user: currentUser,
@@ -476,6 +524,14 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     return candidates.map((user) => {
       const daiKey = String(user.id || '').trim().toUpperCase();
       const rep = reportMaps.byDaiAndYm.get(`${daiKey}::${selectedYm}`) || null;
+      const histRec = !rep ? historicalByDaiYm.get(`${daiKey}::${selectedYm}`) : undefined;
+      if (histRec) {
+        return buildHistoricalKafalahRow({
+          user,
+          record: histRec,
+          scoringConfig: normalizedConfig,
+        });
+      }
       return computeDaiMonthlyKafalah({
         user,
         monthYm: selectedYm,
@@ -500,6 +556,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     tanggunganRules,
     verifikasiList,
     reportMaps,
+    historicalByDaiYm,
     leaves,
     quotaCutiSemester,
     placementHistory,
@@ -692,12 +749,31 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
     };
   }, [filteredRows]);
 
-  // Seluruh riwayat bulanan pribadi HANYA untuk bulan yang benar-benar memiliki data
+  const personalFilteredMonthsAsc = useMemo(
+    () =>
+      resolveMonthsByRangePreset(
+        personalAvailableMonthsAsc,
+        personalPeriodPreset,
+        personalCustomStartYm,
+        personalCustomEndYm
+      ),
+    [personalAvailableMonthsAsc, personalPeriodPreset, personalCustomStartYm, personalCustomEndYm]
+  );
+
+  // Seluruh riwayat bulanan pribadi sesuai rentang filter (default 6 Bulan Terakhir, hanya bulan berdata)
   const personalAllMonthsAsc = useMemo(() => {
-    if (!isPersonalRole || personalAvailableMonthsAsc.length === 0) return [];
+    if (!isPersonalRole || personalFilteredMonthsAsc.length === 0) return [];
     const daiKey = String(currentUser.id || '').trim().toUpperCase();
-    return personalAvailableMonthsAsc.map((ym) => {
+    return personalFilteredMonthsAsc.map((ym) => {
       const rep = reportMaps.byDaiAndYm.get(`${daiKey}::${ym}`) || null;
+      const histRec = !rep ? historicalByDaiYm.get(`${daiKey}::${ym}`) : undefined;
+      if (histRec) {
+        return buildHistoricalKafalahRow({
+          user: currentUser,
+          record: histRec,
+          scoringConfig: normalizedConfig,
+        });
+      }
       return computeDaiMonthlyKafalah({
         user: currentUser,
         monthYm: ym,
@@ -715,8 +791,9 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
   }, [
     isPersonalRole,
     currentUser,
-    personalAvailableMonthsAsc,
+    personalFilteredMonthsAsc,
     reportMaps,
+    historicalByDaiYm,
     normalizedConfig,
     tanggunganRules,
     verifikasiList,
@@ -1078,6 +1155,18 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
               </div>
             </div>
           </div>
+
+          {detailRow.isHistoricalArchive && (
+            <div className="rounded-xl border border-indigo-400/40 bg-indigo-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-indigo-900 dark:text-indigo-200">
+              <strong>Data Arsip Historis (Impor Excel):</strong> Nominal Total Kafalah sebesar{' '}
+              <strong className="tabular-nums">{formatRupiah(detailRow.totalKafalah)}</strong>{' '}
+              diambil langsung apa adanya dari catatan arsip historis (tidak memakai rumus pokok/tunjangan/tanggungan/penambah/pengurang sistem saat ini).
+              Nilai &amp; Level Kinerja tetap dihitung otomatis dari capaian indikator arsip menggunakan rumus bobot aktif.
+              {detailRow.historicalNote ? (
+                <div className="mt-1 opacity-85">Catatan arsip: {detailRow.historicalNote}</div>
+              ) : null}
+            </div>
+          )}
 
           {detailRow.isKafalahKhusus && (
             <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-amber-900 dark:text-amber-200">
@@ -2005,8 +2094,23 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           </div>
         )}
 
+        {/* Preset Rentang Periode (Default 6 Bulan Terakhir, Per Tahun, Semua) & Mode Grafik/Tabel */}
+        {personalAvailableMonthsAsc.length > 0 && (
+          <PeriodRangeControlBar
+            availableMonthsAsc={personalAvailableMonthsAsc}
+            preset={personalPeriodPreset}
+            onChangePreset={setPersonalPeriodPreset}
+            customStartYm={personalCustomStartYm}
+            customEndYm={personalCustomEndYm}
+            onChangeCustomStart={setPersonalCustomStartYm}
+            onChangeCustomEnd={setPersonalCustomEndYm}
+            viewMode={personalViewMode}
+            onChangeViewMode={setPersonalViewMode}
+          />
+        )}
+
         {/* Grafik Tren Kafalah Bulanan (Pribadi) */}
-        {personalChartData.length > 0 && (
+        {personalChartData.length > 0 && personalViewMode !== 'table' && (
           <section className="surface-card p-4 sm:p-5 space-y-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
               <div>
@@ -2170,7 +2274,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
         )}
 
         {/* Daftar Kafalah Bulanan — hanya tampil jika Dai/Daiyah memiliki bulan dengan data */}
-        {personalAvailableMonths.length > 0 && (
+        {personalAvailableMonths.length > 0 && personalViewMode !== 'chart' && (
         <section className="surface-card p-4 sm:p-5 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
             <h2 className="text-sm font-extrabold flex items-center gap-2" style={{ color: 'var(--text-primary)' }}>
@@ -2701,6 +2805,26 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
             </button>
           )}
 
+          {role === 'super_admin' && onOpenHistoricalImport && (
+            <button
+              type="button"
+              onClick={onOpenHistoricalImport}
+              className="btn-secondary h-9 px-3 text-xs cursor-pointer"
+              title="Impor Arsip Historis Kinerja & Kafalah 2023-2025 via Excel"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              Arsip 2023–2025
+              {historicalArchive && historicalArchive.length > 0 && (
+                <span
+                  className="ml-0.5 rounded px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums"
+                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+                >
+                  {historicalArchive.length}
+                </span>
+              )}
+            </button>
+          )}
+
           {onNavigateToPenyaluran && (
             <button
               type="button"
@@ -2809,6 +2933,7 @@ export const KafalahModule: React.FC<KafalahModuleProps> = ({
           placementHistory={placementHistory}
           kafalahRecords={kafalahRecords}
           quotaCutiSemester={quotaCutiSemester}
+          historicalByDaiYm={historicalByDaiYm}
           onSelectDetailRow={(row) => setDetailRow(row)}
           onToast={onToast}
         />

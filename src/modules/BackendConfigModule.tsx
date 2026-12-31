@@ -1948,7 +1948,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                   Endpoint Live Google Apps Script
                 </h2>
                 <p className="mt-0.5 text-xs" style={{ color: 'var(--text-secondary)' }}>
-                  Aplikasi berjalan langsung dengan <strong>Live Google Apps Script</strong> untuk sinkronisasi real-time Google Sheets, Google Drive, Wapisender WA, &amp; Gmail alias.
+                  Aplikasi berjalan langsung dengan <strong>Live Google Apps Script</strong> untuk sinkronisasi real-time Google Sheets, Google Drive, WAGate WhatsApp, &amp; Gmail alias.
                 </p>
               </div>
 
@@ -2027,7 +2027,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
         )}
 
         {/* ================================================================
-            TAB 2: NOTIFIKASI WHATSAPP (WAPISENDER) & EMAIL RESMI
+            TAB 2: NOTIFIKASI WHATSAPP (WAGATE) & EMAIL RESMI
             ================================================================ */}
         {activeTab === 'notifications' && (
           <div className="space-y-5 text-xs">
@@ -2044,7 +2044,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                 <div>
                   <div className="font-bold">URL Web App Google Apps Script belum diatur.</div>
                   <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                    Pengiriman WhatsApp (Wapisender) dan Email nyata berjalan melalui server Google Apps Script (
+                    Pengiriman WhatsApp (WAGate) dan Email nyata berjalan melalui server Google Apps Script (
                     <span className="font-mono-code">Code.gs</span>). Isi URL GAS di tab <em>Backend &amp; Data Live</em> agar pesan dapat dikirim.
                   </p>
                 </div>
@@ -2289,7 +2289,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                   3. Uji Kirim Nyata (WhatsApp &amp; Email)
                 </h2>
                 <p className="mt-0.5 text-[11px]" style={{ color: 'var(--text-secondary)' }}>
-                  Uji pengiriman terpisah atau serentak. Status di bawah menampilkan respons asli dari server Wapisender dan GmailApp (tidak pernah disamarkan).
+                  Uji pengiriman terpisah atau serentak. Status di bawah menampilkan respons asli dari server WAGate dan GmailApp (tidak pernah disamarkan).
                 </p>
               </div>
 
@@ -2375,7 +2375,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1 text-[11px]">
                     <div className="rounded-lg border p-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
                       <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
-                        Status WhatsApp (Wapisender)
+                        Status WhatsApp (WAGate)
                       </div>
                       <div
                         className="mt-0.5 font-medium"

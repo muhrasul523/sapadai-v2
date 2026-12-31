@@ -25,10 +25,15 @@ import {
   useTablePagination,
   type SortDirection,
 } from '../components/DataTableControls';
+import {
+  PeriodRangeControlBar,
+  type DisplayViewMode,
+} from '../components/PeriodRangeControlBar';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { sortProvinsiByCode } from '../services/wilayahService';
 import type {
   AuthRole,
+  HistoricalArchiveRecord,
   KafalahRecord,
   KafalahTanggunganRule,
   KinerjaReportRecord,
@@ -40,6 +45,11 @@ import type {
 } from '../types/sapadai';
 import { formatNumberId, formatRupiah, roundToRibuan } from '../utils/formatters';
 import { getGenderTerms } from '../utils/genderLabels';
+import {
+  buildHistoricalKafalahRow,
+  resolveMonthsByRangePreset,
+  type PeriodRangePreset,
+} from '../utils/historicalArchiveHelpers';
 import {
   computeDaiMonthlyKafalah,
   type DaiKafalahCalculationRow,
@@ -126,6 +136,7 @@ interface KafalahTrendViewProps {
   placementHistory: PlacementHistoryItem[];
   kafalahRecords: KafalahRecord[];
   quotaCutiSemester: number;
+  historicalByDaiYm?: Map<string, HistoricalArchiveRecord>;
   onSelectDetailRow: (row: DaiKafalahCalculationRow) => void;
   onToast: (msg: string) => void;
 }
@@ -142,6 +153,7 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
   placementHistory,
   kafalahRecords,
   quotaCutiSemester,
+  historicalByDaiYm,
   onSelectDetailRow,
   onToast,
 }) => {
@@ -149,7 +161,10 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
 
   const [metricKey, setMetricKey] = useState<KafalahTrendMetricKey>('totalKafalah');
   const [chartType, setChartType] = useState<'area' | 'bar'>('area');
-  const [monthRange, setMonthRange] = useState<'ALL' | '6' | '12'>('ALL');
+  const [periodPreset, setPeriodPreset] = useState<PeriodRangePreset>('6m');
+  const [customStartYm, setCustomStartYm] = useState<string>('');
+  const [customEndYm, setCustomEndYm] = useState<string>('');
+  const [viewMode, setViewMode] = useState<DisplayViewMode>('both');
   const [searchQuery, setSearchQuery] = useState('');
   const [statusKeaktifanFilter, setStatusKeaktifanFilter] = useState<'AKTIF' | 'ALL' | 'NONAKTIF'>('AKTIF');
   const [reportScopeFilter, setReportScopeFilter] = useState<'ALL' | 'HAS_REPORT' | 'VERIFIED_ONLY' | 'NO_REPORT'>('ALL');
@@ -168,12 +183,11 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
     [metricKey]
   );
 
-  // Bulan yang ditampilkan dalam urutan kronologis naik (misal Okt 2026 -> Des 2026 -> ...)
-  const visibleMonths = useMemo(() => {
-    if (monthRange === '6') return availableMonthsAsc.slice(-6);
-    if (monthRange === '12') return availableMonthsAsc.slice(-12);
-    return availableMonthsAsc;
-  }, [availableMonthsAsc, monthRange]);
+  // Bulan yang ditampilkan dalam urutan kronologis naik (default: 6 Bulan Terakhir)
+  const visibleMonths = useMemo(
+    () => resolveMonthsByRangePreset(availableMonthsAsc, periodPreset, customStartYm, customEndYm),
+    [availableMonthsAsc, periodPreset, customStartYm, customEndYm]
+  );
 
   // Daftar kandidat Dai/Daiyah sesuai filter status keaktifan
   const candidateUsers = useMemo(() => {
@@ -208,18 +222,21 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
 
       visibleMonths.forEach((ym) => {
         const rep = reportMaps.byDaiAndYm.get(`${daiKey}::${ym}`) || null;
-        const calc = computeDaiMonthlyKafalah({
-          user,
-          monthYm: ym,
-          scoringConfig,
-          tanggunganRules,
-          verifikasiList,
-          reportForMonth: rep,
-          leaves,
-          quotaCutiSemester,
-          placementHistory,
-          kafalahRecords,
-        });
+        const histRec = !rep ? historicalByDaiYm?.get(`${daiKey}::${ym}`) : undefined;
+        const calc = histRec
+          ? buildHistoricalKafalahRow({ user, record: histRec, scoringConfig })
+          : computeDaiMonthlyKafalah({
+              user,
+              monthYm: ym,
+              scoringConfig,
+              tanggunganRules,
+              verifikasiList,
+              reportForMonth: rep,
+              leaves,
+              quotaCutiSemester,
+              placementHistory,
+              kafalahRecords,
+            });
         byMonth[ym] = calc;
         if (calc.provinsiPenempatan) latestProv = calc.provinsiPenempatan;
       });
@@ -237,6 +254,7 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
     candidateUsers,
     visibleMonths,
     reportMaps,
+    historicalByDaiYm,
     scoringConfig,
     tanggunganRules,
     verifikasiList,
@@ -335,7 +353,9 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
     defaultPageSize: 20,
     resetDeps: [
       metricKey,
-      monthRange,
+      periodPreset,
+      customStartYm,
+      customEndYm,
       searchQuery,
       statusKeaktifanFilter,
       reportScopeFilter,
@@ -430,7 +450,9 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
     setGenderFilter('ALL');
     setProvinsiFilters([]);
     setSelectedDaiId('ALL');
-    setMonthRange('ALL');
+    setPeriodPreset('6m');
+    setCustomStartYm('');
+    setCustomEndYm('');
   };
 
   const handleExportMatrixExcel = () => {
@@ -469,18 +491,6 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
         onSearchChange={setSearchQuery}
         searchPlaceholder={`Cari nama ${terms.dai}, ID, atau provinsi...`}
         enableKelompokFilter
-        leadingSlot={
-          <select
-            aria-label="Rentang Bulan"
-            value={monthRange}
-            onChange={(e) => setMonthRange(e.target.value as 'ALL' | '6' | '12')}
-            className="input-field !min-h-0 h-9 py-1 px-2.5 text-xs font-bold"
-          >
-            <option value="ALL">Semua Bulan ({formatNumberId(availableMonthsAsc.length)})</option>
-            <option value="6">6 Bulan Terakhir</option>
-            <option value="12">12 Bulan Terakhir</option>
-          </select>
-        }
         fields={[
           {
             type: 'segmented',
@@ -573,8 +583,26 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
         resultCount={filteredAndSorted.length}
         totalCount={matrixRows.length}
         resultLabel={terms.dai}
-        onResetAll={resetFilters}
+        onResetAll={() => {
+          setPeriodPreset('6m');
+          setCustomStartYm('');
+          setCustomEndYm('');
+          resetFilters();
+        }}
         resetKelompokOnReset
+      />
+
+      {/* Preset Periode (Default 6 Bulan Terakhir, Per Tahun, Semua, Rentang) & Mode Grafik/Tabel */}
+      <PeriodRangeControlBar
+        availableMonthsAsc={availableMonthsAsc}
+        preset={periodPreset}
+        onChangePreset={setPeriodPreset}
+        customStartYm={customStartYm}
+        customEndYm={customEndYm}
+        onChangeCustomStart={setCustomStartYm}
+        onChangeCustomEnd={setCustomEndYm}
+        viewMode={viewMode}
+        onChangeViewMode={setViewMode}
       />
 
       {/* 4 Kartu KPI Multi-Bulan */}
@@ -639,6 +667,7 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
       </div>
 
       {/* Panel Grafik Tren Kafalah Bulanan */}
+      {viewMode !== 'table' && (
       <section className="surface-card p-3.5 sm:p-4 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
           <div className="min-w-0">
@@ -849,8 +878,10 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
           )}
         </div>
       </section>
+      )}
 
       {/* Tabel Matriks Daftar Kafalah per Bulan (Sticky No & Nama + Sort Per Kolom + Pagination) */}
+      {viewMode !== 'chart' && (
       <section className="surface-card p-4 sm:p-5 space-y-3.5">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-2.5">
           <div>
@@ -1061,6 +1092,7 @@ export const KafalahTrendView: React.FC<KafalahTrendViewProps> = ({
           />
         </div>
       </section>
+      )}
     </div>
   );
 };

@@ -14,7 +14,11 @@ export interface WaNotifPlaceholderMeta {
     | 'Aktivitas & Pelaku'
     | 'Laporan, Izin & Kafalah'
     | 'Waktu & Aplikasi'
-    | 'Rekap Reminder';
+    | 'Rekap Reminder'
+    | 'Periode & Waktu'
+    | 'Countdown'
+    | 'Rekap Grup'
+    | 'Personal (Email/App)';
   description: string;
   sample: string;
 }
@@ -269,38 +273,185 @@ export const WA_NOTIF_PLACEHOLDERS: WaNotifPlaceholderMeta[] = [
 ];
 
 export const WA_REMINDER_PLACEHOLDERS: WaNotifPlaceholderMeta[] = [
-  { token: '{bulan}', label: 'Periode Laporan', category: 'Rekap Reminder', description: 'Bulan & tahun laporan kinerja yang diingatkan', sample: 'November 2026' },
-  { token: '{nama_grup}', label: 'Nama Grup Tujuan', category: 'Rekap Reminder', description: 'Nama grup WhatsApp Dai tujuan pengiriman', sample: 'Grup Dai Utusan Wahdah Islamiyah' },
-  { token: '{total_dai}', label: 'Total Dai Aktif', category: 'Rekap Reminder', description: 'Jumlah seluruh Dai aktif pada cakupan grup tersebut', sample: '85' },
-  { token: '{jml_sudah}', label: 'Jumlah Sudah Mengisi', category: 'Rekap Reminder', description: 'Jumlah Dai yang sudah mengirim laporan kinerja', sample: '62' },
-  { token: '{jml_belum}', label: 'Jumlah Belum Mengisi', category: 'Rekap Reminder', description: 'Jumlah Dai yang belum mengirim laporan kinerja', sample: '20' },
-  { token: '{jml_ditolak}', label: 'Jumlah Ditolak / Revisi', category: 'Rekap Reminder', description: 'Jumlah Dai dengan laporan berstatus ditolak/perlu revisi', sample: '3' },
-  { token: '{persen_sudah}', label: 'Persentase Kepatuhan (%)', category: 'Rekap Reminder', description: 'Angka persentase sudah mengisi tanpa simbol %', sample: '73' },
-  { token: '{daftar_sudah}', label: 'Daftar Nama Sudah Mengisi', category: 'Rekap Reminder', description: 'Daftar bernomor Dai yang sudah mengisi laporan', sample: '1. Ust. Abdullah\n2. Ust. Abdurrahman' },
-  { token: '{daftar_belum}', label: 'Daftar Nama Belum Mengisi', category: 'Rekap Reminder', description: 'Daftar bernomor Dai yang belum mengisi laporan', sample: '1. Ust. Fulan A\n2. Ust. Fulan B' },
-  { token: '{daftar_ditolak}', label: 'Daftar Nama Ditolak / Revisi', category: 'Rekap Reminder', description: 'Daftar bernomor Dai yang laporannya perlu revisi', sample: '1. Ust. Fulan C' },
-  { token: '{tanggal}', label: 'Tanggal Kirim', category: 'Waktu & Aplikasi', description: 'Tanggal pengiriman (dd-MM-yyyy)', sample: '03-12-2026' },
-  { token: '{jam}', label: 'Jam Kirim (WITA)', category: 'Waktu & Aplikasi', description: 'Jam pengiriman (HH:mm)', sample: '08:00' },
-  { token: '{waktu_wita}', label: 'Timestamp WITA', category: 'Waktu & Aplikasi', description: 'Tanggal & jam lengkap WITA', sample: '03-12-2026 08:00:05 WITA' },
-  { token: '{tahun}', label: 'Tahun', category: 'Waktu & Aplikasi', description: 'Tahun 4 digit', sample: '2026' },
-  { token: '{nama_aplikasi}', label: 'Nama Aplikasi', category: 'Waktu & Aplikasi', description: 'Nama aplikasi (SAPADAI)', sample: 'SAPADAI' },
-  { token: '{link_aplikasi}', label: 'Link Portal Aplikasi', category: 'Waktu & Aplikasi', description: 'URL login portal SAPADAI', sample: 'https://sapadai.web.id' },
+  { token: '{bulan}', label: 'Periode Laporan', category: 'Periode & Waktu', description: 'Bulan & tahun laporan kinerja (mis. November 2026)', sample: 'November 2026' },
+  { token: '{bulan_kapital}', label: 'Periode Kapital', category: 'Periode & Waktu', description: 'Bulan & tahun huruf besar semua (mis. NOVEMBER 2026)', sample: 'NOVEMBER 2026' },
+  { token: '{hari_tanggal_contoh}', label: 'Hari & Tanggal Contoh', category: 'Periode & Waktu', description: 'Contoh hari & tanggal pengisian (mis. Selasa, 1 Desember 2026)', sample: 'Selasa, 1 Desember 2026' },
+  { token: '{tgl_buka}', label: 'Tanggal Buka Input', category: 'Periode & Waktu', description: 'Tanggal mulai pengisian laporan (default 1)', sample: '1' },
+  { token: '{tgl_tutup}', label: 'Tanggal Tutup Input', category: 'Periode & Waktu', description: 'Tanggal akhir pengisian laporan (default 5)', sample: '5' },
+  { token: '{sisa_hari}', label: 'Sisa Hari', category: 'Countdown', description: 'Angka sisa hari menuju batas tutup laporan', sample: '2' },
+  { token: '{sisa_jam}', label: 'Sisa Jam', category: 'Countdown', description: 'Angka sisa jam menuju batas tutup laporan', sample: '14' },
+  { token: '{sisa_menit}', label: 'Sisa Menit', category: 'Countdown', description: 'Angka sisa menit menuju batas tutup laporan', sample: '35' },
+  { token: '{sisa_waktu}', label: 'Teks Sisa Waktu Lengkap', category: 'Countdown', description: 'Format lengkap: X hari, Y jam, Z menit', sample: '2 hari, 14 jam, 35 menit' },
+  { token: '{nama_grup}', label: 'Nama Grup Tujuan', category: 'Rekap Grup', description: 'Nama grup WhatsApp kelompok tujuan', sample: 'DAI UTUSAN DPP WI — KELOMPOK A' },
+  { token: '{kelompok}', label: 'Nama Kelompok', category: 'Rekap Grup', description: 'Filter kelompok grup tujuan', sample: 'Kelompok A' },
+  { token: '{total_dai}', label: 'Total Dai Aktif', category: 'Rekap Grup', description: 'Jumlah seluruh Dai aktif pada kelompok grup tersebut', sample: '85' },
+  { token: '{jml_sudah}', label: 'Total Sudah Masuk', category: 'Rekap Grup', description: 'Jumlah Dai yang sudah mengirim laporan (Diterima + Menunggu)', sample: '62' },
+  { token: '{jml_diterima}', label: 'Jumlah Diterima', category: 'Rekap Grup', description: 'Jumlah laporan yang sudah diverifikasi Diterima', sample: '48' },
+  { token: '{jml_menunggu}', label: 'Jumlah Menunggu Verifikasi', category: 'Rekap Grup', description: 'Jumlah laporan masuk yang menunggu verifikasi', sample: '14' },
+  { token: '{jml_belum}', label: 'Jumlah Belum Masuk', category: 'Rekap Grup', description: 'Jumlah Dai aktif yang belum mengirim laporan', sample: '20' },
+  { token: '{jml_ditolak}', label: 'Jumlah Ditolak / Revisi', category: 'Rekap Grup', description: 'Jumlah laporan berstatus ditolak/perlu revisi', sample: '3' },
+  { token: '{persen_sudah}', label: 'Persentase Kepatuhan (%)', category: 'Rekap Grup', description: 'Angka persentase sudah masuk tanpa simbol %', sample: '73' },
+  { token: '{rincian_belum}', label: 'Rincian Belum Masuk (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai belum masuk dikelompokkan per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Sulawesi Selatan (2)*\n1. Ahmad\n2. Abdullah' },
+  { token: '{rincian_menunggu}', label: 'Rincian Menunggu Verifikasi (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai menunggu verifikasi per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Jawa Barat (1)*\n1. Fulan' },
+  { token: '{rincian_ditolak}', label: 'Rincian Ditolak / Revisi (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai ditolak/revisi per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Riau (1)*\n1. Fulan' },
+  { token: '{rincian_diterima}', label: 'Rincian Diterima (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai diterima per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Aceh (1)*\n1. Fulan' },
+  { token: '{nama_dai}', label: 'Nama Dai (Personal)', category: 'Personal (Email/App)', description: 'Nama lengkap Dai penerima pengingat personal', sample: 'Ust. Ahmad bin Muhammad' },
+  { token: '{id_dai}', label: 'ID Dai (Personal)', category: 'Personal (Email/App)', description: 'ID Dai SAPADAI penerima pengingat personal', sample: 'SDI140420260101' },
+  { token: '{status_laporan}', label: 'Status Laporan Dai', category: 'Personal (Email/App)', description: 'Status laporan Dai (Belum Masuk / Ditolak)', sample: 'Belum Masuk' },
+  { token: '{catatan_tolak}', label: 'Catatan Revisi / Penolakan', category: 'Personal (Email/App)', description: 'Alasan penolakan dari verifikator jika status Ditolak', sample: 'Mohon lengkapi dokumentasi halaqah.' },
+  { token: '{tanggal}', label: 'Tanggal Kirim', category: 'Periode & Waktu', description: 'Tanggal pengiriman (dd-MM-yyyy)', sample: '03-12-2026' },
+  { token: '{jam}', label: 'Jam Kirim (WITA)', category: 'Periode & Waktu', description: 'Jam pengiriman (HH:mm)', sample: '08:00' },
+  { token: '{waktu_wita}', label: 'Timestamp WITA', category: 'Periode & Waktu', description: 'Tanggal & jam lengkap WITA', sample: '03-12-2026 08:00:05 WITA' },
+  { token: '{tahun}', label: 'Tahun', category: 'Periode & Waktu', description: 'Tahun 4 digit', sample: '2026' },
+  { token: '{nama_aplikasi}', label: 'Nama Aplikasi', category: 'Periode & Waktu', description: 'Nama aplikasi (SAPADAI)', sample: 'SAPADAI' },
+  { token: '{link_aplikasi}', label: 'Link Portal SAPADAI', category: 'Periode & Waktu', description: 'URL portal SAPADAI (dapat diubah di pengaturan)', sample: 'https://s.wahdah.or.id/sapadai' },
 ];
 
-export const DEFAULT_REMINDER_TEMPLATE =
-  '*[REMINDER LAPORAN KINERJA · {bulan}]*\n' +
+export const DEFAULT_PREOPEN_FORMAT_LAPORAN =
+  '🌍 *LAPORAN KINERJA DAI BULAN {bulan_kapital}*\n' +
+  '⬇️⬇️⬇️⬇️⬇️⬇️⬇️\n\n' +
+  'Diisi pada hari {hari_tanggal_contoh}\n\n' +
+  '*NAMA:* AHMAD BIN MUHAMMAD\n' +
+  '*TEMPAT TUGAS:* DPD WI Makassar\n' +
+  '*AMANAH:* Ketua/Sekretaris/Dai/Musyrif DPD/DPW/Ponpes dll\n\n' +
+  '🔰🔰🔰🔰🔰🔰🔰🔰🔰🔰\n\n' +
+  '*KARYA UNGGULAN*\n' +
+  '_(Akumulasi dari September 2026 - sekarang)_\n' +
+  '• JUMLAH BINAAN YANG MENJADI PENGAJAR AL-QUR\'AN : \n' +
+  '• JUMLAH BINAAN YANG DILIBATKAN DALAM KEPANITIAAN/KEPENGURUSAN DAKWAH : \n' +
+  '• JUMLAH BINAAN YANG DIPROSES MENJADI PRA MURABBI/MURABBI : \n' +
+  '• JUMLAH BINAAN YANG MENDAFTAR SEBAGAI CAMABA IAI STIBA MAKASSAR : \n' +
+  '• JUMLAH BINAAN YANG MENDAFTAR SEBAGAI CAMABA SEKOLAH DAI (TADRIB DU\'AT) : \n\n' +
+  '🔰🔰🔰🔰🔰🔰🔰🔰🔰🔰\n' +
+  '*KINERJA DAI*\n\n' +
+  '*STAF KANTOR*\n' +
+  '• TOTAL WAKTU BERKANTOR SELAMA SEBULAN : .... Jam\n' +
+  '• SHARING BERSAMA DAI : .... orang\n\n' +
+  '*HALAKAH TARBIAH*\n' +
+  '• JUMLAH HALAKAH TARBIAH : \n' +
+  '• TOTAL MUTARABBI : \n' +
+  '• MUTARABBI YG AKTIF : \n\n' +
+  '*HALAKAH QURAN*\n' +
+  '_(Dirosa & Tahsin, Tidak termasuk TK/TPA)_\n' +
+  '• JUMLAH HALAKAH QURAN : \n' +
+  '• JUMLAH PESERTA : \n' +
+  '• JUMLAH PESERTA YG AKTIF : \n\n' +
+  '*DAKWAH UMUM*\n' +
+  '• KHOTBAH JUMAT : .... kali\n' +
+  '• TAKLIM : .... kali _(Tidak termasuk mengajar di sekolah)_\n' +
+  '• SILATURAHMI YANG DILAKUKAN : ....\n' +
+  '• JUMLAH SILATURAHMI KE PIHAK INTERNAL : ....\n' +
+  '• JUMLAH SILATURAHMI KE PIHAK EKSTERNAL : ....\n\n' +
+  '*LAIN-LAIN*\n' +
+  '• AKTIVITAS LAINNYA : ....\n' +
+  '• KESAN, TANTANGAN, KENDALA, PELUANG : ....\n\n' +
+  '🔰🔰🔰🔰🔰🔰🔰🔰🔰🔰\n' +
+  '*KEBERADAAN DAI DI TEMPAT TUGAS*\n' +
+  '• Pernah/tidak pernah meninggalkan tempat tugas : \n' +
+  '• Keperluan (jika pernah) : \n' +
+  '• Jumlah hari (jika pernah) : .... hari\n\n' +
+  '🔰🔰🔰🔰🔰🔰🔰🔰🔰🔰\n' +
+  '*KEAKTIFAN TARBIAH DAI* _(selaku mutarabbi)_\n' +
+  '• MARHALAH : \n' +
+  '• NAMA MURABBI : \n' +
+  '• JUMLAH KETIDAKHADIRAN TARBIAH : .... kali\n' +
+  '• ALASAN TIDAK MENGIKUTI TARBIAH : _(Jika tidak ikut tarbiyah)_\n\n' +
+  '🔰🔰🔰🔰🔰🔰🔰🔰🔰🔰\n' +
+  '*DOKUMENTASI*\n' +
+  '• DOKUMENTASI AKTIVITAS DAI _(Tarbiyah, Dirosa, Tahsin, Taklim, Silaturahmi, dll)_\n\n' +
+  '*FORMAT LAPORAN DAI VIA WA* ⬆️⬆️';
+
+export const DEFAULT_PREOPEN_FORMAT_PERSETUJUAN =
+  '*FORMAT PERSETUJUAN OLEH PIMPINAN TEMPAT TUGAS* ⬇️⬇️\n\n' +
+  '🌍 *PERSETUJUAN PIMPINAN TEMPAT TUGAS*\n\n' +
+  'Hari ini, *{hari_tanggal_contoh}*\n\n' +
+  'Saya, *Fulan bin Fulan* selaku *Ketua DPD Wahdah Islamiyah Makassar* telah membaca dengan seksama dan menyetujui laporan dai atas nama *Fulan bin Fulan*.\n\n' +
+  'Dengan catatan sebagai berikut:\n' +
+  '1. .....\n' +
+  '2. .....\n' +
+  '3. .....\n\n' +
+  '_Jazakumullahu khairan_';
+
+export const DEFAULT_PREOPEN_ARAHAN_UMUM =
+  '> *PENGISIAN LAPORAN KINERJA DAI UTUSAN WAHDAH ISLAMIYAH*\n\n' +
+  '*LAPORAN, KARYA UNGGULAN, PERIZINAN DAN HAL PENTING LAINNYA DAPAT DIAKSES PADA LINK BERIKUT*\n' +
+  '{link_aplikasi}\n\n' +
+  '• Pengisian laporan hanya dibuka pada tanggal {tgl_buka}–{tgl_tutup} setiap bulan\n' +
+  '• Tidak ada tambahan waktu pengisian laporan\n' +
+  '• Jika terdapat kendala, maka segera hubungi Lajnah Dai DPP WI\n\n' +
+  '🙏🏻\n' +
+  '*Lajnah Dai DPP WI*';
+
+export const DEFAULT_COUNTDOWN_OPEN_TEMPLATE =
+  '🟢 *[DIBUKA · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n' +
+  'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+  'Alhamdulillah, pengisian *Laporan Kinerja Dai* periode *{bulan}* telah resmi *DIBUKA* mulai hari ini tanggal {tgl_buka} pukul 00:00 WITA hingga tanggal {tgl_tutup} pukul 23:59:59 WITA.\n\n' +
+  '⏳ Sisa waktu pengisian: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n\n' +
+  'Silakan segera input laporan melalui portal SAPADAI:\n' +
+  '{link_aplikasi}\n\n' +
+  '_Jazakumullahu khairan · Lajnah Dai DPP WI_';
+
+export const DEFAULT_COUNTDOWN_REMINDER_TEMPLATE =
+  '⏰ *[PENGINGAT WAKTU · LAPORAN KINERJA {bulan_kapital}]*\n' +
+  'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+  'Mengingatkan kembali kepada seluruh Dai/Daiyah di *{nama_grup}* bahwa batas akhir pengisian *Laporan Kinerja* periode *{bulan}* tersisa:\n\n' +
+  '⏳ *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n' +
+  '_(Ditutup otomatis pada tanggal {tgl_tutup} pukul 23:59:59 WITA)_\n\n' +
+  'Bagi yang belum mengisi atau laporannya masih perlu revisi, mohon segera melengkapi melalui:\n' +
+  '{link_aplikasi}\n\n' +
+  '_Lajnah Dai DPP WI · {nama_aplikasi}_';
+
+export const DEFAULT_COUNTDOWN_CLOSE_TEMPLATE =
+  '🔒 *[DITUTUP · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n' +
+  'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+  'Waktu pengisian *Laporan Kinerja Dai* periode *{bulan}* telah resmi *DITUTUP* pada tanggal {tgl_tutup} pukul 23:59:59 WITA.\n\n' +
+  'Jazakumullahu khairan kepada seluruh Dai/Daiyah yang telah menunaikan pelaporan tepat waktu. Semoga Allah memberkahi setiap amal dakwah kita.\n\n' +
+  '_Lajnah Dai DPP WI · {nama_aplikasi}_';
+
+export const DEFAULT_PERSONAL_SUBJECT =
+  'Pengingat Laporan Kinerja {bulan} — Sisa {sisa_hari} Hari {sisa_jam} Jam ({status_laporan})';
+
+export const DEFAULT_PERSONAL_MESSAGE =
   'Assalamualaikum warahmatullahi wabarakatuh,\n' +
-  'Kepada seluruh Dai/Daiyah di *{nama_grup}*,\n\n' +
-  'Berikut rekap pelaporan kinerja periode *{bulan}* per *{tanggal} ({jam} WITA)*:\n' +
-  '• Total Dai Aktif: *{total_dai}*\n' +
-  '• Sudah Mengisi: *{jml_sudah}* ({persen_sudah}%)\n' +
-  '• Belum Mengisi: *{jml_belum}*\n' +
-  '• Ditolak / Perlu Revisi: *{jml_ditolak}*\n\n' +
-  '✅ *SUDAH MENGISI ({jml_sudah}):*\n{daftar_sudah}\n\n' +
-  '⏳ *BELUM MENGISI ({jml_belum}):*\n{daftar_belum}\n\n' +
-  '⚠️ *DITOLAK / PERLU REVISI ({jml_ditolak}):*\n{daftar_ditolak}\n\n' +
-  'Mohon segera melengkapi laporan di {link_aplikasi}\n' +
-  '_Admin Lajnah Dai · {nama_aplikasi}_';
+  'Yth. *{nama_dai}* ({id_dai}),\n\n' +
+  'Kami mengingatkan bahwa *Laporan Kinerja* Anda untuk periode *{bulan}* tercatat masih berstatus *{status_laporan}*.\n\n' +
+  '⏳ Sisa waktu pengisian laporan: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n' +
+  '_(Batas akhir tanggal {tgl_tutup} pukul 23:59:59 WITA)_\n\n' +
+  'Mohon berkenan segera mengisi dan mengirimkan laporan melalui portal SAPADAI:\n' +
+  '{link_aplikasi}\n\n' +
+  'Jazakumullahu khairan atas amanah dan kerja samanya.\n' +
+  '_Lajnah Dai DPP WI · {nama_aplikasi}_';
+
+export const DEFAULT_PERSONAL_REJECTED_MESSAGE =
+  'Assalamualaikum warahmatullahi wabarakatuh,\n' +
+  'Yth. *{nama_dai}* ({id_dai}),\n\n' +
+  'Laporan Kinerja Anda untuk periode *{bulan}* berstatus *DITOLAK / PERLU REVISI*.\n' +
+  '📝 Catatan Verifikator: _{catatan_tolak}_\n\n' +
+  '⏳ Sisa waktu perbaikan sebelum penutupan: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n' +
+  '_(Batas akhir tanggal {tgl_tutup} pukul 23:59:59 WITA)_\n\n' +
+  'Mohon segera memperbaiki dan mengirim ulang laporan melalui portal SAPADAI:\n' +
+  '{link_aplikasi}\n\n' +
+  'Jazakumullahu khairan.\n' +
+  '_Lajnah Dai DPP WI · {nama_aplikasi}_';
+
+export const DEFAULT_REMINDER_TEMPLATE =
+  '📊 *[UPDATE REKAP LAPORAN KINERJA · {bulan_kapital}]*\n' +
+  'Assalamualaikum warahmatullahi wabarakatuh,\n' +
+  'Grup: *{nama_grup}* ({kelompok})\n' +
+  'Update per: *{tanggal} · {jam} WITA*\n' +
+  '⏳ Sisa waktu: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n\n' +
+  '📈 *RINGKASAN CAPAIAN ({total_dai} Dai Aktif):*\n' +
+  '• ✅ Diterima: *{jml_diterima}*\n' +
+  '• 🟡 Menunggu Verifikasi: *{jml_menunggu}*\n' +
+  '• ⚠️ Ditolak / Revisi: *{jml_ditolak}*\n' +
+  '• ⏳ Belum Masuk: *{jml_belum}*\n' +
+  '• Progres Masuk: *{persen_sudah}%*\n\n' +
+  '⏳ *BELUM MASUK ({jml_belum}):*\n{rincian_belum}\n\n' +
+  '⚠️ *DITOLAK / PERLU REVISI ({jml_ditolak}):*\n{rincian_ditolak}\n\n' +
+  '🟡 *MENUNGGU VERIFIKASI ({jml_menunggu}):*\n{rincian_menunggu}\n\n' +
+  '✅ *DITERIMA ({jml_diterima}):*\n{rincian_diterima}\n\n' +
+  'Silakan segera melengkapi laporan di {link_aplikasi}\n' +
+  '_Lajnah Dai DPP WI · {nama_aplikasi}_';
 
 /** Event prioritas tinggi yang direkomendasikan tetap aktif via WA pada Mode Aman WA (Anti-Ban) */
 export const WA_SAFE_MODE_DAI_EVENTS: WaNotifEventKey[] = [
@@ -550,10 +701,59 @@ export const DEFAULT_KINERJA_REMINDER_CONFIG: WaKinerjaReminderConfig = {
   sendHours: ['08:00', '16:00'],
   targetPeriodMode: 'prev_month',
   targetGroups: [],
+  dailyRecapEnabled: true,
+  dailyRecapGroupDelayMinutes: 2,
   includeSubmittedNames: true,
+  includeApprovedNames: true,
+  includePendingNames: true,
   includeNotSubmittedNames: true,
   includeRejectedNames: true,
+  groupByProvinceCode: true,
+  appShortLink: 'https://s.wahdah.or.id/sapadai',
   template: DEFAULT_REMINDER_TEMPLATE,
+  preOpen: {
+    enabled: true,
+    hoursBeforeOpen: 6,
+    manualSendHour: '18:00',
+    groupDelayMinutes: 5,
+    messageStepDelaySec: 8,
+    sendFormatLaporan: true,
+    templateFormatLaporan: DEFAULT_PREOPEN_FORMAT_LAPORAN,
+    sendFormatPersetujuan: true,
+    templateFormatPersetujuan: DEFAULT_PREOPEN_FORMAT_PERSETUJUAN,
+    sendArahanUmum: true,
+    templateArahanUmum: DEFAULT_PREOPEN_ARAHAN_UMUM,
+  },
+  countdown: {
+    enabled: true,
+    openDay: 1,
+    openTime: '00:00',
+    closeDay: 5,
+    closeTime: '23:59',
+    groupDelayMinutes: 2,
+    enableOpenNotif: true,
+    templateOpen: DEFAULT_COUNTDOWN_OPEN_TEMPLATE,
+    enableDailyCountdown: true,
+    dailySendHours: ['08:00'],
+    enableLastDayInterval: true,
+    lastDayIntervalHours: 6,
+    lastDaySendHours: ['00:00', '06:00', '12:00', '18:00'],
+    templateCountdown: DEFAULT_COUNTDOWN_REMINDER_TEMPLATE,
+    enableCloseNotif: true,
+    templateClose: DEFAULT_COUNTDOWN_CLOSE_TEMPLATE,
+  },
+  personal: {
+    enabled: true,
+    sendEmail: true,
+    sendApp: true,
+    sendWaJapri: false,
+    onlyNotSubmittedOrRejected: true,
+    followCountdownSchedule: true,
+    includeOpenNotif: true,
+    subjectTemplate: DEFAULT_PERSONAL_SUBJECT,
+    messageTemplate: DEFAULT_PERSONAL_MESSAGE,
+    rejectedMessageTemplate: DEFAULT_PERSONAL_REJECTED_MESSAGE,
+  },
   lastSentLog: {},
 };
 
@@ -603,6 +803,13 @@ export function mergeClientWaNotifConfig(
   }
 
   const rawRem = raw?.kinerjaReminder;
+  const defPre = DEFAULT_KINERJA_REMINDER_CONFIG.preOpen!;
+  const defCd = DEFAULT_KINERJA_REMINDER_CONFIG.countdown!;
+  const defPer = DEFAULT_KINERJA_REMINDER_CONFIG.personal!;
+  const rawPre = rawRem?.preOpen;
+  const rawCd = rawRem?.countdown;
+  const rawPer = rawRem?.personal;
+
   const mergedReminder: WaKinerjaReminderConfig = {
     enabled: Boolean(rawRem?.enabled),
     startDay: Math.max(1, Math.min(28, Number(rawRem?.startDay ?? 1) || 1)),
@@ -613,10 +820,71 @@ export function mergeClientWaNotifConfig(
         : ['08:00', '16:00'],
     targetPeriodMode: rawRem?.targetPeriodMode === 'current_month' ? 'current_month' : 'prev_month',
     targetGroups: Array.isArray(rawRem?.targetGroups) ? rawRem.targetGroups : [],
+    dailyRecapEnabled: rawRem?.dailyRecapEnabled !== false,
+    dailyRecapGroupDelayMinutes: Math.max(
+      0,
+      Math.min(60, Number(rawRem?.dailyRecapGroupDelayMinutes ?? 2))
+    ),
     includeSubmittedNames: rawRem?.includeSubmittedNames !== false,
+    includeApprovedNames:
+      rawRem?.includeApprovedNames !== undefined
+        ? Boolean(rawRem.includeApprovedNames)
+        : rawRem?.includeSubmittedNames !== false,
+    includePendingNames: rawRem?.includePendingNames !== false,
     includeNotSubmittedNames: rawRem?.includeNotSubmittedNames !== false,
     includeRejectedNames: rawRem?.includeRejectedNames !== false,
+    groupByProvinceCode: rawRem?.groupByProvinceCode !== false,
+    appShortLink: String(rawRem?.appShortLink || 'https://s.wahdah.or.id/sapadai').trim(),
     template: rawRem?.template || DEFAULT_REMINDER_TEMPLATE,
+    preOpen: {
+      enabled: rawPre?.enabled !== undefined ? Boolean(rawPre.enabled) : defPre.enabled,
+      hoursBeforeOpen: Math.max(1, Math.min(48, Number(rawPre?.hoursBeforeOpen ?? defPre.hoursBeforeOpen) || 6)),
+      manualSendHour: String(rawPre?.manualSendHour ?? defPre.manualSendHour ?? '18:00').trim(),
+      groupDelayMinutes: Math.max(0, Math.min(60, Number(rawPre?.groupDelayMinutes ?? defPre.groupDelayMinutes))),
+      messageStepDelaySec: Math.max(2, Math.min(120, Number(rawPre?.messageStepDelaySec ?? defPre.messageStepDelaySec) || 8)),
+      sendFormatLaporan: rawPre?.sendFormatLaporan !== false,
+      templateFormatLaporan: rawPre?.templateFormatLaporan || defPre.templateFormatLaporan,
+      sendFormatPersetujuan: rawPre?.sendFormatPersetujuan !== false,
+      templateFormatPersetujuan: rawPre?.templateFormatPersetujuan || defPre.templateFormatPersetujuan,
+      sendArahanUmum: rawPre?.sendArahanUmum !== false,
+      templateArahanUmum: rawPre?.templateArahanUmum || defPre.templateArahanUmum,
+    },
+    countdown: {
+      enabled: rawCd?.enabled !== undefined ? Boolean(rawCd.enabled) : defCd.enabled,
+      openDay: Math.max(1, Math.min(28, Number(rawCd?.openDay ?? rawRem?.startDay ?? defCd.openDay) || 1)),
+      openTime: String(rawCd?.openTime || defCd.openTime).trim(),
+      closeDay: Math.max(1, Math.min(31, Number(rawCd?.closeDay ?? rawRem?.endDay ?? defCd.closeDay) || 5)),
+      closeTime: String(rawCd?.closeTime || defCd.closeTime).trim(),
+      groupDelayMinutes: Math.max(0, Math.min(60, Number(rawCd?.groupDelayMinutes ?? defCd.groupDelayMinutes))),
+      enableOpenNotif: rawCd?.enableOpenNotif !== false,
+      templateOpen: rawCd?.templateOpen || defCd.templateOpen,
+      enableDailyCountdown: rawCd?.enableDailyCountdown !== false,
+      dailySendHours:
+        Array.isArray(rawCd?.dailySendHours) && rawCd.dailySendHours.length > 0
+          ? rawCd.dailySendHours
+          : defCd.dailySendHours,
+      enableLastDayInterval: rawCd?.enableLastDayInterval !== false,
+      lastDayIntervalHours: Math.max(1, Math.min(12, Number(rawCd?.lastDayIntervalHours ?? defCd.lastDayIntervalHours) || 6)),
+      lastDaySendHours:
+        Array.isArray(rawCd?.lastDaySendHours) && rawCd.lastDaySendHours.length > 0
+          ? rawCd.lastDaySendHours
+          : defCd.lastDaySendHours,
+      templateCountdown: rawCd?.templateCountdown || defCd.templateCountdown,
+      enableCloseNotif: rawCd?.enableCloseNotif !== false,
+      templateClose: rawCd?.templateClose || defCd.templateClose,
+    },
+    personal: {
+      enabled: rawPer?.enabled !== undefined ? Boolean(rawPer.enabled) : defPer.enabled,
+      sendEmail: rawPer?.sendEmail !== false,
+      sendApp: rawPer?.sendApp !== false,
+      sendWaJapri: rawPer?.sendWaJapri === true,
+      onlyNotSubmittedOrRejected: rawPer?.onlyNotSubmittedOrRejected !== false,
+      followCountdownSchedule: rawPer?.followCountdownSchedule !== false,
+      includeOpenNotif: rawPer?.includeOpenNotif !== false,
+      subjectTemplate: rawPer?.subjectTemplate || defPer.subjectTemplate,
+      messageTemplate: rawPer?.messageTemplate || defPer.messageTemplate,
+      rejectedMessageTemplate: rawPer?.rejectedMessageTemplate || defPer.rejectedMessageTemplate,
+    },
     lastSentLog: rawRem?.lastSentLog || {},
   };
 

@@ -93,7 +93,8 @@ var SAPADAI_SHEET_CONFIG = {
   Riwayat_Login:      { name: '12_Login_Riwayat',        aliases: ['15_Riwayat_Login', '12_Riwayat_Login', 'Riwayat_Login', 'Login_Riwayat'] },
   PengaturanSistem:   { name: '13_Pengaturan',           aliases: ['17_Pengaturan_Sistem', '13_Pengaturan_Sistem', 'PengaturanSistem', 'Pengaturan_Sistem'] },
   AppDeviceStatus:    { name: '14_App_Perangkat',        aliases: ['AppDeviceStatus', 'App_Device_Status', '14_App_Perangkat', '22_App_Perangkat'] },
-  PushNotifikasi:     { name: '15_Push_Notifikasi',      aliases: ['PushNotifikasi', 'Push_Notifikasi', '15_Push_Notifikasi', '23_Push_Notifikasi'] }
+  PushNotifikasi:     { name: '15_Push_Notifikasi',      aliases: ['PushNotifikasi', 'Push_Notifikasi', '15_Push_Notifikasi', '23_Push_Notifikasi'] },
+  ArsipHistoris:      { name: '16_Arsip_Historis',       aliases: ['16_Arsip_Historis', '24_Arsip_Historis', 'ArsipHistoris', 'Arsip_Historis'] }
 };
 
 var SAPADAI_SHEETS = {
@@ -14862,28 +14863,199 @@ function getDefaultWaNotifConfig_() {
       sendHours: ['08:00', '16:00'],
       targetPeriodMode: 'prev_month',
       targetGroups: [],
+      dailyRecapEnabled: true,
+      dailyRecapGroupDelayMinutes: 2,
       includeSubmittedNames: true,
+      includeApprovedNames: true,
+      includePendingNames: true,
       includeNotSubmittedNames: true,
       includeRejectedNames: true,
+      groupByProvinceCode: true,
+      appShortLink: 'https://s.wahdah.or.id/sapadai',
       template:
-        '*[REMINDER LAPORAN KINERJA · {bulan}]*\n' +
+        '📊 *[UPDATE REKAP LAPORAN KINERJA · {bulan_kapital}]*\n' +
         'Assalamualaikum warahmatullahi wabarakatuh,\n' +
-        'Kepada seluruh Dai/Daiyah di *{nama_grup}*,\n\n' +
-        'Berikut rekap pelaporan kinerja periode *{bulan}* per *{tanggal} ({jam} WITA)*:\n' +
-        '• Total Dai Aktif: *{total_dai}*\n' +
-        '• Sudah Mengisi: *{jml_sudah}* ({persen_sudah}%)\n' +
-        '• Belum Mengisi: *{jml_belum}*\n' +
-        '• Ditolak / Perlu Revisi: *{jml_ditolak}*\n\n' +
-        '✅ *SUDAH MENGISI ({jml_sudah}):*\n{daftar_sudah}\n\n' +
-        '⏳ *BELUM MENGISI ({jml_belum}):*\n{daftar_belum}\n\n' +
-        '⚠️ *DITOLAK / PERLU REVISI ({jml_ditolak}):*\n{daftar_ditolak}\n\n' +
-        'Mohon segera melengkapi laporan di {link_aplikasi}\n' +
-        '_Admin Lajnah Dai · {nama_aplikasi}_',
+        'Grup: *{nama_grup}* ({kelompok})\n' +
+        'Update per: *{tanggal} · {jam} WITA*\n' +
+        '⏳ Sisa waktu: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n\n' +
+        '📈 *RINGKASAN CAPAIAN ({total_dai} Dai Aktif):*\n' +
+        '• ✅ Diterima: *{jml_diterima}*\n' +
+        '• 🟡 Menunggu Verifikasi: *{jml_menunggu}*\n' +
+        '• ⚠️ Ditolak / Revisi: *{jml_ditolak}*\n' +
+        '• ⏳ Belum Masuk: *{jml_belum}*\n' +
+        '• Progres Masuk: *{persen_sudah}%*\n\n' +
+        '⏳ *BELUM MASUK ({jml_belum}):*\n{rincian_belum}\n\n' +
+        '⚠️ *DITOLAK / PERLU REVISI ({jml_ditolak}):*\n{rincian_ditolak}\n\n' +
+        '🟡 *MENUNGGU VERIFIKASI ({jml_menunggu}):*\n{rincian_menunggu}\n\n' +
+        '✅ *DITERIMA ({jml_diterima}):*\n{rincian_diterima}\n\n' +
+        'Silakan segera melengkapi laporan di {link_aplikasi}\n' +
+        '_Lajnah Dai DPP WI · {nama_aplikasi}_',
+      preOpen: {
+        enabled: true,
+        hoursBeforeOpen: 6,
+        manualSendHour: '18:00',
+        groupDelayMinutes: 5,
+        messageStepDelaySec: 8,
+        sendFormatLaporan: true,
+        templateFormatLaporan:
+          '🌍 *LAPORAN KINERJA DAI BULAN {bulan_kapital}*\n' +
+          '⬇️⬇️⬇️⬇️⬇️⬇️⬇️\n\n' +
+          'Diisi pada hari {hari_tanggal_contoh}\n\n' +
+          '*NAMA:* AHMAD BIN MUHAMMAD\n' +
+          '*TEMPAT TUGAS:* DPD WI Makassar\n' +
+          '*AMANAH:* Ketua/Sekretaris/Dai/Musyrif DPD/DPW/Ponpes dll\n\n' +
+          '🔰🔰🔰🔰🔰🔰🔰🔰🔰🔰\n\n' +
+          '*KARYA UNGGULAN*\n' +
+          '_(Akumulasi dari September 2026 - sekarang)_\n' +
+          '• JUMLAH BINAAN YANG MENJADI PENGAJAR AL-QUR\'AN : \n' +
+          '• JUMLAH BINAAN YANG DILIBATKAN DALAM KEPANITIAAN/KEPENGURUSAN DAKWAH : \n' +
+          '• JUMLAH BINAAN YANG DIPROSES MENJADI PRA MURABBI/MURABBI : \n' +
+          '• JUMLAH BINAAN YANG MENDAFTAR SEBAGAI CAMABA IAI STIBA MAKASSAR : \n' +
+          '• JUMLAH BINAAN YANG MENDAFTAR SEBAGAI CAMABA SEKOLAH DAI (TADRIB DU\'AT) : \n\n' +
+          '🔰🔰🔰🔰🔰🔰🔰🔰🔰🔰\n' +
+          '*KINERJA DAI*\n\n' +
+          '*STAF KANTOR*\n' +
+          '• TOTAL WAKTU BERKANTOR SELAMA SEBULAN : .... Jam\n' +
+          '• SHARING BERSAMA DAI : .... orang\n\n' +
+          '*HALAKAH TARBIAH*\n' +
+          '• JUMLAH HALAKAH TARBIAH : \n' +
+          '• TOTAL MUTARABBI : \n' +
+          '• MUTARABBI YG AKTIF : \n\n' +
+          '*HALAKAH QURAN*\n' +
+          '_(Dirosa & Tahsin, Tidak termasuk TK/TPA)_\n' +
+          '• JUMLAH HALAKAH QURAN : \n' +
+          '• JUMLAH PESERTA : \n' +
+          '• JUMLAH PESERTA YG AKTIF : \n\n' +
+          '*DAKWAH UMUM*\n' +
+          '• KHOTBAH JUMAT : .... kali\n' +
+          '• TAKLIM : .... kali _(Tidak termasuk mengajar di sekolah)_\n' +
+          '• SILATURAHMI YANG DILAKUKAN : ....\n' +
+          '• JUMLAH SILATURAHMI KE PIHAK INTERNAL : ....\n' +
+          '• JUMLAH SILATURAHMI KE PIHAK EKSTERNAL : ....\n\n' +
+          '*LAIN-LAIN*\n' +
+          '• AKTIVITAS LAINNYA : ....\n' +
+          '• KESAN, TANTANGAN, KENDALA, PELUANG : ....\n\n' +
+          '🔰🔰🔰🔰🔰🔰🔰🔰🔰🔰\n' +
+          '*KEBERADAAN DAI DI TEMPAT TUGAS*\n' +
+          '• Pernah/tidak pernah meninggalkan tempat tugas : \n' +
+          '• Keperluan (jika pernah) : \n' +
+          '• Jumlah hari (jika pernah) : .... hari\n\n' +
+          '🔰🔰🔰🔰🔰🔰🔰🔰🔰🔰\n' +
+          '*KEAKTIFAN TARBIAH DAI* _(selaku mutarabbi)_\n' +
+          '• MARHALAH : \n' +
+          '• NAMA MURABBI : \n' +
+          '• JUMLAH KETIDAKHADIRAN TARBIAH : .... kali\n' +
+          '• ALASAN TIDAK MENGIKUTI TARBIAH : _(Jika tidak ikut tarbiyah)_\n\n' +
+          '🔰🔰🔰🔰🔰🔰🔰🔰🔰🔰\n' +
+          '*DOKUMENTASI*\n' +
+          '• DOKUMENTASI AKTIVITAS DAI _(Tarbiyah, Dirosa, Tahsin, Taklim, Silaturahmi, dll)_\n\n' +
+          '*FORMAT LAPORAN DAI VIA WA* ⬆️⬆️',
+        sendFormatPersetujuan: true,
+        templateFormatPersetujuan:
+          '*FORMAT PERSETUJUAN OLEH PIMPINAN TEMPAT TUGAS* ⬇️⬇️\n\n' +
+          '🌍 *PERSETUJUAN PIMPINAN TEMPAT TUGAS*\n\n' +
+          'Hari ini, *{hari_tanggal_contoh}*\n\n' +
+          'Saya, *Fulan bin Fulan* selaku *Ketua DPD Wahdah Islamiyah Makassar* telah membaca dengan seksama dan menyetujui laporan dai atas nama *Fulan bin Fulan*.\n\n' +
+          'Dengan catatan sebagai berikut:\n' +
+          '1. .....\n' +
+          '2. .....\n' +
+          '3. .....\n\n' +
+          '_Jazakumullahu khairan_',
+        sendArahanUmum: true,
+        templateArahanUmum:
+          '> *PENGISIAN LAPORAN KINERJA DAI UTUSAN WAHDAH ISLAMIYAH*\n\n' +
+          '*LAPORAN, KARYA UNGGULAN, PERIZINAN DAN HAL PENTING LAINNYA DAPAT DIAKSES PADA LINK BERIKUT*\n' +
+          '{link_aplikasi}\n\n' +
+          '• Pengisian laporan hanya dibuka pada tanggal {tgl_buka}–{tgl_tutup} setiap bulan\n' +
+          '• Tidak ada tambahan waktu pengisian laporan\n' +
+          '• Jika terdapat kendala, maka segera hubungi Lajnah Dai DPP WI\n\n' +
+          '🙏🏻\n' +
+          '*Lajnah Dai DPP WI*'
+      },
+      countdown: {
+        enabled: true,
+        openDay: 1,
+        openTime: '00:00',
+        closeDay: 5,
+        closeTime: '23:59',
+        groupDelayMinutes: 2,
+        enableOpenNotif: true,
+        templateOpen:
+          '🟢 *[DIBUKA · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n' +
+          'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+          'Alhamdulillah, pengisian *Laporan Kinerja Dai* periode *{bulan}* telah resmi *DIBUKA* mulai hari ini tanggal {tgl_buka} pukul 00:00 WITA hingga tanggal {tgl_tutup} pukul 23:59:59 WITA.\n\n' +
+          '⏳ Sisa waktu pengisian: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n\n' +
+          'Silakan segera input laporan melalui portal SAPADAI:\n' +
+          '{link_aplikasi}\n\n' +
+          '_Jazakumullahu khairan · Lajnah Dai DPP WI_',
+        enableDailyCountdown: true,
+        dailySendHours: ['08:00'],
+        enableLastDayInterval: true,
+        lastDayIntervalHours: 6,
+        lastDaySendHours: ['00:00', '06:00', '12:00', '18:00'],
+        templateCountdown:
+          '⏰ *[PENGINGAT WAKTU · LAPORAN KINERJA {bulan_kapital}]*\n' +
+          'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+          'Mengingatkan kembali kepada seluruh Dai/Daiyah di *{nama_grup}* bahwa batas akhir pengisian *Laporan Kinerja* periode *{bulan}* tersisa:\n\n' +
+          '⏳ *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n' +
+          '_(Ditutup otomatis pada tanggal {tgl_tutup} pukul 23:59:59 WITA)_\n\n' +
+          'Bagi yang belum mengisi atau laporannya masih perlu revisi, mohon segera melengkapi melalui:\n' +
+          '{link_aplikasi}\n\n' +
+          '_Lajnah Dai DPP WI · {nama_aplikasi}_',
+        enableCloseNotif: true,
+        templateClose:
+          '🔒 *[DITUTUP · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n' +
+          'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+          'Waktu pengisian *Laporan Kinerja Dai* periode *{bulan}* telah resmi *DITUTUP* pada tanggal {tgl_tutup} pukul 23:59:59 WITA.\n\n' +
+          'Jazakumullahu khairan kepada seluruh Dai/Daiyah yang telah menunaikan pelaporan tepat waktu. Semoga Allah memberkahi setiap amal dakwah kita.\n\n' +
+          '_Lajnah Dai DPP WI · {nama_aplikasi}_'
+      },
+      personal: {
+        enabled: true,
+        sendEmail: true,
+        sendApp: true,
+        sendWaJapri: false,
+        onlyNotSubmittedOrRejected: true,
+        followCountdownSchedule: true,
+        includeOpenNotif: true,
+        subjectTemplate: 'Pengingat Laporan Kinerja {bulan} — Sisa {sisa_hari} Hari {sisa_jam} Jam ({status_laporan})',
+        messageTemplate:
+          'Assalamualaikum warahmatullahi wabarakatuh,\n' +
+          'Yth. *{nama_dai}* ({id_dai}),\n\n' +
+          'Kami mengingatkan bahwa *Laporan Kinerja* Anda untuk periode *{bulan}* tercatat masih berstatus *{status_laporan}*.\n\n' +
+          '⏳ Sisa waktu pengisian laporan: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n' +
+          '_(Batas akhir tanggal {tgl_tutup} pukul 23:59:59 WITA)_\n\n' +
+          'Mohon berkenan segera mengisi dan mengirimkan laporan melalui portal SAPADAI:\n' +
+          '{link_aplikasi}\n\n' +
+          'Jazakumullahu khairan atas amanah dan kerja samanya.\n' +
+          '_Lajnah Dai DPP WI · {nama_aplikasi}_',
+        rejectedMessageTemplate:
+          'Assalamualaikum warahmatullahi wabarakatuh,\n' +
+          'Yth. *{nama_dai}* ({id_dai}),\n\n' +
+          'Laporan Kinerja Anda untuk periode *{bulan}* berstatus *DITOLAK / PERLU REVISI*.\n' +
+          '📝 Catatan Verifikator: _{catatan_tolak}_\n\n' +
+          '⏳ Sisa waktu perbaikan sebelum penutupan: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n' +
+          '_(Batas akhir tanggal {tgl_tutup} pukul 23:59:59 WITA)_\n\n' +
+          'Mohon segera memperbaiki dan mengirim ulang laporan melalui portal SAPADAI:\n' +
+          '{link_aplikasi}\n\n' +
+          'Jazakumullahu khairan.\n' +
+          '_Lajnah Dai DPP WI · {nama_aplikasi}_'
+      },
       lastSentLog: {}
     },
     updatedAt: '',
     updatedBy: ''
   };
+}
+
+function sanitizeHourList_(arr, fallback) {
+  var list = Array.isArray(arr)
+    ? arr.map(function(h) { return String(h || '').trim(); }).filter(function(h) { return /^\d{2}:\d{2}$/.test(h); })
+    : [];
+  if (list.length === 0) return fallback.slice();
+  var uniq = [];
+  list.forEach(function(h) { if (uniq.indexOf(h) === -1) uniq.push(h); });
+  return uniq.sort();
 }
 
 function mergeWaNotifConfig_(raw) {
@@ -14924,11 +15096,9 @@ function mergeWaNotifConfig_(raw) {
   });
   merged.events = evMerged;
 
+  var defRem = def.kinerjaReminder;
   var rawRem = (raw.kinerjaReminder && typeof raw.kinerjaReminder === 'object') ? raw.kinerjaReminder : {};
-  var cleanHours = Array.isArray(rawRem.sendHours)
-    ? rawRem.sendHours.map(function(h) { return String(h || '').trim(); }).filter(function(h) { return /^\d{2}:\d{2}$/.test(h); })
-    : def.kinerjaReminder.sendHours;
-  if (cleanHours.length === 0) cleanHours = ['08:00'];
+  var cleanHours = sanitizeHourList_(rawRem.sendHours, defRem.sendHours);
 
   var cleanGroups = Array.isArray(rawRem.targetGroups)
     ? rawRem.targetGroups
@@ -14945,22 +15115,83 @@ function mergeWaNotifConfig_(raw) {
         })
     : [];
 
+  var rPre = (rawRem.preOpen && typeof rawRem.preOpen === 'object') ? rawRem.preOpen : {};
+  var dPre = defRem.preOpen;
+  var rCd = (rawRem.countdown && typeof rawRem.countdown === 'object') ? rawRem.countdown : {};
+  var dCd = defRem.countdown;
+  var rPer = (rawRem.personal && typeof rawRem.personal === 'object') ? rawRem.personal : {};
+  var dPer = defRem.personal;
+
+  var startD = Math.max(1, Math.min(28, Number(rawRem.startDay) || 1));
+  var endD = Math.max(1, Math.min(31, Number(rawRem.endDay) || 5));
+  if (endD < startD) endD = startD;
+
+  var openD = Math.max(1, Math.min(28, Number(rCd.openDay !== undefined ? rCd.openDay : startD) || 1));
+  var closeD = Math.max(1, Math.min(31, Number(rCd.closeDay !== undefined ? rCd.closeDay : endD) || 5));
+  if (closeD < openD) closeD = openD;
+
   merged.kinerjaReminder = {
     enabled: Boolean(rawRem.enabled),
-    startDay: Math.max(1, Math.min(31, Number(rawRem.startDay) || 1)),
-    endDay: Math.max(1, Math.min(31, Number(rawRem.endDay) || 5)),
+    startDay: startD,
+    endDay: endD,
     sendHours: cleanHours,
     targetPeriodMode: rawRem.targetPeriodMode === 'current_month' ? 'current_month' : 'prev_month',
     targetGroups: cleanGroups,
+    dailyRecapEnabled: rawRem.dailyRecapEnabled !== undefined ? Boolean(rawRem.dailyRecapEnabled) : true,
+    dailyRecapGroupDelayMinutes: Math.max(0, Math.min(60, Number(rawRem.dailyRecapGroupDelayMinutes !== undefined ? rawRem.dailyRecapGroupDelayMinutes : 2))),
     includeSubmittedNames: rawRem.includeSubmittedNames !== undefined ? Boolean(rawRem.includeSubmittedNames) : true,
+    includeApprovedNames: rawRem.includeApprovedNames !== undefined ? Boolean(rawRem.includeApprovedNames) : (rawRem.includeSubmittedNames !== undefined ? Boolean(rawRem.includeSubmittedNames) : true),
+    includePendingNames: rawRem.includePendingNames !== undefined ? Boolean(rawRem.includePendingNames) : true,
     includeNotSubmittedNames: rawRem.includeNotSubmittedNames !== undefined ? Boolean(rawRem.includeNotSubmittedNames) : true,
     includeRejectedNames: rawRem.includeRejectedNames !== undefined ? Boolean(rawRem.includeRejectedNames) : true,
-    template: String(rawRem.template || def.kinerjaReminder.template),
+    groupByProvinceCode: rawRem.groupByProvinceCode !== undefined ? Boolean(rawRem.groupByProvinceCode) : true,
+    appShortLink: String(rawRem.appShortLink || defRem.appShortLink).trim(),
+    template: String(rawRem.template || defRem.template),
+    preOpen: {
+      enabled: rPre.enabled !== undefined ? Boolean(rPre.enabled) : dPre.enabled,
+      hoursBeforeOpen: Math.max(1, Math.min(48, Number(rPre.hoursBeforeOpen !== undefined ? rPre.hoursBeforeOpen : dPre.hoursBeforeOpen) || 6)),
+      manualSendHour: String(rPre.manualSendHour !== undefined ? rPre.manualSendHour : dPre.manualSendHour).trim(),
+      groupDelayMinutes: Math.max(0, Math.min(60, Number(rPre.groupDelayMinutes !== undefined ? rPre.groupDelayMinutes : dPre.groupDelayMinutes))),
+      messageStepDelaySec: Math.max(2, Math.min(120, Number(rPre.messageStepDelaySec !== undefined ? rPre.messageStepDelaySec : dPre.messageStepDelaySec) || 8)),
+      sendFormatLaporan: rPre.sendFormatLaporan !== undefined ? Boolean(rPre.sendFormatLaporan) : true,
+      templateFormatLaporan: String(rPre.templateFormatLaporan || dPre.templateFormatLaporan),
+      sendFormatPersetujuan: rPre.sendFormatPersetujuan !== undefined ? Boolean(rPre.sendFormatPersetujuan) : true,
+      templateFormatPersetujuan: String(rPre.templateFormatPersetujuan || dPre.templateFormatPersetujuan),
+      sendArahanUmum: rPre.sendArahanUmum !== undefined ? Boolean(rPre.sendArahanUmum) : true,
+      templateArahanUmum: String(rPre.templateArahanUmum || dPre.templateArahanUmum)
+    },
+    countdown: {
+      enabled: rCd.enabled !== undefined ? Boolean(rCd.enabled) : dCd.enabled,
+      openDay: openD,
+      openTime: /^\d{2}:\d{2}$/.test(String(rCd.openTime || '').trim()) ? String(rCd.openTime).trim() : dCd.openTime,
+      closeDay: closeD,
+      closeTime: /^\d{2}:\d{2}$/.test(String(rCd.closeTime || '').trim()) ? String(rCd.closeTime).trim() : dCd.closeTime,
+      groupDelayMinutes: Math.max(0, Math.min(60, Number(rCd.groupDelayMinutes !== undefined ? rCd.groupDelayMinutes : dCd.groupDelayMinutes))),
+      enableOpenNotif: rCd.enableOpenNotif !== undefined ? Boolean(rCd.enableOpenNotif) : true,
+      templateOpen: String(rCd.templateOpen || dCd.templateOpen),
+      enableDailyCountdown: rCd.enableDailyCountdown !== undefined ? Boolean(rCd.enableDailyCountdown) : true,
+      dailySendHours: sanitizeHourList_(rCd.dailySendHours, dCd.dailySendHours),
+      enableLastDayInterval: rCd.enableLastDayInterval !== undefined ? Boolean(rCd.enableLastDayInterval) : true,
+      lastDayIntervalHours: Math.max(1, Math.min(12, Number(rCd.lastDayIntervalHours !== undefined ? rCd.lastDayIntervalHours : dCd.lastDayIntervalHours) || 6)),
+      lastDaySendHours: sanitizeHourList_(rCd.lastDaySendHours, dCd.lastDaySendHours),
+      templateCountdown: String(rCd.templateCountdown || dCd.templateCountdown),
+      enableCloseNotif: rCd.enableCloseNotif !== undefined ? Boolean(rCd.enableCloseNotif) : true,
+      templateClose: String(rCd.templateClose || dCd.templateClose)
+    },
+    personal: {
+      enabled: rPer.enabled !== undefined ? Boolean(rPer.enabled) : dPer.enabled,
+      sendEmail: rPer.sendEmail !== undefined ? Boolean(rPer.sendEmail) : true,
+      sendApp: rPer.sendApp !== undefined ? Boolean(rPer.sendApp) : true,
+      sendWaJapri: rPer.sendWaJapri === true,
+      onlyNotSubmittedOrRejected: rPer.onlyNotSubmittedOrRejected !== undefined ? Boolean(rPer.onlyNotSubmittedOrRejected) : true,
+      followCountdownSchedule: rPer.followCountdownSchedule !== undefined ? Boolean(rPer.followCountdownSchedule) : true,
+      includeOpenNotif: rPer.includeOpenNotif !== undefined ? Boolean(rPer.includeOpenNotif) : true,
+      subjectTemplate: String(rPer.subjectTemplate || dPer.subjectTemplate),
+      messageTemplate: String(rPer.messageTemplate || dPer.messageTemplate),
+      rejectedMessageTemplate: String(rPer.rejectedMessageTemplate || dPer.rejectedMessageTemplate)
+    },
     lastSentLog: (rawRem.lastSentLog && typeof rawRem.lastSentLog === 'object') ? rawRem.lastSentLog : {}
   };
-  if (merged.kinerjaReminder.endDay < merged.kinerjaReminder.startDay) {
-    merged.kinerjaReminder.endDay = merged.kinerjaReminder.startDay;
-  }
   return merged;
 }
 
@@ -15545,9 +15776,15 @@ function enqueueRawWaMessages_(items, meta) {
       var tgt = String(it.targetJidOrPhone || '').trim();
       if (!tgt) return;
 
+      var itemEventKey = String(it.eventKey || curEventKey || 'manual').trim();
+      var itemDaiId = String(it.daiId !== undefined ? it.daiId : curDaiId).trim().toUpperCase();
+      var itemDaiName = String(it.daiName !== undefined ? it.daiName : (meta.daiName || ''));
+
       // Jika sudah ada antrean QUEUED yang belum terkirim untuk event + tujuan + dai yang sama,
       // perbarui pesan pada antrean tersebut agar tidak menumpuk spam berulang tiap menit
-      var dedupeKey = (curEventKey && tgt && curDaiId && curDaiId !== '-') ? (curEventKey + '|' + tgt + '|' + curDaiId) : '';
+      var dedupeKey = (!meta.skipDedupe && itemEventKey && tgt && itemDaiId && itemDaiId !== '-')
+        ? (itemEventKey + '|' + tgt + '|' + itemDaiId)
+        : '';
       if (dedupeKey && pendingRowByDedupeKey[dedupeKey]) {
         var existRowNum = pendingRowByDedupeKey[dedupeKey];
         if (hm.map.message !== undefined) {
@@ -15560,37 +15797,44 @@ function enqueueRawWaMessages_(items, meta) {
           sh.getRange(existRowNum, hm.map.actorName + 1).setValue(String(meta.actorName || ''));
         }
         if (hm.map.daiName !== undefined) {
-          sh.getRange(existRowNum, hm.map.daiName + 1).setValue(String(meta.daiName || ''));
+          sh.getRange(existRowNum, hm.map.daiName + 1).setValue(itemDaiName);
         }
         return;
       }
 
       var slotMs = nowMs;
-      // 1. Jika 1 orang yang sama menginput berulang -> terapkan jeda per orang (mis. 1 menit)
-      var prevSame = Math.max(lastPerTargetMs[tgt] || 0, (curDaiId && curDaiId !== '-') ? (lastPerDaiMs[curDaiId] || 0) : 0);
-      if (prevSame > 0 && (nowMs - prevSame) < sameDelayMs) {
-        slotMs = Math.max(slotMs, prevSame + sameDelayMs);
-      }
-      // 2. Jika ada antrean dari dai berbeda (akses bersamaan) -> terapkan jeda antar dai (mis. 2 menit)
-      if (lastGlobalMs > 0) {
-        var isDiffUser = curDaiId && lastGlobalDai && curDaiId !== lastGlobalDai && curDaiId !== '-';
-        var gapMs = isDiffUser ? crossDelayMs : (idx > 0 ? 2000 : sameDelayMs);
-        if (slotMs < lastGlobalMs + gapMs && (lastGlobalMs + gapMs) > nowMs) {
-          // Untuk pasangan 1 event (Grup Admin + Dai) beri jeda singkat 2 detik saja agar keduanya langsung terkirim
-          if (idx > 0 && meta.sameEventPair !== false) {
-            slotMs = Math.max(slotMs, lastGlobalMs + 2000);
-          } else {
-            slotMs = Math.max(slotMs, lastGlobalMs + gapMs);
+      if (Number(it.fixedScheduledAtMs) > 0) {
+        // Jadwal eksplisit (mis. delay 5 menit antar grup untuk Reminder Laporan Kinerja)
+        slotMs = Number(it.fixedScheduledAtMs);
+      } else {
+        // 1. Jika 1 orang yang sama menginput berulang -> terapkan jeda per orang (mis. 1 menit)
+        var prevSame = Math.max(lastPerTargetMs[tgt] || 0, (itemDaiId && itemDaiId !== '-') ? (lastPerDaiMs[itemDaiId] || 0) : 0);
+        if (prevSame > 0 && (nowMs - prevSame) < sameDelayMs) {
+          slotMs = Math.max(slotMs, prevSame + sameDelayMs);
+        }
+        // 2. Jika ada antrean dari dai berbeda (akses bersamaan) -> terapkan jeda antar dai (mis. 2 menit)
+        if (lastGlobalMs > 0) {
+          var isDiffUser = itemDaiId && lastGlobalDai && itemDaiId !== lastGlobalDai && itemDaiId !== '-';
+          var gapMs = isDiffUser ? crossDelayMs : (idx > 0 ? 2000 : sameDelayMs);
+          if (slotMs < lastGlobalMs + gapMs && (lastGlobalMs + gapMs) > nowMs) {
+            // Untuk pasangan 1 event (Grup Admin + Dai) beri jeda singkat 2 detik saja agar keduanya langsung terkirim
+            if (idx > 0 && meta.sameEventPair !== false) {
+              slotMs = Math.max(slotMs, lastGlobalMs + 2000);
+            } else {
+              slotMs = Math.max(slotMs, lastGlobalMs + gapMs);
+            }
           }
         }
       }
 
-      var id = 'WNQ-' + nowMs + '-' + Math.floor(100 + Math.random() * 900);
+      var id = 'WNQ-' + nowMs + '-' + idx + '-' + Math.floor(100 + Math.random() * 900);
       ids.push(id);
-      lastGlobalMs = slotMs;
-      lastGlobalDai = curDaiId;
-      lastPerTargetMs[tgt] = slotMs;
-      if (curDaiId && curDaiId !== '-') lastPerDaiMs[curDaiId] = slotMs;
+      if (!Number(it.fixedScheduledAtMs)) {
+        lastGlobalMs = slotMs;
+        lastGlobalDai = itemDaiId;
+      }
+      lastPerTargetMs[tgt] = Math.max(lastPerTargetMs[tgt] || 0, slotMs);
+      if (itemDaiId && itemDaiId !== '-') lastPerDaiMs[itemDaiId] = Math.max(lastPerDaiMs[itemDaiId] || 0, slotMs);
 
       var rowObj = {
         id: id,
@@ -15599,14 +15843,14 @@ function enqueueRawWaMessages_(items, meta) {
         scheduledAtMs: slotMs,
         sentAt: '',
         status: 'QUEUED',
-        eventKey: curEventKey,
+        eventKey: itemEventKey,
         targetType: String(it.targetType || 'dai'),
         targetJidOrPhone: tgt,
         targetName: String(it.targetName || tgt),
         actorId: String(meta.actorId || ''),
         actorName: String(meta.actorName || ''),
-        daiId: String(meta.daiId || ''),
-        daiName: String(meta.daiName || ''),
+        daiId: itemDaiId,
+        daiName: itemDaiName,
         message: String(it.message || ''),
         attempts: 0,
         lastError: ''
@@ -15704,7 +15948,7 @@ function processWaNotifQueue_(options) {
         if (hm.map.attempts !== undefined) sh.getRange(sheetRowIdx, hm.map.attempts + 1).setValue(attempts);
         if (hm.map.lastError !== undefined) sh.getRange(sheetRowIdx, hm.map.lastError + 1).setValue('');
       } else {
-        var errText = String((sendRes && sendRes.error) || 'Gagal kirim Wapisender').slice(0, 240);
+        var errText = String((sendRes && sendRes.error) || 'Gagal kirim WAGate').slice(0, 240);
         if (attempts >= 3) {
           failed++;
           if (hm.map.status !== undefined) sh.getRange(sheetRowIdx, hm.map.status + 1).setValue('FAILED');
@@ -16175,192 +16419,565 @@ function normalizeBulanCompare_(s) {
   return String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
 }
 
+var PROVINCE_CODE_TABLE_ = [
+  { code: 11, name: 'Aceh', aliases: ['aceh', 'nad', 'nanggroe aceh darussalam'] },
+  { code: 12, name: 'Sumatera Utara', aliases: ['sumatera utara', 'sumut'] },
+  { code: 13, name: 'Sumatera Barat', aliases: ['sumatera barat', 'sumbar'] },
+  { code: 14, name: 'Riau', aliases: ['riau'] },
+  { code: 15, name: 'Jambi', aliases: ['jambi'] },
+  { code: 16, name: 'Sumatera Selatan', aliases: ['sumatera selatan', 'sumsel'] },
+  { code: 17, name: 'Bengkulu', aliases: ['bengkulu'] },
+  { code: 18, name: 'Lampung', aliases: ['lampung'] },
+  { code: 19, name: 'Kepulauan Bangka Belitung', aliases: ['kepulauan bangka belitung', 'bangka belitung', 'babel', 'kep. bangka belitung'] },
+  { code: 21, name: 'Kepulauan Riau', aliases: ['kepulauan riau', 'kepri', 'kep. riau'] },
+  { code: 31, name: 'DKI Jakarta', aliases: ['dki jakarta', 'jakarta', 'daerah khusus ibukota jakarta'] },
+  { code: 32, name: 'Jawa Barat', aliases: ['jawa barat', 'jabar'] },
+  { code: 33, name: 'Jawa Tengah', aliases: ['jawa tengah', 'jateng'] },
+  { code: 34, name: 'DI Yogyakarta', aliases: ['di yogyakarta', 'diy', 'yogyakarta', 'daerah istimewa yogyakarta', 'jogja'] },
+  { code: 35, name: 'Jawa Timur', aliases: ['jawa timur', 'jatim'] },
+  { code: 36, name: 'Banten', aliases: ['banten'] },
+  { code: 51, name: 'Bali', aliases: ['bali'] },
+  { code: 52, name: 'Nusa Tenggara Barat', aliases: ['nusa tenggara barat', 'ntb'] },
+  { code: 53, name: 'Nusa Tenggara Timur', aliases: ['nusa tenggara timur', 'ntt'] },
+  { code: 61, name: 'Kalimantan Barat', aliases: ['kalimantan barat', 'kalbar'] },
+  { code: 62, name: 'Kalimantan Tengah', aliases: ['kalimantan tengah', 'kalteng'] },
+  { code: 63, name: 'Kalimantan Selatan', aliases: ['kalimantan selatan', 'kalsel'] },
+  { code: 64, name: 'Kalimantan Timur', aliases: ['kalimantan timur', 'kaltim'] },
+  { code: 65, name: 'Kalimantan Utara', aliases: ['kalimantan utara', 'kaltara'] },
+  { code: 71, name: 'Sulawesi Utara', aliases: ['sulawesi utara', 'sulut'] },
+  { code: 72, name: 'Sulawesi Tengah', aliases: ['sulawesi tengah', 'sulteng'] },
+  { code: 73, name: 'Sulawesi Selatan', aliases: ['sulawesi selatan', 'sulsel'] },
+  { code: 74, name: 'Sulawesi Tenggara', aliases: ['sulawesi tenggara', 'sultra'] },
+  { code: 75, name: 'Gorontalo', aliases: ['gorontalo'] },
+  { code: 76, name: 'Sulawesi Barat', aliases: ['sulawesi barat', 'sulbar'] },
+  { code: 81, name: 'Maluku', aliases: ['maluku'] },
+  { code: 82, name: 'Maluku Utara', aliases: ['maluku utara', 'malut'] },
+  { code: 91, name: 'Papua', aliases: ['papua'] },
+  { code: 92, name: 'Papua Barat', aliases: ['papua barat'] },
+  { code: 93, name: 'Papua Selatan', aliases: ['papua selatan'] },
+  { code: 94, name: 'Papua Tengah', aliases: ['papua tengah'] },
+  { code: 95, name: 'Papua Pegunungan', aliases: ['papua pegunungan'] },
+  { code: 96, name: 'Papua Barat Daya', aliases: ['papua barat daya'] }
+];
+
+var WA_DAY_NAMES_ID_ = ['Ahad', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+
+function resolveProvinceCodeAndName_(provinsiRaw, kodeWilayahRaw) {
+  var rawProv = String(provinsiRaw || '').trim();
+  var digits = String(kodeWilayahRaw || '').replace(/\D/g, '');
+  if (digits.length >= 2) {
+    var code2 = Number(digits.slice(0, 2));
+    for (var i = 0; i < PROVINCE_CODE_TABLE_.length; i++) {
+      if (PROVINCE_CODE_TABLE_[i].code === code2) {
+        return { code: code2, name: PROVINCE_CODE_TABLE_[i].name };
+      }
+    }
+  }
+  var norm = rawProv
+    .toLowerCase()
+    .replace(/^prov(insi)?\.?\s*/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (norm) {
+    // Exact alias match first (mencegah "Papua Barat Daya" tertukar dengan "Papua")
+    for (var j = 0; j < PROVINCE_CODE_TABLE_.length; j++) {
+      var p = PROVINCE_CODE_TABLE_[j];
+      for (var a = 0; a < p.aliases.length; a++) {
+        if (norm === p.aliases[a]) {
+          return { code: p.code, name: p.name };
+        }
+      }
+    }
+    // Longest substring match fallback
+    var best = null;
+    for (var k = 0; k < PROVINCE_CODE_TABLE_.length; k++) {
+      var p2 = PROVINCE_CODE_TABLE_[k];
+      for (var a2 = 0; a2 < p2.aliases.length; a2++) {
+        var al = p2.aliases[a2];
+        if (al.length >= 4 && norm.indexOf(al) !== -1) {
+          if (!best || al.length > best.len) best = { code: p2.code, name: p2.name, len: al.length };
+        }
+      }
+    }
+    if (best) return { code: best.code, name: best.name };
+    return { code: 998, name: rawProv };
+  }
+  return { code: 999, name: 'Belum Diisi Provinsi' };
+}
+
+function formatDaiListByProvince_(daiItems, groupByProvince, enabledFlag, emptyText) {
+  if (!enabledFlag) return '_(disembunyikan)_';
+  if (!Array.isArray(daiItems) || daiItems.length === 0) return emptyText;
+  var sorted = daiItems.slice().sort(function(a, b) {
+    return String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' });
+  });
+  if (!groupByProvince) {
+    return sorted.map(function(d, idx) { return (idx + 1) + '. ' + d.nama; }).join('\n');
+  }
+  var byProv = {};
+  sorted.forEach(function(d) {
+    var code = Number(d.provCode || 999);
+    var pName = String(d.provName || 'Belum Diisi Provinsi');
+    var key = String(code) + '|' + pName;
+    if (!byProv[key]) byProv[key] = { code: code, name: pName, items: [] };
+    byProv[key].items.push(d);
+  });
+  var groups = Object.keys(byProv).map(function(k) { return byProv[k]; });
+  groups.sort(function(a, b) {
+    if (a.code !== b.code) return a.code - b.code;
+    return a.name.localeCompare(b.name, 'id', { sensitivity: 'base' });
+  });
+  return groups.map(function(g) {
+    var lines = g.items.map(function(d, idx) { return (idx + 1) + '. ' + d.nama; }).join('\n');
+    return '📍 *' + g.name + ' (' + g.items.length + ')*\n' + lines;
+  }).join('\n\n');
+}
+
+function resolvePreOpenHour_(rem) {
+  var pre = rem.preOpen || {};
+  var cd = rem.countdown || {};
+  var manual = String(pre.manualSendHour || '').trim();
+  if (/^\d{2}:\d{2}$/.test(manual)) return manual;
+  var openParts = String(cd.openTime || '00:00').split(':');
+  var openMin = (Number(openParts[0]) || 0) * 60 + (Number(openParts[1]) || 0);
+  var shiftMin = Math.max(1, Math.min(48, Number(pre.hoursBeforeOpen) || 6)) * 60;
+  var resMin = ((openMin - shiftMin) % 1440 + 1440) % 1440;
+  var hh = String(Math.floor(resMin / 60));
+  var mm = String(resMin % 60);
+  return (hh.length < 2 ? '0' + hh : hh) + ':' + (mm.length < 2 ? '0' + mm : mm);
+}
+
+function computeReminderCountdown_(rem, nowDate, bulanLabel) {
+  var cd = rem.countdown || {};
+  var openDay = Math.max(1, Math.min(28, Number(cd.openDay || rem.startDay || 1)));
+  var closeDay = Math.max(openDay, Math.min(31, Number(cd.closeDay || rem.endDay || 5)));
+  var openTime = /^\d{2}:\d{2}$/.test(String(cd.openTime || '')) ? String(cd.openTime) : '00:00';
+  var closeTime = /^\d{2}:\d{2}$/.test(String(cd.closeTime || '')) ? String(cd.closeTime) : '23:59';
+
+  var wYear = Number(Utilities.formatDate(nowDate, 'Asia/Makassar', 'yyyy'));
+  var wMonth = Number(Utilities.formatDate(nowDate, 'Asia/Makassar', 'MM')); // 1..12
+  var wDay = Number(Utilities.formatDate(nowDate, 'Asia/Makassar', 'd'));
+
+  var cParts = closeTime.split(':');
+  var cH = Number(cParts[0]) || 23;
+  var cM = Number(cParts[1]) || 59;
+
+  // Hitung target penutupan dalam WITA (UTC+8):
+  // Jika hari ini <= closeDay -> tutup bulan berjalan; jika > closeDay -> tutup bulan berikutnya
+  var targetYear = wYear;
+  var targetMonth = wMonth;
+  if (wDay > closeDay) {
+    targetMonth += 1;
+    if (targetMonth > 12) { targetMonth = 1; targetYear += 1; }
+  }
+  var maxDayInTarget = new Date(targetYear, targetMonth, 0).getDate();
+  var effCloseDay = Math.min(closeDay, maxDayInTarget);
+  var deadlineUtcMs = Date.UTC(targetYear, targetMonth - 1, effCloseDay, cH, cM, 59) - (8 * 3600000);
+  var diffMs = Math.max(0, deadlineUtcMs - nowDate.getTime());
+  var totalMin = Math.floor(diffMs / 60000);
+  var sisaHari = Math.floor(totalMin / 1440);
+  var sisaJam = Math.floor((totalMin % 1440) / 60);
+  var sisaMenit = totalMin % 60;
+  var sisaWaktuTeks = sisaHari + ' hari, ' + sisaJam + ' jam, ' + sisaMenit + ' menit';
+
+  // Hari & tanggal contoh pengisian: tgl buka di bulan pelaporan aktif (targetMonth)
+  var openDateObj = new Date(Date.UTC(targetYear, targetMonth - 1, Math.min(openDay, maxDayInTarget), 4, 0, 0)); // 12:00 WITA
+  var dayIdx = Number(Utilities.formatDate(openDateObj, 'Asia/Makassar', 'u')) % 7; // 1=Mon..7=Sun -> %7: 0=Sun..6=Sat
+  var hariTanggalContoh = WA_DAY_NAMES_ID_[dayIdx] + ', ' + Math.min(openDay, maxDayInTarget) + ' ' + WA_MONTH_NAMES_ID_[targetMonth - 1] + ' ' + targetYear;
+
+  var preOpenHour = resolvePreOpenHour_(rem);
+  var preOpenDayLabel = openDay === 1 ? 'H-1 (akhir bulan)' : ('Tgl ' + (openDay - 1));
+
+  return {
+    sisaHari: sisaHari,
+    sisaJam: sisaJam,
+    sisaMenit: sisaMenit,
+    sisaWaktuTeks: sisaWaktuTeks,
+    isWithinWindow: wDay >= openDay && wDay <= closeDay,
+    isClosed: diffMs === 0,
+    openDay: openDay,
+    openTime: openTime,
+    closeDay: closeDay,
+    closeTime: closeTime,
+    hariTanggalContoh: hariTanggalContoh,
+    jadwalPraBukaLabel: preOpenDayLabel + ' · ' + preOpenHour + ' WITA',
+    jadwalBukaLabel: 'Tgl ' + openDay + ' · ' + openTime + ' WITA',
+    jadwalTutupLabel: 'Tgl ' + closeDay + ' · ' + closeTime + ':59 WITA',
+    preOpenHour: preOpenHour
+  };
+}
+
+function collectKinerjaReminderContext_(payload) {
+  var cfg = (payload && payload.config) ? mergeWaNotifConfig_(payload.config) : (getWaNotifConfig_().config || getDefaultWaNotifConfig_());
+  var rem = cfg.kinerjaReminder;
+  var bulanLabel = resolveReminderTargetBulan_(rem.targetPeriodMode, payload && payload.bulan);
+  var bulanKapital = bulanLabel.toUpperCase();
+  var bulanKey = normalizeBulanCompare_(bulanLabel);
+  var appLink = String(rem.appShortLink || 'https://s.wahdah.or.id/sapadai').trim();
+
+  var ss = getSpreadsheet_();
+  var sdmSh = resolveSheet_(ss, 'SDM');
+  var penSh = resolveSheet_(ss, 'Penempatan');
+  var kelSh = resolveSheet_(ss, 'KelompokDai');
+  var lapSh = resolveSheet_(ss, 'Laporan');
+  var verSh = resolveSheet_(ss, 'Riwayat_Verifikasi');
+
+  var statusMap = {};
+  var unitMap = {};
+  var provMap = {};
+  var kodeWilMap = {};
+  if (penSh && penSh.getLastRow() >= 2) {
+    var pRows = penSh.getDataRange().getValues();
+    var pHm = getHeaderMap_(penSh);
+    var colPid = pHm.map.ID_Dai !== undefined ? pHm.map.ID_Dai : (pHm.map.id_dai !== undefined ? pHm.map.id_dai : -1);
+    var colProv = pHm.map.Provinsi !== undefined ? pHm.map.Provinsi : (pHm.map.provinsi !== undefined ? pHm.map.provinsi : -1);
+    var colKode = pHm.map.Kode_Wilayah !== undefined ? pHm.map.Kode_Wilayah : (pHm.map.kode_wilayah !== undefined ? pHm.map.kode_wilayah : -1);
+    for (var pi = 1; pi < pRows.length; pi++) {
+      var pid = colPid >= 0 ? String(pRows[pi][colPid] || '').trim().toUpperCase() : '';
+      if (!pid) continue;
+      if (pHm.map.Status !== undefined) statusMap[pid] = String(pRows[pi][pHm.map.Status] || '').trim();
+      if (pHm.map.Unit !== undefined) unitMap[pid] = String(pRows[pi][pHm.map.Unit] || '').trim();
+      if (colProv >= 0) provMap[pid] = String(pRows[pi][colProv] || '').trim();
+      if (colKode >= 0) kodeWilMap[pid] = String(pRows[pi][colKode] || '').trim();
+    }
+  }
+
+  var kelompokByDai = {};
+  if (kelSh && kelSh.getLastRow() >= 2) {
+    var kRows = kelSh.getDataRange().getValues();
+    var kHm = getHeaderMap_(kelSh);
+    for (var ki = 1; ki < kRows.length; ki++) {
+      var kName = kHm.map.namaKelompok !== undefined ? String(kRows[ki][kHm.map.namaKelompok] || '').trim() : '';
+      var mJson = kHm.map.memberIdsJson !== undefined ? String(kRows[ki][kHm.map.memberIdsJson] || '[]') : '[]';
+      try {
+        var mArr = JSON.parse(mJson);
+        if (Array.isArray(mArr)) {
+          mArr.forEach(function(mid) {
+            var uId = String(mid || '').trim().toUpperCase();
+            if (uId && kName) kelompokByDai[uId] = kName;
+          });
+        }
+      } catch (eKm) {}
+    }
+  }
+
+  var activeDaiList = [];
+  if (sdmSh && sdmSh.getLastRow() >= 2) {
+    var sRows = sdmSh.getDataRange().getValues();
+    var sHm = getHeaderMap_(sdmSh);
+    var colWa = sHm.map.whatsapp !== undefined ? sHm.map.whatsapp : (sHm.map.noWa !== undefined ? sHm.map.noWa : -1);
+    var colEmail = sHm.map.email !== undefined ? sHm.map.email : -1;
+    for (var si = 1; si < sRows.length; si++) {
+      var sr = sRows[si];
+      var sid = sHm.map.id !== undefined ? String(sr[sHm.map.id] || '').trim().toUpperCase() : '';
+      if (!sid) continue;
+      var roleStr = sHm.map.role !== undefined ? String(sr[sHm.map.role] || '').trim().toLowerCase() : '';
+      if (roleStr === 'super_admin' || roleStr === 'admin' || roleStr === 'admin_muslimah') continue;
+      var stAktif = (statusMap[sid] || 'Aktif').toLowerCase();
+      if (stAktif !== 'aktif') continue;
+      var nama = sHm.map.namaLengkap !== undefined ? String(sr[sHm.map.namaLengkap] || sid).trim() : sid;
+      var gender = sHm.map.gender !== undefined ? String(sr[sHm.map.gender] || 'L').trim().toUpperCase() : 'L';
+      var provInfo = resolveProvinceCodeAndName_(provMap[sid] || '', kodeWilMap[sid] || '');
+      activeDaiList.push({
+        id: sid,
+        nama: nama,
+        gender: gender === 'P' ? 'P' : 'L',
+        kelompok: kelompokByDai[sid] || '',
+        unit: unitMap[sid] || '',
+        provCode: provInfo.code,
+        provName: provInfo.name,
+        wa: colWa >= 0 ? normalizePhoneId_(sr[colWa]) : '',
+        email: colEmail >= 0 ? String(sr[colEmail] || '').trim() : ''
+      });
+    }
+  }
+  activeDaiList.sort(function(a, b) {
+    return a.nama.localeCompare(b.nama, 'id', { sensitivity: 'base' });
+  });
+
+  // 2. Cek siapa yang sudah kirim laporan di bulan target
+  var submittedSet = {};
+  if (lapSh && lapSh.getLastRow() >= 2) {
+    var lRows = lapSh.getDataRange().getValues();
+    var lHm = getHeaderMap_(lapSh);
+    var colId = lHm.map.id_pengguna !== undefined ? lHm.map.id_pengguna : (lHm.map.dai_id !== undefined ? lHm.map.dai_id : -1);
+    var colBln = lHm.map.bulan_laporan !== undefined ? lHm.map.bulan_laporan : -1;
+    if (colId >= 0 && colBln >= 0) {
+      for (var li = 1; li < lRows.length; li++) {
+        if (normalizeBulanCompare_(lRows[li][colBln]) === bulanKey) {
+          var lid = String(lRows[li][colId] || '').trim().toUpperCase();
+          if (lid) submittedSet[lid] = true;
+        }
+      }
+    }
+  }
+
+  // 3. Cek status verifikasi terakhir + catatan revisi per dai di bulan target
+  var latestVerStatus = {};
+  var latestVerNote = {};
+  if (verSh && verSh.getLastRow() >= 2) {
+    var vRows = verSh.getDataRange().getValues();
+    var vHm = getHeaderMap_(verSh);
+    var colNote = vHm.map.catatan !== undefined ? vHm.map.catatan : (vHm.map.keterangan !== undefined ? vHm.map.keterangan : -1);
+    if (vHm.map.id_dai !== undefined && vHm.map.bulan_laporan !== undefined && vHm.map.status !== undefined) {
+      for (var vi = 1; vi < vRows.length; vi++) {
+        if (normalizeBulanCompare_(vRows[vi][vHm.map.bulan_laporan]) === bulanKey) {
+          var vid = String(vRows[vi][vHm.map.id_dai] || '').trim().toUpperCase();
+          var vst = String(vRows[vi][vHm.map.status] || '').trim();
+          if (vid && vst) {
+            latestVerStatus[vid] = vst;
+            latestVerNote[vid] = colNote >= 0 ? String(vRows[vi][colNote] || '').trim() : '';
+          }
+        }
+      }
+    }
+  }
+
+  var nowDate = new Date();
+  var tanggalStr = Utilities.formatDate(nowDate, 'Asia/Makassar', 'dd-MM-yyyy');
+  var jamStr = Utilities.formatDate(nowDate, 'Asia/Makassar', 'HH:mm');
+  var tahunStr = Utilities.formatDate(nowDate, 'Asia/Makassar', 'yyyy');
+  var cdInfo = computeReminderCountdown_(rem, nowDate, bulanLabel);
+
+  var baseVars = {
+    bulan: bulanLabel,
+    bulan_kapital: bulanKapital,
+    hari_tanggal_contoh: cdInfo.hariTanggalContoh,
+    tgl_buka: cdInfo.openDay,
+    tgl_tutup: cdInfo.closeDay,
+    sisa_hari: cdInfo.sisaHari,
+    sisa_jam: cdInfo.sisaJam,
+    sisa_menit: cdInfo.sisaMenit,
+    sisa_waktu: cdInfo.sisaWaktuTeks,
+    tahun: tahunStr,
+    tanggal: tanggalStr,
+    jam: jamStr,
+    waktu_wita: nowWita_(),
+    nama_aplikasi: 'SAPADAI',
+    link_aplikasi: appLink
+  };
+
+  // Klasifikasi global 4 status per Dai
+  var classifiedDai = activeDaiList.map(function(d) {
+    var vSt = String(latestVerStatus[d.id] || '').toLowerCase();
+    var isRejected = vSt.indexOf('tolak') !== -1 || vSt.indexOf('revisi') !== -1;
+    var isApproved = vSt.indexOf('terima') !== -1 || vSt.indexOf('setuju') !== -1 || vSt.indexOf('valid') !== -1 || vSt === 'ok';
+    var bucket = 'belum';
+    if (isRejected) bucket = 'ditolak';
+    else if (submittedSet[d.id] && isApproved) bucket = 'diterima';
+    else if (submittedSet[d.id]) bucket = 'menunggu';
+    return Object.assign({}, d, {
+      bucket: bucket,
+      verStatus: latestVerStatus[d.id] || '',
+      verNote: latestVerNote[d.id] || ''
+    });
+  });
+
+  // Modul 1: Pra-Buka Previews
+  var pre = rem.preOpen || {};
+  var preOpenPreviews = [
+    {
+      key: 'format_laporan',
+      title: '1. Format Laporan Kinerja Dai (WA)',
+      enabled: pre.sendFormatLaporan !== false,
+      renderedMessage: interpolateWaNotifTemplate_(pre.templateFormatLaporan, baseVars)
+    },
+    {
+      key: 'format_persetujuan',
+      title: '2. Format Persetujuan Pimpinan Tempat Tugas',
+      enabled: pre.sendFormatPersetujuan !== false,
+      renderedMessage: interpolateWaNotifTemplate_(pre.templateFormatPersetujuan, baseVars)
+    },
+    {
+      key: 'arahan_umum',
+      title: '3. Format Arahan Umum & Link SAPADAI',
+      enabled: pre.sendArahanUmum !== false,
+      renderedMessage: interpolateWaNotifTemplate_(pre.templateArahanUmum, baseVars)
+    }
+  ];
+
+  var targets = rem.targetGroups.length > 0
+    ? rem.targetGroups
+    : [{ jid: 'PREVIEW_ONLY', name: 'Contoh Grup Dai (Belum Dipilih)', genderFilter: 'ALL', kelompokFilter: '' }];
+
+  // Modul 2: Countdown Previews (pakai nama grup pertama sebagai contoh)
+  var sampleGrp = targets[0];
+  var cdVars = Object.assign({}, baseVars, {
+    nama_grup: sampleGrp.name,
+    kelompok: sampleGrp.kelompokFilter || 'Semua Kelompok'
+  });
+  var cd = rem.countdown || {};
+  var countdownPreviews = {
+    open: interpolateWaNotifTemplate_(cd.templateOpen, cdVars),
+    countdown: interpolateWaNotifTemplate_(cd.templateCountdown, cdVars),
+    close: interpolateWaNotifTemplate_(cd.templateClose, cdVars)
+  };
+
+  // Modul 3: Pengingat Personal (Email, App & Opsi WA) — HANYA Belum Masuk & Ditolak (default)
+  var per = rem.personal || {};
+  var eligiblePersonal = classifiedDai.filter(function(d) {
+    if (per.onlyNotSubmittedOrRejected !== false) {
+      return d.bucket === 'belum' || d.bucket === 'ditolak';
+    }
+    return true;
+  });
+
+  var totalPersBelum = 0;
+  var totalPersDitolak = 0;
+  var totalPersEmail = 0;
+  var totalPersWa = 0;
+  var personalEntries = eligiblePersonal.map(function(d) {
+    if (d.bucket === 'belum') totalPersBelum++;
+    if (d.bucket === 'ditolak') totalPersDitolak++;
+    if (d.email && d.email.indexOf('@') !== -1) totalPersEmail++;
+    if (d.wa && d.wa.length >= 10) totalPersWa++;
+    var isRej = d.bucket === 'ditolak';
+    var stLabel = isRej ? 'Ditolak / Perlu Revisi' : (d.bucket === 'belum' ? 'Belum Masuk' : (d.bucket === 'menunggu' ? 'Menunggu Verifikasi' : 'Diterima'));
+    var pVars = Object.assign({}, baseVars, {
+      nama_dai: d.nama,
+      id_dai: d.id,
+      kelompok: d.kelompok || '-',
+      provinsi: d.provName,
+      status_laporan: stLabel,
+      catatan_tolak: d.verNote || 'Mohon periksa rincian revisi di portal SAPADAI.'
+    });
+    var tplBody = isRej ? (per.rejectedMessageTemplate || per.messageTemplate) : per.messageTemplate;
+    return {
+      dai: d,
+      idDai: d.id,
+      namaDai: d.nama,
+      email: d.email,
+      wa: d.wa,
+      provinsi: d.provName,
+      kelompok: d.kelompok || '-',
+      statusLaporan: stLabel,
+      catatanTolak: d.verNote || '',
+      renderedSubject: interpolateWaNotifTemplate_(per.subjectTemplate, pVars),
+      renderedMessage: interpolateWaNotifTemplate_(tplBody, pVars)
+    };
+  });
+
+  // Modul 4: Rekap Harian per Grup (dikelompokkan per Provinsi urut Kode Wilayah 11-96 & nama A-Z)
+  var groupByProv = rem.groupByProvinceCode !== false;
+  var previews = targets.map(function(grp) {
+    var scoped = classifiedDai.filter(function(d) {
+      if (grp.genderFilter === 'L' && d.gender !== 'L') return false;
+      if (grp.genderFilter === 'P' && d.gender !== 'P') return false;
+      if (grp.kelompokFilter && d.kelompok.toLowerCase() !== grp.kelompokFilter.toLowerCase()) return false;
+      return true;
+    });
+
+    var diterima = [];
+    var menunggu = [];
+    var belum = [];
+    var ditolak = [];
+    var provSet = {};
+
+    scoped.forEach(function(d) {
+      provSet[d.provName] = true;
+      if (d.bucket === 'ditolak') ditolak.push(d);
+      else if (d.bucket === 'diterima') diterima.push(d);
+      else if (d.bucket === 'menunggu') menunggu.push(d);
+      else belum.push(d);
+    });
+
+    var sudahAll = diterima.concat(menunggu);
+    var total = scoped.length;
+    var persen = total > 0 ? Math.round((sudahAll.length / total) * 100) : 0;
+
+    var rincianBelum = formatDaiListByProvince_(belum, groupByProv, rem.includeNotSubmittedNames !== false, '_Alhamdulillah semua sudah mengisi_');
+    var rincianMenunggu = formatDaiListByProvince_(menunggu, groupByProv, rem.includePendingNames !== false, '_Tidak ada laporan menunggu verifikasi_');
+    var rincianDitolak = formatDaiListByProvince_(ditolak, groupByProv, rem.includeRejectedNames !== false, '_Tidak ada laporan ditolak/revisi_');
+    var rincianDiterima = formatDaiListByProvince_(diterima, groupByProv, rem.includeApprovedNames !== false, '_Belum ada laporan diterima_');
+    var daftarSudahLegacy = formatDaiListByProvince_(sudahAll, groupByProv, rem.includeSubmittedNames !== false, '_Belum ada yang mengisi_');
+
+    var grpVars = Object.assign({}, baseVars, {
+      nama_grup: grp.name,
+      kelompok: grp.kelompokFilter || 'Semua Kelompok',
+      total_dai: total,
+      jml_sudah: sudahAll.length,
+      jml_diterima: diterima.length,
+      jml_menunggu: menunggu.length,
+      jml_belum: belum.length,
+      jml_ditolak: ditolak.length,
+      persen_sudah: persen,
+      rincian_belum: rincianBelum,
+      rincian_menunggu: rincianMenunggu,
+      rincian_ditolak: rincianDitolak,
+      rincian_diterima: rincianDiterima,
+      // Placeholder lama tetap dipertahankan agar template lama kompatibel
+      daftar_sudah: daftarSudahLegacy,
+      daftar_belum: rincianBelum,
+      daftar_ditolak: rincianDitolak
+    });
+
+    return {
+      groupJid: grp.jid,
+      groupName: grp.name,
+      genderFilter: grp.genderFilter,
+      kelompokFilter: grp.kelompokFilter || '',
+      bulanLabel: bulanLabel,
+      totalDai: total,
+      jmlSudah: sudahAll.length,
+      jmlDiterima: diterima.length,
+      jmlMenunggu: menunggu.length,
+      jmlBelum: belum.length,
+      jmlDitolak: ditolak.length,
+      persenSudah: persen,
+      provinceCount: Object.keys(provSet).length,
+      renderedMessage: interpolateWaNotifTemplate_(rem.template, grpVars)
+    };
+  });
+
+  return {
+    cfg: cfg,
+    rem: rem,
+    bulanLabel: bulanLabel,
+    bulanKapital: bulanKapital,
+    baseVars: baseVars,
+    countdownInfo: cdInfo,
+    preOpenPreviews: preOpenPreviews,
+    countdownPreviews: countdownPreviews,
+    personalEntries: personalEntries,
+    personalPreview: {
+      totalEligible: personalEntries.length,
+      totalBelum: totalPersBelum,
+      totalDitolak: totalPersDitolak,
+      totalWithEmail: totalPersEmail,
+      totalWithWa: totalPersWa,
+      samples: personalEntries.slice(0, 40).map(function(e) {
+        return {
+          idDai: e.idDai,
+          namaDai: e.namaDai,
+          email: e.email,
+          wa: e.wa,
+          provinsi: e.provinsi,
+          kelompok: e.kelompok,
+          statusLaporan: e.statusLaporan,
+          catatanTolak: e.catatanTolak,
+          renderedSubject: e.renderedSubject,
+          renderedMessage: e.renderedMessage
+        };
+      })
+    },
+    previews: previews
+  };
+}
+
 function buildKinerjaReminderPreview_(payload) {
   var guard = assertWaRole_(payload, true);
   if (!guard.ok) return guard;
   try {
-    var cfg = (payload && payload.config) ? mergeWaNotifConfig_(payload.config) : (getWaNotifConfig_().config || getDefaultWaNotifConfig_());
-    var rem = cfg.kinerjaReminder;
-    var bulanLabel = resolveReminderTargetBulan_(rem.targetPeriodMode, payload && payload.bulan);
-    var bulanKey = normalizeBulanCompare_(bulanLabel);
-
-    var ss = getSpreadsheet_();
-    // 1. Kumpulkan Dai Aktif dari 01_SDM + 02_Penempatan + 18_Kelompok_Dai
-    var sdmSh = resolveSheet_(ss, 'SDM');
-    var penSh = resolveSheet_(ss, 'Penempatan');
-    var kelSh = resolveSheet_(ss, 'KelompokDai');
-    var lapSh = resolveSheet_(ss, 'Laporan');
-    var verSh = resolveSheet_(ss, 'Riwayat_Verifikasi');
-
-    var statusMap = {};
-    var unitMap = {};
-    if (penSh && penSh.getLastRow() >= 2) {
-      var pRows = penSh.getDataRange().getValues();
-      var pHm = getHeaderMap_(penSh);
-      for (var pi = 1; pi < pRows.length; pi++) {
-        var pid = pHm.map.ID_Dai !== undefined ? String(pRows[pi][pHm.map.ID_Dai] || '').trim().toUpperCase() : '';
-        if (!pid) continue;
-        if (pHm.map.Status !== undefined) statusMap[pid] = String(pRows[pi][pHm.map.Status] || '').trim();
-        if (pHm.map.Unit !== undefined) unitMap[pid] = String(pRows[pi][pHm.map.Unit] || '').trim();
-      }
-    }
-
-    var kelompokByDai = {};
-    if (kelSh && kelSh.getLastRow() >= 2) {
-      var kRows = kelSh.getDataRange().getValues();
-      var kHm = getHeaderMap_(kelSh);
-      for (var ki = 1; ki < kRows.length; ki++) {
-        var kName = kHm.map.namaKelompok !== undefined ? String(kRows[ki][kHm.map.namaKelompok] || '').trim() : '';
-        var mJson = kHm.map.memberIdsJson !== undefined ? String(kRows[ki][kHm.map.memberIdsJson] || '[]') : '[]';
-        try {
-          var mArr = JSON.parse(mJson);
-          if (Array.isArray(mArr)) {
-            mArr.forEach(function(mid) {
-              var uId = String(mid || '').trim().toUpperCase();
-              if (uId && kName) kelompokByDai[uId] = kName;
-            });
-          }
-        } catch (eKm) {}
-      }
-    }
-
-    var activeDaiList = [];
-    if (sdmSh && sdmSh.getLastRow() >= 2) {
-      var sRows = sdmSh.getDataRange().getValues();
-      var sHm = getHeaderMap_(sdmSh);
-      for (var si = 1; si < sRows.length; si++) {
-        var sr = sRows[si];
-        var sid = sHm.map.id !== undefined ? String(sr[sHm.map.id] || '').trim().toUpperCase() : '';
-        if (!sid) continue;
-        var roleStr = sHm.map.role !== undefined ? String(sr[sHm.map.role] || '').trim().toLowerCase() : '';
-        if (roleStr === 'super_admin' || roleStr === 'admin' || roleStr === 'admin_muslimah') continue;
-        var stAktif = (statusMap[sid] || 'Aktif').toLowerCase();
-        if (stAktif !== 'aktif') continue;
-        var nama = sHm.map.namaLengkap !== undefined ? String(sr[sHm.map.namaLengkap] || sid).trim() : sid;
-        var gender = sHm.map.gender !== undefined ? String(sr[sHm.map.gender] || 'L').trim().toUpperCase() : 'L';
-        activeDaiList.push({
-          id: sid,
-          nama: nama,
-          gender: gender === 'P' ? 'P' : 'L',
-          kelompok: kelompokByDai[sid] || '',
-          unit: unitMap[sid] || ''
-        });
-      }
-    }
-    activeDaiList.sort(function(a, b) { return a.nama.localeCompare(b.nama); });
-
-    // 2. Cek siapa yang sudah kirim laporan di bulan target
-    var submittedSet = {};
-    if (lapSh && lapSh.getLastRow() >= 2) {
-      var lRows = lapSh.getDataRange().getValues();
-      var lHm = getHeaderMap_(lapSh);
-      var colId = lHm.map.id_pengguna !== undefined ? lHm.map.id_pengguna : (lHm.map.dai_id !== undefined ? lHm.map.dai_id : -1);
-      var colBln = lHm.map.bulan_laporan !== undefined ? lHm.map.bulan_laporan : -1;
-      if (colId >= 0 && colBln >= 0) {
-        for (var li = 1; li < lRows.length; li++) {
-          if (normalizeBulanCompare_(lRows[li][colBln]) === bulanKey) {
-            var lid = String(lRows[li][colId] || '').trim().toUpperCase();
-            if (lid) submittedSet[lid] = true;
-          }
-        }
-      }
-    }
-
-    // 3. Cek status verifikasi terakhir per dai di bulan target (untuk deteksi Ditolak / Revisi)
-    var latestVerStatus = {};
-    if (verSh && verSh.getLastRow() >= 2) {
-      var vRows = verSh.getDataRange().getValues();
-      var vHm = getHeaderMap_(verSh);
-      if (vHm.map.id_dai !== undefined && vHm.map.bulan_laporan !== undefined && vHm.map.status !== undefined) {
-        for (var vi = 1; vi < vRows.length; vi++) {
-          if (normalizeBulanCompare_(vRows[vi][vHm.map.bulan_laporan]) === bulanKey) {
-            var vid = String(vRows[vi][vHm.map.id_dai] || '').trim().toUpperCase();
-            var vst = String(vRows[vi][vHm.map.status] || '').trim();
-            if (vid && vst) latestVerStatus[vid] = vst;
-          }
-        }
-      }
-    }
-
-    var nowDate = new Date();
-    var tanggalStr = Utilities.formatDate(nowDate, 'Asia/Makassar', 'dd-MM-yyyy');
-    var jamStr = Utilities.formatDate(nowDate, 'Asia/Makassar', 'HH:mm');
-    var tahunStr = Utilities.formatDate(nowDate, 'Asia/Makassar', 'yyyy');
-
-    var targets = rem.targetGroups.length > 0
-      ? rem.targetGroups
-      : [{ jid: 'PREVIEW_ONLY', name: 'Contoh Grup Dai (Belum Dipilih)', genderFilter: 'ALL', kelompokFilter: '' }];
-
-    var previews = targets.map(function(grp) {
-      var scoped = activeDaiList.filter(function(d) {
-        if (grp.genderFilter === 'L' && d.gender !== 'L') return false;
-        if (grp.genderFilter === 'P' && d.gender !== 'P') return false;
-        if (grp.kelompokFilter && d.kelompok.toLowerCase() !== grp.kelompokFilter.toLowerCase()) return false;
-        return true;
-      });
-
-      var sudah = [];
-      var belum = [];
-      var ditolak = [];
-
-      scoped.forEach(function(d) {
-        var vSt = String(latestVerStatus[d.id] || '').toLowerCase();
-        var isRejected = vSt.indexOf('tolak') !== -1 || vSt.indexOf('revisi') !== -1;
-        if (isRejected) {
-          ditolak.push(d.nama);
-        } else if (submittedSet[d.id]) {
-          sudah.push(d.nama);
-        } else {
-          belum.push(d.nama);
-        }
-      });
-
-      var fmtList = function(arr, enabledFlag, emptyText) {
-        if (!enabledFlag) return '_(disembunyikan)_';
-        if (arr.length === 0) return emptyText;
-        return arr.map(function(n, idx) { return (idx + 1) + '. ' + n; }).join('\n');
-      };
-
-      var total = scoped.length;
-      var persen = total > 0 ? Math.round((sudah.length / total) * 100) : 0;
-
-      var rendered = interpolateWaNotifTemplate_(rem.template, {
-        bulan: bulanLabel,
-        tahun: tahunStr,
-        tanggal: tanggalStr,
-        jam: jamStr,
-        waktu_wita: nowWita_(),
-        nama_grup: grp.name,
-        total_dai: total,
-        jml_sudah: sudah.length,
-        jml_belum: belum.length,
-        jml_ditolak: ditolak.length,
-        persen_sudah: persen,
-        daftar_sudah: fmtList(sudah, rem.includeSubmittedNames, '_Belum ada yang mengisi_'),
-        daftar_belum: fmtList(belum, rem.includeNotSubmittedNames, '_Alhamdulillah semua sudah mengisi_'),
-        daftar_ditolak: fmtList(ditolak, rem.includeRejectedNames, '_Tidak ada laporan ditolak_'),
-        nama_aplikasi: 'SAPADAI',
-        link_aplikasi: 'https://sapadai.web.id'
-      });
-
-      return {
-        groupJid: grp.jid,
-        groupName: grp.name,
-        genderFilter: grp.genderFilter,
-        bulanLabel: bulanLabel,
-        totalDai: total,
-        jmlSudah: sudah.length,
-        jmlBelum: belum.length,
-        jmlDitolak: ditolak.length,
-        persenSudah: persen,
-        renderedMessage: rendered
-      };
-    });
-
+    var ctx = collectKinerjaReminderContext_(payload);
     return {
       ok: true,
-      bulanLabel: bulanLabel,
-      previews: previews,
+      bulanLabel: ctx.bulanLabel,
+      bulanKapital: ctx.bulanKapital,
+      countdownInfo: ctx.countdownInfo,
+      preOpenPreviews: ctx.preOpenPreviews,
+      countdownPreviews: ctx.countdownPreviews,
+      personalPreview: ctx.personalPreview,
+      previews: ctx.previews,
       timestamp: nowWita_()
     };
   } catch (err) {
@@ -16368,49 +16985,321 @@ function buildKinerjaReminderPreview_(payload) {
   }
 }
 
+function createBatchPersonalAppNotifications_(entries, actorId, actorName) {
+  if (!Array.isArray(entries) || entries.length === 0) return 0;
+  var lock = LockService.getScriptLock();
+  if (!lock.tryLock(15000)) return 0;
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ensureSheetWithHeaders_(ss, 'PushNotifikasi', SAPADAI_SHEETS.PushNotifikasi);
+    var hm = getHeaderMap_(sheet);
+    var headers = hm.headers;
+    var nowMs = Date.now();
+    var nowStr = nowWita_();
+    var rowsToAppend = [];
+
+    entries.forEach(function(e, idx) {
+      if (!e.idDai) return;
+      var cleanBody = String(e.renderedMessage || '')
+        .replace(/\*([^*\n]+)\*/g, '$1')
+        .replace(/_([^_\n]+)_/g, '$1')
+        .trim();
+      if (!cleanBody) return;
+      var rec = {
+        id: 'AUTO_REMINDER_' + nowMs + '_' + idx + '_' + Math.floor(Math.random() * 1000),
+        title: String(e.renderedSubject || 'Pengingat Laporan Kinerja'),
+        body: cleanBody,
+        priority: e.statusLaporan.indexOf('Ditolak') !== -1 ? 'urgent' : 'high',
+        targetMenu: 'laporan',
+        targetType: 'selected',
+        targetSummary: String(e.namaDai || e.idDai),
+        targetUserIdsJson: JSON.stringify([String(e.idDai)]),
+        recipientCount: 1,
+        readByJson: '[]',
+        readCount: 0,
+        senderId: String(actorId || 'SYSTEM'),
+        senderName: String(actorName || 'Pengingat Otomatis SAPADAI'),
+        senderRole: 'system',
+        createdAt: nowStr,
+        createdAtMs: nowMs + idx,
+        status: 'SENT',
+        channelsJson: JSON.stringify(['app']),
+        deliverySummary: 'Pengingat Kinerja Personal (1)'
+      };
+      rowsToAppend.push(headers.map(function(h) { return rec[h] !== undefined ? rec[h] : ''; }));
+    });
+
+    if (rowsToAppend.length > 0) {
+      sheet.getRange(sheet.getLastRow() + 1, 1, rowsToAppend.length, headers.length).setValues(rowsToAppend);
+    }
+    return rowsToAppend.length;
+  } catch (err) {
+    Logger.log('createBatchPersonalAppNotifications_ error: ' + err);
+    return 0;
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function sendKinerjaReminderNow_(payload) {
   var guard = assertWaRole_(payload, true);
   if (!guard.ok) return guard;
-  var prevRes = buildKinerjaReminderPreview_(payload);
-  if (!prevRes.ok) return prevRes;
-  var validItems = (prevRes.previews || []).filter(function(p) {
-    return p.groupJid && p.groupJid !== 'PREVIEW_ONLY';
-  });
-  if (validItems.length === 0) {
-    return { ok: false, error: 'Belum ada Grup Dai tujuan yang dipilih pada pengaturan Reminder Laporan.' };
-  }
-  var sentCount = 0;
-  var failedCount = 0;
-  var details = [];
-  validItems.forEach(function(item, idx) {
-    if (idx > 0) Utilities.sleep(2500);
-    var res = sendWapisenderMessage_(item.groupJid, item.renderedMessage, {});
-    if (res && res.ok) {
-      sentCount++;
-      details.push({ groupName: item.groupName, ok: true });
-    } else {
-      failedCount++;
-      details.push({ groupName: item.groupName, ok: false, error: (res && res.error) || 'Gagal kirim' });
+  try {
+    var mode = String((payload && payload.mode) || 'daily_recap').trim().toLowerCase();
+    var validModes = { pre_open: true, open: true, countdown: true, close: true, personal: true, daily_recap: true };
+    if (!validModes[mode]) mode = 'daily_recap';
+
+    var ctx = collectKinerjaReminderContext_(payload);
+    var cfg = ctx.cfg;
+    var rem = ctx.rem;
+    var actorId = String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID);
+    var actorName = String((payload && payload.actorName) || 'Super Admin');
+    var nowMs = Date.now();
+
+    // MODE 3: PENGINGAT PERSONAL (Email + Aplikasi + Opsi WA Japri)
+    if (mode === 'personal') {
+      var per = rem.personal || {};
+      var entries = ctx.personalEntries || [];
+      if (entries.length === 0) {
+        return {
+          ok: true,
+          mode: mode,
+          bulanLabel: ctx.bulanLabel,
+          emailSent: 0,
+          appSent: 0,
+          waQueued: 0,
+          message: 'Alhamdulillah, tidak ada Dai dengan status Belum Masuk atau Ditolak pada periode ' + ctx.bulanLabel + '.',
+          timestamp: nowWita_()
+        };
+      }
+
+      var appSent = 0;
+      if (per.sendApp !== false) {
+        appSent = createBatchPersonalAppNotifications_(entries, actorId, actorName);
+      }
+
+      var emailSent = 0;
+      var emailFailed = 0;
+      var emailQuotaStopped = false;
+      if (per.sendEmail !== false) {
+        var remainingQuota = 0;
+        try { remainingQuota = MailApp.getRemainingDailyQuota(); } catch (eQ) { remainingQuota = 50; }
+        for (var ei = 0; ei < entries.length; ei++) {
+          var ent = entries[ei];
+          if (!ent.email || ent.email.indexOf('@') === -1) continue;
+          if (remainingQuota <= 2) {
+            emailQuotaStopped = true;
+            break;
+          }
+          var htmlBody = formatAutoDaiEmailHtml_(ent.renderedSubject, ent.renderedMessage);
+          var mailRes = sendSapadaiEmail_(ent.email, ent.renderedSubject, ent.renderedMessage, htmlBody);
+          if (mailRes && mailRes.ok) {
+            emailSent++;
+            remainingQuota--;
+          } else {
+            emailFailed++;
+          }
+        }
+      }
+
+      var waQueued = 0;
+      if (per.sendWaJapri === true) {
+        var crossSec = Math.max(30, Number(cfg.crossUserDelaySec || 120));
+        var waItems = [];
+        entries.forEach(function(ent, idx) {
+          if (!ent.wa || ent.wa.length < 10) return;
+          waItems.push({
+            targetType: 'reminder_dai',
+            targetJidOrPhone: ent.wa,
+            targetName: ent.namaDai,
+            daiId: ent.idDai,
+            daiName: ent.namaDai,
+            eventKey: 'kinerja_reminder_personal',
+            fixedScheduledAtMs: nowMs + (idx * crossSec * 1000),
+            message: ent.renderedMessage
+          });
+        });
+        if (waItems.length > 0) {
+          var qIds = enqueueRawWaMessages_(waItems, {
+            eventKey: 'kinerja_reminder_personal',
+            actorId: actorId,
+            actorName: actorName,
+            skipDedupe: true
+          });
+          waQueued = qIds.length;
+        }
+      }
+
+      logActivity_({
+        actorId: actorId,
+        actorName: actorName,
+        actorRole: 'super_admin',
+        module: 'Notifikasi',
+        action: 'KIRIM',
+        targetId: 'KINERJA_REMINDER_PERSONAL',
+        summary: 'Pengingat Personal Kinerja (' + ctx.bulanLabel + '): Email ' + emailSent + ', App ' + appSent + ', WA Japri antre ' + waQueued + ' dari ' + entries.length + ' Dai belum/ditolak',
+        status: 'BERHASIL'
+      });
+
+      var msgSummary = 'Pengingat personal ' + ctx.bulanLabel + ' selesai: ' +
+        'Aplikasi ' + appSent + ' Dai, Email ' + emailSent + ' terkirim' +
+        (emailFailed > 0 ? ' (' + emailFailed + ' gagal)' : '') +
+        (emailQuotaStopped ? ' [kuota harian Gmail tercapai]' : '') +
+        (waQueued > 0 ? ', WA Japri ' + waQueued + ' masuk antrean terjadwal.' : ' (WA Japri nonaktif).');
+
+      return {
+        ok: true,
+        mode: mode,
+        bulanLabel: ctx.bulanLabel,
+        totalEligible: entries.length,
+        emailSent: emailSent,
+        emailFailed: emailFailed,
+        appSent: appSent,
+        waQueued: waQueued,
+        sent: emailSent + appSent,
+        queuedCount: waQueued,
+        message: msgSummary,
+        timestamp: nowWita_()
+      };
     }
-  });
-  logActivity_({
-    actorId: String((payload && payload.actorId) || SUPER_ADMIN_PRIMARY_ID),
-    actorName: String((payload && payload.actorName) || 'Super Admin'),
-    actorRole: 'super_admin',
-    module: 'WhatsApp',
-    action: 'KIRIM',
-    targetId: 'KINERJA_REMINDER',
-    summary: 'Kirim Reminder Laporan Kinerja (' + prevRes.bulanLabel + ') ke ' + sentCount + '/' + validItems.length + ' grup',
-    status: sentCount > 0 ? 'BERHASIL' : 'GAGAL'
-  });
-  return {
-    ok: sentCount > 0,
-    sent: sentCount,
-    failed: failedCount,
-    details: details,
-    bulanLabel: prevRes.bulanLabel,
-    timestamp: nowWita_()
-  };
+
+    // MODE GRUP WA (pre_open, open, countdown, close, daily_recap) — pakai Antrean Terjadwal agar delay 5 menit aman dari timeout GAS
+    var validGroups = (rem.targetGroups || []).filter(function(g) {
+      return g && g.jid && g.jid !== 'PREVIEW_ONLY';
+    });
+    if (validGroups.length === 0) {
+      return { ok: false, error: 'Belum ada Grup Kelompok Dai tujuan yang dipilih pada pengaturan Reminder Laporan.' };
+    }
+
+    var queueItems = [];
+    var groupDelayMin = 0;
+
+    if (mode === 'pre_open') {
+      var pre = rem.preOpen || {};
+      groupDelayMin = Math.max(0, Math.min(60, Number(pre.groupDelayMinutes !== undefined ? pre.groupDelayMinutes : 5)));
+      var stepSec = Math.max(2, Math.min(120, Number(pre.messageStepDelaySec || 8)));
+      var activeFormats = ctx.preOpenPreviews.filter(function(f) { return f.enabled && String(f.renderedMessage || '').trim(); });
+      if (activeFormats.length === 0) {
+        return { ok: false, error: 'Semua format Pra-Buka sedang nonaktif. Aktifkan minimal 1 format terlebih dahulu.' };
+      }
+      validGroups.forEach(function(grp, gIdx) {
+        var grpStartMs = nowMs + (gIdx * groupDelayMin * 60000);
+        activeFormats.forEach(function(fmt, fIdx) {
+          var msg = interpolateWaNotifTemplate_(fmt.renderedMessage, {
+            nama_grup: grp.name,
+            kelompok: grp.kelompokFilter || 'Semua Kelompok'
+          });
+          queueItems.push({
+            targetType: 'reminder_group',
+            targetJidOrPhone: grp.jid,
+            targetName: grp.name + ' · ' + fmt.key,
+            daiId: 'GRUP',
+            daiName: grp.name,
+            eventKey: 'kinerja_preopen_' + fmt.key,
+            fixedScheduledAtMs: grpStartMs + (fIdx * stepSec * 1000),
+            message: msg
+          });
+        });
+      });
+    } else if (mode === 'open' || mode === 'countdown' || mode === 'close') {
+      var cd = rem.countdown || {};
+      groupDelayMin = Math.max(0, Math.min(60, Number(cd.groupDelayMinutes !== undefined ? cd.groupDelayMinutes : 2)));
+      var tpl = mode === 'open' ? cd.templateOpen : (mode === 'close' ? cd.templateClose : cd.templateCountdown);
+      validGroups.forEach(function(grp, gIdx) {
+        var msg = interpolateWaNotifTemplate_(tpl, Object.assign({}, ctx.baseVars, {
+          nama_grup: grp.name,
+          kelompok: grp.kelompokFilter || 'Semua Kelompok'
+        }));
+        queueItems.push({
+          targetType: 'reminder_group',
+          targetJidOrPhone: grp.jid,
+          targetName: grp.name,
+          daiId: 'GRUP',
+          daiName: grp.name,
+          eventKey: 'kinerja_' + mode,
+          fixedScheduledAtMs: nowMs + (gIdx * groupDelayMin * 60000),
+          message: msg
+        });
+      });
+    } else {
+      // daily_recap
+      groupDelayMin = Math.max(0, Math.min(60, Number(rem.dailyRecapGroupDelayMinutes !== undefined ? rem.dailyRecapGroupDelayMinutes : 2)));
+      var validPreviews = (ctx.previews || []).filter(function(p) { return p.groupJid && p.groupJid !== 'PREVIEW_ONLY'; });
+      validPreviews.forEach(function(p, gIdx) {
+        queueItems.push({
+          targetType: 'reminder_group',
+          targetJidOrPhone: p.groupJid,
+          targetName: p.groupName,
+          daiId: 'GRUP',
+          daiName: p.groupName,
+          eventKey: 'kinerja_daily_recap',
+          fixedScheduledAtMs: nowMs + (gIdx * groupDelayMin * 60000),
+          message: p.renderedMessage
+        });
+      });
+    }
+
+    var queuedIds = enqueueRawWaMessages_(queueItems, {
+      eventKey: 'kinerja_reminder_' + mode,
+      actorId: actorId,
+      actorName: actorName,
+      skipDedupe: true
+    });
+
+    // Jalankan langsung item yang jatuh tempo sekarang (Grup pertama) agar terasa instan, sisanya jalan otomatis via Trigger 1 menit!
+    var procRes = processWaNotifQueue_({ maxPerRun: 4, nearDueWindowMs: 25000 });
+    var sentNow = Number((procRes && procRes.sent) || 0);
+    var failedNow = Number((procRes && procRes.failed) || 0);
+    var remainingQueued = Math.max(0, queuedIds.length - sentNow - failedNow);
+
+    var modeLabelMap = {
+      pre_open: 'Format Pra-Buka (3 Pesan)',
+      open: 'Notif Pembukaan Laporan',
+      countdown: 'Pengingat Hitung Mundur',
+      close: 'Notif Penutupan Laporan',
+      daily_recap: 'Rekap Harian per Provinsi'
+    };
+    var modeLabel = modeLabelMap[mode] || mode;
+
+    logActivity_({
+      actorId: actorId,
+      actorName: actorName,
+      actorRole: 'super_admin',
+      module: 'WhatsApp',
+      action: 'KIRIM',
+      targetId: 'KINERJA_REMINDER_' + mode.toUpperCase(),
+      summary: 'Kirim ' + modeLabel + ' (' + ctx.bulanLabel + '): ' + sentNow + ' terkirim langsung, ' + remainingQueued + ' antre terjadwal (jeda ' + groupDelayMin + ' mnt/grup)',
+      status: (sentNow > 0 || remainingQueued > 0) ? 'BERHASIL' : 'GAGAL'
+    });
+
+    return {
+      ok: sentNow > 0 || remainingQueued > 0,
+      mode: mode,
+      bulanLabel: ctx.bulanLabel,
+      sent: sentNow,
+      failed: failedNow,
+      queuedCount: queuedIds.length,
+      remainingQueued: remainingQueued,
+      groupDelayMinutes: groupDelayMin,
+      message: modeLabel + ' (' + ctx.bulanLabel + ') dijadwalkan untuk ' + validGroups.length + ' grup (' + queuedIds.length + ' pesan). ' +
+        sentNow + ' pesan langsung terkirim, ' + remainingQueued + ' pesan menyusul otomatis tiap jeda ' + groupDelayMin + ' menit via Antrean WAGate.',
+      timestamp: nowWita_()
+    };
+  } catch (err) {
+    return { ok: false, error: 'Gagal mengirim reminder kinerja: ' + err.message };
+  }
+}
+
+function matchScheduledHour_(hoursArr, curTotalMin) {
+  if (!Array.isArray(hoursArr)) return '';
+  for (var i = 0; i < hoursArr.length; i++) {
+    var parts = String(hoursArr[i] || '').split(':');
+    if (parts.length !== 2) continue;
+    var targetMin = Number(parts[0]) * 60 + Number(parts[1]);
+    var diff = curTotalMin - targetMin;
+    if (diff >= 0 && diff <= 20) return hoursArr[i];
+  }
+  return '';
 }
 
 function runKinerjaReminderScheduled_() {
@@ -16418,46 +17307,147 @@ function runKinerjaReminderScheduled_() {
   var cfg = cfgRes.config;
   if (!cfg || !cfg.kinerjaReminder || !cfg.kinerjaReminder.enabled) return { ok: true, skipped: true };
   var rem = cfg.kinerjaReminder;
-  if (!rem.targetGroups || rem.targetGroups.length === 0) return { ok: true, skipped: true };
+  var hasGroups = Array.isArray(rem.targetGroups) && rem.targetGroups.length > 0;
 
   var now = new Date();
   var day = Number(Utilities.formatDate(now, 'Asia/Makassar', 'd'));
-  if (day < rem.startDay || day > rem.endDay) return { ok: true, skipped: true, reason: 'Diluar rentang tanggal' };
-
   var curH = Number(Utilities.formatDate(now, 'Asia/Makassar', 'H'));
   var curM = Number(Utilities.formatDate(now, 'Asia/Makassar', 'm'));
   var curTotalMin = curH * 60 + curM;
   var todayKey = Utilities.formatDate(now, 'Asia/Makassar', 'yyyy-MM-dd');
 
-  var matchedHour = '';
-  for (var i = 0; i < rem.sendHours.length; i++) {
-    var parts = String(rem.sendHours[i] || '').split(':');
-    if (parts.length !== 2) continue;
-    var targetMin = Number(parts[0]) * 60 + Number(parts[1]);
-    var diff = curTotalMin - targetMin;
-    if (diff >= 0 && diff <= 20) {
-      matchedHour = rem.sendHours[i];
-      break;
-    }
-  }
-  if (!matchedHour) return { ok: true, skipped: true, reason: 'Bukan jam kirim' };
+  var tomorrow = new Date(now.getTime() + 86400000);
+  var tomorrowDay = Number(Utilities.formatDate(tomorrow, 'Asia/Makassar', 'd'));
 
   var sentLog = Object.assign({}, rem.lastSentLog || {});
-  var slotKey = todayKey + '_' + matchedHour;
-  if (sentLog[slotKey]) return { ok: true, skipped: true, reason: 'Sudah dikirim pada slot ini' };
+  var triggered = [];
+  var changed = false;
 
-  var res = sendKinerjaReminderNow_({ actorRole: 'super_admin', actorName: 'Trigger Otomatis GAS' });
-  if (res && res.ok) {
-    sentLog[slotKey] = nowWita_();
-    // Simpan log maksimal 40 slot terakhir
+  var cd = rem.countdown || {};
+  var openDay = Math.max(1, Math.min(28, Number(cd.openDay || rem.startDay || 1)));
+  var closeDay = Math.max(openDay, Math.min(31, Number(cd.closeDay || rem.endDay || 5)));
+
+  // 1. MODUL PRA-BUKA (H-1 sebelum tanggal buka, default jam 18:00 WITA, jeda 5 menit antar grup)
+  var pre = rem.preOpen || {};
+  if (pre.enabled && hasGroups) {
+    var isPreOpenDay = (openDay === 1) ? (tomorrowDay === 1) : (day === openDay - 1);
+    if (isPreOpenDay) {
+      var preHour = resolvePreOpenHour_(rem);
+      var matchedPre = matchScheduledHour_([preHour], curTotalMin);
+      var preKey = 'preopen_' + todayKey + '_' + preHour;
+      if (matchedPre && !sentLog[preKey]) {
+        var rPre = sendKinerjaReminderNow_({ mode: 'pre_open', actorRole: 'super_admin', actorName: 'Trigger Otomatis GAS' });
+        if (rPre && rPre.ok) {
+          sentLog[preKey] = nowWita_();
+          changed = true;
+          triggered.push('pre_open');
+        }
+      }
+    }
+  }
+
+  // 2. MODUL PEMBUKAAN (Tanggal buka pukul 00:00 WITA)
+  if (day === openDay) {
+    var openHour = String(cd.openTime || '00:00');
+    var matchedOpen = matchScheduledHour_([openHour], curTotalMin);
+    if (matchedOpen) {
+      if (cd.enabled && cd.enableOpenNotif !== false && hasGroups) {
+        var openGrpKey = 'open_grp_' + todayKey + '_' + openHour;
+        if (!sentLog[openGrpKey]) {
+          var rOpen = sendKinerjaReminderNow_({ mode: 'open', actorRole: 'super_admin', actorName: 'Trigger Otomatis GAS' });
+          if (rOpen && rOpen.ok) {
+            sentLog[openGrpKey] = nowWita_();
+            changed = true;
+            triggered.push('open');
+          }
+        }
+      }
+      if (rem.personal && rem.personal.enabled && rem.personal.includeOpenNotif !== false) {
+        var openPersKey = 'open_pers_' + todayKey + '_' + openHour;
+        if (!sentLog[openPersKey]) {
+          var rOpenPers = sendKinerjaReminderNow_({ mode: 'personal', actorRole: 'super_admin', actorName: 'Trigger Otomatis GAS' });
+          if (rOpenPers && rOpenPers.ok) {
+            sentLog[openPersKey] = nowWita_();
+            changed = true;
+            triggered.push('personal_open');
+          }
+        }
+      }
+    }
+  }
+
+  // 3. MODUL COUNTDOWN GRUP & PENGINGAT PERSONAL (Tgl 1-5 harian, khusus hari terakhir tgl 5 tiap 6 jam)
+  if (day >= openDay && day <= closeDay) {
+    var cdHours = (day === closeDay && cd.enableLastDayInterval !== false)
+      ? (cd.lastDaySendHours || ['00:00', '06:00', '12:00', '18:00'])
+      : (cd.dailySendHours || ['08:00']);
+    var matchedCd = matchScheduledHour_(cdHours, curTotalMin);
+    if (matchedCd) {
+      if (cd.enabled && cd.enableDailyCountdown !== false && hasGroups) {
+        var cdKey = 'cd_' + todayKey + '_' + matchedCd;
+        if (!sentLog[cdKey]) {
+          var rCd = sendKinerjaReminderNow_({ mode: 'countdown', actorRole: 'super_admin', actorName: 'Trigger Otomatis GAS' });
+          if (rCd && rCd.ok) {
+            sentLog[cdKey] = nowWita_();
+            changed = true;
+            triggered.push('countdown:' + matchedCd);
+          }
+        }
+      }
+      if (rem.personal && rem.personal.enabled && rem.personal.followCountdownSchedule !== false) {
+        var persKey = 'pers_' + todayKey + '_' + matchedCd;
+        if (!sentLog[persKey]) {
+          var rPers = sendKinerjaReminderNow_({ mode: 'personal', actorRole: 'super_admin', actorName: 'Trigger Otomatis GAS' });
+          if (rPers && rPers.ok) {
+            sentLog[persKey] = nowWita_();
+            changed = true;
+            triggered.push('personal:' + matchedCd);
+          }
+        }
+      }
+    }
+  }
+
+  // 4. MODUL PENUTUPAN (Tanggal tutup pukul 23:59:59 WITA — jendela 14 menit sebelum 23:59 agar trigger 15 menit tidak terlewat)
+  if (day === closeDay && cd.enabled && cd.enableCloseNotif !== false && hasGroups) {
+    var closeParts = String(cd.closeTime || '23:59').split(':');
+    var closeTargetMin = (Number(closeParts[0]) || 23) * 60 + (Number(closeParts[1]) || 59);
+    var closeWindowStart = Math.max(0, closeTargetMin - 14);
+    var closeKey = 'close_' + todayKey;
+    if (curTotalMin >= closeWindowStart && curTotalMin <= closeTargetMin + 1 && !sentLog[closeKey]) {
+      var rClose = sendKinerjaReminderNow_({ mode: 'close', actorRole: 'super_admin', actorName: 'Trigger Otomatis GAS' });
+      if (rClose && rClose.ok) {
+        sentLog[closeKey] = nowWita_();
+        changed = true;
+        triggered.push('close');
+      }
+    }
+  }
+
+  // 5. MODUL UPDATE REKAP HARIAN PER PROVINSI DI GRUP KELOMPOK
+  if (rem.dailyRecapEnabled !== false && hasGroups && day >= rem.startDay && day <= rem.endDay) {
+    var matchedRecap = matchScheduledHour_(rem.sendHours, curTotalMin);
+    var recapKey = 'recap_' + todayKey + '_' + matchedRecap;
+    if (matchedRecap && !sentLog[recapKey]) {
+      var rRecap = sendKinerjaReminderNow_({ mode: 'daily_recap', actorRole: 'super_admin', actorName: 'Trigger Otomatis GAS' });
+      if (rRecap && rRecap.ok) {
+        sentLog[recapKey] = nowWita_();
+        changed = true;
+        triggered.push('daily_recap:' + matchedRecap);
+      }
+    }
+  }
+
+  if (changed) {
     var keys = Object.keys(sentLog).sort();
-    while (keys.length > 40) {
+    while (keys.length > 100) {
       delete sentLog[keys.shift()];
     }
     cfg.kinerjaReminder.lastSentLog = sentLog;
     saveWaNotifConfig_({ actorRole: 'super_admin', actorName: 'Trigger Otomatis GAS', config: cfg });
   }
-  return res;
+
+  return { ok: true, triggered: triggered, skipped: triggered.length === 0 };
 }
 
 function getWaAutomationTriggersStatus_() {
@@ -17720,11 +18710,15 @@ function buildMonitoringPayload_(account, requestedBulan) {
     });
   }
 
-  var allReports = (listKinerjaReports_('').items || []).filter(function(r) {
-    return allowedIdSet[String(r.dai_id || r.daiId || '').trim().toUpperCase()];
+  var rawReportsRes = listKinerjaReports_('');
+  var rawReportsArr = (rawReportsRes && (rawReportsRes.reports || rawReportsRes.items)) || [];
+  var allReports = rawReportsArr.filter(function(r) {
+    return allowedIdSet[String(r.id_pengguna || r.dai_id || r.daiId || '').trim().toUpperCase()];
   });
-  var allVerifs = (listKinerjaVerifikasi_('').items || []).filter(function(v) {
-    return allowedIdSet[String(v.daiId || v.dai_id || '').trim().toUpperCase()];
+  var rawVerifsRes = listKinerjaVerifikasi_('');
+  var rawVerifsArr = (rawVerifsRes && (rawVerifsRes.records || rawVerifsRes.items)) || [];
+  var allVerifs = rawVerifsArr.filter(function(v) {
+    return allowedIdSet[String(v.id_dai || v.id_pengguna || v.daiId || v.dai_id || '').trim().toUpperCase()];
   });
   var allTanggungan = (listKafalahTanggungan_().items || []).filter(function(t) {
     return allowedIdSet[String(t.daiId || t.dai_id || '').trim().toUpperCase()];
@@ -17738,6 +18732,9 @@ function buildMonitoringPayload_(account, requestedBulan) {
   var allLeaves = (readSheetObjects_('Perizinan') || []).filter(function(lv) {
     return allowedIdSet[String(lv.userId || lv.daiId || '').trim().toUpperCase()];
   });
+  var allHistoricalArchive = readHistoricalArchiveRecords_('').filter(function(hr) {
+    return allowedIdSet[String(hr.daiId || '').trim().toUpperCase()];
+  });
 
   var scoringRes = getKinerjaScoringConfig_();
   var initRes = getKinerjaInitData_();
@@ -17746,17 +18743,21 @@ function buildMonitoringPayload_(account, requestedBulan) {
   var monthSet = {};
   if (initRes && Array.isArray(initRes.allBulan)) {
     initRes.allBulan.forEach(function(m) {
-      var val = typeof m === 'string' ? m : (m && (m.value || m.bulan));
-      if (val && /^\d{4}-\d{2}$/.test(String(val))) monthSet[String(val)] = true;
+      var val = typeof m === 'string' ? m : (m && (m.value || m.bulan || m.nama_bulan));
+      var ym = parseIndoBulanToYm_(val);
+      if (ym) monthSet[ym] = true;
     });
   }
   allReports.forEach(function(r) {
-    var b = String(r.bulan || '').trim();
-    if (/^\d{4}-\d{2}$/.test(b)) monthSet[b] = true;
+    var ym = parseIndoBulanToYm_(r.bulan_laporan || r.bulan || '');
+    if (ym) monthSet[ym] = true;
   });
   allPenyaluran.forEach(function(s) {
-    var b = String(s.bulan || '').trim();
-    if (/^\d{4}-\d{2}$/.test(b)) monthSet[b] = true;
+    var ym = parseIndoBulanToYm_(s.bulan || '');
+    if (ym) monthSet[ym] = true;
+  });
+  allHistoricalArchive.forEach(function(hr) {
+    if (hr.bulanYm && /^\d{4}-\d{2}$/.test(hr.bulanYm)) monthSet[hr.bulanYm] = true;
   });
   var nowYm = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyy-MM');
   monthSet[nowYm] = true;
@@ -17790,6 +18791,7 @@ function buildMonitoringPayload_(account, requestedBulan) {
     penyaluranList: allPenyaluran,
     placementHistory: allPlacementHistory,
     leaves: allLeaves,
+    historicalArchive: allHistoricalArchive,
     timestamp: nowWita_()
   };
 }
@@ -17896,6 +18898,466 @@ function getMonitoringData_(payload) {
   };
 }
 
+/* ============================================================================
+   ARSIP HISTORIS KINERJA & KAFALAH (2023 - 2025+)
+   Sheet terpisah (16_Arsip_Historis) agar tidak mengganggu data & rumus aktif.
+   ============================================================================ */
+
+var HISTORICAL_ARCHIVE_HEADERS_ = [
+  'id',
+  'dai_id',
+  'nama_dai',
+  'bulan_ym',
+  'bulan_laporan',
+  'status_laporan',
+  'total_kafalah',
+  'waktu_berkantor_jam',
+  'sharing_dai_jml',
+  'c1_halaqah',
+  'c1_peserta',
+  'c1_aktif',
+  'c2_total_halaqah',
+  'c2_total_peserta',
+  'c2_total_aktif',
+  'khotbah_jumat',
+  'taklim_tablig',
+  'silaturahmi_internal_jml',
+  'silaturahmi_eksternal_jml',
+  'a1_jml',
+  'a2_jml',
+  'a3_jml',
+  'a4_jml',
+  'a5_jml',
+  'catatan',
+  'updated_at',
+  'updated_by'
+];
+
+var INDO_BULAN_LIST_ARCHIVE_ = [
+  'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+  'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+];
+
+function parseIndoBulanToYm_(raw) {
+  var s = String(raw || '').trim();
+  if (!s) return '';
+  var mYm = s.match(/^(\d{4})[-\/](\d{1,2})$/);
+  if (mYm) {
+    var yr = Number(mYm[1]);
+    var mo = Number(mYm[2]);
+    if (yr >= 2000 && yr <= 2100 && mo >= 1 && mo <= 12) {
+      return String(yr) + '-' + (mo < 10 ? '0' + mo : String(mo));
+    }
+  }
+  var lower = s.toLowerCase();
+  var monthNames = [
+    ['januari', 'jan'],
+    ['februari', 'feb', 'pebruari'],
+    ['maret', 'mar'],
+    ['april', 'apr'],
+    ['mei', 'may'],
+    ['juni', 'jun'],
+    ['juli', 'jul'],
+    ['agustus', 'agu', 'agt', 'aug'],
+    ['september', 'sep', 'sept'],
+    ['oktober', 'okt', 'oct'],
+    ['november', 'nov', 'nop'],
+    ['desember', 'des', 'dec']
+  ];
+  var yearMatch = lower.match(/\b(20\d{2})\b/);
+  if (!yearMatch) return '';
+  var foundMo = 0;
+  for (var i = 0; i < monthNames.length; i++) {
+    for (var j = 0; j < monthNames[i].length; j++) {
+      if (lower.indexOf(monthNames[i][j]) !== -1) {
+        foundMo = i + 1;
+        break;
+      }
+    }
+    if (foundMo > 0) break;
+  }
+  if (foundMo <= 0) return '';
+  return yearMatch[1] + '-' + (foundMo < 10 ? '0' + foundMo : String(foundMo));
+}
+
+function formatYmToIndoBulan_(ym) {
+  var m = String(ym || '').trim().match(/^(\d{4})-(\d{2})$/);
+  if (!m) return String(ym || '');
+  var moIdx = Number(m[2]) - 1;
+  if (moIdx < 0 || moIdx > 11) return String(ym || '');
+  return INDO_BULAN_LIST_ARCHIVE_[moIdx] + ' ' + m[1];
+}
+
+function sanitizeArchiveText_(val, maxLen) {
+  var s = String(val === null || val === undefined ? '' : val).trim();
+  if (maxLen && s.length > maxLen) s = s.slice(0, maxLen);
+  if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return s;
+}
+
+function toArchiveNonNegNum_(val) {
+  if (val === null || val === undefined || val === '') return 0;
+  if (typeof val === 'number') return isFinite(val) && val >= 0 ? val : 0;
+  var cleaned = String(val).replace(/[^\d.,-]/g, '').trim();
+  if (!cleaned) return 0;
+  // Handle Indonesian thousands/decimal format safely
+  if (/^\d{1,3}(\.\d{3})+(,\d+)?$/.test(cleaned)) {
+    cleaned = cleaned.replace(/\./g, '').replace(',', '.');
+  } else if (cleaned.indexOf(',') !== -1 && cleaned.indexOf('.') === -1) {
+    cleaned = cleaned.replace(',', '.');
+  } else {
+    cleaned = cleaned.replace(/,/g, '');
+  }
+  var n = Number(cleaned);
+  return isFinite(n) && n >= 0 ? n : 0;
+}
+
+function normalizeArchiveStatus_(val) {
+  var raw = String(val || '').trim().toLowerCase();
+  if (!raw) return 'Diterima';
+  if (raw.indexOf('tolak') !== -1) return 'Ditolak';
+  if (raw.indexOf('belum') !== -1 || raw === 'tidak lapor' || raw === 'alpha' || raw === '-') return 'Belum Lapor';
+  if (raw.indexOf('tunggu') !== -1 || raw.indexOf('menunggu') !== -1 || raw.indexOf('proses') !== -1 || raw.indexOf('revisi') !== -1) {
+    return 'Menunggu Verifikasi';
+  }
+  return 'Diterima';
+}
+
+function ensureHistoricalArchiveSheet_(ss) {
+  var sheet = resolveSheet_(ss, 'ArsipHistoris');
+  if (!sheet) {
+    var cfg = SAPADAI_SHEET_CONFIG.ArsipHistoris || { name: '16_Arsip_Historis' };
+    sheet = ss.insertSheet(cfg.name);
+  }
+  if (sheet.getLastRow() < 1) {
+    sheet.getRange(1, 1, 1, HISTORICAL_ARCHIVE_HEADERS_.length).setValues([HISTORICAL_ARCHIVE_HEADERS_]);
+    sheet.setFrozenRows(1);
+  }
+  return sheet;
+}
+
+function readHistoricalArchiveRecords_(filterDaiId) {
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = resolveSheet_(ss, 'ArsipHistoris');
+    if (!sheet || sheet.getLastRow() < 2) return [];
+    var lastRow = sheet.getLastRow();
+    var lastCol = sheet.getLastColumn();
+    if (lastCol < 1) return [];
+    var values = sheet.getRange(1, 1, lastRow, lastCol).getValues();
+    var headers = values[0].map(function(h) { return String(h || '').trim(); });
+    var idx = {};
+    headers.forEach(function(h, i) { if (h) idx[h] = i; });
+    var filterUpper = String(filterDaiId || '').trim().toUpperCase();
+    var out = [];
+
+    for (var r = 1; r < values.length; r++) {
+      var row = values[r];
+      var daiId = String(row[idx.dai_id] || '').trim().toUpperCase();
+      var bulanYm = parseIndoBulanToYm_(row[idx.bulan_ym] || row[idx.bulan_laporan] || '');
+      if (!daiId || !bulanYm) continue;
+      if (filterUpper && daiId !== filterUpper) continue;
+
+      var id = String(row[idx.id] || '').trim() || (daiId + '::' + bulanYm);
+      var namaDai = String(row[idx.nama_dai] || '').trim().replace(/^'/, '');
+      var bulanLaporan = String(row[idx.bulan_laporan] || '').trim() || formatYmToIndoBulan_(bulanYm);
+      out.push({
+        id: id,
+        daiId: daiId,
+        namaDai: namaDai,
+        bulanYm: bulanYm,
+        bulanLaporan: bulanLaporan,
+        statusLaporan: normalizeArchiveStatus_(row[idx.status_laporan]),
+        totalKafalah: Math.round(toArchiveNonNegNum_(row[idx.total_kafalah])),
+        waktuBerkantorJam: toArchiveNonNegNum_(row[idx.waktu_berkantor_jam]),
+        sharingDaiJml: toArchiveNonNegNum_(row[idx.sharing_dai_jml]),
+        c1Halaqah: toArchiveNonNegNum_(row[idx.c1_halaqah]),
+        c1Peserta: toArchiveNonNegNum_(row[idx.c1_peserta]),
+        c1Aktif: toArchiveNonNegNum_(row[idx.c1_aktif]),
+        c2TotalHalaqah: toArchiveNonNegNum_(row[idx.c2_total_halaqah]),
+        c2TotalPeserta: toArchiveNonNegNum_(row[idx.c2_total_peserta]),
+        c2TotalAktif: toArchiveNonNegNum_(row[idx.c2_total_aktif]),
+        khotbahJumat: toArchiveNonNegNum_(row[idx.khotbah_jumat]),
+        taklimTablig: toArchiveNonNegNum_(row[idx.taklim_tablig]),
+        silaturahmiInternalJml: toArchiveNonNegNum_(row[idx.silaturahmi_internal_jml]),
+        silaturahmiEksternalJml: toArchiveNonNegNum_(row[idx.silaturahmi_eksternal_jml]),
+        a1Jml: toArchiveNonNegNum_(row[idx.a1_jml]),
+        a2Jml: toArchiveNonNegNum_(row[idx.a2_jml]),
+        a3Jml: toArchiveNonNegNum_(row[idx.a3_jml]),
+        a4Jml: toArchiveNonNegNum_(row[idx.a4_jml]),
+        a5Jml: toArchiveNonNegNum_(row[idx.a5_jml]),
+        catatan: String(row[idx.catatan] || '').trim().replace(/^'/, ''),
+        updatedAt: String(row[idx.updated_at] || '').trim(),
+        updatedBy: String(row[idx.updated_by] || '').trim()
+      });
+    }
+    return out;
+  } catch (err) {
+    return [];
+  }
+}
+
+function listHistoricalArchive_(payload) {
+  var filterDaiId = String((payload && (payload.daiId || payload.dai_id)) || '').trim().toUpperCase();
+  var records = readHistoricalArchiveRecords_(filterDaiId);
+  return {
+    ok: true,
+    records: records,
+    total: records.length,
+    timestamp: nowWita_()
+  };
+}
+
+function saveHistoricalArchiveBatch_(payload, body) {
+  if (!isSuperAdminRequest_(body, payload)) {
+    return { ok: false, error: 'Hanya Super Admin yang dapat mengimpor atau mengubah Arsip Historis.' };
+  }
+  var incoming = (payload && Array.isArray(payload.rows)) ? payload.rows : [];
+  if (incoming.length === 0) {
+    return { ok: false, error: 'Tidak ada baris data arsip untuk disimpan.' };
+  }
+  if (incoming.length > 1500) {
+    return { ok: false, error: 'Maksimal 1.500 baris per batch unggah. Gunakan unggah bertahap.' };
+  }
+
+  var actorName = sanitizeArchiveText_((payload && payload.actorName) || 'Super Admin', 80);
+  var nowTs = nowWita_();
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(25000);
+  } catch (eLock) {
+    return { ok: false, error: 'Server sedang sibuk menyimpan arsip lain. Silakan coba lagi.' };
+  }
+
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ensureHistoricalArchiveSheet_(ss);
+    var existingMap = {};
+    var existingRecords = readHistoricalArchiveRecords_('');
+    existingRecords.forEach(function(rec) {
+      existingMap[rec.id] = rec;
+    });
+
+    var inserted = 0;
+    var updated = 0;
+    var skipped = 0;
+
+    incoming.forEach(function(item) {
+      if (!item || typeof item !== 'object') {
+        skipped++;
+        return;
+      }
+      var daiId = String(item.daiId || item.dai_id || '').trim().toUpperCase();
+      var bulanYm = parseIndoBulanToYm_(item.bulanYm || item.bulan_ym || item.bulanLaporan || item.bulan_laporan || '');
+      if (!daiId || !bulanYm) {
+        skipped++;
+        return;
+      }
+      var id = daiId + '::' + bulanYm;
+      var existed = Boolean(existingMap[id]);
+      existingMap[id] = {
+        id: id,
+        daiId: daiId,
+        namaDai: sanitizeArchiveText_(item.namaDai || item.nama_dai || '', 120),
+        bulanYm: bulanYm,
+        bulanLaporan: formatYmToIndoBulan_(bulanYm),
+        statusLaporan: normalizeArchiveStatus_(item.statusLaporan || item.status_laporan),
+        totalKafalah: Math.round(toArchiveNonNegNum_(item.totalKafalah !== undefined ? item.totalKafalah : item.total_kafalah)),
+        waktuBerkantorJam: toArchiveNonNegNum_(item.waktuBerkantorJam !== undefined ? item.waktuBerkantorJam : item.waktu_berkantor_jam),
+        sharingDaiJml: toArchiveNonNegNum_(item.sharingDaiJml !== undefined ? item.sharingDaiJml : item.sharing_dai_jml),
+        c1Halaqah: toArchiveNonNegNum_(item.c1Halaqah !== undefined ? item.c1Halaqah : item.c1_halaqah),
+        c1Peserta: toArchiveNonNegNum_(item.c1Peserta !== undefined ? item.c1Peserta : item.c1_peserta),
+        c1Aktif: toArchiveNonNegNum_(item.c1Aktif !== undefined ? item.c1Aktif : item.c1_aktif),
+        c2TotalHalaqah: toArchiveNonNegNum_(item.c2TotalHalaqah !== undefined ? item.c2TotalHalaqah : item.c2_total_halaqah),
+        c2TotalPeserta: toArchiveNonNegNum_(item.c2TotalPeserta !== undefined ? item.c2TotalPeserta : item.c2_total_peserta),
+        c2TotalAktif: toArchiveNonNegNum_(item.c2TotalAktif !== undefined ? item.c2TotalAktif : item.c2_total_aktif),
+        khotbahJumat: toArchiveNonNegNum_(item.khotbahJumat !== undefined ? item.khotbahJumat : item.khotbah_jumat),
+        taklimTablig: toArchiveNonNegNum_(item.taklimTablig !== undefined ? item.taklimTablig : item.taklim_tablig),
+        silaturahmiInternalJml: toArchiveNonNegNum_(item.silaturahmiInternalJml !== undefined ? item.silaturahmiInternalJml : item.silaturahmi_internal_jml),
+        silaturahmiEksternalJml: toArchiveNonNegNum_(item.silaturahmiEksternalJml !== undefined ? item.silaturahmiEksternalJml : item.silaturahmi_eksternal_jml),
+        a1Jml: toArchiveNonNegNum_(item.a1Jml !== undefined ? item.a1Jml : item.a1_jml),
+        a2Jml: toArchiveNonNegNum_(item.a2Jml !== undefined ? item.a2Jml : item.a2_jml),
+        a3Jml: toArchiveNonNegNum_(item.a3Jml !== undefined ? item.a3Jml : item.a3_jml),
+        a4Jml: toArchiveNonNegNum_(item.a4Jml !== undefined ? item.a4Jml : item.a4_jml),
+        a5Jml: toArchiveNonNegNum_(item.a5Jml !== undefined ? item.a5Jml : item.a5_jml),
+        catatan: sanitizeArchiveText_(item.catatan || '', 300),
+        updatedAt: nowTs,
+        updatedBy: actorName
+      };
+      if (existed) updated++;
+      else inserted++;
+    });
+
+    var allKeys = Object.keys(existingMap).sort();
+    var matrix = [HISTORICAL_ARCHIVE_HEADERS_];
+    allKeys.forEach(function(k) {
+      var rec = existingMap[k];
+      matrix.push([
+        rec.id,
+        rec.daiId,
+        rec.namaDai,
+        rec.bulanYm,
+        rec.bulanLaporan,
+        rec.statusLaporan,
+        rec.totalKafalah,
+        rec.waktuBerkantorJam,
+        rec.sharingDaiJml,
+        rec.c1Halaqah,
+        rec.c1Peserta,
+        rec.c1Aktif,
+        rec.c2TotalHalaqah,
+        rec.c2TotalPeserta,
+        rec.c2TotalAktif,
+        rec.khotbahJumat,
+        rec.taklimTablig,
+        rec.silaturahmiInternalJml,
+        rec.silaturahmiEksternalJml,
+        rec.a1Jml,
+        rec.a2Jml,
+        rec.a3Jml,
+        rec.a4Jml,
+        rec.a5Jml,
+        rec.catatan,
+        rec.updatedAt,
+        rec.updatedBy
+      ]);
+    });
+
+    sheet.clearContents();
+    sheet.getRange(1, 1, matrix.length, HISTORICAL_ARCHIVE_HEADERS_.length).setValues(matrix);
+    sheet.setFrozenRows(1);
+
+    try {
+      logActivity_({
+        actorId: String((payload && payload.actorId) || 'SUPER_ADMIN'),
+        actorName: actorName,
+        actorRole: 'super_admin',
+        module: 'Arsip Historis',
+        action: 'IMPOR',
+        targetId: '16_Arsip_Historis',
+        summary: 'Impor batch arsip historis: +' + inserted + ' baru, ' + updated + ' diperbarui (' + allKeys.length + ' total arsip)',
+        status: 'BERHASIL'
+      });
+    } catch (eLog) {}
+
+    return {
+      ok: true,
+      inserted: inserted,
+      updated: updated,
+      skipped: skipped,
+      totalRecords: allKeys.length,
+      timestamp: nowTs
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
+function deleteHistoricalArchive_(payload, body) {
+  if (!isSuperAdminRequest_(body, payload)) {
+    return { ok: false, error: 'Hanya Super Admin yang dapat menghapus Arsip Historis.' };
+  }
+  var yearFilter = String((payload && payload.year) || '').trim();
+  var bulanYmFilter = String((payload && payload.bulanYm) || '').trim();
+  var idsArr = (payload && Array.isArray(payload.ids)) ? payload.ids : [];
+  var deleteAll = Boolean(payload && payload.all);
+
+  if (!deleteAll && !yearFilter && !bulanYmFilter && idsArr.length === 0) {
+    return { ok: false, error: 'Tentukan tahun, bulan, atau ID data yang akan dihapus.' };
+  }
+
+  var idSet = {};
+  idsArr.forEach(function(id) { idSet[String(id || '').trim()] = true; });
+  var actorName = sanitizeArchiveText_((payload && payload.actorName) || 'Super Admin', 80);
+  var nowTs = nowWita_();
+
+  var lock = LockService.getScriptLock();
+  try {
+    lock.waitLock(25000);
+  } catch (eLock) {
+    return { ok: false, error: 'Server sedang sibuk. Silakan coba lagi.' };
+  }
+
+  try {
+    var ss = getSpreadsheet_();
+    var sheet = ensureHistoricalArchiveSheet_(ss);
+    var existing = readHistoricalArchiveRecords_('');
+    var kept = [];
+    var removed = 0;
+
+    existing.forEach(function(rec) {
+      var shouldRemove = false;
+      if (deleteAll) shouldRemove = true;
+      else if (yearFilter && rec.bulanYm.indexOf(yearFilter + '-') === 0) shouldRemove = true;
+      else if (bulanYmFilter && rec.bulanYm === bulanYmFilter) shouldRemove = true;
+      else if (idSet[rec.id]) shouldRemove = true;
+
+      if (shouldRemove) removed++;
+      else kept.push(rec);
+    });
+
+    var matrix = [HISTORICAL_ARCHIVE_HEADERS_];
+    kept.forEach(function(rec) {
+      matrix.push([
+        rec.id,
+        rec.daiId,
+        rec.namaDai,
+        rec.bulanYm,
+        rec.bulanLaporan,
+        rec.statusLaporan,
+        rec.totalKafalah,
+        rec.waktuBerkantorJam,
+        rec.sharingDaiJml,
+        rec.c1Halaqah,
+        rec.c1Peserta,
+        rec.c1Aktif,
+        rec.c2TotalHalaqah,
+        rec.c2TotalPeserta,
+        rec.c2TotalAktif,
+        rec.khotbahJumat,
+        rec.taklimTablig,
+        rec.silaturahmiInternalJml,
+        rec.silaturahmiEksternalJml,
+        rec.a1Jml,
+        rec.a2Jml,
+        rec.a3Jml,
+        rec.a4Jml,
+        rec.a5Jml,
+        rec.catatan,
+        rec.updatedAt,
+        rec.updatedBy
+      ]);
+    });
+
+    sheet.clearContents();
+    sheet.getRange(1, 1, matrix.length, HISTORICAL_ARCHIVE_HEADERS_.length).setValues(matrix);
+    sheet.setFrozenRows(1);
+
+    try {
+      logActivity_({
+        actorId: String((payload && payload.actorId) || 'SUPER_ADMIN'),
+        actorName: actorName,
+        actorRole: 'super_admin',
+        module: 'Arsip Historis',
+        action: 'HAPUS',
+        targetId: yearFilter || bulanYmFilter || '16_Arsip_Historis',
+        summary: 'Hapus ' + removed + ' baris Arsip Historis (' + (deleteAll ? 'Semua' : (yearFilter ? 'Tahun ' + yearFilter : bulanYmFilter || (idsArr.length + ' item'))) + ')',
+        status: 'BERHASIL'
+      });
+    } catch (eLog) {}
+
+    return {
+      ok: true,
+      removed: removed,
+      remaining: kept.length,
+      timestamp: nowTs
+    };
+  } finally {
+    lock.releaseLock();
+  }
+}
+
 function doPost(e) {
   var rawBody = (e && e.postData && e.postData.contents) ? e.postData.contents : '{}';
   var body = {};
@@ -17985,7 +19447,8 @@ function doPost(e) {
     markPushNotificationRead: true,
     getMonitoringConfig: true,
     monitoringLogin: true,
-    getMonitoringData: true
+    getMonitoringData: true,
+    listHistoricalArchive: true
   };
   if (!MAINTENANCE_READ_EXEMPT[action] && !isSuperAdminRequest_(body, pObj)) {
     var activeMaint = getMaintenanceConfig_().config;
@@ -18209,6 +19672,11 @@ function doPost(e) {
   if (action === 'saveMonitoringConfig') return jsonOut_(saveMonitoringConfig_(pObj, body));
   if (action === 'monitoringLogin') return jsonOut_(monitoringLogin_(pObj));
   if (action === 'getMonitoringData') return jsonOut_(getMonitoringData_(pObj));
+
+  // Arsip Historis Kinerja & Kafalah (2023-2025+)
+  if (action === 'listHistoricalArchive') return jsonOut_(listHistoricalArchive_(pObj));
+  if (action === 'saveHistoricalArchiveBatch') return finishWrite_(saveHistoricalArchiveBatch_(pObj, body));
+  if (action === 'deleteHistoricalArchive') return finishWrite_(deleteHistoricalArchive_(pObj, body));
 
   // WhatsApp Gateway WAGate: Perangkat, Obrolan WA, Grup Terkontrol, Broadcast, Riwayat BC & Notifikasi
   if (

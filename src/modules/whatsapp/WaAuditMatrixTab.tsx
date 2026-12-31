@@ -911,7 +911,7 @@ export const WaAuditMatrixTab: React.FC<WaAuditMatrixTabProps> = ({
                     >
                       <span className="inline-flex items-center gap-2">
                         <AlertTriangle className="h-4 w-4 text-amber-500 shrink-0" />
-                        Peserta live grup ini belum dimuat dari Wapisender. Klik <strong>Cek Live WA</strong> agar hasil audit akurat.
+                        Peserta live grup ini belum dimuat dari WAGate. Klik <strong>Cek Live WA</strong> agar hasil audit akurat.
                       </span>
                     </div>
                   )}

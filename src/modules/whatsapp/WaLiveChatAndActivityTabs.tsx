@@ -367,7 +367,7 @@ export const WaLiveChatTab: React.FC<WaLiveChatTabProps> = ({
           <div className="flex items-start gap-2 min-w-0">
             <Webhook className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
             <span style={{ color: 'var(--text-secondary)' }}>
-              <strong>Webhook belum menerima pesan masuk dari Wapisender.</strong> Pesan keluar yang dikirim dari aplikasi sudah langsung tercatat di sini. Agar seluruh pesan masuk (pribadi & grup) tampil otomatis secara live, pasang URL Webhook di dashboard Wapisender.
+              <strong>Webhook belum menerima pesan masuk dari WAGate.</strong> Pesan keluar yang dikirim dari aplikasi sudah langsung tercatat di sini. Agar seluruh pesan masuk (pribadi &amp; grup) tampil otomatis secara live, pasang URL Webhook di dashboard WAGate.
             </span>
           </div>
           <button
@@ -440,7 +440,7 @@ export const WaLiveChatTab: React.FC<WaLiveChatTabProps> = ({
                   Belum ada percakapan tercatat
                 </p>
                 <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Kirim pesan melalui tab Chat & Broadcast atau hubungkan Webhook Wapisender untuk menerima pesan masuk.
+                  Kirim pesan melalui tab Chat &amp; Broadcast atau hubungkan Webhook WAGate untuk menerima pesan masuk.
                 </p>
               </div>
             ) : (
@@ -1212,7 +1212,7 @@ export const WaGroupActivityTab: React.FC<WaGroupActivityTabProps> = ({
           <div className="flex items-start gap-2">
             <Webhook className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
             <span style={{ color: 'var(--text-secondary)' }}>
-              Data keaktifan grup dihitung otomatis dari setiap pesan grup yang diterima melalui <strong>Webhook Wapisender</strong> (tersimpan di Sheet <code>20_WA_Chat_Log</code>). Pasang Webhook terlebih dahulu agar statistik pesan & karakter mulai terakumulasi.
+              Data keaktifan grup dihitung otomatis dari setiap pesan grup yang diterima melalui <strong>Webhook WAGate</strong> (tersimpan di Sheet <code>20_WA_Chat_Log</code>). Pasang Webhook terlebih dahulu agar statistik pesan &amp; karakter mulai terakumulasi.
             </span>
           </div>
           <button

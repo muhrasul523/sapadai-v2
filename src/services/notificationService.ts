@@ -348,7 +348,7 @@ export async function sendDualNotification(params: {
 
     const details: string[] = [];
     if (channelMode !== 'email') {
-      details.push(waSent ? `WA terkirim ke ${waTarget}` : `WA gagal: ${waError || 'Periksa API Key & Device Key Wapisender'}`);
+      details.push(waSent ? `WA terkirim ke ${waTarget}` : `WA gagal: ${waError || 'Periksa Token & Session ID WAGate'}`);
     }
     if (channelMode !== 'wa') {
       details.push(

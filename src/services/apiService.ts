@@ -21,6 +21,7 @@ import type {
   DpwDpdMasterConfig,
   DpwDpdMasterSyncData,
   DriveFolderEntry,
+  HistoricalArchiveRecord,
   KafalahPenyaluranItem,
   KafalahRecord,
   KafalahTanggunganConfig,
@@ -29,6 +30,7 @@ import type {
   KinerjaConfig,
   KinerjaInitData,
   KinerjaMonthItem,
+  KinerjaReminderSendMode,
   KinerjaReportRecord,
   KinerjaSavePayload,
   KinerjaScoringConfig,
@@ -70,6 +72,7 @@ import type {
   WaGatewaySettings,
   WaGroupActivityGroupStat,
   WaGroupAuditRule,
+  WaKinerjaReminderPreviewBundle,
   WaKinerjaReminderPreviewItem,
   WaLiveGroupItem,
   WaMessageLogItem,
@@ -270,6 +273,7 @@ const MAINTENANCE_CLIENT_READ_EXEMPT = new Set<string>([
   'getMonitoringConfig',
   'monitoringLogin',
   'getMonitoringData',
+  'listHistoricalArchive',
 ]);
 
 function readSessionActorQuick(): { userId: string; role: string } {
@@ -7493,7 +7497,13 @@ export const apiService = {
     ok: boolean;
     bulan?: string;
     bulanLabel?: string;
+    bulanKapital?: string;
+    countdownInfo?: WaKinerjaReminderPreviewBundle['countdownInfo'];
+    preOpenPreviews?: WaKinerjaReminderPreviewBundle['preOpenPreviews'];
+    countdownPreviews?: WaKinerjaReminderPreviewBundle['countdownPreviews'];
+    personalPreview?: WaKinerjaReminderPreviewBundle['personalPreview'];
     previews: WaKinerjaReminderPreviewItem[];
+    timestamp?: string;
     error?: string;
   }> {
     const res = await this.postToGasIfEnabled('previewKinerjaReminder', {
@@ -7506,11 +7516,19 @@ export const apiService = {
     if (res.ok && res.data) {
       return {
         ok: true,
-        bulan: String(res.data.bulan || ''),
+        bulan: String(res.data.bulan || res.data.bulanLabel || ''),
         bulanLabel: String(res.data.bulanLabel || ''),
+        bulanKapital: String(res.data.bulanKapital || ''),
+        countdownInfo: res.data.countdownInfo as WaKinerjaReminderPreviewBundle['countdownInfo'],
+        preOpenPreviews: Array.isArray(res.data.preOpenPreviews)
+          ? (res.data.preOpenPreviews as WaKinerjaReminderPreviewBundle['preOpenPreviews'])
+          : undefined,
+        countdownPreviews: res.data.countdownPreviews as WaKinerjaReminderPreviewBundle['countdownPreviews'],
+        personalPreview: res.data.personalPreview as WaKinerjaReminderPreviewBundle['personalPreview'],
         previews: Array.isArray(res.data.previews)
           ? (res.data.previews as WaKinerjaReminderPreviewItem[])
           : [],
+        timestamp: String(res.data.timestamp || ''),
       };
     }
     return {
@@ -7523,18 +7541,27 @@ export const apiService = {
   async sendKinerjaReminderNow(
     actor?: { actorId?: string; actorName?: string; actorRole?: string },
     config?: WaNotifAutomationConfig,
-    bulan?: string
+    bulan?: string,
+    mode: KinerjaReminderSendMode = 'daily_recap'
   ): Promise<{
     ok: boolean;
+    mode?: KinerjaReminderSendMode;
     bulanLabel?: string;
     sentCount: number;
     failedCount: number;
+    queuedCount?: number;
+    remainingQueued?: number;
+    emailSent?: number;
+    appSent?: number;
+    waQueued?: number;
+    message?: string;
     results: Array<{ groupName: string; ok: boolean; error?: string }>;
     error?: string;
   }> {
     const res = await this.postToGasIfEnabled('sendKinerjaReminderNow', {
       config,
       bulan: bulan || '',
+      mode,
       actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
       actorName: actor?.actorName || 'Super Admin',
       actorRole: actor?.actorRole || 'super_admin',
@@ -7542,9 +7569,16 @@ export const apiService = {
     if (res.ok && res.data) {
       return {
         ok: true,
+        mode: (res.data.mode as KinerjaReminderSendMode) || mode,
         bulanLabel: String(res.data.bulanLabel || ''),
         sentCount: Number(res.data.sent ?? res.data.sentCount ?? 0),
         failedCount: Number(res.data.failed ?? res.data.failedCount ?? 0),
+        queuedCount: Number(res.data.queuedCount ?? 0),
+        remainingQueued: Number(res.data.remainingQueued ?? 0),
+        emailSent: Number(res.data.emailSent ?? 0),
+        appSent: Number(res.data.appSent ?? 0),
+        waQueued: Number(res.data.waQueued ?? 0),
+        message: String(res.data.message || ''),
         results: Array.isArray(res.data.details)
           ? (res.data.details as Array<{ groupName: string; ok: boolean; error?: string }>)
           : [],
@@ -7552,6 +7586,7 @@ export const apiService = {
     }
     return {
       ok: false,
+      mode,
       sentCount: 0,
       failedCount: 0,
       results: [],
@@ -7964,6 +7999,109 @@ export const apiService = {
       ok: false,
       unauthorized: Boolean(res.data && res.data.unauthorized),
       error: res.error || 'Gagal memuat data monitoring.',
+    };
+  },
+
+  /* ========================================================================
+     ARSIP HISTORIS KINERJA & KAFALAH (2023 - 2025+)
+     ======================================================================== */
+
+  getCachedHistoricalArchive(): HistoricalArchiveRecord[] {
+    try {
+      const raw = localStorage.getItem('sapadai_historical_archive_v1');
+      if (!raw) return [];
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? (parsed as HistoricalArchiveRecord[]) : [];
+    } catch {
+      return [];
+    }
+  },
+
+  saveCachedHistoricalArchive(records: HistoricalArchiveRecord[]): void {
+    try {
+      localStorage.setItem('sapadai_historical_archive_v1', JSON.stringify(records || []));
+    } catch {
+      // ignore quota
+    }
+  },
+
+  async listHistoricalArchive(daiId?: string): Promise<{
+    ok: boolean;
+    records: HistoricalArchiveRecord[];
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('listHistoricalArchive', daiId ? { daiId } : {});
+    if (res.ok && res.data && Array.isArray(res.data.records)) {
+      const records = res.data.records as HistoricalArchiveRecord[];
+      if (!daiId) {
+        this.saveCachedHistoricalArchive(records);
+      }
+      return { ok: true, records };
+    }
+    return {
+      ok: false,
+      records: this.getCachedHistoricalArchive(),
+      error: res.error || 'Gagal memuat Arsip Historis dari server.',
+    };
+  },
+
+  async saveHistoricalArchiveBatch(
+    rows: Partial<HistoricalArchiveRecord>[],
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{
+    ok: boolean;
+    inserted?: number;
+    updated?: number;
+    skipped?: number;
+    totalRecords?: number;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('saveHistoricalArchiveBatch', {
+      rows,
+      actorId: actor?.actorId || '',
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        inserted: Number(res.data.inserted || 0),
+        updated: Number(res.data.updated || 0),
+        skipped: Number(res.data.skipped || 0),
+        totalRecords: Number(res.data.totalRecords || 0),
+      };
+    }
+    return {
+      ok: false,
+      error: res.error || 'Gagal menyimpan batch Arsip Historis.',
+    };
+  },
+
+  async deleteHistoricalArchive(
+    params: { year?: string; bulanYm?: string; ids?: string[]; all?: boolean },
+    actor?: { actorId?: string; actorName?: string; actorRole?: string }
+  ): Promise<{
+    ok: boolean;
+    removed?: number;
+    remaining?: number;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('deleteHistoricalArchive', {
+      ...params,
+      actorId: actor?.actorId || '',
+      actorName: actor?.actorName || 'Super Admin',
+      actorRole: actor?.actorRole || 'super_admin',
+    });
+    if (res.ok && res.data) {
+      return {
+        ok: true,
+        removed: Number(res.data.removed || 0),
+        remaining: Number(res.data.remaining || 0),
+      };
+    }
+    return {
+      ok: false,
+      error: res.error || 'Gagal menghapus Arsip Historis.',
     };
   },
 };

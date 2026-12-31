@@ -195,7 +195,7 @@ export const WaGroupsModule: React.FC<WaGroupsModuleProps> = ({
     const fetchedGroup: WaGroupInfo = {
       jid: raw,
       name: `Grup ${raw.slice(0, 12)}`,
-      topic: 'Dimuat langsung melalui raw Group JID Wapisender.',
+      topic: 'Dimuat langsung melalui raw Group JID WAGate.',
       ownerJid: '628114410001@s.whatsapp.net',
       inviteLink: `https://chat.whatsapp.com/${raw.slice(0, 10)}`,
       participants: [
@@ -555,7 +555,7 @@ export const WaGroupsModule: React.FC<WaGroupsModuleProps> = ({
       <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
         <div>
           <p className="text-xs font-semibold" style={{ color: 'var(--accent-primary)' }}>
-            Khusus Super Admin · Wapisender Group Manager
+            Khusus Super Admin · WAGate Group Manager
           </p>
           <h1 className="mt-1 text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
             Grup WA & Buat Grup Anti-Ban
@@ -622,7 +622,7 @@ export const WaGroupsModule: React.FC<WaGroupsModuleProps> = ({
 
             <div className="surface-card p-3 space-y-1.5">
               <div className="px-2 py-1 text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-                Grup Terhubung Wapisender
+                Grup Terhubung WAGate
               </div>
               {suite.groups.map((g) => {
                 const active = activeGroup?.jid === g.jid;

@@ -660,7 +660,7 @@ export const WaAutoNotifTab: React.FC<WaAutoNotifTabProps> = ({
                 className="w-full rounded-xl border px-3 py-2 text-xs"
                 style={inputStyle}
               >
-                <option value="">-- Pilih Grup Admin dari Wapisender --</option>
+                <option value="">-- Pilih Grup Admin dari WAGate --</option>
                 {groups.map((g) => (
                   <option key={g.jid} value={g.jid}>
                     {g.name} ({g.participantCount} anggota)

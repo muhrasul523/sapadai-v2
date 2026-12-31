@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   Check,
@@ -113,11 +113,15 @@ export const MonitoringAdminModule: React.FC<MonitoringAdminModuleProps> = ({
   onOpenMonitoringPortal,
   onToast,
 }) => {
+  const { actorId, actorName, actorRole } = actor;
   const [config, setConfig] = useState<MonitoringPortalConfig>(DEFAULT_CONFIG);
   const [loading, setLoading] = useState(true);
+  const [refreshing, setRefreshing] = useState(false);
   const [saving, setSaving] = useState(false);
   const [loadError, setLoadError] = useState('');
   const [activeTab, setActiveTab] = useState<'dpw' | 'custom'>('dpw');
+  const hasLoadedRef = useRef(false);
+  const inFlightRef = useRef(false);
 
   // Default DPW password form
   const [newDefaultPw, setNewDefaultPw] = useState('');
@@ -186,26 +190,46 @@ export const MonitoringAdminModule: React.FC<MonitoringAdminModuleProps> = ({
     return Array.from(set).sort((a, b) => a.localeCompare(b, 'id'));
   }, [config.dpwMasterList, dpwDpdMaster?.dpwList, daiOnlyUsers]);
 
-  const loadConfig = useCallback(async () => {
-    setLoading(true);
-    setLoadError('');
-    try {
-      const res = await apiService.getMonitoringConfig(actor);
-      if (res.ok && res.config) {
-        setConfig(res.config);
-      } else {
-        setLoadError(
-          res.error ||
-            'Belum terhubung ke endpoint Portal Monitoring di GAS. Pastikan Code.gs terbaru sudah di-deploy.'
-        );
+  const loadConfig = useCallback(
+    async (isManualRefresh = false) => {
+      if (inFlightRef.current) return;
+      inFlightRef.current = true;
+      if (!hasLoadedRef.current) {
+        setLoading(true);
+      } else if (isManualRefresh) {
+        setRefreshing(true);
       }
-    } finally {
-      setLoading(false);
-    }
-  }, [actor]);
+      setLoadError('');
+      try {
+        const res = await apiService.getMonitoringConfig({
+          actorId,
+          actorName,
+          actorRole,
+        });
+        if (res.ok && res.config) {
+          setConfig(res.config);
+        } else {
+          setLoadError(
+            res.error ||
+              'Belum terhubung ke endpoint Portal Monitoring di GAS. Pastikan Code.gs terbaru sudah di-deploy.'
+          );
+        }
+      } catch (err) {
+        setLoadError(
+          err instanceof Error ? err.message : 'Gagal memuat pengaturan Portal Monitoring.'
+        );
+      } finally {
+        hasLoadedRef.current = true;
+        inFlightRef.current = false;
+        setLoading(false);
+        setRefreshing(false);
+      }
+    },
+    [actorId, actorName, actorRole]
+  );
 
   useEffect(() => {
-    void loadConfig();
+    void loadConfig(false);
   }, [loadConfig]);
 
   const persistConfig = async (
@@ -214,7 +238,11 @@ export const MonitoringAdminModule: React.FC<MonitoringAdminModuleProps> = ({
   ): Promise<boolean> => {
     setSaving(true);
     try {
-      const res = await apiService.saveMonitoringConfig(nextCfg, actor);
+      const res = await apiService.saveMonitoringConfig(nextCfg, {
+        actorId,
+        actorName,
+        actorRole,
+      });
       if (res.ok && res.config) {
         setConfig(res.config);
         onToast(successMsg);
@@ -468,11 +496,12 @@ export const MonitoringAdminModule: React.FC<MonitoringAdminModuleProps> = ({
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              onClick={() => void loadConfig()}
-              className="btn-secondary !min-h-0 h-9 px-3 text-xs font-bold"
+              onClick={() => void loadConfig(true)}
+              disabled={refreshing}
+              className="btn-secondary !min-h-0 h-9 px-3 text-xs font-bold disabled:opacity-60"
             >
-              <RefreshCw className="h-3.5 w-3.5" />
-              <span>Muat Ulang</span>
+              <RefreshCw className={`h-3.5 w-3.5 ${refreshing ? 'animate-spin' : ''}`} />
+              <span>{refreshing ? 'Memuat...' : 'Muat Ulang'}</span>
             </button>
             <button
               type="button"

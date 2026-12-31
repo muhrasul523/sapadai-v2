@@ -496,6 +496,10 @@ export interface DaiKafalahCalculationRow {
   penambahRules: KafalahTanggunganRule[];
   pengurangRules: KafalahTanggunganRule[];
   terminLabel: string;
+
+  // Penanda khusus baris yang berasal dari Arsip Historis (2023-2025+)
+  isHistoricalArchive?: boolean;
+  historicalNote?: string;
 }
 
 export function buildLatestReportMaps(reports: KinerjaReportRecord[]): {

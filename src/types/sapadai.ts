@@ -1569,6 +1569,64 @@ export interface WaKinerjaReminderGroupTarget {
   kelompokFilter?: string;
 }
 
+export type KinerjaReminderSendMode =
+  | 'pre_open'
+  | 'open'
+  | 'countdown'
+  | 'close'
+  | 'personal'
+  | 'daily_recap';
+
+export interface WaKinerjaPreOpenConfig {
+  enabled: boolean;
+  /** Jam sebelum jadwal input dibuka (default 6 jam -> 18:00 WITA H-1) */
+  hoursBeforeOpen: number;
+  /** Override jam kirim manual HH:mm WITA (opsional, mis. 18:00) */
+  manualSendHour?: string;
+  /** Jeda antar grup dalam menit (default 5 menit) */
+  groupDelayMinutes: number;
+  /** Jeda antar format pesan di dalam grup yang sama dalam detik (default 8 detik) */
+  messageStepDelaySec: number;
+  sendFormatLaporan: boolean;
+  templateFormatLaporan: string;
+  sendFormatPersetujuan: boolean;
+  templateFormatPersetujuan: string;
+  sendArahanUmum: boolean;
+  templateArahanUmum: string;
+}
+
+export interface WaKinerjaCountdownConfig {
+  enabled: boolean;
+  openDay: number;
+  openTime: string; // default '00:00'
+  closeDay: number;
+  closeTime: string; // default '23:59' (diperlakukan hingga 23:59:59)
+  groupDelayMinutes: number;
+  enableOpenNotif: boolean;
+  templateOpen: string;
+  enableDailyCountdown: boolean;
+  dailySendHours: string[]; // tgl 1 s/d (closeDay - 1)
+  enableLastDayInterval: boolean;
+  lastDayIntervalHours: number; // default 6 jam di tgl 5
+  lastDaySendHours: string[]; // default ['00:00', '06:00', '12:00', '18:00']
+  templateCountdown: string;
+  enableCloseNotif: boolean;
+  templateClose: string;
+}
+
+export interface WaKinerjaPersonalReminderConfig {
+  enabled: boolean;
+  sendEmail: boolean;
+  sendApp: boolean;
+  sendWaJapri: boolean;
+  onlyNotSubmittedOrRejected: boolean;
+  followCountdownSchedule: boolean;
+  includeOpenNotif: boolean;
+  subjectTemplate: string;
+  messageTemplate: string;
+  rejectedMessageTemplate: string;
+}
+
 export interface WaKinerjaReminderConfig {
   enabled: boolean;
   startDay: number;
@@ -1576,10 +1634,19 @@ export interface WaKinerjaReminderConfig {
   sendHours: string[];
   targetPeriodMode: 'prev_month' | 'current_month';
   targetGroups: WaKinerjaReminderGroupTarget[];
+  dailyRecapEnabled?: boolean;
+  dailyRecapGroupDelayMinutes?: number;
   includeSubmittedNames: boolean;
+  includeApprovedNames?: boolean;
+  includePendingNames?: boolean;
   includeNotSubmittedNames: boolean;
   includeRejectedNames: boolean;
+  groupByProvinceCode?: boolean;
+  appShortLink?: string;
   template: string;
+  preOpen?: WaKinerjaPreOpenConfig;
+  countdown?: WaKinerjaCountdownConfig;
+  personal?: WaKinerjaPersonalReminderConfig;
   lastSentLog?: Record<string, string>;
 }
 
@@ -1627,13 +1694,73 @@ export interface WaKinerjaReminderPreviewItem {
   groupJid: string;
   groupName: string;
   genderFilter: 'ALL' | 'L' | 'P';
+  kelompokFilter?: string;
   bulanLabel: string;
   totalDai: number;
   jmlSudah: number;
+  jmlDiterima?: number;
+  jmlMenunggu?: number;
   jmlBelum: number;
   jmlDitolak: number;
   persenSudah: number;
+  provinceCount?: number;
   renderedMessage: string;
+}
+
+export interface WaKinerjaPersonalPreviewSample {
+  idDai: string;
+  namaDai: string;
+  email: string;
+  wa: string;
+  provinsi: string;
+  kelompok: string;
+  statusLaporan: string;
+  catatanTolak?: string;
+  renderedSubject: string;
+  renderedMessage: string;
+}
+
+export interface WaKinerjaReminderPreviewBundle {
+  bulanLabel: string;
+  bulanKapital?: string;
+  countdownInfo?: {
+    sisaHari: number;
+    sisaJam: number;
+    sisaMenit: number;
+    sisaWaktuTeks: string;
+    isWithinWindow?: boolean;
+    isClosed?: boolean;
+    openDay?: number;
+    openTime?: string;
+    closeDay?: number;
+    closeTime?: string;
+    hariTanggalContoh?: string;
+    jadwalPraBukaLabel: string;
+    jadwalBukaLabel: string;
+    jadwalTutupLabel: string;
+    preOpenHour?: string;
+  };
+  preOpenPreviews?: Array<{
+    key: string;
+    title: string;
+    enabled: boolean;
+    renderedMessage: string;
+  }>;
+  countdownPreviews?: {
+    open: string;
+    countdown: string;
+    close: string;
+  };
+  personalPreview?: {
+    totalEligible: number;
+    totalBelum: number;
+    totalDitolak: number;
+    totalWithEmail: number;
+    totalWithWa: number;
+    samples: WaKinerjaPersonalPreviewSample[];
+  };
+  previews: WaKinerjaReminderPreviewItem[];
+  timestamp?: string;
 }
 
 /* ============================================================================
@@ -2098,7 +2225,44 @@ export interface MonitoringDataPayload {
   penyaluranList: KafalahPenyaluranItem[];
   placementHistory?: PlacementHistoryItem[];
   leaves?: LeaveRequest[];
+  historicalArchive?: HistoricalArchiveRecord[];
   timestamp?: string;
+}
+
+export type HistoricalArchiveStatus =
+  | 'Diterima'
+  | 'Menunggu Verifikasi'
+  | 'Ditolak'
+  | 'Belum Lapor';
+
+export interface HistoricalArchiveRecord {
+  id: string; // `${daiId}::${bulanYm}`
+  daiId: string;
+  namaDai: string;
+  bulanYm: string; // YYYY-MM
+  bulanLaporan: string; // e.g. "Januari 2023"
+  statusLaporan: HistoricalArchiveStatus;
+  totalKafalah: number; // Nominal final Rp dari Excel (abaikan rumus kafalah aktif)
+  waktuBerkantorJam: number;
+  sharingDaiJml: number;
+  c1Halaqah: number;
+  c1Peserta: number;
+  c1Aktif: number;
+  c2TotalHalaqah: number;
+  c2TotalPeserta: number;
+  c2TotalAktif: number;
+  khotbahJumat: number;
+  taklimTablig: number;
+  silaturahmiInternalJml: number;
+  silaturahmiEksternalJml: number;
+  a1Jml: number;
+  a2Jml: number;
+  a3Jml: number;
+  a4Jml: number;
+  a5Jml: number;
+  catatan?: string;
+  updatedAt?: string;
+  updatedBy?: string;
 }
 
 

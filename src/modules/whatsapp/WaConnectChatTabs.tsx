@@ -426,9 +426,9 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
   const [deviceActionBusy, setDeviceActionBusy] = useState<'reconnect' | 'logout' | null>(null);
   const [confirmLogoutOpen, setConfirmLogoutOpen] = useState(false);
 
-  // Safe Wapisender Credential Modal (writes to GAS Script Properties, never stored in browser)
+  // Safe WAGate Credential Modal (writes to GAS Script Properties, never stored in browser)
   const [credModalOpen, setCredModalOpen] = useState(false);
-  const [credBaseUrl, setCredBaseUrl] = useState('https://wapisender.id/api');
+  const [credBaseUrl, setCredBaseUrl] = useState('https://api.wa.wadahdigital.web.id');
   const [credDeviceKey, setCredDeviceKey] = useState('');
   const [credApiKey, setCredApiKey] = useState('');
   const [savingCred, setSavingCred] = useState(false);
@@ -496,7 +496,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
   useEffect(() => {
     if (connected) {
       if (autoPoll) {
-        onToast('WhatsApp berhasil terhubung ke Wapisender!');
+        onToast('WhatsApp berhasil terhubung ke WAGate!');
       }
       setAutoPoll(false);
       setQrImageUrl('');
@@ -548,7 +548,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
           if (!silent) onToast(emptyMsg);
         }
       } else {
-        const errMsg = res.error || 'Gagal memuat QR Code dari Wapisender.';
+        const errMsg = res.error || 'Gagal memuat QR Code dari WAGate.';
         setQrMessage(errMsg);
         if (!silent) onToast(errMsg);
       }
@@ -670,7 +670,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
   const handleSaveWapisenderCreds = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!credBaseUrl.trim()) {
-      onToast('Base URL Wapisender wajib diisi.');
+      onToast('Base URL WAGate wajib diisi.');
       return;
     }
     setSavingCred(true);
@@ -712,7 +712,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
     setSwitchingDeviceKey(nextDeviceKey);
     try {
       const res = await apiService.saveGatewayConfigToGas({
-        wapisenderBaseUrl: meta?.baseUrl || 'https://wapisender.id/api',
+        wapisenderBaseUrl: meta?.baseUrl || 'https://api.wa.wadahdigital.web.id',
         wapisenderDeviceKey: nextDeviceKey.trim(),
       });
       if (res.ok) {
@@ -737,7 +737,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
     }
     navigator.clipboard.writeText(computedWebhookUrl).catch(() => {});
     setCopiedWebhookUrl(true);
-    onToast('Webhook URL berhasil disalin. Tempel di dashboard Wapisender -> Device -> Webhook.');
+    onToast('Webhook URL berhasil disalin. Tempel di dashboard WAGate -> Perangkat -> Webhook.');
     setTimeout(() => setCopiedWebhookUrl(false), 2000);
   };
 
@@ -757,7 +757,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         onToast(
           clear
             ? 'Webhook Secret dihapus. Endpoint menerima webhook tanpa parameter ?secret.'
-            : 'Webhook Secret tersimpan aman di Script Properties. Salin ulang Webhook URL lalu tempel di Wapisender.'
+            : 'Webhook Secret tersimpan aman di Script Properties. Salin ulang Webhook URL lalu tempel di WAGate.'
         );
         if (clear) setWebhookSecretInput('');
         await onRefreshStatus();
@@ -815,7 +815,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
                   {connected
                     ? 'Perangkat WhatsApp Terhubung'
                     : statusKey === 'unconfigured'
-                      ? 'Gateway Wapisender Belum Dikonfigurasi'
+                      ? 'Gateway WAGate Belum Dikonfigurasi'
                       : statusKey === 'need_scan'
                         ? 'Menunggu Scan QR WhatsApp'
                         : 'Perangkat WhatsApp Belum Terhubung'}
@@ -892,7 +892,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
                   className="btn-secondary px-3 py-2 text-xs font-semibold inline-flex items-center gap-1.5"
                 >
                   <Settings2 className="h-3.5 w-3.5" />
-                  Kredensial Wapisender
+                  Kredensial WAGate
                 </button>
                 <button
                   type="button"
@@ -924,12 +924,12 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         </div>
       </div>
 
-      {/* Multi-Device Quick Switcher (shown if Wapisender returns devices list) */}
+      {/* Multi-Device Quick Switcher (shown if WAGate returns devices list) */}
       {isSuperAdmin && availableDevices.length > 0 && (
         <div className="surface-card p-3.5 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
-              Perangkat Terdeteksi pada Akun Wapisender ({availableDevices.length})
+              Perangkat Terdeteksi pada Akun WAGate ({availableDevices.length})
             </span>
             <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
               Klik perangkat untuk mengaktifkan Device Key pada server tanpa menyentuh kode.
@@ -983,7 +983,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         >
           <ShieldAlert className="h-4 w-4 shrink-0 text-amber-500" />
           <span>
-            Scan QR, Passkey/Pairing, dan pengaturan kredensial Wapisender dikelola khusus oleh Super Admin. Anda tetap dapat menggunakan tab Chat, Broadcast, Manajemen Grup, dan Audit Grup.
+            Scan QR, Passkey/Pairing, dan pengaturan kredensial WAGate dikelola khusus oleh Super Admin. Anda tetap dapat menggunakan tab Chat, Broadcast, Manajemen Grup, dan Audit Grup.
           </span>
         </div>
       )}
@@ -1078,7 +1078,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
                         style={{ color: 'var(--accent-primary)' }}
                       />
                       <p className="text-xs font-medium" style={{ color: 'var(--text-primary)' }}>
-                        Menyiapkan QR Code dari Wapisender...
+                        Menyiapkan QR Code dari WAGate...
                       </p>
                       <p className="text-[11px] max-w-xs" style={{ color: 'var(--text-muted)' }}>
                         Server sedang mengaktifkan sesi perangkat dan mengambil QR terbaru (3–5 detik).
@@ -1089,7 +1089,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
                       <div className="relative bg-white p-3.5 rounded-2xl shadow-sm border border-slate-200/80">
                         <img
                           src={qrImageUrl}
-                          alt="QR Code WhatsApp Wapisender"
+                          alt="QR Code WhatsApp WAGate"
                           className={`w-52 h-52 object-contain block transition-opacity ${
                             qrLoading ? 'opacity-40' : 'opacity-100'
                           }`}
@@ -1149,7 +1149,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
                       </div>
                       <p className="text-xs font-medium leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
                         {qrMessage ||
-                          'Klik tombol "Tampilkan QR Code" di samping untuk memuat QR terbaru dari Wapisender.'}
+                          'Klik tombol "Tampilkan QR Code" di samping untuk memuat QR terbaru dari WAGate.'}
                       </p>
                     </div>
                   )
@@ -1358,7 +1358,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         </div>
       )}
 
-      {/* Webhook Wapisender Configuration Card (Required for Live Chat & Group Activity Analytics) */}
+      {/* Webhook WAGate Configuration Card (Required for Live Chat & Group Activity Analytics) */}
       {isSuperAdmin && (
         <div className="surface-card p-4 space-y-3">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1366,10 +1366,10 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
               <Webhook className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
               <div>
                 <h4 className="text-sm font-bold" style={{ color: 'var(--text-primary)' }}>
-                  Pengaturan Webhook Wapisender (Untuk Live Chat & Analitik Keaktifan Grup)
+                  Pengaturan Webhook WAGate (Untuk Live Chat &amp; Analitik Keaktifan Grup)
                 </h4>
                 <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                  Tempel URL Webhook di bawah ini pada pengaturan Device di dashboard <strong>app.wapisender.id</strong> agar seluruh pesan masuk/keluar tercatat otomatis di Sheet <code>20_WA_Chat_Log</code>.
+                  Tempel URL Webhook di bawah ini pada pengaturan Perangkat di dashboard <strong>WAGate</strong> agar seluruh pesan masuk/keluar tercatat otomatis di Sheet <code>20_WA_Chat_Log</code>.
                 </p>
               </div>
             </div>
@@ -1393,7 +1393,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
             <div className="lg:col-span-7 space-y-2.5">
               <div>
                 <label className="block text-[11px] font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-                  Webhook URL Siap Pakai (Salin ke Wapisender)
+                  Webhook URL Siap Pakai (Salin ke WAGate)
                 </label>
                 <div className="flex gap-2">
                   <div className="relative flex-1 min-w-0">
@@ -1423,7 +1423,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
                 </div>
                 {meta?.webhookSecretConfigured && !webhookSecretInput && (
                   <p className="text-[11px] mt-1 text-amber-600">
-                    Webhook Secret aktif di server ({meta.webhookSecretMasked}). Pastikan parameter <code>?secret=...</code> terpasang pada URL di dashboard Wapisender, atau hapus secret jika tidak dipakai.
+                    Webhook Secret aktif di server ({meta.webhookSecretMasked}). Pastikan parameter <code>?secret=...</code> terpasang pada URL di dashboard WAGate, atau hapus secret jika tidak dipakai.
                   </p>
                 )}
               </div>
@@ -1484,10 +1484,10 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
               style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-subtle)', color: 'var(--text-secondary)' }}
             >
               <p className="font-bold text-xs" style={{ color: 'var(--text-primary)' }}>
-                Langkah Pengaturan di Dashboard Wapisender:
+                Langkah Pengaturan di Dashboard WAGate:
               </p>
               <ol className="list-decimal list-inside space-y-1 leading-relaxed">
-                <li>Buka <strong>app.wapisender.id</strong> → menu <strong>Devices</strong> → pilih perangkat aktif Anda.</li>
+                <li>Buka dashboard <strong>WAGate</strong> → menu <strong>Perangkat</strong> → pilih perangkat aktif Anda.</li>
                 <li>Buka tab/menu <strong>Webhook</strong> pada perangkat tersebut.</li>
                 <li>Tempel <strong>Webhook URL</strong> di sebelah kiri dan pilih metode <strong>POST (JSON)</strong>.</li>
                 <li>Aktifkan event <strong>Message Received / Incoming</strong>, <strong>Message Sent</strong>, dan <strong>Device Connection</strong>, lalu klik <strong>Save</strong>.</li>
@@ -1502,7 +1502,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         open={confirmLogoutOpen}
         onClose={() => setConfirmLogoutOpen(false)}
         title="Putuskan Koneksi Perangkat WhatsApp?"
-        subtitle="Sesi WhatsApp pada Wapisender akan dihentikan hingga Anda menautkan ulang."
+        subtitle="Sesi WhatsApp pada WAGate akan dihentikan hingga Anda menautkan ulang."
         maxWidthClass="max-w-md"
         footer={
           <>
@@ -1530,7 +1530,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         </p>
       </AppModal>
 
-      {/* Safe Wapisender Credentials Modal */}
+      {/* Safe WAGate Credentials Modal */}
       <AppModal
         open={credModalOpen}
         onClose={() => {
@@ -1538,7 +1538,7 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
           setCredDeviceKey('');
           setCredModalOpen(false);
         }}
-        title="Pengaturan Kredensial Wapisender (Server-Side)"
+        title="Pengaturan Kredensial WAGate (Server-Side)"
         subtitle="Disimpan langsung ke Script Properties Google Apps Script — tidak pernah disimpan di browser atau GitHub."
         maxWidthClass="max-w-lg"
         onSubmit={handleSaveWapisenderCreds}
@@ -1569,32 +1569,32 @@ export const WaConnectTab: React.FC<WaConnectTabProps> = ({
         <div className="space-y-3">
           <div>
             <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-              Wapisender Base URL
+              WAGate Base URL
             </label>
             <input
               type="url"
               value={credBaseUrl}
               onChange={(e) => setCredBaseUrl(e.target.value)}
-              placeholder="https://wapisender.id/api"
+              placeholder="https://api.wa.wadahdigital.web.id"
               required
               className="input-field w-full text-sm"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-              Device Key Wapisender {meta?.deviceKeyConfigured ? `(Saat ini: ${meta.deviceKeyMasked})` : ''}
+              Session ID / Perangkat WAGate {meta?.deviceKeyConfigured ? `(Saat ini: ${meta.deviceKeyMasked})` : ''}
             </label>
             <input
               type="text"
               value={credDeviceKey}
               onChange={(e) => setCredDeviceKey(e.target.value)}
-              placeholder="Kosongkan jika tidak ingin mengubah Device Key"
+              placeholder="Kosongkan jika tidak ingin mengubah Session ID"
               className="input-field w-full text-sm font-mono"
             />
           </div>
           <div>
             <label className="block text-xs font-semibold mb-1" style={{ color: 'var(--text-secondary)' }}>
-              API Key Wapisender {meta?.apiKeyConfigured ? `(Saat ini: ${meta.apiKeyMasked})` : ''}
+              Token Aplikasi / Perangkat WAGate {meta?.apiKeyConfigured ? `(Saat ini: ${meta.apiKeyMasked})` : ''}
             </label>
             <input
               type="password"

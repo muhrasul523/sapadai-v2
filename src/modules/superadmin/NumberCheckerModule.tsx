@@ -220,7 +220,7 @@ export const NumberCheckerModule: React.FC<NumberCheckerModuleProps> = ({
     <div className="space-y-6">
       <div>
         <p className="text-xs font-semibold" style={{ color: 'var(--accent-primary)' }}>
-          Khusus Super Admin · Wapisender /api/device/validate (Array Payload)
+          Khusus Super Admin · WAGate Number Validation
         </p>
         <h1 className="mt-1 text-2xl font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
           Cek Keaktifan Nomor WhatsApp Massal

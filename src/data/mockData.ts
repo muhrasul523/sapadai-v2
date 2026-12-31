@@ -1200,7 +1200,7 @@ export const INITIAL_SUPERADMIN_SUITE: SuperAdminSuiteState = {
     {
       jid: '120363288450112233@g.us',
       name: 'Tim Admin Bot SAPADAI Pusat',
-      topic: 'Monitoring kuota AI Gemini, status gateway Wapisender, dan perintah cek kuota.',
+      topic: 'Monitoring kuota AI Gemini, status gateway WAGate, dan perintah cek kuota.',
       ownerJid: '628114410001@s.whatsapp.net',
       inviteLink: 'https://chat.whatsapp.com/SapadaiAdminBot2026',
       participants: [

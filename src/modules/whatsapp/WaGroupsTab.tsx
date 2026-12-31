@@ -667,7 +667,7 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
             {loadingGroups && groups.length === 0 ? (
               <div className="p-8 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                 <Loader2 className="h-5 w-5 animate-spin mx-auto mb-2" />
-                Mengambil daftar grup dari Wapisender...
+                Mengambil daftar grup dari WAGate...
               </div>
             ) : filteredGroups.length === 0 ? (
               <div className="p-6 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -856,7 +856,7 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
               {/* Participant table */}
               {loadingDetailJid === activeGroup.jid ? (
                 <div className="py-12 flex items-center justify-center">
-                  <SmartLoader size="md" label="Memuat daftar peserta dari Wapisender..." context="wa-groups" />
+                  <SmartLoader size="md" label="Memuat daftar peserta dari WAGate..." context="wa-groups" />
                 </div>
               ) : (
                 <div className="overflow-x-auto max-h-[380px] overflow-y-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>

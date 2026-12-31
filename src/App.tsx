@@ -4,6 +4,7 @@ import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { AppShell, ROLE_LABELS, SIDEBAR_NAV_ITEMS } from './components/AppShell';
 import { AppInstallNotifPopup } from './components/AppInstallNotifPopup';
 import { GlobalAutoSearchSelect } from './components/GlobalAutoSearchSelect';
+import { HistoricalArchiveImportModal } from './components/HistoricalArchiveImportModal';
 import { LoginModal } from './components/LoginModal';
 import {
   MaintenanceBanner,
@@ -84,6 +85,7 @@ import type {
   ContactPerson,
   DocumentCategoryItem,
   DocumentItem,
+  HistoricalArchiveRecord,
   KafalahPenyaluranItem,
   LandingPhotoItem,
   LandingPhotosConfig,
@@ -264,6 +266,10 @@ export default function App() {
   const [penyaluranKafalahList, setPenyaluranKafalahList] = useState<KafalahPenyaluranItem[]>(
     () => apiService.getCachedPenyaluranKafalah()
   );
+  const [historicalArchive, setHistoricalArchive] = useState<HistoricalArchiveRecord[]>(
+    () => apiService.getCachedHistoricalArchive()
+  );
+  const [historicalImportOpen, setHistoricalImportOpen] = useState(false);
   const [savingScoringConfig, setSavingScoringConfig] = useState(false);
 
   // Super Admin Control Center State (Wapisender, Email Alias, Notification Logs)
@@ -513,12 +519,13 @@ export default function App() {
       const refreshStartedAt = Date.now();
 
       try {
-        const [bootRes, tangRes, penyaluranRes, repRes, verRes] = await Promise.all([
+        const [bootRes, tangRes, penyaluranRes, repRes, verRes, histRes] = await Promise.all([
           apiService.bootstrap({ lite: true }),
           apiService.listKafalahTanggungan(),
           apiService.listPenyaluranKafalah(),
           apiService.listKinerjaReports(),
           apiService.listKinerjaVerifikasi(),
+          apiService.listHistoricalArchive(),
         ]);
         if (cancelled) return;
         // Jika ada mutasi baru yang masuk atau baru selesai saat refresh berjalan, abaikan hasil refresh lama ini
@@ -537,6 +544,7 @@ export default function App() {
         if (Array.isArray(penyaluranRes.items)) setPenyaluranKafalahList(penyaluranRes.items);
         if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
         if (verRes.ok && Array.isArray(verRes.records)) setKinerjaVerifikasi(verRes.records);
+        if (histRes.ok && Array.isArray(histRes.records)) setHistoricalArchive(histRes.records);
       } catch {
         // abaikan jika sedang offline
       }
@@ -635,6 +643,11 @@ export default function App() {
     void apiService.listKinerjaVerifikasi().then((vRes) => {
       if (!cancelled && vRes.ok && Array.isArray(vRes.records)) {
         setKinerjaVerifikasi(vRes.records);
+      }
+    });
+    void apiService.listHistoricalArchive().then((hRes) => {
+      if (!cancelled && hRes.ok && Array.isArray(hRes.records)) {
+        setHistoricalArchive(hRes.records);
       }
     });
     void apiService.getKinerjaScoringConfig().then((sRes) => {
@@ -793,6 +806,15 @@ export default function App() {
     if (snapshot.users[0]) return snapshot.users[0];
     return FALLBACK_LIVE_SESSION_USER;
   }, [snapshot.users, snapshot.admins, session.userId, session.role]);
+
+  const monitoringActor = useMemo(
+    () => ({
+      actorId: currentUser.id,
+      actorName: currentUser.namaLengkap,
+      actorRole: session.role,
+    }),
+    [currentUser.id, currentUser.namaLengkap, session.role]
+  );
 
   // Automatically record active authenticated account to local 1-click Login History
   useEffect(() => {
@@ -2362,22 +2384,28 @@ export default function App() {
             scoringConfig={kinerjaScoringConfig}
             leaves={scopedLeaves}
             quotaCutiSemester={leaveConfig.jatahCutiSemester}
+            historicalArchive={historicalArchive}
             isLoading={isDataLoading}
             onRefresh={async () => {
-              const [initRes, repRes, verRes, cfgRes, leaveCfgRes] = await Promise.all([
+              const [initRes, repRes, verRes, cfgRes, leaveCfgRes, histRes] = await Promise.all([
                 apiService.getKinerjaInit(),
                 apiService.listKinerjaReports(),
                 apiService.listKinerjaVerifikasi(),
                 apiService.getKinerjaScoringConfig(),
                 apiService.getLeaveConfig(),
+                apiService.listHistoricalArchive(),
               ]);
               if (initRes.ok && initRes.data) setKinerjaInit(initRes.data);
               if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
               if (verRes.ok && Array.isArray(verRes.records)) setKinerjaVerifikasi(verRes.records);
               if (cfgRes.config) setKinerjaScoringConfig(cfgRes.config);
               if (leaveCfgRes.config) setLeaveConfig(leaveCfgRes.config);
+              if (histRes.ok && Array.isArray(histRes.records)) setHistoricalArchive(histRes.records);
               showToast('Data tren & nilai kinerja berhasil diperbarui.');
             }}
+            onOpenHistoricalImport={
+              session.role === 'super_admin' ? () => setHistoricalImportOpen(true) : undefined
+            }
             onNavigateToBobot={
               session.role === 'super_admin' ? () => handleSelectMenu('bobot_kinerja') : undefined
             }
@@ -2449,9 +2477,10 @@ export default function App() {
             kafalahRecords={scopedKafalah}
             disbursements={effectiveDisbursements}
             quotaCutiSemester={leaveConfig.jatahCutiSemester}
+            historicalArchive={historicalArchive}
             isLoading={isDataLoading}
             onRefresh={async () => {
-              const [initRes, repRes, verRes, cfgRes, tangRes, penyaluranRes, leaveCfgRes, detailsSnap] =
+              const [initRes, repRes, verRes, cfgRes, tangRes, penyaluranRes, leaveCfgRes, detailsSnap, histRes] =
                 await Promise.all([
                   apiService.getKinerjaInit(),
                   apiService.listKinerjaReports(),
@@ -2461,6 +2490,7 @@ export default function App() {
                   apiService.listPenyaluranKafalah(),
                   apiService.getLeaveConfig(),
                   apiService.bootstrapDetails(snapshot),
+                  apiService.listHistoricalArchive(),
                 ]);
               if (initRes.ok && initRes.data) setKinerjaInit(initRes.data);
               if (repRes.ok && Array.isArray(repRes.reports)) setKinerjaReports(repRes.reports);
@@ -2471,8 +2501,12 @@ export default function App() {
               if (Array.isArray(penyaluranRes.items)) setPenyaluranKafalahList(penyaluranRes.items);
               if (leaveCfgRes.config) setLeaveConfig(leaveCfgRes.config);
               if (detailsSnap) setSnapshot(detailsSnap);
+              if (histRes.ok && Array.isArray(histRes.records)) setHistoricalArchive(histRes.records);
               showToast('Data perhitungan & penyaluran kafalah berhasil diperbarui.');
             }}
+            onOpenHistoricalImport={
+              session.role === 'super_admin' ? () => setHistoricalImportOpen(true) : undefined
+            }
             onNavigateToBobot={
               session.role === 'super_admin' ? () => handleSelectMenu('bobot_kinerja') : undefined
             }
@@ -2917,11 +2951,7 @@ export default function App() {
           <MonitoringAdminModule
             users={snapshot.users}
             dpwDpdMaster={snapshot.dpwDpdMaster}
-            actor={{
-              actorId: currentUser.id,
-              actorName: currentUser.namaLengkap,
-              actorRole: session.role,
-            }}
+            actor={monitoringActor}
             onOpenMonitoringPortal={handleOpenMonitoringPortal}
             onToast={showToast}
           />
@@ -3296,6 +3326,28 @@ export default function App() {
             setInstallPopupOpen(false);
           }}
           onDeviceStatusChanged={() => void reportCurrentUserDeviceStatus(false)}
+          onToast={showToast}
+        />
+      )}
+
+      {session.role === 'super_admin' && (
+        <HistoricalArchiveImportModal
+          open={historicalImportOpen}
+          onClose={() => setHistoricalImportOpen(false)}
+          users={snapshot.users}
+          scoringConfig={kinerjaScoringConfig}
+          existingRecords={historicalArchive}
+          actor={{
+            actorId: currentUser.id,
+            actorName: currentUser.namaLengkap,
+            actorRole: session.role,
+          }}
+          onReloadArchive={async () => {
+            const res = await apiService.listHistoricalArchive();
+            if (res.ok && Array.isArray(res.records)) {
+              setHistoricalArchive(res.records);
+            }
+          }}
           onToast={showToast}
         />
       )}

@@ -16,6 +16,7 @@ import {
   YAxis,
 } from 'recharts';
 import {
+  Archive,
   ArrowDownRight,
   ArrowUpRight,
   Award,
@@ -46,11 +47,16 @@ import {
   useTablePagination,
   type SortDirection,
 } from '../components/DataTableControls';
+import {
+  PeriodRangeControlBar,
+  type DisplayViewMode,
+} from '../components/PeriodRangeControlBar';
 import { SmartLoader } from '../components/SmartLoader';
 import { SearchableSelectDropdown, UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { sortProvinsiByCode } from '../services/wilayahService';
 import type {
   AuthRole,
+  HistoricalArchiveRecord,
   KinerjaInitData,
   KinerjaReportRecord,
   KinerjaScoringConfig,
@@ -58,6 +64,11 @@ import type {
   LeaveRequest,
   UserAccount,
 } from '../types/sapadai';
+import {
+  mergeReportsWithHistoricalArchive,
+  resolveMonthsByRangePreset,
+  type PeriodRangePreset,
+} from '../utils/historicalArchiveHelpers';
 import { formatDateId } from '../utils/formatters';
 import {
   getCanonicalDaiName,
@@ -92,9 +103,11 @@ interface TrenKinerjaModuleProps {
   scoringConfig: KinerjaScoringConfig;
   leaves?: LeaveRequest[];
   quotaCutiSemester?: number;
+  historicalArchive?: HistoricalArchiveRecord[];
   isLoading?: boolean;
   onRefresh: () => Promise<void>;
   onNavigateToBobot?: () => void;
+  onOpenHistoricalImport?: () => void;
 }
 
 type MetricGroup = 'overall' | 'karya' | 'indicator' | 'leave';
@@ -191,23 +204,40 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
   currentUser,
   scopedUsers,
   kinerjaInit,
-  reports,
-  verifikasiList,
+  reports: rawReports,
+  verifikasiList: rawVerifikasiList,
   scoringConfig,
   leaves = [],
   quotaCutiSemester = DEFAULT_SEMESTER_CUTI_QUOTA,
+  historicalArchive = [],
   isLoading = false,
   onRefresh,
   onNavigateToBobot,
+  onOpenHistoricalImport,
 }) => {
   const isPersonal = role === 'dai' || role === 'daiyah';
   const isSuperAdmin = role === 'super_admin';
   const isFemaleScope = role === 'admin_muslimah' || role === 'daiyah';
 
+  // Gabungkan laporan & verifikasi aktif dengan Arsip Historis (data aktif selalu menang!)
+  const { mergedReports: reports, mergedVerifikasi: verifikasiList } = useMemo(
+    () =>
+      mergeReportsWithHistoricalArchive({
+        liveReports: rawReports,
+        liveVerifikasi: rawVerifikasiList,
+        historicalRecords: historicalArchive,
+        users: isPersonal ? [currentUser] : scopedUsers,
+      }),
+    [rawReports, rawVerifikasiList, historicalArchive, isPersonal, currentUser, scopedUsers]
+  );
+
   // Susun daftar bulan kronologis HANYA untuk bulan yang benar-benar sudah memiliki data laporan
+  // Untuk tampilan pribadi Dai/Daiyah, hanya tampilkan bulan di mana Dai tersebut benar-benar punya data
   const allTrendMonths = useMemo(() => {
+    const myIdUp = String(currentUser.id || '').trim().toUpperCase();
     const byOrdinal = new Map<number, ReturnType<typeof parseBulanLaporan>>();
     reports.forEach((r) => {
+      if (isPersonal && String(r.id_pengguna || '').trim().toUpperCase() !== myIdUp) return;
       const parsed = parseBulanLaporan(r.bulan_laporan);
       if (parsed && !byOrdinal.has(parsed.ordinal)) {
         byOrdinal.set(parsed.ordinal, parsed);
@@ -219,9 +249,17 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
     if (list.length > 0) return list;
     const cfgMonths = (kinerjaInit?.allBulan || []).map((m) => m.nama_bulan);
     return buildTrendMonthsFromOct2026(cfgMonths, reports).slice(0, 1);
-  }, [kinerjaInit?.allBulan, reports]);
+  }, [kinerjaInit?.allBulan, reports, isPersonal, currentUser.id]);
 
-  // Bulan terakhir yang BENAR-BENAR memiliki laporan masuk (agar grafik tidak penuh bulan kosong)
+  const allTrendMonthYmsAsc = useMemo(
+    () =>
+      allTrendMonths.map(
+        (m) => `${m.year}-${String(m.monthIndex + 1).padStart(2, '0')}`
+      ),
+    [allTrendMonths]
+  );
+
+  // Bulan terakhir yang BENAR-BENAR memiliki laporan masuk
   const latestReportedOrdinal = useMemo(() => {
     if (allTrendMonths.length > 0) {
       return allTrendMonths[allTrendMonths.length - 1].ordinal;
@@ -230,15 +268,20 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
   }, [allTrendMonths]);
 
   const [metricId, setMetricId] = useState<string>('overall_score');
+  const [periodPreset, setPeriodPreset] = useState<PeriodRangePreset>('6m');
+  const [customStartYm, setCustomStartYm] = useState<string>('');
+  const [customEndYm, setCustomEndYm] = useState<string>('');
+  const [viewMode, setViewMode] = useState<DisplayViewMode>('both');
+
+  // State ordinal lama dipertahankan hanya sebagai fallback sinkronisasi
   const [startMonthOrd, setStartMonthOrd] = useState<number>(() =>
     allTrendMonths[0]?.ordinal || TREND_START_ORDINAL
   );
   const [endMonthOrd, setEndMonthOrd] = useState<number>(() => latestReportedOrdinal);
   const userChangedEndMonthRef = useRef(false);
 
-  // Sinkronkan default bulan akhir saat laporan baru datang dari server (selama user belum mengubah manual)
   useEffect(() => {
-    if (!userChangedEndMonthRef.current && latestReportedOrdinal >= TREND_START_ORDINAL) {
+    if (!userChangedEndMonthRef.current && latestReportedOrdinal > 0) {
       setEndMonthOrd(latestReportedOrdinal);
     }
   }, [latestReportedOrdinal]);
@@ -282,15 +325,17 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
   const [detailMonthIdx, setDetailMonthIdx] = useState<number>(-1);
   const [refreshing, setRefreshing] = useState(false);
 
-  // Pastikan rentang bulan valid
+  // Bulan yang tampil mengikuti preset (default: 6 Bulan Terakhir, bisa 1 tahun penuh, semua, atau rentang kustom)
   const visibleMonths = useMemo(() => {
     if (allTrendMonths.length === 0) return [];
-    const minOrd = allTrendMonths[0].ordinal;
-    const maxOrd = allTrendMonths[allTrendMonths.length - 1].ordinal;
-    const effStart = Math.max(minOrd, Math.min(startMonthOrd, maxOrd));
-    const effEnd = Math.max(effStart, Math.min(endMonthOrd < minOrd ? latestReportedOrdinal : endMonthOrd, maxOrd));
-    return allTrendMonths.filter((m) => m.ordinal >= effStart && m.ordinal <= effEnd);
-  }, [allTrendMonths, startMonthOrd, endMonthOrd, latestReportedOrdinal]);
+    const allowedYms = new Set(
+      resolveMonthsByRangePreset(allTrendMonthYmsAsc, periodPreset, customStartYm, customEndYm)
+    );
+    const filtered = allTrendMonths.filter(
+      (m) => allowedYms.has(`${m.year}-${String(m.monthIndex + 1).padStart(2, '0')}`)
+    );
+    return filtered.length > 0 ? filtered : allTrendMonths.slice(-6);
+  }, [allTrendMonths, allTrendMonthYmsAsc, periodPreset, customStartYm, customEndYm]);
 
   const activeRincianMonth = useMemo(() => {
     if (rincianMonthLabel && visibleMonths.some((m) => m.label === rincianMonthLabel)) {
@@ -934,6 +979,9 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
     setLeaveFilter('ALL');
     setSelectedDaiId('ALL');
     setSearchQuery('');
+    setPeriodPreset('6m');
+    setCustomStartYm('');
+    setCustomEndYm('');
     userChangedEndMonthRef.current = false;
     setStartMonthOrd(allTrendMonths[0]?.ordinal || TREND_START_ORDINAL);
     setEndMonthOrd(latestReportedOrdinal);
@@ -1039,6 +1087,24 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {isSuperAdmin && onOpenHistoricalImport && (
+            <button
+              type="button"
+              onClick={onOpenHistoricalImport}
+              className="btn-secondary text-xs"
+            >
+              <Archive className="h-3.5 w-3.5" />
+              Arsip 2023–2025
+              {historicalArchive.length > 0 && (
+                <span
+                  className="ml-0.5 rounded px-1.5 py-0.5 text-[10px] font-extrabold tabular-nums"
+                  style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+                >
+                  {historicalArchive.length}
+                </span>
+              )}
+            </button>
+          )}
           {isSuperAdmin && onNavigateToBobot && (
             <button
               type="button"
@@ -1101,44 +1167,70 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
               <Calendar className="h-3.5 w-3.5 shrink-0" style={{ color: 'var(--accent-primary)' }} />
               <select
                 aria-label="Dari Bulan"
-                value={visibleMonths[0]?.ordinal || startMonthOrd}
+                value={
+                  visibleMonths[0]
+                    ? `${visibleMonths[0].year}-${String(visibleMonths[0].monthIndex + 1).padStart(2, '0')}`
+                    : customStartYm
+                }
                 onChange={(e) => {
-                  const v = Number(e.target.value);
-                  setStartMonthOrd(v);
-                  if (endMonthOrd < v) {
-                    userChangedEndMonthRef.current = true;
-                    setEndMonthOrd(v);
-                  }
+                  const ym = e.target.value;
+                  setPeriodPreset('custom');
+                  setCustomStartYm(ym);
+                  const curEnd =
+                    customEndYm ||
+                    (visibleMonths[visibleMonths.length - 1]
+                      ? `${visibleMonths[visibleMonths.length - 1].year}-${String(
+                          visibleMonths[visibleMonths.length - 1].monthIndex + 1
+                        ).padStart(2, '0')}`
+                      : ym);
+                  if (curEnd < ym) setCustomEndYm(ym);
                 }}
                 className="bg-transparent text-xs font-bold outline-none cursor-pointer"
                 style={{ color: 'var(--text-primary)' }}
               >
-                {allTrendMonths.map((m) => (
-                  <option key={m.ordinal} value={m.ordinal}>
-                    {m.shortLabel}
-                  </option>
-                ))}
+                {allTrendMonths.map((m) => {
+                  const ym = `${m.year}-${String(m.monthIndex + 1).padStart(2, '0')}`;
+                  return (
+                    <option key={m.ordinal} value={ym}>
+                      {m.shortLabel}
+                    </option>
+                  );
+                })}
               </select>
               <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
                 –
               </span>
               <select
                 aria-label="Sampai Bulan"
-                value={visibleMonths[visibleMonths.length - 1]?.ordinal || endMonthOrd}
+                value={
+                  visibleMonths[visibleMonths.length - 1]
+                    ? `${visibleMonths[visibleMonths.length - 1].year}-${String(
+                        visibleMonths[visibleMonths.length - 1].monthIndex + 1
+                      ).padStart(2, '0')}`
+                    : customEndYm
+                }
                 onChange={(e) => {
-                  userChangedEndMonthRef.current = true;
-                  setEndMonthOrd(Number(e.target.value));
+                  const ym = e.target.value;
+                  setPeriodPreset('custom');
+                  setCustomEndYm(ym);
+                  const curStart =
+                    customStartYm ||
+                    (visibleMonths[0]
+                      ? `${visibleMonths[0].year}-${String(visibleMonths[0].monthIndex + 1).padStart(2, '0')}`
+                      : ym);
+                  if (curStart > ym) setCustomStartYm(ym);
                 }}
                 className="bg-transparent text-xs font-bold outline-none cursor-pointer"
                 style={{ color: 'var(--text-primary)' }}
               >
-                {allTrendMonths
-                  .filter((m) => m.ordinal >= (visibleMonths[0]?.ordinal || 0))
-                  .map((m) => (
-                    <option key={m.ordinal} value={m.ordinal}>
+                {allTrendMonths.map((m) => {
+                  const ym = `${m.year}-${String(m.monthIndex + 1).padStart(2, '0')}`;
+                  return (
+                    <option key={m.ordinal} value={ym}>
                       {m.shortLabel}
                     </option>
-                  ))}
+                  );
+                })}
               </select>
             </div>
           </div>
@@ -1494,7 +1586,21 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
         )}
       </div>
 
+      {/* Baris Preset Periode (Default 6 Bulan Terakhir, Per Tahun, Semua, Rentang) & Mode Grafik/Tabel */}
+      <PeriodRangeControlBar
+        availableMonthsAsc={allTrendMonthYmsAsc}
+        preset={periodPreset}
+        onChangePreset={setPeriodPreset}
+        customStartYm={customStartYm}
+        customEndYm={customEndYm}
+        onChangeCustomStart={setCustomStartYm}
+        onChangeCustomEnd={setCustomEndYm}
+        viewMode={viewMode}
+        onChangeViewMode={setViewMode}
+      />
+
       {/* GRAFIK UTAMA & GRAFIK PENDAMPING */}
+      {viewMode !== 'table' && (
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-4">
         {/* Grafik 1: Tren Bulan ke Bulan */}
         <div className="surface-card p-4 sm:p-5 xl:col-span-2 space-y-3">
@@ -1707,8 +1813,10 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
           </div>
         </div>
       </div>
+      )}
 
       {/* TABEL TREN & RINCIAN */}
+      {viewMode !== 'chart' && (
       <div className="surface-card p-4 sm:p-5 space-y-4">
         <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2">
@@ -2463,6 +2571,7 @@ export const TrenKinerjaModule: React.FC<TrenKinerjaModuleProps> = ({
           </div>
         )}
       </div>
+      )}
 
       {/* MODAL DETAIL NILAI & PERIZINAN PER DAI */}
       <AppModal

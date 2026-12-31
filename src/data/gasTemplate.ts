@@ -97,7 +97,7 @@ export const GOOGLE_SHEETS_SCHEMA_REFERENCE: GoogleSheetSchemaRef[] = [
   },
   {
     sheetName: '10_WA_Chat',
-    purpose: 'Log pesan masuk/keluar Webhook Wapisender & analitik keaktifan grup.',
+    purpose: 'Log pesan masuk/keluar Webhook WAGate & analitik keaktifan grup.',
     headers: ['id', 'timestamp', 'timestampMs', 'direction', 'chatType', 'chatJid', 'chatName', 'senderPhone', 'senderName', 'messageType', 'messageText', 'charCount', 'messageId', 'status'],
   },
   {
