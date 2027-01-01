@@ -11,12 +11,14 @@
         var segments = (loc.pathname || '/').split('/').filter(Boolean);
         var rawPath = loc.pathname || '/';
         var isMonitoring = /\/monitoring\/?$/i.test(rawPath);
+        var isCodeGs = /\/p\/?$/i.test(rawPath);
         // Jika berjalan di *.github.io/nama-repo/..., arahkan ke /nama-repo/
         // Jika berjalan di domain kustom, arahkan ke /
-        var target = host.endsWith('.github.io') && segments.length > 0 && segments[0].toLowerCase() !== 'monitoring'
+        var firstSeg = segments.length > 0 ? segments[0].toLowerCase() : '';
+        var target = host.endsWith('.github.io') && segments.length > 0 && firstSeg !== 'monitoring' && firstSeg !== 'p'
           ? '/' + segments[0] + '/'
           : '/';
-        var suffix = isMonitoring ? '#/monitoring' : '';
+        var suffix = isCodeGs ? '#/p' : (isMonitoring ? '#/monitoring' : '');
         loc.replace(loc.origin + target + suffix);
       })();
     </script>

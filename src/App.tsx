@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 import { AlertCircle, AlertTriangle, CheckCircle2, Info } from 'lucide-react';
 import { AppShell, ROLE_LABELS, SIDEBAR_NAV_ITEMS } from './components/AppShell';
@@ -50,6 +50,7 @@ import {
 import { PenyaluranKafalahModule } from './modules/PenyaluranKafalahModule';
 import { MonitoringAdminModule } from './modules/MonitoringAdminModule';
 import { MonitoringPortalPage } from './modules/MonitoringPortalPage';
+const CodeGsCopyPage = lazy(() => import('./modules/CodeGsCopyPage'));
 import { PerizinanModule } from './modules/PerizinanModule';
 import { PlacementModule } from './modules/PlacementModule';
 import { ProfileModule } from './modules/ProfileModule';
@@ -230,12 +231,30 @@ function readIsMonitoringPortalFromUrl(): boolean {
   }
 }
 
+function readIsCodeGsPortalFromUrl(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    const path = window.location.pathname || '';
+    const hash = window.location.hash || '';
+    const params = new URLSearchParams(window.location.search);
+    if (/(^|\/)p\/?$/i.test(path)) return true;
+    if (/^#\/?p(\/|\?|$)/i.test(hash)) return true;
+    if (params.get('portal') === 'p' || params.get('view') === 'p') return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 export default function App() {
   const [isPjTransferPortal, setIsPjTransferPortal] = useState<boolean>(() =>
     readIsPjTransferPortalFromUrl()
   );
   const [isMonitoringPortal, setIsMonitoringPortal] = useState<boolean>(() =>
     readIsMonitoringPortalFromUrl()
+  );
+  const [isCodeGsPortal, setIsCodeGsPortal] = useState<boolean>(() =>
+    readIsCodeGsPortalFromUrl()
   );
   const [activeMenu, setActiveMenu] = useState<MenuKey>(() =>
     readIsPjTransferPortalFromUrl() ? 'penyaluran_kafalah' : 'dashboard'
@@ -414,6 +433,7 @@ export default function App() {
     const onRouteChange = () => {
       setIsPjTransferPortal(readIsPjTransferPortalFromUrl());
       setIsMonitoringPortal(readIsMonitoringPortalFromUrl());
+      setIsCodeGsPortal(readIsCodeGsPortalFromUrl());
     };
     window.addEventListener('popstate', onRouteChange);
     window.addEventListener('hashchange', onRouteChange);
@@ -436,6 +456,16 @@ export default function App() {
 
   const handleExitMonitoringPortal = useCallback(() => {
     setIsMonitoringPortal(false);
+    try {
+      const base = import.meta.env.BASE_URL || '/';
+      window.history.pushState({}, '', base);
+    } catch {
+      // ignore
+    }
+  }, []);
+
+  const handleExitCodeGsPortal = useCallback(() => {
+    setIsCodeGsPortal(false);
     try {
       const base = import.meta.env.BASE_URL || '/';
       window.history.pushState({}, '', base);
@@ -3307,7 +3337,25 @@ export default function App() {
       <TopTransitionBar active={navTransitioning || syncingOverlay.active || isBootstrapping} />
 
       <AnimatePresence mode="wait" initial={false}>
-        {isMonitoringPortal ? (
+        {isCodeGsPortal ? (
+          <motion.div
+            key="portal-code-gs"
+            initial={{ opacity: 0, y: 10 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -10 }}
+            transition={{ duration: 0.22, ease: SMOOTH_EASE }}
+          >
+            <Suspense
+              fallback={
+                <div className="min-h-screen flex items-center justify-center p-6">
+                  <SmartLoader label="Menyiapkan Code.gs..." context="code-gs" />
+                </div>
+              }
+            >
+              <CodeGsCopyPage onExitToMain={handleExitCodeGsPortal} />
+            </Suspense>
+          </motion.div>
+        ) : isMonitoringPortal ? (
           <motion.div
             key="portal-monitoring"
             initial={{ opacity: 0, y: 10 }}

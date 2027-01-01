@@ -80,6 +80,7 @@ export default defineConfig(() => {
             '**/assets/aistudio/**',
             '**/data/wilayah/kelurahan-index.json',
             '**/version.json',
+            '**/CodeGsCopyPage*.js',
           ],
           maximumFileSizeToCacheInBytes: 12 * 1024 * 1024,
           runtimeCaching: [
