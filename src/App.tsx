@@ -30,6 +30,7 @@ import {
   readNotificationPermission,
   showSystemNotification,
   syncAppIconBadge,
+  syncServiceWorkerPushMeta,
   usePWAInstall,
 } from './hooks/usePWAInstall';
 import { useTheme } from './hooks/useTheme';
@@ -1213,15 +1214,17 @@ export default function App() {
               (item) => !item.isRead && !seenOsNotifIdsRef.current.has(item.id)
             );
             for (const item of unreadFresh.slice(0, 3)) {
-              seenOsNotifIdsRef.current.add(item.id);
-              changed = true;
-              void showSystemNotification({
+              const shown = await showSystemNotification({
                 title: item.title,
                 body: item.body,
                 tag: `sapadai-push-${item.id}`,
                 menuKey: item.targetMenu || 'dashboard',
                 notificationId: item.id,
               });
+              if (shown) {
+                seenOsNotifIdsRef.current.add(item.id);
+                changed = true;
+              }
             }
             if (changed) {
               try {
@@ -1332,28 +1335,65 @@ export default function App() {
       setMyPushNotifications([]);
       setMyPushUnreadCount(0);
       void syncAppIconBadge(0);
+      void syncServiceWorkerPushMeta(null);
       return;
     }
+    let cancelled = false;
     let lastPushCheckAt = Date.now();
     void fetchMyPushNotifications(true);
+
+    if (readNotificationPermission() === 'granted') {
+      const gasUrl = apiService.getConfig().gasEndpointUrl;
+      void syncServiceWorkerPushMeta({ gasUrl, userId: currentUser.id });
+    }
+
+    // Begitu Service Worker selesai aktif, pastikan notifikasi belum dibaca langsung muncul di tray HP
+    if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+      navigator.serviceWorker.ready
+        .then(() => {
+          if (cancelled) return;
+          if (readNotificationPermission() === 'granted') {
+            const gasUrl = apiService.getConfig().gasEndpointUrl;
+            void syncServiceWorkerPushMeta({ gasUrl, userId: currentUser.id });
+            void fetchMyPushNotifications(true);
+          }
+        })
+        .catch(() => {});
+    }
+
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
         lastPushCheckAt = Date.now();
         void fetchMyPushNotifications(true);
       }
-    }, 90000);
+    }, 35000);
     const handleVisible = () => {
-      if (document.visibilityState === 'visible' && Date.now() - lastPushCheckAt >= 60000) {
+      if (document.visibilityState === 'visible' && Date.now() - lastPushCheckAt >= 12000) {
         lastPushCheckAt = Date.now();
         void fetchMyPushNotifications(true);
       }
     };
+    const handleFocus = () => {
+      if (Date.now() - lastPushCheckAt >= 15000) {
+        lastPushCheckAt = Date.now();
+        void fetchMyPushNotifications(true);
+      }
+    };
+    const handleOnline = () => {
+      lastPushCheckAt = Date.now();
+      void fetchMyPushNotifications(true);
+    };
     document.addEventListener('visibilitychange', handleVisible);
+    window.addEventListener('focus', handleFocus);
+    window.addEventListener('online', handleOnline);
     return () => {
+      cancelled = true;
       window.clearInterval(interval);
       document.removeEventListener('visibilitychange', handleVisible);
+      window.removeEventListener('focus', handleFocus);
+      window.removeEventListener('online', handleOnline);
     };
-  }, [session.role, currentUser.id, fetchMyPushNotifications]);
+  }, [session.role, currentUser.id, pwaStatus.notificationPermission, fetchMyPushNotifications]);
 
   // Dengarkan klik notifikasi sistem dari Service Worker untuk navigasi langsung ke menu terkait
   useEffect(() => {

@@ -1353,13 +1353,63 @@ export function resolveDaiMonthVerificationStatus(
   verifikasiList: KinerjaVerifikasiRecord[]
 ): ResolvedVerificationInfo {
   const targetDai = String(daiId || '').trim().toUpperCase();
-  const targetBulan = String(bulan || '').trim().toLowerCase();
+  const targetBulanRaw = String(bulan || '').trim().replace(/^'+/, '').toLowerCase();
+  const currentLapId = String(report?.id_laporan || '').trim().toUpperCase();
 
-  const historyForMonth = (verifikasiList || []).filter(
-    (v) =>
-      String(v.id_dai || '').trim().toUpperCase() === targetDai &&
-      String(v.bulan_laporan || '').trim().toLowerCase() === targetBulan
-  );
+  const normalizeMonthKey = (rawStr: string, fallbackId?: string): string => {
+    const clean = String(rawStr || '').trim().replace(/^'+/, '').trim();
+    if (clean) {
+      const iso = clean.match(/^(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2})?/);
+      if (iso) return `${iso[1]}-${String(Number(iso[2])).padStart(2, '0')}`;
+      const slash = clean.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})/);
+      if (slash) {
+        const a = Number(slash[1]);
+        const b = Number(slash[2]);
+        const mo = a === 1 && b >= 1 && b <= 12 ? b : b === 1 && a >= 1 && a <= 12 ? a : a <= 12 ? a : b;
+        return `${slash[3]}-${String(mo).padStart(2, '0')}`;
+      }
+      const mMap: Record<string, number> = {
+        januari: 1, january: 1, jan: 1,
+        februari: 2, february: 2, pebruari: 2, feb: 2,
+        maret: 3, march: 3, mar: 3,
+        april: 4, apr: 4,
+        mei: 5, may: 5,
+        juni: 6, june: 6, jun: 6,
+        juli: 7, july: 7, jul: 7,
+        agustus: 8, august: 8, agu: 8, agt: 8, aug: 8,
+        september: 9, sept: 9, sep: 9,
+        oktober: 10, october: 10, okt: 10, oct: 10,
+        november: 11, nopember: 11, nov: 11,
+        desember: 12, december: 12, des: 12, dec: 12,
+      };
+      const tokens = clean.toLowerCase().replace(/[-,/]+/g, ' ').split(/\s+/);
+      let mo = 0;
+      let yr = 0;
+      for (const t of tokens) {
+        if (!mo && mMap[t]) mo = mMap[t];
+        if (!yr && /^20\d{2}$/.test(t)) yr = Number(t);
+      }
+      if (mo && yr) return `${yr}-${String(mo).padStart(2, '0')}`;
+    }
+    const idMatch = String(fallbackId || '').match(/(?:^|[^0-9])(20\d{2})(0[1-9]|1[0-2])(?:[^0-9]|$)/);
+    if (idMatch) return `${idMatch[1]}-${idMatch[2]}`;
+    return clean.toLowerCase();
+  };
+
+  const targetMonthKey = normalizeMonthKey(bulan, currentLapId);
+
+  const historyForMonth = (verifikasiList || []).filter((v) => {
+    const vDai = String(v.id_dai || '').trim().toUpperCase();
+    const vLapId = String(v.id_laporan || '').trim().toUpperCase();
+    if (currentLapId && vLapId && vLapId === currentLapId) {
+      return !targetDai || !vDai || vDai === targetDai;
+    }
+    if (vDai !== targetDai) return false;
+    const vBulanRaw = String(v.bulan_laporan || '').trim().replace(/^'+/, '').toLowerCase();
+    if (vBulanRaw === targetBulanRaw) return true;
+    const vMonthKey = normalizeMonthKey(v.bulan_laporan, vLapId);
+    return Boolean(targetMonthKey && vMonthKey && vMonthKey === targetMonthKey);
+  });
 
   // Urutkan kronologis naik (terlama -> terbaru), jaga urutan asli bila timestamp sama
   const sortedHistory = historyForMonth
@@ -1378,7 +1428,6 @@ export function resolveDaiMonthVerificationStatus(
     };
   }
 
-  const currentLapId = String(report.id_laporan || '').trim().toUpperCase();
   const matchingCurrent = currentLapId
     ? sortedHistory.filter(
         (v) => String(v.id_laporan || '').trim().toUpperCase() === currentLapId

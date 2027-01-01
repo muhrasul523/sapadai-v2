@@ -113,6 +113,34 @@ export function readNotificationPermission(): AppNotificationPermission {
   return Notification.permission as AppNotificationPermission;
 }
 
+function resolveNotificationAssetUrl(fileName: string): string {
+  if (typeof window === 'undefined') return `./${fileName}`;
+  try {
+    return new URL(`./${fileName}`, window.location.href).href;
+  } catch {
+    return `./${fileName}`;
+  }
+}
+
+async function getReadyServiceWorkerRegistration(
+  timeoutMs = 4000
+): Promise<ServiceWorkerRegistration | null> {
+  if (typeof navigator === 'undefined' || !('serviceWorker' in navigator)) return null;
+  try {
+    const existing = await navigator.serviceWorker.getRegistration();
+    if (existing && existing.active) return existing;
+    const readyPromise = navigator.serviceWorker.ready.catch(() => null);
+    const timeoutPromise = new Promise<null>((resolve) =>
+      window.setTimeout(() => resolve(null), timeoutMs)
+    );
+    const readyReg = await Promise.race([readyPromise, timeoutPromise]);
+    if (readyReg) return readyReg;
+    return existing || null;
+  } catch {
+    return null;
+  }
+}
+
 export async function showSystemNotification(params: {
   title: string;
   body: string;
@@ -122,29 +150,40 @@ export async function showSystemNotification(params: {
 }): Promise<boolean> {
   if (typeof window === 'undefined' || !('Notification' in window)) return false;
   if (Notification.permission !== 'granted') return false;
+  const iconUrl = resolveNotificationAssetUrl('notif-icon.png');
+  const badgeUrl = resolveNotificationAssetUrl('notif-badge.png');
+  const tag = params.tag || 'sapadai-push';
   try {
-    if ('serviceWorker' in navigator) {
-      const reg = await navigator.serviceWorker.getRegistration();
-      if (reg && typeof reg.showNotification === 'function') {
-        await reg.showNotification(params.title, {
-          body: params.body,
-          icon: './pwa-192x192.png',
-          badge: './pwa-192x192.png',
-          tag: params.tag || 'sapadai-push',
-          data: {
-            menuKey: params.menuKey || 'dashboard',
-            notificationId: params.notificationId || '',
-            url: './',
-          },
-        });
-        return true;
-      }
+    const reg = await getReadyServiceWorkerRegistration(4000);
+    if (reg && typeof reg.showNotification === 'function') {
+      const swOptions: NotificationOptions & {
+        renotify?: boolean;
+        vibrate?: number[];
+        timestamp?: number;
+      } = {
+        body: params.body,
+        icon: iconUrl,
+        badge: badgeUrl,
+        tag,
+        renotify: true,
+        silent: false,
+        vibrate: [180, 80, 180],
+        timestamp: Date.now(),
+        data: {
+          menuKey: params.menuKey || 'dashboard',
+          notificationId: params.notificationId || '',
+          url: './',
+        },
+      };
+      await reg.showNotification(params.title, swOptions);
+      return true;
     }
-    // Fallback to window.Notification if SW not ready yet
+    // Fallback untuk browser desktop yang belum memiliki Service Worker aktif
     const n = new Notification(params.title, {
       body: params.body,
-      icon: './pwa-192x192.png',
-      tag: params.tag || 'sapadai-push',
+      icon: iconUrl,
+      badge: badgeUrl,
+      tag,
     });
     n.onclick = () => {
       window.focus();
@@ -153,6 +192,48 @@ export async function showSystemNotification(params: {
     return true;
   } catch {
     return false;
+  }
+}
+
+export async function syncServiceWorkerPushMeta(
+  params: { gasUrl: string; userId: string } | null
+): Promise<void> {
+  if (typeof window === 'undefined' || !('serviceWorker' in navigator)) return;
+  try {
+    const reg = await getReadyServiceWorkerRegistration(3000);
+    const worker = reg?.active || navigator.serviceWorker.controller;
+    if (worker) {
+      if (params && params.gasUrl && params.userId) {
+        worker.postMessage({
+          type: 'SAPADAI_SYNC_PUSH_META',
+          gasUrl: params.gasUrl,
+          userId: params.userId,
+        });
+      } else {
+        worker.postMessage({ type: 'SAPADAI_CLEAR_PUSH_META' });
+      }
+    }
+    if (params && params.gasUrl && params.userId && reg && 'periodicSync' in reg) {
+      const pSync = (reg as ServiceWorkerRegistration & {
+        periodicSync?: { register: (tag: string, opts: { minInterval: number }) => Promise<void> };
+      }).periodicSync;
+      if (pSync && typeof pSync.register === 'function') {
+        try {
+          const permStatus = await navigator.permissions.query({
+            name: 'periodic-background-sync' as PermissionName,
+          });
+          if (permStatus.state === 'granted') {
+            await pSync.register('sapadai-push-check', {
+              minInterval: 15 * 60 * 1000,
+            });
+          }
+        } catch {
+          // Periodic background sync bersifat opsional pada Chrome Android terpasang
+        }
+      }
+    }
+  } catch {
+    // ignore SW metadata sync errors
   }
 }
 

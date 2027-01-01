@@ -46,12 +46,22 @@ import { ThemeControls } from './ThemeControls';
 const HERO_IMAGE_URL = './src/assets/images/sapadai_hero_architecture_1796594552778.jpg';
 
 const DEFAULT_KARYA_UNGGULAN_TEMPLATE: PublicLandingKaryaItem[] = [
-  { key: 'a1_jml', kode: 'A1', label: "Mencetak Pengajar Al-Qur'an", satuan: 'Orang', total: 0 },
-  { key: 'a2_jml', kode: 'A2', label: 'Mencetak Murabbi', satuan: 'Orang', total: 0 },
-  { key: 'a3_jml', kode: 'A3', label: "Mencetak Dai / Da'iyah", satuan: 'Orang', total: 0 },
-  { key: 'a4_jml', kode: 'A4', label: 'Membuka Halaqah Tarbiyah Baru', satuan: 'Halaqah', total: 0 },
-  { key: 'a5_jml', kode: 'A5', label: 'Merekrut Camaba STIBA / Sekolah Dai', satuan: 'Orang', total: 0 },
+  { key: 'a1_jml', kode: 'A1', label: "Pengajar Al-Qur'an", satuan: 'Orang', total: 0 },
+  { key: 'a2_jml', kode: 'A2', label: 'Murabbi / Pra Murabbi', satuan: 'Orang', total: 0 },
+  { key: 'a3_jml', kode: 'A3', label: 'Pengurus / Pra Pengurus', satuan: 'Orang', total: 0 },
+  { key: 'a4_jml', kode: 'A4', label: 'Camaba STIBA', satuan: 'Orang', total: 0 },
+  { key: 'a5_jml', kode: 'A5', label: 'Camaba Sekolah Dai', satuan: 'Orang', total: 0 },
 ];
+
+const LEGACY_KARYA_LABEL_SET = new Set([
+  "mencetak pengajar al-qur'an",
+  'mencetak pengajar al-quran',
+  'mencetak murabbi',
+  "mencetak dai / da'iyah",
+  'mencetak dai / daiyah',
+  'membuka halaqah tarbiyah baru',
+  'merekrut camaba stiba / sekolah dai',
+]);
 
 function getContactCategory(c: ContactPerson): string {
   return String(c.kategori || c.divisi || 'Umum').trim() || 'Umum';
@@ -178,10 +188,31 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
     return groups;
   }, [contacts]);
 
-  const karyaItems =
-    publicStats?.karyaUnggulan && publicStats.karyaUnggulan.length > 0
-      ? publicStats.karyaUnggulan
-      : DEFAULT_KARYA_UNGGULAN_TEMPLATE;
+  const karyaItems = useMemo(() => {
+    const incoming = Array.isArray(publicStats?.karyaUnggulan) ? publicStats.karyaUnggulan : [];
+    const byKey = new Map<string, PublicLandingKaryaItem>();
+    incoming.forEach((item) => {
+      if (item && item.key) byKey.set(String(item.key), item);
+    });
+    return DEFAULT_KARYA_UNGGULAN_TEMPLATE.map((def) => {
+      const found = byKey.get(def.key);
+      if (!found) return def;
+      const rawLbl = String(found.label || '').trim();
+      const isLegacy = !rawLbl || LEGACY_KARYA_LABEL_SET.has(rawLbl.toLowerCase());
+      const rawSatuan = String(found.satuan || '').trim();
+      const fixedSatuan =
+        isLegacy || (def.key === 'a4_jml' && rawSatuan.toLowerCase() === 'halaqah')
+          ? def.satuan
+          : rawSatuan || def.satuan;
+      return {
+        key: def.key,
+        kode: found.kode || def.kode,
+        label: isLegacy ? def.label : rawLbl,
+        satuan: fixedSatuan,
+        total: Number(found.total) || 0,
+      };
+    });
+  }, [publicStats?.karyaUnggulan]);
 
   const hasStats = Boolean(publicStats);
   const periodeLabel = publicStats?.periodeLaporan || 'Belum ada laporan periode berjalan';
@@ -545,7 +576,7 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                     style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}
                   >
                     <p className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                      Jumlah Peserta
+                      Peserta Tarbiyah
                     </p>
                     <p
                       className="mt-1 text-2xl sm:text-3xl font-extrabold tabular-nums"
@@ -553,22 +584,27 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                     >
                       {hasStats ? formatNumberId(publicStats!.tarbiyahPeserta) : '…'}
                     </p>
-                    <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-secondary)' }}>
-                      Peserta tarbiyah
+                    <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                      {hasStats && typeof publicStats!.tarbiyahAktif === 'number'
+                        ? `Peserta aktif: ${formatNumberId(publicStats!.tarbiyahAktif)} orang`
+                        : 'Peserta terdaftar'}
                     </p>
                   </div>
                 </div>
               </div>
 
-              {/* Halaqah Tahsin & Dirosa */}
+              {/* Halaqah Al-Qur'an (Tahsin & Dirosa) */}
               <div className="surface-card p-5 space-y-4">
                 <div className="flex items-start justify-between gap-2">
                   <div>
                     <h3 className="text-sm sm:text-base font-extrabold" style={{ color: 'var(--text-primary)' }}>
-                      Rekap Halaqah Tahsin &amp; Dirosa
+                      Rekap Halaqah Al-Qur&apos;an (Tahsin &amp; Dirosa)
                     </h3>
                     <p className="text-[11px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
                       Periode {periodeLabel}
+                      {publicStats && publicStats.jumlahPelaporPeriode > 0
+                        ? ` · dari ${formatNumberId(publicStats.jumlahPelaporPeriode)} pelapor`
+                        : ''}
                     </p>
                   </div>
                   <div
@@ -614,8 +650,10 @@ export const PublicLandingPage: React.FC<PublicLandingPageProps> = ({
                     </p>
                     <p className="text-[11px] mt-0.5 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                       {hasStats
-                        ? `Tahsin ${formatNumberId(publicStats!.tahsinPeserta)} · Dirosa ${formatNumberId(publicStats!.dirosaPeserta)}`
-                        : 'Peserta Al-Qur\'an'}
+                        ? typeof publicStats!.tahsinDirosaAktif === 'number'
+                          ? `Aktif ${formatNumberId(publicStats!.tahsinDirosaAktif)} · Tahsin ${formatNumberId(publicStats!.tahsinPeserta)} · Dirosa ${formatNumberId(publicStats!.dirosaPeserta)}`
+                          : `Tahsin ${formatNumberId(publicStats!.tahsinPeserta)} · Dirosa ${formatNumberId(publicStats!.dirosaPeserta)}`
+                        : "Peserta Al-Qur'an"}
                     </p>
                   </div>
                 </div>

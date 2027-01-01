@@ -1,4 +1,4 @@
-import React, { useCallback, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import * as XLSX from 'xlsx';
 import {
   AlertCircle,
@@ -331,6 +331,107 @@ function getPenyaluranBadgeStyle(status: KafalahPenyaluranStatus): {
   }
 }
 
+function getCurrentWitaYearMonth(): { nowYm: string; prevYm: string; day: number } {
+  const nowWita = new Date(Date.now() + 8 * 3600 * 1000);
+  const yr = nowWita.getUTCFullYear();
+  const mo = nowWita.getUTCMonth() + 1;
+  const day = nowWita.getUTCDate();
+  const nowYm = `${yr}-${String(mo).padStart(2, '0')}`;
+  const prevYr = mo === 1 ? yr - 1 : yr;
+  const prevMo = mo === 1 ? 12 : mo - 1;
+  const prevYm = `${prevYr}-${String(prevMo).padStart(2, '0')}`;
+  return { nowYm, prevYm, day };
+}
+
+function resolveSmartDefaultMonth(data: MonitoringDataPayload): string {
+  const { nowYm, prevYm, day } = getCurrentWitaYearMonth();
+  const reportMaps = buildLatestReportMaps(data.reports || []);
+  const populated = new Set<string>();
+  reportMaps.byDaiAndYm.forEach((_rep, compositeKey) => {
+    const ym = compositeKey.split('::')[1] || '';
+    if (/^\d{4}-\d{2}$/.test(ym) && ym <= nowYm) populated.add(ym);
+  });
+  (data.penyaluranList || []).forEach((s) => {
+    const ym = String(s.bulan || '').trim().slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(ym) && ym <= nowYm) populated.add(ym);
+  });
+  (data.historicalArchive || []).forEach((h) => {
+    const ym = String(h.bulanYm || '').trim();
+    if (/^\d{4}-\d{2}$/.test(ym) && ym <= nowYm) populated.add(ym);
+  });
+  const sortedPop = Array.from(populated).sort((a, b) => b.localeCompare(a));
+  if (sortedPop.length > 0) return sortedPop[0];
+  if (data.selectedMonth && /^\d{4}-\d{2}$/.test(data.selectedMonth) && data.selectedMonth <= nowYm) {
+    return data.selectedMonth;
+  }
+  const nonFuture = (data.months || [])
+    .filter((ym) => /^\d{4}-\d{2}$/.test(ym) && ym <= nowYm)
+    .sort((a, b) => b.localeCompare(a));
+  if (nonFuture.length > 0) {
+    if (day <= 10 && nonFuture.includes(prevYm)) return prevYm;
+    return nonFuture[0];
+  }
+  return day <= 10 ? prevYm : nowYm;
+}
+
+type ReportStatusCategory = 'DITERIMA' | 'MENUNGGU' | 'DITOLAK' | 'BELUM';
+
+function getReportStatusCategory(calc: DaiKafalahCalculationRow): ReportStatusCategory {
+  if (!calc.hasReport) return 'BELUM';
+  if (calc.verifikasiStatus === 'Diterima') return 'DITERIMA';
+  if (calc.verifikasiStatus === 'Ditolak') return 'DITOLAK';
+  return 'MENUNGGU';
+}
+
+function getReportStatusBadge(calc: DaiKafalahCalculationRow): {
+  category: ReportStatusCategory;
+  label: string;
+  shortLabel: string;
+  bg: string;
+  text: string;
+  border: string;
+} {
+  const cat = getReportStatusCategory(calc);
+  switch (cat) {
+    case 'DITERIMA':
+      return {
+        category: cat,
+        label: 'Diterima',
+        shortLabel: 'Diterima',
+        bg: 'rgba(16, 185, 129, 0.14)',
+        text: '#047857',
+        border: 'rgba(16, 185, 129, 0.35)',
+      };
+    case 'DITOLAK':
+      return {
+        category: cat,
+        label: 'Revisi / Ditolak',
+        shortLabel: 'Revisi',
+        bg: 'rgba(239, 68, 68, 0.13)',
+        text: '#b91c1c',
+        border: 'rgba(239, 68, 68, 0.35)',
+      };
+    case 'MENUNGGU':
+      return {
+        category: cat,
+        label: 'Menunggu Verifikasi',
+        shortLabel: 'Menunggu',
+        bg: 'rgba(245, 158, 11, 0.15)',
+        text: '#b45309',
+        border: 'rgba(245, 158, 11, 0.38)',
+      };
+    default:
+      return {
+        category: cat,
+        label: 'Belum Mengisi',
+        shortLabel: 'Belum',
+        bg: 'rgba(148, 163, 184, 0.14)',
+        text: '#475569',
+        border: 'rgba(148, 163, 184, 0.35)',
+      };
+  }
+}
+
 export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onExitToMain }) => {
   // Token sesi disimpan eksklusif di memori React (bukan localStorage/sessionStorage)
   const [authToken, setAuthToken] = useState<string>('');
@@ -350,7 +451,9 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
   const [searchQuery, setSearchQuery] = useState('');
   const [filterKabupaten, setFilterKabupaten] = useState('ALL');
   const [filterKelompok, setFilterKelompok] = useState('ALL');
-  const [filterStatusLapor, setFilterStatusLapor] = useState<'ALL' | 'SUDAH' | 'BELUM'>('ALL');
+  const [filterStatusLapor, setFilterStatusLapor] = useState<
+    'ALL' | 'DITERIMA' | 'MENUNGGU' | 'DITOLAK' | 'BELUM'
+  >('ALL');
   const [filterStatusAktif, setFilterStatusAktif] = useState<'ALL' | 'AKTIF' | 'NONAKTIF'>('AKTIF');
   const [mainSectionMode, setMainSectionMode] = useState<'monthly' | 'trend'>('monthly');
   const [regionalRangePreset, setRegionalRangePreset] = useState<PeriodRangePreset>('6m');
@@ -365,6 +468,9 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
   const [daiHistoryCustomStartYm, setDaiHistoryCustomStartYm] = useState('');
   const [daiHistoryCustomEndYm, setDaiHistoryCustomEndYm] = useState('');
   const [daiHistoryViewMode, setDaiHistoryViewMode] = useState<DisplayViewMode>('both');
+
+  const lastRefreshMsRef = useRef<number>(0);
+  const refreshingRef = useRef<boolean>(false);
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -382,7 +488,8 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
       if (res.ok && res.token && res.data) {
         setAuthToken(res.token);
         setPayload(res.data);
-        setSelectedMonth(res.data.selectedMonth || res.data.months[0] || '');
+        setSelectedMonth(resolveSmartDefaultMonth(res.data));
+        lastRefreshMsRef.current = Date.now();
         setPasswordInput('');
       } else {
         setLoginError(res.error || 'Gagal masuk ke Portal Monitoring.');
@@ -394,31 +501,73 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
     }
   };
 
-  const handleRefresh = useCallback(async () => {
-    if (!authToken) return;
-    setRefreshing(true);
-    setRefreshError('');
-    try {
-      const res = await apiService.getMonitoringData({
-        token: authToken,
-        bulan: selectedMonth || undefined,
-      });
-      if (res.ok && res.data) {
-        setPayload(res.data);
-        if (!selectedMonth && res.data.selectedMonth) {
-          setSelectedMonth(res.data.selectedMonth);
-        }
-      } else if (res.unauthorized) {
-        setAuthToken('');
-        setPayload(null);
-        setLoginError(res.error || 'Sesi telah berakhir. Silakan login kembali.');
-      } else {
-        setRefreshError(res.error || 'Gagal memperbarui data monitoring.');
+  const handleRefresh = useCallback(
+    async (opts?: { silent?: boolean }) => {
+      if (!authToken || refreshingRef.current) return;
+      refreshingRef.current = true;
+      if (!opts?.silent) {
+        setRefreshing(true);
+        setRefreshError('');
       }
-    } finally {
-      setRefreshing(false);
-    }
-  }, [authToken, selectedMonth]);
+      try {
+        const res = await apiService.getMonitoringData({
+          token: authToken,
+          bulan: selectedMonth || undefined,
+        });
+        if (res.ok && res.data) {
+          setPayload(res.data);
+          lastRefreshMsRef.current = Date.now();
+          if (!selectedMonth) {
+            setSelectedMonth(resolveSmartDefaultMonth(res.data));
+          }
+          setRefreshError('');
+        } else if (res.unauthorized) {
+          setAuthToken('');
+          setPayload(null);
+          setLoginError(res.error || 'Sesi telah berakhir. Silakan login kembali.');
+        } else if (!opts?.silent) {
+          setRefreshError(res.error || 'Gagal memperbarui data monitoring.');
+        }
+      } finally {
+        refreshingRef.current = false;
+        if (!opts?.silent) setRefreshing(false);
+      }
+    },
+    [authToken, selectedMonth]
+  );
+
+  // Sinkronisasi otomatis agar data /monitoring selalu terupdate saat tab kembali aktif, berkala 60 dtk, atau ada perubahan data
+  useEffect(() => {
+    if (!authToken) return;
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastRefreshMsRef.current > 20_000) {
+        void handleRefresh({ silent: true });
+      }
+    };
+    document.addEventListener('visibilitychange', onVisibility);
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void handleRefresh({ silent: true });
+      }
+    }, 60_000);
+    const unsubSync = apiService.onDomainSyncUpdated((ev) => {
+      if (
+        ev.type === 'kinerja_report' ||
+        ev.type === 'kinerja_verifikasi' ||
+        ev.type === 'penyaluran' ||
+        ev.type === 'tanggungan' ||
+        ev.type === 'scoring_config' ||
+        ev.type === 'kelompok'
+      ) {
+        void handleRefresh({ silent: true });
+      }
+    });
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.clearInterval(intervalId);
+      unsubSync();
+    };
+  }, [authToken, handleRefresh]);
 
   const handleLogout = () => {
     setAuthToken('');
@@ -454,20 +603,42 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
   }, [payload?.historicalArchive, reportMaps]);
 
   const availableMonths = useMemo(() => {
-    const set = new Set<string>(payload?.months || []);
+    const { nowYm, prevYm } = getCurrentWitaYearMonth();
+    const populatedFuture = new Set<string>();
+    reportMaps.byDaiAndYm.forEach((_rep, compositeKey) => {
+      const ym = compositeKey.split('::')[1] || '';
+      if (/^\d{4}-\d{2}$/.test(ym)) populatedFuture.add(ym);
+    });
+    (payload?.penyaluranList || []).forEach((s) => {
+      const ym = String(s.bulan || '').trim().slice(0, 7);
+      if (/^\d{4}-\d{2}$/.test(ym)) populatedFuture.add(ym);
+    });
+    const set = new Set<string>();
+    (payload?.months || []).forEach((ym) => {
+      if (!/^\d{4}-\d{2}$/.test(ym)) return;
+      // Jangan tampilkan bulan masa depan yang kosong (mis. Nov 2027)
+      if (ym <= nowYm || populatedFuture.has(ym)) set.add(ym);
+    });
+    populatedFuture.forEach((ym) => set.add(ym));
     historicalByDaiYm.forEach((rec) => {
       if (/^\d{4}-\d{2}$/.test(rec.bulanYm)) set.add(rec.bulanYm);
     });
+    set.add(prevYm);
+    set.add(nowYm);
     const list = Array.from(set).sort((a, b) => b.localeCompare(a));
-    return list.length > 0 ? list : [payload?.selectedMonth || '2026-10'];
-  }, [payload?.months, payload?.selectedMonth, historicalByDaiYm]);
+    return list.length > 0 ? list : [prevYm];
+  }, [payload?.months, payload?.penyaluranList, reportMaps, historicalByDaiYm]);
 
   const pseudoUsers = useMemo(
     () => (payload?.daiUsers || []).map(toPseudoUserAccount),
     [payload?.daiUsers]
   );
 
-  const activeMonth = selectedMonth || payload?.selectedMonth || availableMonths[0] || '2026-10';
+  const activeMonth = useMemo(() => {
+    if (selectedMonth && availableMonths.includes(selectedMonth)) return selectedMonth;
+    if (payload) return resolveSmartDefaultMonth(payload);
+    return availableMonths[0] || getCurrentWitaYearMonth().prevYm;
+  }, [selectedMonth, availableMonths, payload]);
 
   const calculatedRows = useMemo(() => {
     if (!payload) return [] as Array<{ raw: MonitoringDaiUser; calc: DaiKafalahCalculationRow }>;
@@ -547,7 +718,8 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
     return { total: calculatedRows.length, aktif, lainnya };
   }, [calculatedRows]);
 
-  const filteredRows = useMemo(() => {
+  // Baris sebelum filter status laporan (untuk hitungan pill status laporan yang akurat)
+  const preStatusRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return calculatedRows.filter(({ raw, calc }) => {
       if (filterKabupaten !== 'ALL' && calc.kabupatenPenempatan !== filterKabupaten) return false;
@@ -558,8 +730,6 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
           .filter(Boolean);
         if (!kelParts.includes(filterKelompok)) return false;
       }
-      if (filterStatusLapor === 'SUDAH' && !calc.hasReport) return false;
-      if (filterStatusLapor === 'BELUM' && calc.hasReport) return false;
       const isAktif = String(raw.statusKeaktifan || 'Aktif').trim().toLowerCase() === 'aktif';
       if (filterStatusAktif === 'AKTIF' && !isAktif) return false;
       if (filterStatusAktif === 'NONAKTIF' && isAktif) return false;
@@ -578,20 +748,36 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [
-    calculatedRows,
-    searchQuery,
-    filterKabupaten,
-    filterKelompok,
-    filterStatusLapor,
-    filterStatusAktif,
-  ]);
+  }, [calculatedRows, searchQuery, filterKabupaten, filterKelompok, filterStatusAktif]);
+
+  const statusFilterCounts = useMemo(() => {
+    let diterima = 0;
+    let menunggu = 0;
+    let ditolak = 0;
+    let belum = 0;
+    for (const { calc } of preStatusRows) {
+      const cat = getReportStatusCategory(calc);
+      if (cat === 'DITERIMA') diterima++;
+      else if (cat === 'MENUNGGU') menunggu++;
+      else if (cat === 'DITOLAK') ditolak++;
+      else belum++;
+    }
+    return { total: preStatusRows.length, diterima, menunggu, ditolak, belum };
+  }, [preStatusRows]);
+
+  const filteredRows = useMemo(() => {
+    if (filterStatusLapor === 'ALL') return preStatusRows;
+    return preStatusRows.filter(({ calc }) => getReportStatusCategory(calc) === filterStatusLapor);
+  }, [preStatusRows, filterStatusLapor]);
 
   const summary = useMemo(() => {
     const totalDai = filteredRows.length;
     let aktifCount = 0;
     let melaporCount = 0;
     let terverifikasiCount = 0;
+    let menungguCount = 0;
+    let ditolakCount = 0;
+    let belumCount = 0;
     let sumNilai = 0;
     let nilaiCount = 0;
     let totalKafalah = 0;
@@ -602,8 +788,12 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
 
     for (const { raw, calc } of filteredRows) {
       if (String(raw.statusKeaktifan || 'Aktif').trim().toLowerCase() === 'aktif') aktifCount++;
-      if (calc.hasReport) melaporCount++;
-      if (calc.verifikasiStatus === 'Diterima') terverifikasiCount++;
+      const cat = getReportStatusCategory(calc);
+      if (cat !== 'BELUM') melaporCount++;
+      if (cat === 'DITERIMA') terverifikasiCount++;
+      else if (cat === 'MENUNGGU') menungguCount++;
+      else if (cat === 'DITOLAK') ditolakCount++;
+      else belumCount++;
       if (calc.hasReport && !calc.nilaiTersembunyiBelumVerifikasi && calc.evaluation) {
         sumNilai += calc.nilaiKinerja;
         nilaiCount++;
@@ -621,6 +811,9 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
       aktifCount,
       melaporCount,
       terverifikasiCount,
+      menungguCount,
+      ditolakCount,
+      belumCount,
       avgNilai: nilaiCount > 0 ? sumNilai / nilaiCount : 0,
       nilaiCount,
       totalKafalah,
@@ -828,7 +1021,8 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
         Provinsi: calc.provinsiPenempatan || '-',
         'Kabupaten / Kota': calc.kabupatenPenempatan || '-',
         'Unit Penempatan': calc.unitPenempatan || '-',
-        'Status Laporan': calc.hasReport ? calc.verifikasiStatus : 'Belum Lapor',
+        'Status Laporan': getReportStatusBadge(calc).label,
+        'Catatan Verifikasi': calc.verifikasiCatatan || '-',
         'Total Nilai Kinerja':
           calc.hasReport && !calc.nilaiTersembunyiBelumVerifikasi && calc.evaluation
             ? calc.nilaiKinerja
@@ -1115,6 +1309,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
               </div>
               <p className="text-[11px] truncate" style={{ color: 'var(--text-secondary)' }}>
                 <strong>{session.nama}</strong> · {session.jabatan} · {formatNumberId(session.daiCount)} Dai dipantau
+                {payload.timestamp ? ` · Update ${payload.timestamp}` : ''}
               </p>
             </div>
           </div>
@@ -1275,14 +1470,16 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
             )}
 
             <div
-              className="inline-flex items-center rounded-xl border p-0.5 h-9"
+              className="inline-flex flex-wrap items-center rounded-xl border p-0.5 min-h-9 gap-0.5"
               style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}
             >
               {(
                 [
-                  { id: 'ALL', label: 'Semua' },
-                  { id: 'SUDAH', label: 'Sudah Lapor' },
-                  { id: 'BELUM', label: 'Belum Lapor' },
+                  { id: 'ALL', label: `Semua (${statusFilterCounts.total})` },
+                  { id: 'DITERIMA', label: `Diterima (${statusFilterCounts.diterima})` },
+                  { id: 'MENUNGGU', label: `Menunggu (${statusFilterCounts.menunggu})` },
+                  { id: 'DITOLAK', label: `Revisi (${statusFilterCounts.ditolak})` },
+                  { id: 'BELUM', label: `Belum (${statusFilterCounts.belum})` },
                 ] as const
               ).map((opt) => {
                 const active = filterStatusLapor === opt.id;
@@ -1291,7 +1488,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                     key={opt.id}
                     type="button"
                     onClick={() => setFilterStatusLapor(opt.id)}
-                    className="h-full px-2.5 rounded-lg text-[11px] font-bold cursor-pointer transition-all"
+                    className="h-8 px-2.5 rounded-lg text-[11px] font-bold cursor-pointer transition-all whitespace-nowrap"
                     style={{
                       backgroundColor: active ? 'var(--accent-primary)' : 'transparent',
                       color: active ? '#ffffff' : 'var(--text-secondary)',
@@ -1349,8 +1546,11 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                 / {formatNumberId(summary.totalDai)}
               </span>
             </div>
-            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              Terverifikasi (Diterima): <strong style={{ color: 'var(--text-primary)' }}>{formatNumberId(summary.terverifikasiCount)}</strong>
+            <p className="text-[10px] leading-snug tabular-nums" style={{ color: 'var(--text-muted)' }}>
+              <strong className="text-emerald-700 dark:text-emerald-400">Diterima {formatNumberId(summary.terverifikasiCount)}</strong> ·{' '}
+              <strong className="text-amber-600 dark:text-amber-400">Menunggu {formatNumberId(summary.menungguCount)}</strong> ·{' '}
+              <strong className="text-rose-600 dark:text-rose-400">Revisi {formatNumberId(summary.ditolakCount)}</strong> ·{' '}
+              <span>Belum {formatNumberId(summary.belumCount)}</span>
             </p>
           </div>
 
@@ -1628,6 +1828,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                     >
                       <th className="py-3 px-4">Nama Dai / Daiyah &amp; Penempatan</th>
                       <th className="py-3 px-3">SK Tugas</th>
+                      <th className="py-3 px-3 text-center">Status Laporan</th>
                       <th className="py-3 px-3 text-center">Total Kinerja</th>
                       <th className="py-3 px-3 text-right">Total Kafalah &amp; Sumber</th>
                       <th className="py-3 px-3 text-right">Status Lajnah</th>
@@ -1647,6 +1848,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                       const isAktif = String(raw.statusKeaktifan || 'Aktif').trim().toLowerCase() === 'aktif';
                       const kf = extractMonitoringKafalahSources(calc);
                       const payBadge = getPenyaluranBadgeStyle(kf.statusPenyaluran);
+                      const repBadge = getReportStatusBadge(calc);
 
                       return (
                         <tr
@@ -1722,6 +1924,40 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                           </td>
 
                           <td className="py-3 px-3 text-center">
+                            <div className="inline-flex flex-col items-center gap-1 max-w-[170px]">
+                              <span
+                                className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold border whitespace-nowrap"
+                                style={{
+                                  backgroundColor: repBadge.bg,
+                                  color: repBadge.text,
+                                  borderColor: repBadge.border,
+                                }}
+                                title={calc.verifikasiCatatan || repBadge.label}
+                              >
+                                {repBadge.category === 'DITERIMA' && <CheckCircle2 className="h-3 w-3 shrink-0" />}
+                                {repBadge.category === 'DITOLAK' && <AlertCircle className="h-3 w-3 shrink-0" />}
+                                {(repBadge.category === 'MENUNGGU' || repBadge.category === 'BELUM') && (
+                                  <Clock className="h-3 w-3 shrink-0" />
+                                )}
+                                <span>{repBadge.label}</span>
+                              </span>
+                              {repBadge.category === 'DITOLAK' && calc.verifikasiCatatan && (
+                                <span
+                                  className="text-[10px] text-rose-700 dark:text-rose-300 line-clamp-2 leading-tight"
+                                  title={calc.verifikasiCatatan}
+                                >
+                                  {calc.verifikasiCatatan}
+                                </span>
+                              )}
+                              {calc.hasReport && calc.report?.timestamp && repBadge.category !== 'DITOLAK' && (
+                                <span className="text-[9px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                  {calc.report.timestamp}
+                                </span>
+                              )}
+                            </div>
+                          </td>
+
+                          <td className="py-3 px-3 text-center">
                             {showNilai && calc.evaluation ? (
                               <div className="inline-flex flex-col items-center gap-1">
                                 <span className="text-sm font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
@@ -1743,17 +1979,12 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                                 </span>
                               </div>
                             ) : calc.hasReport ? (
-                              <div className="inline-flex flex-col items-center gap-0.5">
-                                <span className="text-xs font-bold text-amber-600 dark:text-amber-400">
-                                  {calc.verifikasiStatus}
-                                </span>
-                                <span className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                                  Menunggu verifikasi
-                                </span>
-                              </div>
+                              <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                                {repBadge.category === 'DITOLAK' ? 'Perlu Revisi' : 'Menunggu Nilai'}
+                              </span>
                             ) : (
                               <span className="text-xs font-semibold" style={{ color: 'var(--text-muted)' }}>
-                                Belum Lapor
+                                -
                               </span>
                             )}
                           </td>
@@ -1829,6 +2060,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                     : null;
                   const kf = extractMonitoringKafalahSources(calc);
                   const payBadge = getPenyaluranBadgeStyle(kf.statusPenyaluran);
+                  const repBadge = getReportStatusBadge(calc);
                   return (
                     <div key={raw.id} className="p-3.5 space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
@@ -1836,6 +2068,16 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                           <div className="flex items-center gap-1.5 flex-wrap">
                             <span className="font-extrabold text-sm leading-snug" style={{ color: 'var(--text-primary)' }}>
                               {calc.namaDai}
+                            </span>
+                            <span
+                              className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-bold border"
+                              style={{
+                                backgroundColor: repBadge.bg,
+                                color: repBadge.text,
+                                borderColor: repBadge.border,
+                              }}
+                            >
+                              {repBadge.label}
                             </span>
                             {raw.kelompok && (
                               <span
@@ -1854,6 +2096,11 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                             {raw.id} · {calc.kabupatenPenempatan || calc.provinsiPenempatan || '-'}
                             {calc.unitPenempatan ? ` (${calc.unitPenempatan})` : ''}
                           </div>
+                          {repBadge.category === 'DITOLAK' && calc.verifikasiCatatan && (
+                            <div className="text-[10px] text-rose-700 dark:text-rose-300 mt-1 leading-snug">
+                              Catatan revisi: {calc.verifikasiCatatan}
+                            </div>
+                          )}
                         </div>
                         <button
                           type="button"
@@ -1898,7 +2145,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                               </>
                             ) : (
                               <span className="text-[11px] font-semibold" style={{ color: 'var(--text-muted)' }}>
-                                {calc.hasReport ? calc.verifikasiStatus : 'Belum'}
+                                {repBadge.shortLabel}
                               </span>
                             )}
                           </div>
@@ -2070,8 +2317,24 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
 
                   return (
                     <>
-                      {/* Info Verifikasi jika belum diverifikasi */}
-                      {selectedDetailRow.calc.nilaiTersembunyiBelumVerifikasi && (
+                      {/* Banner Status Verifikasi (Ditolak / Revisi atau Menunggu Verifikasi) */}
+                      {selectedDetailRow.calc.verifikasiStatus === 'Ditolak' ? (
+                        <div className="rounded-xl border border-rose-400/40 bg-rose-500/10 p-3 flex items-start gap-2.5 text-xs">
+                          <AlertCircle className="h-4 w-4 shrink-0 text-rose-600 dark:text-rose-400 mt-0.5" />
+                          <div>
+                            <div className="font-bold text-rose-800 dark:text-rose-200">
+                              Status Laporan: Revisi / Ditolak
+                              {selectedDetailRow.calc.verifikatorNama
+                                ? ` · Verifikator: ${selectedDetailRow.calc.verifikatorNama}`
+                                : ''}
+                            </div>
+                            <p className="text-[11px] text-rose-900/85 dark:text-rose-200/85 mt-0.5">
+                              {selectedDetailRow.calc.verifikasiCatatan ||
+                                'Laporan memerlukan perbaikan oleh Dai/Daiyah dan pengiriman ulang.'}
+                            </p>
+                          </div>
+                        </div>
+                      ) : selectedDetailRow.calc.nilaiTersembunyiBelumVerifikasi ? (
                         <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs">
                           <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
                           <div>
@@ -2083,7 +2346,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                             </p>
                           </div>
                         </div>
-                      )}
+                      ) : null}
 
                       {selectedDetailRow.calc.isHistoricalArchive && (
                         <div className="rounded-xl border border-indigo-400/40 bg-indigo-500/10 p-3 flex items-center gap-2 text-xs font-semibold text-indigo-800 dark:text-indigo-200">
@@ -2108,10 +2371,24 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                           </div>
                           <div>
                             <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
-                              Status Verifikasi
+                              Status Laporan &amp; Verifikasi
                             </div>
-                            <div className="font-bold mt-0.5" style={{ color: 'var(--text-primary)' }}>
-                              {selectedDetailRow.calc.verifikasiStatus}
+                            <div className="mt-1 flex items-center gap-1.5 flex-wrap">
+                              {(() => {
+                                const rb = getReportStatusBadge(selectedDetailRow.calc);
+                                return (
+                                  <span
+                                    className="inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-bold border"
+                                    style={{
+                                      backgroundColor: rb.bg,
+                                      color: rb.text,
+                                      borderColor: rb.border,
+                                    }}
+                                  >
+                                    {rb.label}
+                                  </span>
+                                );
+                              })()}
                             </div>
                           </div>
                           <div>

@@ -170,7 +170,7 @@ export const DEFAULT_KARYA_UNGGULAN_TARIFFS: KaryaUnggulanTariffItem[] = [
   {
     key: 'a1_jml',
     kode: 'A1',
-    label: "Mencetak Pengajar Al-Qur'an",
+    label: "Pengajar Al-Qur'an",
     satuan: 'Orang',
     nominalRp: 100000,
     aktif: true,
@@ -178,7 +178,7 @@ export const DEFAULT_KARYA_UNGGULAN_TARIFFS: KaryaUnggulanTariffItem[] = [
   {
     key: 'a2_jml',
     kode: 'A2',
-    label: 'Mencetak Murabbi',
+    label: 'Murabbi / Pra Murabbi',
     satuan: 'Orang',
     nominalRp: 150000,
     aktif: true,
@@ -186,7 +186,7 @@ export const DEFAULT_KARYA_UNGGULAN_TARIFFS: KaryaUnggulanTariffItem[] = [
   {
     key: 'a3_jml',
     kode: 'A3',
-    label: "Mencetak Dai / Da'iyah",
+    label: 'Pengurus / Pra Pengurus',
     satuan: 'Orang',
     nominalRp: 200000,
     aktif: true,
@@ -194,15 +194,15 @@ export const DEFAULT_KARYA_UNGGULAN_TARIFFS: KaryaUnggulanTariffItem[] = [
   {
     key: 'a4_jml',
     kode: 'A4',
-    label: 'Membuka Halaqah Tarbiyah Baru',
-    satuan: 'Halaqah',
+    label: 'Camaba STIBA',
+    satuan: 'Orang',
     nominalRp: 150000,
     aktif: true,
   },
   {
     key: 'a5_jml',
     kode: 'A5',
-    label: 'Merekrut Camaba STIBA / Sekolah Dai',
+    label: 'Camaba Sekolah Dai',
     satuan: 'Orang',
     nominalRp: 100000,
     aktif: true,
@@ -347,7 +347,16 @@ export function normalizeKinerjaScoringConfig(raw?: Partial<KinerjaScoringConfig
     };
   });
 
-  // Merge 5 Karya Unggulan tariffs
+  // Merge 5 Karya Unggulan tariffs (migrasi otomatis label default lama agar sesuai formulir A1-A5 asli)
+  const legacyKudLabels = new Set([
+    "mencetak pengajar al-qur'an",
+    'mencetak pengajar al-quran',
+    'mencetak murabbi',
+    "mencetak dai / da'iyah",
+    'mencetak dai / daiyah',
+    'membuka halaqah tarbiyah baru',
+    'merekrut camaba stiba / sekolah dai',
+  ]);
   const incomingKu = Array.isArray(raw.karyaUnggulan) ? raw.karyaUnggulan : [];
   const kuByKey = new Map<string, KaryaUnggulanTariffItem>();
   incomingKu.forEach((k) => {
@@ -364,15 +373,21 @@ export function normalizeKinerjaScoringConfig(raw?: Partial<KinerjaScoringConfig
   });
   const mergedKu: KaryaUnggulanTariffItem[] = DEFAULT_KARYA_UNGGULAN_TARIFFS.map((def) => {
     const found = kuByKey.get(def.key);
-    return found
-      ? {
-          ...def,
-          ...found,
-          kode: found.kode || def.kode,
-          label: found.label || def.label,
-          satuan: found.satuan || def.satuan,
-        }
-      : { ...def };
+    if (!found) return { ...def };
+    const cleanLbl = String(found.label || '').trim();
+    const isLegacy = !cleanLbl || legacyKudLabels.has(cleanLbl.toLowerCase());
+    const cleanSatuan = String(found.satuan || '').trim();
+    const fixedSatuan =
+      isLegacy || (def.key === 'a4_jml' && cleanSatuan.toLowerCase() === 'halaqah')
+        ? def.satuan
+        : cleanSatuan || def.satuan;
+    return {
+      ...def,
+      ...found,
+      kode: found.kode || def.kode,
+      label: isLegacy ? def.label : cleanLbl,
+      satuan: fixedSatuan,
+    };
   });
 
   return {
@@ -597,21 +612,27 @@ const ID_MONTH_SHORT_NAMES = [
 
 const MONTH_NAME_TO_INDEX: Record<string, number> = {
   januari: 0,
+  january: 0,
   jan: 0,
   februari: 1,
+  february: 1,
   feb: 1,
   pebruari: 1,
   maret: 2,
+  march: 2,
   mar: 2,
   april: 3,
   apr: 3,
   mei: 4,
   may: 4,
   juni: 5,
+  june: 5,
   jun: 5,
   juli: 6,
+  july: 6,
   jul: 6,
   agustus: 7,
+  august: 7,
   agu: 7,
   agt: 7,
   aug: 7,
@@ -619,12 +640,14 @@ const MONTH_NAME_TO_INDEX: Record<string, number> = {
   sep: 8,
   sept: 8,
   oktober: 9,
+  october: 9,
   okt: 9,
   oct: 9,
   november: 10,
   nov: 10,
   nopember: 10,
   desember: 11,
+  december: 11,
   des: 11,
   dec: 11,
 };
@@ -643,39 +666,65 @@ export interface ParsedBulanInfo {
 }
 
 export function parseBulanLaporan(raw: string): ParsedBulanInfo | null {
-  const s = String(raw || '').trim();
+  const s = String(raw || '')
+    .trim()
+    .replace(/^'+/, '')
+    .trim();
   if (!s) return null;
 
-  // Format YYYY-MM
-  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})$/);
+  const makeInfo = (yr: number, moIdx: number): ParsedBulanInfo | null => {
+    if (!Number.isFinite(yr) || yr < 2000 || yr > 2100 || moIdx < 0 || moIdx > 11) return null;
+    return {
+      label: `${ID_MONTH_FULL_NAMES[moIdx]} ${yr}`,
+      shortLabel: `${ID_MONTH_SHORT_NAMES[moIdx]} ${yr}`,
+      year: yr,
+      monthIndex: moIdx,
+      ordinal: yr * 12 + moIdx,
+    };
+  };
+
+  // Format YYYY-MM atau YYYY-MM-DD (termasuk ISO timestamp dari Sheets Date)
+  const isoMatch = s.match(/^(\d{4})[-/](\d{1,2})(?:[-/]\d{1,2}(?:[T\s].*)?)?$/);
   if (isoMatch) {
-    const yr = Number(isoMatch[1]);
-    const mo = Number(isoMatch[2]) - 1;
-    if (yr >= 2000 && mo >= 0 && mo <= 11) {
-      return {
-        label: `${ID_MONTH_FULL_NAMES[mo]} ${yr}`,
-        shortLabel: `${ID_MONTH_SHORT_NAMES[mo]} ${yr}`,
-        year: yr,
-        monthIndex: mo,
-        ordinal: yr * 12 + mo,
-      };
-    }
+    return makeInfo(Number(isoMatch[1]), Number(isoMatch[2]) - 1);
   }
 
-  // Format "Oktober 2026" / "Okt 2026"
+  // Format MM/YYYY atau MM-YYYY
+  const myMatch = s.match(/^(\d{1,2})[-/](\d{4})$/);
+  if (myMatch) {
+    return makeInfo(Number(myMatch[2]), Number(myMatch[1]) - 1);
+  }
+
+  // Format M/D/YYYY atau D/M/YYYY dari sel Date Google Sheets (misal 12/1/2026 atau 01/12/2026)
+  const slashDate = s.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})(?:\s.*)?$/);
+  if (slashDate) {
+    const a = Number(slashDate[1]);
+    const b = Number(slashDate[2]);
+    const yr = Number(slashDate[3]);
+    // Jika salah satu adalah 1 (tgl 1 bulan tsb, standar Google Sheets parse "Desember 2026"), ambil yang bukan 1 sebagai bulan
+    const mo = a === 1 && b >= 1 && b <= 12 ? b : b === 1 && a >= 1 && a <= 12 ? a : a <= 12 ? a : b;
+    return makeInfo(yr, mo - 1);
+  }
+
+  // Format "Oktober 2026", "Okt 2026", "Dec-26", "Tue Dec 01 2026 ..."
   const parts = s.replace(/[-,/]+/g, ' ').trim().split(/\s+/);
-  if (parts.length >= 2) {
-    const mIdx = MONTH_NAME_TO_INDEX[parts[0].toLowerCase()];
-    const yr = Number(parts[1]);
-    if (mIdx !== undefined && Number.isFinite(yr) && yr >= 2000 && yr <= 2100) {
-      return {
-        label: `${ID_MONTH_FULL_NAMES[mIdx]} ${yr}`,
-        shortLabel: `${ID_MONTH_SHORT_NAMES[mIdx]} ${yr}`,
-        year: yr,
-        monthIndex: mIdx,
-        ordinal: yr * 12 + mIdx,
-      };
+  let foundMo: number | undefined;
+  let foundYr: number | undefined;
+  for (const p of parts) {
+    const low = p.toLowerCase();
+    if (foundMo === undefined && MONTH_NAME_TO_INDEX[low] !== undefined) {
+      foundMo = MONTH_NAME_TO_INDEX[low];
     }
+    if (foundYr === undefined && /^20\d{2}$/.test(p)) {
+      foundYr = Number(p);
+    }
+  }
+  if (foundMo !== undefined && foundYr !== undefined) {
+    return makeInfo(foundYr, foundMo);
+  }
+  // Format "Dec-26" / "Des 26"
+  if (foundMo !== undefined && parts.length === 2 && /^\d{2}$/.test(parts[1])) {
+    return makeInfo(2000 + Number(parts[1]), foundMo);
   }
   return null;
 }

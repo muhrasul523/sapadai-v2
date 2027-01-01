@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import { AppModal } from './AppModal';
 import { BrandMark } from './BrandMark';
-import { usePWAInstall } from '../hooks/usePWAInstall';
+import { showSystemNotification, usePWAInstall } from '../hooks/usePWAInstall';
 import { DEFAULT_BRANDING } from '../services/brandingService';
 import type { AppBrandingSettings, AppPushPopupConfig } from '../types/sapadai';
 
@@ -49,6 +49,7 @@ export const AppInstallNotifPopup: React.FC<AppInstallNotifPopupProps> = ({
   const [showManualGuide, setShowManualGuide] = useState(false);
   const [installing, setInstalling] = useState(false);
   const [requestingNotif, setRequestingNotif] = useState(false);
+  const [testingNotif, setTestingNotif] = useState(false);
 
   const appReady = isStandalone || installedEver;
   const notifReady = notificationPermission === 'granted';
@@ -91,6 +92,25 @@ export const AppInstallNotifPopup: React.FC<AppInstallNotifPopupProps> = ({
       }
     } finally {
       setRequestingNotif(false);
+    }
+  };
+
+  const handleTestNotifClick = async () => {
+    setTestingNotif(true);
+    try {
+      const ok = await showSystemNotification({
+        title: 'Uji Notifikasi SAPADAI',
+        body: 'Notifikasi perangkat aktif dan tampil dengan logo resmi SAPADAI.',
+        tag: `sapadai-notif-test-${Date.now()}`,
+        menuKey: 'dashboard',
+      });
+      if (ok) {
+        onToast?.('Notifikasi uji dikirim ke bilah notifikasi perangkat Anda.');
+      } else {
+        onToast?.('Gagal menampilkan notifikasi uji. Pastikan izin notifikasi & mode Jangan Ganggu tidak memblokir browser.');
+      }
+    } finally {
+      setTestingNotif(false);
     }
   };
 
@@ -351,6 +371,20 @@ export const AppInstallNotifPopup: React.FC<AppInstallNotifPopupProps> = ({
               >
                 <BellRing className="h-3.5 w-3.5" />
                 {requestingNotif ? 'Meminta Izin...' : 'Aktifkan Notifikasi Sekarang'}
+              </button>
+            </div>
+          )}
+
+          {notifReady && (
+            <div className="pt-0.5">
+              <button
+                type="button"
+                disabled={testingNotif}
+                onClick={() => void handleTestNotifClick()}
+                className="btn-secondary text-xs py-1.5 px-3 w-full sm:w-auto"
+              >
+                <BellRing className="h-3.5 w-3.5" />
+                {testingNotif ? 'Mengirim Uji...' : 'Uji Notifikasi di HP / Perangkat Ini'}
               </button>
             </div>
           )}

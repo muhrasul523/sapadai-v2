@@ -2898,6 +2898,55 @@ function parseKinerjaTimestampMs_(tsStr) {
   return isNaN(parsed) ? 0 : parsed;
 }
 
+function getCanonicalKaryaUnggulanDefs_() {
+  return [
+    { key: 'a1_jml', kode: 'A1', label: "Pengajar Al-Qur'an", satuan: 'Orang', nominalRp: 100000, aktif: true },
+    { key: 'a2_jml', kode: 'A2', label: 'Murabbi / Pra Murabbi', satuan: 'Orang', nominalRp: 150000, aktif: true },
+    { key: 'a3_jml', kode: 'A3', label: 'Pengurus / Pra Pengurus', satuan: 'Orang', nominalRp: 200000, aktif: true },
+    { key: 'a4_jml', kode: 'A4', label: 'Camaba STIBA', satuan: 'Orang', nominalRp: 150000, aktif: true },
+    { key: 'a5_jml', kode: 'A5', label: 'Camaba Sekolah Dai', satuan: 'Orang', nominalRp: 100000, aktif: true }
+  ];
+}
+
+function canonicalizeKaryaUnggulanList_(list) {
+  var canonical = getCanonicalKaryaUnggulanDefs_();
+  var legacyLabelMap = {
+    "mencetak pengajar al-qur'an": true,
+    'mencetak pengajar al-quran': true,
+    'mencetak murabbi': true,
+    "mencetak dai / da'iyah": true,
+    'mencetak dai / daiyah': true,
+    'membuka halaqah tarbiyah baru': true,
+    'merekrut camaba stiba / sekolah dai': true
+  };
+  var byKey = {};
+  if (Array.isArray(list)) {
+    list.forEach(function(item) {
+      if (item && item.key) byKey[String(item.key)] = item;
+    });
+  }
+  return canonical.map(function(def) {
+    var existing = byKey[def.key];
+    if (!existing) return Object.assign({}, def);
+    var rawLabel = String(existing.label || '').trim();
+    var isLegacy = !rawLabel || legacyLabelMap[rawLabel.toLowerCase()];
+    var rawSatuan = String(existing.satuan || '').trim();
+    var fixedSatuan = (isLegacy || (def.key === 'a4_jml' && rawSatuan.toLowerCase() === 'halaqah'))
+      ? def.satuan
+      : (rawSatuan || def.satuan);
+    return {
+      key: def.key,
+      kode: String(existing.kode || def.kode),
+      label: isLegacy ? def.label : rawLabel,
+      satuan: fixedSatuan,
+      nominalRp: existing.nominalRp !== undefined && !isNaN(Number(existing.nominalRp))
+        ? Math.max(0, Math.round(Number(existing.nominalRp)))
+        : def.nominalRp,
+      aktif: existing.aktif !== undefined ? Boolean(existing.aktif) : def.aktif
+    };
+  });
+}
+
 function computePublicLandingStats_(usersOptional) {
   var users = Array.isArray(usersOptional) ? usersOptional : mergeSdmAndPenempatan_({ lite: true });
   var daiAktifTotal = 0;
@@ -2905,11 +2954,16 @@ function computePublicLandingStats_(usersOptional) {
   var daiAktifAkhwat = 0;
   var provSet = {};
   var kabSet = {};
+  var ignoredWilayah = { '': true, '-': true, 'pusat': true, 'lainnya': true, 'belum diatur': true, 'belum ditempatkan': true };
 
   users.forEach(function(u) {
     if (!u) return;
-    var r = String(u.role || '').toLowerCase();
-    if (r !== 'dai' && r !== 'daiyah') return;
+    var r = String(u.role || '').trim().toLowerCase();
+    var rolesArr = Array.isArray(u.roles)
+      ? u.roles.map(function(x) { return String(x || '').trim().toLowerCase(); })
+      : [];
+    var isDaiRole = (r === 'dai' || r === 'daiyah' || rolesArr.indexOf('dai') !== -1 || rolesArr.indexOf('daiyah') !== -1);
+    if (!isDaiRole) return;
     var status = String(u.statusKeaktifan || '').trim().toLowerCase();
     if (status !== 'aktif') return;
 
@@ -2920,37 +2974,63 @@ function computePublicLandingStats_(usersOptional) {
       daiAktifIkhwan++;
     }
 
-    var prov = String(u.provinsiPenempatan || '').trim();
-    if (prov && prov !== '-') {
-      provSet[prov.toLowerCase()] = true;
+    var provRaw = String(u.provinsiPenempatan || '').trim();
+    var provNorm = typeof normalizeProvinceKeyMon_ === 'function'
+      ? normalizeProvinceKeyMon_(provRaw)
+      : provRaw.toLowerCase();
+    if (provNorm && !ignoredWilayah[provNorm]) {
+      provSet[provNorm] = true;
     }
-    var kab = String(u.kabupatenPenempatan || '').trim();
-    if (kab && kab !== '-') {
-      var kabKey = (prov ? prov.toLowerCase() + '::' : '') + kab.toLowerCase();
+    var kabRaw = String(u.kabupatenPenempatan || '').trim();
+    var kabNorm = kabRaw.toLowerCase().replace(/\s+/g, ' ');
+    if (kabNorm && !ignoredWilayah[kabNorm]) {
+      var kabKey = (provNorm && !ignoredWilayah[provNorm] ? provNorm + '::' : '') + kabNorm;
       kabSet[kabKey] = true;
     }
   });
 
-  // Baca laporan kinerja (Sheet Laporan) dan cari bulan terbaru yang sudah terisi laporan
-  var laporanRows = [];
-  try {
-    laporanRows = readSheetObjects_('Laporan', false);
-  } catch (eLap) {
-    laporanRows = [];
-  }
-
+  // Baca sheet Laporan memakai getDisplayValues + getValues agar sel Date Google Sheets tidak rusak
   var monthRowsMap = {};
-  laporanRows.forEach(function(row) {
-    var bln = String(row.bulan_laporan || '').trim();
-    if (!bln) return;
-    var key = bln.toLowerCase();
-    if (!monthRowsMap[key]) monthRowsMap[key] = { label: bln, sortVal: parseMonthSortValue_(bln), rows: [] };
-    monthRowsMap[key].rows.push(row);
-  });
+  var nowYm = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyy-MM');
+  try {
+    var ss = getSpreadsheet_();
+    var lapSheet = resolveSheet_(ss, 'Laporan');
+    if (lapSheet && lapSheet.getLastRow() >= 2) {
+      var hm = getHeaderMap_(lapSheet);
+      var range = lapSheet.getRange(2, 1, lapSheet.getLastRow() - 1, hm.headers.length);
+      var dispVals = range.getDisplayValues();
+      var rawVals = range.getValues();
+      var bulanCol = hm.map.bulan_laporan;
+      for (var i = 0; i < dispVals.length; i++) {
+        var row = {};
+        for (var c = 0; c < hm.headers.length; c++) {
+          var h = hm.headers[c];
+          if (h) row[h] = cleanSheetText_(dispVals[i][c]);
+        }
+        var uidCheck = String(row.id_pengguna || '').trim();
+        if (!uidCheck) continue;
+        var rawBulanCell = bulanCol !== undefined ? rawVals[i][bulanCol] : null;
+        var ym = normalizeBulanCompare_(row.bulan_laporan, rawBulanCell, row.kode_laporan || row.id_laporan);
+        if (!ym || !/^\d{4}-\d{2}$/.test(ym)) continue;
+        // Abaikan periode masa depan (bukan bulan berjalan / lampau)
+        if (ym > nowYm) continue;
+        if (!monthRowsMap[ym]) {
+          monthRowsMap[ym] = {
+            ym: ym,
+            label: formatYmToIndoBulan_(ym),
+            rows: []
+          };
+        }
+        monthRowsMap[ym].rows.push({ row: row, rowIndex: i });
+      }
+    }
+  } catch (eLap) {
+    monthRowsMap = {};
+  }
 
   var monthBuckets = Object.keys(monthRowsMap).map(function(k) { return monthRowsMap[k]; });
   monthBuckets.sort(function(a, b) {
-    if (b.sortVal !== a.sortVal) return b.sortVal - a.sortVal;
+    if (b.ym !== a.ym) return b.ym.localeCompare(a.ym);
     return b.rows.length - a.rows.length;
   });
 
@@ -2960,48 +3040,63 @@ function computePublicLandingStats_(usersOptional) {
   // Deduplikasi: ambil laporan terbaru per id_pengguna pada bulan terpilih
   var latestByUser = {};
   if (chosenBucket) {
-    chosenBucket.rows.forEach(function(row, idx) {
-      var uid = String(row.id_pengguna || ('ROW-' + idx)).trim().toUpperCase();
+    chosenBucket.rows.forEach(function(entry) {
+      var row = entry.row;
+      var uid = String(row.id_pengguna || '').trim().toUpperCase();
+      if (!uid) return;
       var ts = parseKinerjaTimestampMs_(row.timestamp);
-      if (!latestByUser[uid] || ts >= latestByUser[uid].ts) {
-        latestByUser[uid] = { ts: ts, row: row };
+      var prev = latestByUser[uid];
+      if (!prev || ts > prev.ts || (ts === prev.ts && entry.rowIndex >= prev.rowIndex)) {
+        latestByUser[uid] = { ts: ts, rowIndex: entry.rowIndex, row: row };
       }
     });
   }
 
   var tarbiyahHalaqah = 0;
   var tarbiyahPeserta = 0;
+  var tarbiyahAktif = 0;
   var dirosaHalaqah = 0;
   var dirosaPeserta = 0;
+  var dirosaAktif = 0;
   var tahsinHalaqah = 0;
   var tahsinPeserta = 0;
+  var tahsinAktif = 0;
   var tahsinDirosaHalaqah = 0;
   var tahsinDirosaPeserta = 0;
+  var tahsinDirosaAktif = 0;
   var karyaSums = { a1_jml: 0, a2_jml: 0, a3_jml: 0, a4_jml: 0, a5_jml: 0 };
 
   var userKeys = Object.keys(latestByUser);
   userKeys.forEach(function(uid) {
     var r = latestByUser[uid].row;
     var num = function(v) {
-      var n = Number(String(v === undefined || v === null ? '' : v).replace(/[^0-9.-]/g, ''));
+      var s = String(v === undefined || v === null ? '' : v).trim().replace(/,/g, '.').replace(/[^0-9.-]/g, '');
+      var n = Number(s);
       return isNaN(n) || n < 0 ? 0 : n;
     };
     tarbiyahHalaqah += num(r.c1_halaqah);
     tarbiyahPeserta += num(r.c1_peserta);
+    tarbiyahAktif += num(r.c1_aktif);
 
     var dHal = num(r.c2_dirosa_halaqah);
     var dPes = num(r.c2_dirosa_peserta);
+    var dAkt = num(r.c2_dirosa_aktif);
     var tHal = num(r.c2_tahsin_halaqah);
     var tPes = num(r.c2_tahsin_peserta);
+    var tAkt = num(r.c2_tahsin_aktif);
     var totHal = num(r.c2_total_halaqah);
     var totPes = num(r.c2_total_peserta);
+    var totAkt = num(r.c2_total_aktif);
 
     dirosaHalaqah += dHal;
     dirosaPeserta += dPes;
+    dirosaAktif += dAkt;
     tahsinHalaqah += tHal;
     tahsinPeserta += tPes;
+    tahsinAktif += tAkt;
     tahsinDirosaHalaqah += totHal > 0 ? totHal : (dHal + tHal);
     tahsinDirosaPeserta += totPes > 0 ? totPes : (dPes + tPes);
+    tahsinDirosaAktif += totAkt > 0 ? totAkt : (dAkt + tAkt);
 
     karyaSums.a1_jml += num(r.a1_jml);
     karyaSums.a2_jml += num(r.a2_jml);
@@ -3010,19 +3105,15 @@ function computePublicLandingStats_(usersOptional) {
     karyaSums.a5_jml += num(r.a5_jml);
   });
 
-  var scoringRes = getKinerjaScoringConfig_();
-  var karyaDefs = (scoringRes && scoringRes.config && Array.isArray(scoringRes.config.karyaUnggulan))
-    ? scoringRes.config.karyaUnggulan
-    : getDefaultKinerjaScoringConfig_().karyaUnggulan;
-
-  var karyaUnggulan = karyaDefs.slice(0, 5).map(function(def) {
-    var k = String(def.key || '');
+  // Gunakan nama & satuan resmi Karya Unggulan sesuai formulir Laporan Kinerja asli (A1-A5)
+  var karyaDefs = getCanonicalKaryaUnggulanDefs_();
+  var karyaUnggulan = karyaDefs.map(function(def) {
     return {
-      key: k,
-      kode: String(def.kode || ''),
-      label: String(def.label || ''),
-      satuan: String(def.satuan || 'Orang'),
-      total: karyaSums[k] || 0
+      key: def.key,
+      kode: def.kode,
+      label: def.label,
+      satuan: def.satuan,
+      total: karyaSums[def.key] || 0
     };
   });
 
@@ -3036,12 +3127,16 @@ function computePublicLandingStats_(usersOptional) {
     jumlahPelaporPeriode: userKeys.length,
     tarbiyahHalaqah: tarbiyahHalaqah,
     tarbiyahPeserta: tarbiyahPeserta,
+    tarbiyahAktif: tarbiyahAktif,
     dirosaHalaqah: dirosaHalaqah,
     dirosaPeserta: dirosaPeserta,
+    dirosaAktif: dirosaAktif,
     tahsinHalaqah: tahsinHalaqah,
     tahsinPeserta: tahsinPeserta,
+    tahsinAktif: tahsinAktif,
     tahsinDirosaHalaqah: tahsinDirosaHalaqah,
     tahsinDirosaPeserta: tahsinDirosaPeserta,
+    tahsinDirosaAktif: tahsinDirosaAktif,
     karyaUnggulan: karyaUnggulan,
     updatedAt: todayWita_()
   };
@@ -12123,19 +12218,27 @@ function listKinerjaReports_(bulanFilter) {
       return { ok: true, reports: [], timestamp: nowWita_() };
     }
     var hm = getHeaderMap_(sheet);
-    var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
+    var range = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length);
+    var values = range.getDisplayValues();
+    var rawValues = range.getValues();
+    var bulanCol = hm.map.bulan_laporan;
     var filterKey = bulanFilter ? normalizeBulanCompare_(bulanFilter) : '';
     var list = [];
 
     for (var i = values.length - 1; i >= 0; i--) {
       var obj = {};
       hm.headers.forEach(function(h, colIdx) {
-        if (h) obj[h] = values[i][colIdx];
+        if (h) obj[h] = cleanSheetText_(values[i][colIdx]);
       });
       var uid = cleanSheetText_(obj.id_pengguna || '').trim();
       if (!uid) continue;
-      if (filterKey && normalizeBulanCompare_(obj.bulan_laporan, null, obj.kode_laporan || obj.id_laporan) !== filterKey) {
+      var rawBulanCell = bulanCol !== undefined ? rawValues[i][bulanCol] : null;
+      var rowYm = normalizeBulanCompare_(obj.bulan_laporan, rawBulanCell, obj.kode_laporan || obj.id_laporan);
+      if (filterKey && rowYm !== filterKey) {
         continue;
+      }
+      if (rowYm && /^\d{4}-\d{2}$/.test(rowYm)) {
+        obj.bulan_laporan = formatYmToIndoBulan_(rowYm);
       }
       obj.gender = inferGenderFromId_(uid, '');
       list.push(obj);
@@ -12842,13 +12945,7 @@ function getDefaultKinerjaScoringConfig_() {
       { id: 'level_3', urutan: 3, nama: 'Level 3 — Cukup (Jayyid)', minScore: 50, maxScore: 69.99, color: 'amber', keterangan: 'Capaian kinerja cukup, perlu penguatan pada beberapa indikator.' },
       { id: 'level_4', urutan: 4, nama: 'Level 4 — Perlu Pembinaan', minScore: 0, maxScore: 49.99, color: 'rose', keterangan: 'Capaian kinerja masih rendah dan memerlukan pendampingan khusus.' }
     ],
-    karyaUnggulan: [
-      { key: 'a1_jml', kode: 'A1', label: "Mencetak Pengajar Al-Qur'an", satuan: 'Orang', nominalRp: 100000, aktif: true },
-      { key: 'a2_jml', kode: 'A2', label: 'Mencetak Murabbi', satuan: 'Orang', nominalRp: 150000, aktif: true },
-      { key: 'a3_jml', kode: 'A3', label: "Mencetak Dai / Da'iyah", satuan: 'Orang', nominalRp: 200000, aktif: true },
-      { key: 'a4_jml', kode: 'A4', label: 'Membuka Halaqah Tarbiyah Baru', satuan: 'Halaqah', nominalRp: 150000, aktif: true },
-      { key: 'a5_jml', kode: 'A5', label: 'Merekrut Camaba STIBA / Sekolah Dai', satuan: 'Orang', nominalRp: 100000, aktif: true }
-    ],
+    karyaUnggulan: getCanonicalKaryaUnggulanDefs_(),
     capIndicatorAt100: true,
     kafalahTariff: getDefaultKafalahTariffConfig_(),
     updatedAt: '',
@@ -12900,7 +12997,9 @@ function getKinerjaScoringConfig_() {
     }
     var shKud = readSettingJsonFromSheet_('BONUS_KUD', sheetMap);
     if (Array.isArray(shKud) && shKud.length > 0) {
-      merged.karyaUnggulan = shKud;
+      merged.karyaUnggulan = canonicalizeKaryaUnggulanList_(shKud);
+    } else {
+      merged.karyaUnggulan = canonicalizeKaryaUnggulanList_(merged.karyaUnggulan);
     }
 
     var shTariffMain = readSettingJsonFromSheet_('TARIF_KAFALAH_UTAMA', sheetMap);
@@ -14930,7 +15029,10 @@ function listKinerjaVerifikasi_(bulanFilter) {
       return { ok: true, records: [], timestamp: nowWita_() };
     }
     var hm = getHeaderMap_(sheet);
-    var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
+    var range = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length);
+    var values = range.getDisplayValues();
+    var rawValues = range.getValues();
+    var bulanCol = hm.map.bulan_laporan;
     var targetBulanKey = bulanFilter ? normalizeBulanCompare_(bulanFilter) : '';
     var records = [];
 
@@ -14944,14 +15046,19 @@ function listKinerjaVerifikasi_(bulanFilter) {
       var idDai = String(obj.id_dai || '').trim();
       var idLap = String(obj.id_laporan || '').trim();
       if (!idDai && !idLap) continue;
-      if (targetBulanKey && normalizeBulanCompare_(obj.bulan_laporan, null, idLap) !== targetBulanKey) {
+      var rawBulanCell = bulanCol !== undefined ? rawValues[i][bulanCol] : null;
+      var rowYm = normalizeBulanCompare_(obj.bulan_laporan, rawBulanCell, idLap);
+      if (targetBulanKey && rowYm !== targetBulanKey) {
         continue;
       }
+      var normalizedBulan = (rowYm && /^\d{4}-\d{2}$/.test(rowYm))
+        ? formatYmToIndoBulan_(rowYm)
+        : String(obj.bulan_laporan || '').trim();
       records.push({
         timestamp: String(obj.timestamp || '').trim(),
         id_verifikator: String(obj.id_verifikator || '').trim(),
         nama_verifikator: String(obj.nama_verifikator || '').trim(),
-        bulan_laporan: String(obj.bulan_laporan || '').trim(),
+        bulan_laporan: normalizedBulan,
         id_dai: idDai,
         id_laporan: idLap,
         status: String(obj.status || '').trim(),
@@ -17813,6 +17920,43 @@ function getDaiStatusIcon_(bucket) {
   return '⏳';
 }
 
+function formatProperPersonName_(rawName) {
+  var name = String(rawName || '').trim();
+  if (!name || name === '-') return name || '-';
+  // Hapus sapaan Ustaz/Ustazah bila terlanjur melekat karena daftar grup berupa list nama murni
+  var stripped = name
+    .replace(/^(ustadzah|ustazah|ustadz|ustaz|usth\.?|ust\.?)\s+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!stripped) return name;
+
+  var lower = stripped.toLowerCase();
+  var out = '';
+  var atWordStart = true;
+  for (var i = 0; i < lower.length; i++) {
+    var ch = lower.charAt(i);
+    if (ch === ' ' || ch === '\t' || ch === '\n' || ch === '-' || ch === '/' || ch === '(' || ch === '[' || ch === '.') {
+      out += ch;
+      atWordStart = true;
+    } else if (ch === "'" || ch === '`' || ch === '’' || ch === '‘') {
+      // Tanda petik di awal kata mempertahankan atWordStart=true (huruf berikutnya kapital, mis. 'Abdullah, Muhammad 'Ali);
+      // tanda petik di tengah kata mempertahankan atWordStart=false (huruf berikutnya huruf kecil, mis. Sya'ban, Ma`ruf).
+      out += ch;
+    } else if (/[a-z\u00C0-\u024F]/.test(ch)) {
+      if (atWordStart) {
+        out += ch.toUpperCase();
+        atWordStart = false;
+      } else {
+        out += ch;
+      }
+    } else {
+      out += ch;
+      atWordStart = false;
+    }
+  }
+  return out;
+}
+
 function formatDaiListByProvince_(daiItems, groupByProvince, enabledFlag, emptyText) {
   if (!enabledFlag) return '_(disembunyikan)_';
   if (!Array.isArray(daiItems) || daiItems.length === 0) return emptyText;
@@ -17820,7 +17964,7 @@ function formatDaiListByProvince_(daiItems, groupByProvince, enabledFlag, emptyT
     return String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' });
   });
   if (!groupByProvince) {
-    return sorted.map(function(d, idx) { return (idx + 1) + '. ' + formatNotifNameWithUstaz_(d.nama, d.gender); }).join('\n');
+    return sorted.map(function(d, idx) { return (idx + 1) + '. ' + formatProperPersonName_(d.nama); }).join('\n');
   }
   var byProv = {};
   sorted.forEach(function(d) {
@@ -17836,8 +17980,8 @@ function formatDaiListByProvince_(daiItems, groupByProvince, enabledFlag, emptyT
     return a.name.localeCompare(b.name, 'id', { sensitivity: 'base' });
   });
   return groups.map(function(g) {
-    var lines = g.items.map(function(d, idx) { return (idx + 1) + '. ' + formatNotifNameWithUstaz_(d.nama, d.gender); }).join('\n');
-    return '📍 *' + g.name + ' (' + g.items.length + ')*\n' + lines;
+    var lines = g.items.map(function(d, idx) { return (idx + 1) + '. ' + formatProperPersonName_(d.nama); }).join('\n');
+    return '📍 *' + String(g.name || 'LAINNYA').toUpperCase() + ' (' + g.items.length + ')*\n' + lines;
   }).join('\n\n');
 }
 
@@ -17860,7 +18004,7 @@ function formatDaiUnifiedByProvince_(daiItems, groupByProvince, emptyText) {
   });
   if (!groupByProvince) {
     return sorted.map(function(d) {
-      return getDaiStatusIcon_(d.bucket) + ' ' + formatNotifNameWithUstaz_(d.nama, d.gender);
+      return getDaiStatusIcon_(d.bucket) + ' ' + formatProperPersonName_(d.nama);
     }).join('\n');
   }
   var byProv = {};
@@ -17878,9 +18022,9 @@ function formatDaiUnifiedByProvince_(daiItems, groupByProvince, emptyText) {
   });
   return groups.map(function(g) {
     var lines = g.items.map(function(d) {
-      return getDaiStatusIcon_(d.bucket) + ' ' + formatNotifNameWithUstaz_(d.nama, d.gender);
+      return getDaiStatusIcon_(d.bucket) + ' ' + formatProperPersonName_(d.nama);
     }).join('\n');
-    return '📍 *' + g.name + ' (' + g.items.length + ')*\n' + lines;
+    return '📍 *' + String(g.name || 'LAINNYA').toUpperCase() + ' (' + g.items.length + ')*\n' + lines;
   }).join('\n\n');
 }
 
@@ -19700,6 +19844,7 @@ function normalizeProvinceKeyMon_(raw) {
     .toLowerCase()
     .replace(/^(provinsi|prov\.?|dpw\s*wi|dpw)\s+/i, '')
     .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/\bsumatra\b/g, 'sumatera')
     .replace(/\s+/g, ' ')
     .trim();
   var aliases = {
@@ -20223,30 +20368,77 @@ function buildMonitoringPayload_(account, requestedBulan) {
   var initRes = getKinerjaInitData_();
   var pub = readInformasiPublikForApp_(false);
 
+  var nowDate = new Date();
+  var nowYm = Utilities.formatDate(nowDate, 'Asia/Makassar', 'yyyy-MM');
+  var nowDay = Number(Utilities.formatDate(nowDate, 'Asia/Makassar', 'd')) || 1;
+  var nowParts = nowYm.split('-');
+  var prevYr = Number(nowParts[0]);
+  var prevMo = Number(nowParts[1]) - 1;
+  if (prevMo <= 0) {
+    prevMo = 12;
+    prevYr -= 1;
+  }
+  var prevYm = String(prevYr) + '-' + (prevMo < 10 ? '0' + prevMo : String(prevMo));
+
   var monthSet = {};
+  var populatedMonthSet = {};
+  var activeConfigMonthSet = {};
+
+  if (initRes && Array.isArray(initRes.bulan)) {
+    initRes.bulan.forEach(function(m) {
+      var val = typeof m === 'string' ? m : (m && (m.value || m.bulan || m.nama_bulan));
+      var ym = normalizeBulanCompare_(val) || parseIndoBulanToYm_(val);
+      if (ym && /^\d{4}-\d{2}$/.test(ym) && ym <= nowYm) {
+        monthSet[ym] = true;
+        activeConfigMonthSet[ym] = true;
+      }
+    });
+  }
   if (initRes && Array.isArray(initRes.allBulan)) {
     initRes.allBulan.forEach(function(m) {
       var val = typeof m === 'string' ? m : (m && (m.value || m.bulan || m.nama_bulan));
-      var ym = parseIndoBulanToYm_(val);
-      if (ym) monthSet[ym] = true;
+      var ym = normalizeBulanCompare_(val) || parseIndoBulanToYm_(val);
+      // Hanya tampilkan bulan berjalan & lampau agar bulan masa depan kosong (mis. Nov 2027) tidak terpilih default
+      if (ym && /^\d{4}-\d{2}$/.test(ym) && ym <= nowYm) {
+        monthSet[ym] = true;
+      }
     });
   }
   allReports.forEach(function(r) {
-    var ym = parseIndoBulanToYm_(r.bulan_laporan || r.bulan || '');
-    if (ym) monthSet[ym] = true;
+    var ym = normalizeBulanCompare_(r.bulan_laporan || r.bulan || '', null, r.kode_laporan || r.id_laporan) || parseIndoBulanToYm_(r.bulan_laporan || r.bulan || '');
+    if (ym && /^\d{4}-\d{2}$/.test(ym)) {
+      monthSet[ym] = true;
+      if (ym <= nowYm) populatedMonthSet[ym] = true;
+    }
   });
   allPenyaluran.forEach(function(s) {
-    var ym = parseIndoBulanToYm_(s.bulan || '');
-    if (ym) monthSet[ym] = true;
+    var ym = normalizeBulanCompare_(s.bulan || '') || parseIndoBulanToYm_(s.bulan || '');
+    if (ym && /^\d{4}-\d{2}$/.test(ym)) {
+      monthSet[ym] = true;
+      if (ym <= nowYm) populatedMonthSet[ym] = true;
+    }
   });
   allHistoricalArchive.forEach(function(hr) {
-    if (hr.bulanYm && /^\d{4}-\d{2}$/.test(hr.bulanYm)) monthSet[hr.bulanYm] = true;
+    if (hr.bulanYm && /^\d{4}-\d{2}$/.test(hr.bulanYm)) {
+      monthSet[hr.bulanYm] = true;
+      if (hr.bulanYm <= nowYm) populatedMonthSet[hr.bulanYm] = true;
+    }
   });
-  var nowYm = Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyy-MM');
+  monthSet[prevYm] = true;
   monthSet[nowYm] = true;
 
   var months = Object.keys(monthSet).sort(function(a, b) { return b.localeCompare(a); });
-  var selectedMonth = (requestedBulan && monthSet[requestedBulan]) ? requestedBulan : months[0];
+  var populatedMonths = Object.keys(populatedMonthSet).sort(function(a, b) { return b.localeCompare(a); });
+  var activeConfigMonths = Object.keys(activeConfigMonthSet).sort(function(a, b) { return b.localeCompare(a); });
+  var normalizedReqBulan = requestedBulan
+    ? (normalizeBulanCompare_(requestedBulan) || parseIndoBulanToYm_(requestedBulan) || String(requestedBulan).trim())
+    : '';
+  var defaultMonth = populatedMonths[0]
+    || activeConfigMonths[0]
+    || (nowDay <= 10 ? prevYm : nowYm);
+  var selectedMonth = (normalizedReqBulan && monthSet[normalizedReqBulan])
+    ? normalizedReqBulan
+    : defaultMonth;
 
   return {
     session: {

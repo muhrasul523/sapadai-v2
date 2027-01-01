@@ -1062,12 +1062,16 @@ export interface PublicLandingStats {
   jumlahPelaporPeriode: number;
   tarbiyahHalaqah: number;
   tarbiyahPeserta: number;
+  tarbiyahAktif?: number;
   dirosaHalaqah: number;
   dirosaPeserta: number;
+  dirosaAktif?: number;
   tahsinHalaqah: number;
   tahsinPeserta: number;
+  tahsinAktif?: number;
   tahsinDirosaHalaqah: number;
   tahsinDirosaPeserta: number;
+  tahsinDirosaAktif?: number;
   karyaUnggulan: PublicLandingKaryaItem[];
   updatedAt?: string;
 }

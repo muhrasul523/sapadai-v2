@@ -427,6 +427,9 @@ export interface DaiKafalahCalculationRow {
   hasReport: boolean;
   report: KinerjaReportRecord | null;
   verifikasiStatus: KinerjaVerifikasiStatus;
+  verifikasiCatatan?: string;
+  verifikatorNama?: string;
+  verifikasiTimestamp?: string;
   nilaiTersembunyiBelumVerifikasi: boolean;
   amanahLabel: string;
   amanahSource: 'laporan_bulan_ini' | 'kosong';
@@ -502,6 +505,15 @@ export interface DaiKafalahCalculationRow {
   historicalNote?: string;
 }
 
+function resolveReportYearMonth(r: KinerjaReportRecord): string {
+  const fromBulan = bulanLaporanToYearMonth(r.bulan_laporan);
+  if (fromBulan) return fromBulan;
+  const code = String(r.kode_laporan || r.id_laporan || '');
+  const m = code.match(/(?:^|[^0-9])(20\d{2})(0[1-9]|1[0-2])(?:[^0-9]|$)/);
+  if (m) return `${m[1]}-${m[2]}`;
+  return '';
+}
+
 export function buildLatestReportMaps(reports: KinerjaReportRecord[]): {
   byDaiAndYm: Map<string, KinerjaReportRecord>;
   latestAnyByDai: Map<string, KinerjaReportRecord>;
@@ -512,7 +524,7 @@ export function buildLatestReportMaps(reports: KinerjaReportRecord[]): {
   for (const r of reports) {
     const daiKey = String(r.id_pengguna || '').trim().toUpperCase();
     if (!daiKey) continue;
-    const ym = bulanLaporanToYearMonth(r.bulan_laporan);
+    const ym = resolveReportYearMonth(r);
     const ts = parseIndoTimestampMs(r.timestamp);
 
     if (ym) {
@@ -527,7 +539,7 @@ export function buildLatestReportMaps(reports: KinerjaReportRecord[]): {
     if (!prevLatest) {
       latestAnyByDai.set(daiKey, r);
     } else {
-      const prevYm = bulanLaporanToYearMonth(prevLatest.bulan_laporan);
+      const prevYm = resolveReportYearMonth(prevLatest);
       if (ym > prevYm || (ym === prevYm && ts >= parseIndoTimestampMs(prevLatest.timestamp))) {
         latestAnyByDai.set(daiKey, r);
       }
@@ -848,6 +860,9 @@ export function computeDaiMonthlyKafalah(params: {
     hasReport,
     report: reportForMonth,
     verifikasiStatus: verSummary.status,
+    verifikasiCatatan: String(verSummary.latestVerif?.catatan || '').trim(),
+    verifikatorNama: String(verSummary.latestVerif?.nama_verifikator || '').trim(),
+    verifikasiTimestamp: String(verSummary.latestVerif?.timestamp || '').trim(),
     nilaiTersembunyiBelumVerifikasi,
     amanahLabel,
     amanahSource,
