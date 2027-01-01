@@ -1797,7 +1797,7 @@ export const WaChatBroadcastTab: React.FC<WaChatBroadcastTabProps> = ({
   // --- BROADCAST MESSAGE, ATTACHMENT & DELAY STATE ---
   const [bcTitle, setBcTitle] = useState('');
   const [bcMessage, setBcMessage] = useState(
-    'Assalamualaikum warahmatullahi wabarakatuh {sapaan} {nama},\n\n'
+    'Yth. {sapaan} {nama},\n\n'
   );
   const [bcAttachment, setBcAttachment] = useState<WaMediaAttachment | null>(null);
   const bcFileInputRef = useRef<HTMLInputElement | null>(null);

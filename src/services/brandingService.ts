@@ -993,18 +993,41 @@ export function downloadDataUrlAsFile(dataUrl: string, filename: string): void {
    PERSISTENT LOGIN HISTORY (1-Click Re-Entry on Mobile / PWA)
    ============================================================================ */
 
+const BLOCKED_QUICK_LOGIN_ID = 'SDI140420260100';
+
+function isBlockedQuickLoginEntry(entry: Partial<LoginHistoryEntry> | null | undefined): boolean {
+  if (!entry) return true;
+  const uid = String(entry.userId || '').trim().toUpperCase();
+  const role = String(entry.role || '').trim().toLowerCase();
+  return !uid || role === 'super_admin' || uid === BLOCKED_QUICK_LOGIN_ID;
+}
+
 export function loadLoginHistory(): LoginHistoryEntry[] {
   try {
     const raw = localStorage.getItem(LOGIN_HISTORY_STORAGE_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed : [];
+    if (!Array.isArray(parsed)) return [];
+    const filtered = (parsed as LoginHistoryEntry[]).filter((item) => !isBlockedQuickLoginEntry(item));
+    // Auto-purge leaked Super Admin entries from devices immediately
+    if (filtered.length !== parsed.length) {
+      try {
+        localStorage.setItem(LOGIN_HISTORY_STORAGE_KEY, JSON.stringify(filtered));
+      } catch {
+        // ignore storage errors
+      }
+    }
+    return filtered;
   } catch {
     return [];
   }
 }
 
 export function recordLoginHistory(entry: Omit<LoginHistoryEntry, 'lastLoginAt'>): LoginHistoryEntry[] {
+  // Akun Super Admin TIDAK PERNAH disimpan di riwayat masuk 1-klik perangkat
+  if (isBlockedQuickLoginEntry(entry)) {
+    return loadLoginHistory();
+  }
   const prev = loadLoginHistory().filter((item) => item.userId !== entry.userId);
   const next: LoginHistoryEntry[] = [
     {

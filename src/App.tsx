@@ -61,6 +61,7 @@ import { SdmModule } from './modules/SdmModule';
 import { TanggunganKafalahModule } from './modules/TanggunganKafalahModule';
 import { TrenKinerjaModule } from './modules/TrenKinerjaModule';
 import { WhatsAppHubModule } from './modules/WhatsAppHubModule';
+import { formatNotifNameWithUstaz } from './modules/whatsapp/waNotifDefaults';
 import {
   apiService,
   filterRecordsByRole,
@@ -134,6 +135,9 @@ const SESSION_KEY = 'sapadai_session_v1';
 interface SavedSession {
   role: UserRole;
   userId: string;
+  superAdminSessionToken?: string;
+  superAdminSessionId?: string;
+  keepSignedIn?: boolean;
 }
 
 const FALLBACK_LIVE_SESSION_USER: UserAccount = {
@@ -169,13 +173,35 @@ const FALLBACK_LIVE_SESSION_USER: UserAccount = {
   tanggungan: [],
 };
 
+function buildSafePlaceholderUser(role: UserRole, userId: string): UserAccount {
+  const safeRole: AuthRole = role === 'public' ? 'dai' : role;
+  return {
+    ...FALLBACK_LIVE_SESSION_USER,
+    id: userId || '',
+    namaLengkap: role === 'public' ? 'Pengunjung Publik' : 'Memuat akun...',
+    role: safeRole,
+    roles: [safeRole],
+    profil: {
+      ...FALLBACK_LIVE_SESSION_USER.profil,
+    },
+    tanggungan: [],
+  };
+}
+
 function getDefaultUserIdForRole(role: UserRole, users: UserAccount[]): string {
   if (role === 'public') return '';
   if (role === 'super_admin') return SUPER_ADMIN_PRIMARY_ID;
-  const primaryMatch = users.find((u) => u.role === role);
+  const primaryMatch = users.find(
+    (u) => u.role === role && u.id.trim().toUpperCase() !== SUPER_ADMIN_PRIMARY_ID
+  );
   if (primaryMatch) return primaryMatch.id;
-  const multiMatch = users.find((u) => Array.isArray(u.roles) && u.roles.includes(role));
-  return multiMatch?.id || users[0]?.id || SUPER_ADMIN_PRIMARY_ID;
+  const multiMatch = users.find(
+    (u) =>
+      Array.isArray(u.roles) &&
+      u.roles.includes(role) &&
+      u.id.trim().toUpperCase() !== SUPER_ADMIN_PRIMARY_ID
+  );
+  return multiMatch?.id || '';
 }
 
 function readIsPjTransferPortalFromUrl(): boolean {
@@ -314,10 +340,24 @@ export default function App() {
       if (raw) {
         const parsed = JSON.parse(raw) as SavedSession;
         if (parsed?.role) {
-          if (parsed.userId === 'SUP-001') {
-            return { ...parsed, userId: SUPER_ADMIN_PRIMARY_ID };
+          const normalizedUid =
+            parsed.userId === 'SUP-001' ? SUPER_ADMIN_PRIMARY_ID : String(parsed.userId || '').trim();
+          const isSuperSession =
+            parsed.role === 'super_admin' ||
+            normalizedUid.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
+          // Keamanan Wajib: sesi Super Admin tanpa token OTP server langsung dikeluarkan!
+          if (isSuperSession && !String(parsed.superAdminSessionToken || '').trim()) {
+            try {
+              localStorage.removeItem(SESSION_KEY);
+            } catch {
+              // ignore
+            }
+            return { role: 'public', userId: '' };
           }
-          return parsed;
+          return {
+            ...parsed,
+            userId: normalizedUid,
+          };
         }
       }
     } catch {
@@ -727,14 +767,85 @@ export default function App() {
     };
   }, [showToast]);
 
-  // Persist active session indefinitely (Login 1x di perangkat / PWA)
+  // Persist active session (kecuali Super Admin memilih tidak tetap masuk di perangkat ini)
   useEffect(() => {
     try {
-      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      if (session.role === 'super_admin' && session.keepSignedIn === false) {
+        localStorage.setItem(SESSION_KEY, JSON.stringify({ role: 'public', userId: '' }));
+      } else {
+        localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+      }
     } catch {
       // ignore
     }
   }, [session]);
+
+  const handleForceSuperAdminLogout = useCallback(
+    (reason?: string) => {
+      try {
+        localStorage.removeItem(SESSION_KEY);
+      } catch {
+        // ignore
+      }
+      setSession({ role: 'public', userId: '' });
+      setActiveMenu('dashboard');
+      showToast(
+        reason ||
+          'Sesi Super Admin di perangkat ini telah dikeluarkan. Silakan masuk ulang menggunakan Kata Sandi & OTP WhatsApp.'
+      );
+    },
+    [showToast]
+  );
+
+  // Verifikasi berkala sesi Super Admin ke server agar fitur "Keluarkan Perangkat" langsung memutus perangkat target
+  useEffect(() => {
+    const isSuperOwnedSession =
+      session.role === 'super_admin' ||
+      (session.userId || '').trim().toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
+    if (!isSuperOwnedSession) return;
+
+    const token = String(session.superAdminSessionToken || '').trim();
+    if (!token) {
+      handleForceSuperAdminLogout(
+        'Sesi Super Admin memerlukan verifikasi OTP WhatsApp. Silakan masuk ulang.'
+      );
+      return;
+    }
+
+    let cancelled = false;
+    const checkNow = async () => {
+      const res = await apiService.verifySuperAdminSession(token);
+      if (cancelled) return;
+      if (!res.ok && res.revoked) {
+        handleForceSuperAdminLogout(
+          res.error ||
+            'Sesi Super Admin di perangkat ini telah dikeluarkan dari jarak jauh. Silakan masuk ulang dengan OTP WhatsApp.'
+        );
+      }
+    };
+
+    void checkNow();
+    const intervalId = window.setInterval(() => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void checkNow();
+      }
+    }, 45_000);
+
+    const handleResumeCheck = () => {
+      if (typeof document === 'undefined' || document.visibilityState === 'visible') {
+        void checkNow();
+      }
+    };
+    window.addEventListener('focus', handleResumeCheck);
+    document.addEventListener('visibilitychange', handleResumeCheck);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(intervalId);
+      window.removeEventListener('focus', handleResumeCheck);
+      document.removeEventListener('visibilitychange', handleResumeCheck);
+    };
+  }, [session.role, session.userId, session.superAdminSessionToken, handleForceSuperAdminLogout]);
 
   const handleUpdateSuite = useCallback(
     (updater: (prev: SuperAdminSuiteState) => SuperAdminSuiteState) => {
@@ -802,6 +913,10 @@ export default function App() {
       };
     }
 
+    if (session.role === 'public' || !sessionUidUpper) {
+      return buildSafePlaceholderUser('public', '');
+    }
+
     // 2. Cek di daftar SDM Dai/Daiyah & Super Admin
     const byId = snapshot.users.find((u) => u.id.toUpperCase() === sessionUidUpper);
     if (byId) {
@@ -816,14 +931,12 @@ export default function App() {
       }
       return byId;
     }
-    if (sessionUidUpper === SUPER_ADMIN_PRIMARY_ID) {
+    if (sessionUidUpper === SUPER_ADMIN_PRIMARY_ID && session.superAdminSessionToken) {
       return FALLBACK_LIVE_SESSION_USER;
     }
-    const byRole = snapshot.users.find((u) => u.role === session.role);
-    if (byRole) return byRole;
-    if (snapshot.users[0]) return snapshot.users[0];
-    return FALLBACK_LIVE_SESSION_USER;
-  }, [snapshot.users, snapshot.admins, session.userId, session.role]);
+    // JANGAN PERNAH jatuh balik (fallback) ke users[0] atau Super Admin saat data masih dimuat!
+    return buildSafePlaceholderUser(session.role, session.userId);
+  }, [snapshot.users, snapshot.admins, session.userId, session.role, session.superAdminSessionToken]);
 
   const monitoringActor = useMemo(
     () => ({
@@ -834,9 +947,19 @@ export default function App() {
     [currentUser.id, currentUser.namaLengkap, session.role]
   );
 
-  // Automatically record active authenticated account to local 1-click Login History
+  // Automatically record active authenticated non-Super Admin account to local 1-click Login History
   useEffect(() => {
-    if (session.role !== 'public' && currentUser?.id) {
+    const sessionUid = (session.userId || '').trim().toUpperCase();
+    const curUid = (currentUser?.id || '').trim().toUpperCase();
+    if (
+      session.role !== 'public' &&
+      session.role !== 'super_admin' &&
+      sessionUid !== '' &&
+      curUid === sessionUid &&
+      curUid !== SUPER_ADMIN_PRIMARY_ID &&
+      currentUser.namaLengkap !== 'Memuat akun...' &&
+      currentUser.namaLengkap !== 'Pengunjung Publik'
+    ) {
       recordLoginHistory({
         userId: currentUser.id,
         namaLengkap: currentUser.namaLengkap,
@@ -844,7 +967,7 @@ export default function App() {
         gender: currentUser.gender,
       });
     }
-  }, [session.role, currentUser.id, currentUser.namaLengkap, currentUser.gender]);
+  }, [session.role, session.userId, currentUser.id, currentUser.namaLengkap, currentUser.gender]);
 
   // Muat konfigurasi hak akses menu WhatsApp untuk Admin dari backend
   useEffect(() => {
@@ -1630,7 +1753,40 @@ export default function App() {
     [currentUser.id, currentUser.namaLengkap, activeKelompokFilter]
   );
 
-  const handleSelectSession = (role: UserRole, userId?: string, syncedUser?: UserAccount) => {
+  const handleSelectSession = (
+    role: UserRole,
+    userId?: string,
+    syncedUser?: UserAccount,
+    sessionMeta?: {
+      superAdminSessionToken?: string;
+      superAdminSessionId?: string;
+      keepSignedIn?: boolean;
+    }
+  ) => {
+    const previousSuperToken = session.superAdminSessionToken;
+    if (role === 'public' && previousSuperToken) {
+      void apiService.logoutSuperAdminSession(previousSuperToken);
+    }
+
+    const targetUidCandidate = (syncedUser?.id || userId || '').trim().toUpperCase();
+    const isEnteringSuperAdmin =
+      role === 'super_admin' || targetUidCandidate === SUPER_ADMIN_PRIMARY_ID;
+    const resolvedSuperToken =
+      sessionMeta?.superAdminSessionToken ||
+      (isEnteringSuperAdmin && session.userId.trim().toUpperCase() === SUPER_ADMIN_PRIMARY_ID
+        ? session.superAdminSessionToken
+        : undefined);
+    const resolvedSuperSessionId =
+      sessionMeta?.superAdminSessionId ||
+      (isEnteringSuperAdmin && session.userId.trim().toUpperCase() === SUPER_ADMIN_PRIMARY_ID
+        ? session.superAdminSessionId
+        : undefined);
+
+    if (isEnteringSuperAdmin && !resolvedSuperToken) {
+      showToast('Masuk ke akun Super Admin wajib melalui Kata Sandi dan OTP WhatsApp.');
+      return;
+    }
+
     if (syncedUser) {
       const isSeparatedAdmin =
         /^ADM-/i.test(syncedUser.id) &&
@@ -1694,7 +1850,17 @@ export default function App() {
         : `Menyiapkan ruang kerja ${ROLE_LABELS[role]}...`,
       380
     );
-    setSession({ role, userId: resolvedId });
+    setSession(
+      role === 'public'
+        ? { role: 'public', userId: '' }
+        : {
+            role,
+            userId: resolvedId,
+            superAdminSessionToken: isEnteringSuperAdmin ? resolvedSuperToken : undefined,
+            superAdminSessionId: isEnteringSuperAdmin ? resolvedSuperSessionId : undefined,
+            keepSignedIn: sessionMeta?.keepSignedIn !== false,
+          }
+    );
     const shouldLandOnPenyaluran =
       role === 'pj_transfer' ||
       (isPjTransferPortal &&
@@ -1719,13 +1885,19 @@ export default function App() {
     showToast(
       role === 'public'
         ? 'Anda telah keluar (Log Out) dari akun SAPADAI.'
-        : `Masuk sebagai ${ROLE_LABELS[role]} (${resolvedId}). Sesi tersimpan di perangkat ini.`
+        : isEnteringSuperAdmin
+          ? `Masuk sebagai ${ROLE_LABELS[role]} (${resolvedId}) dengan verifikasi OTP WhatsApp.`
+          : `Masuk sebagai ${ROLE_LABELS[role]} (${resolvedId}). Sesi tersimpan di perangkat ini.`
     );
   };
 
   // Seamless 1-click role switching under the SAME ID
   const handleSwitchOwnRole = (nextRole: AuthRole) => {
     const isPrimarySuper = currentUser.id.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
+    if (nextRole === 'super_admin' && !session.superAdminSessionToken) {
+      showToast('Akses Super Admin wajib melalui verifikasi OTP WhatsApp.');
+      return;
+    }
     const allowedRoles = isPrimarySuper
       ? SUPER_ADMIN_ALL_ROLES
       : Array.isArray(currentUser.roles) && currentUser.roles.length > 0
@@ -1872,7 +2044,7 @@ export default function App() {
           recipientEmail: targetUser.email,
           recipientWa: targetUser.whatsapp,
           subject: `[${branding.appShortName || 'SAPADAI'}] Penyaluran Kafalah Periode ${record.periodeBulan}`,
-          bodyText: `Assalamualaikum ${targetUser.namaLengkap}, kafalah periode ${record.periodeBulan} sebesar Rp ${record.totalDiterima.toLocaleString('id-ID')} berstatus Tersalurkan.`,
+          bodyText: `Yth. ${formatNotifNameWithUstaz(targetUser.namaLengkap, targetUser.gender)}, kafalah periode ${record.periodeBulan} sebesar Rp ${record.totalDiterima.toLocaleString('id-ID')} berstatus Tersalurkan.`,
           category: 'Kafalah',
           gateway: suite.gateway,
         });
@@ -1904,7 +2076,7 @@ export default function App() {
           recipientEmail: targetUser.email,
           recipientWa: targetUser.whatsapp,
           subject: `[${branding.appShortName || 'SAPADAI'}] Keputusan ${leave.jenisPengajuan}: ${leave.status}`,
-          bodyText: `Assalamualaikum ${targetUser.namaLengkap}, pengajuan ${leave.jenisPengajuan} (${leave.tanggalMulai} s.d. ${leave.tanggalSelesai}) telah ${leave.status}. Catatan: ${leave.catatanKeputusan || '-'}.`,
+          bodyText: `Yth. ${formatNotifNameWithUstaz(targetUser.namaLengkap, targetUser.gender)}, pengajuan ${leave.jenisPengajuan} (${leave.tanggalMulai} s.d. ${leave.tanggalSelesai}) telah ${leave.status}. Catatan: ${leave.catatanKeputusan || '-'}.`,
           category: 'Perizinan',
           gateway: suite.gateway,
         });
@@ -2318,6 +2490,9 @@ export default function App() {
             onSnapshotUpdated={(nextSnap) => setSnapshot(nextSnap)}
             onNotificationLogged={handleAppendNotificationLog}
             onNavigate={handleSelectMenu}
+            superAdminSessionToken={session.superAdminSessionToken}
+            superAdminSessionId={session.superAdminSessionId}
+            onForceSuperAdminLogout={handleForceSuperAdminLogout}
             onToast={showToast}
           />
         ) : session.role === 'dai' || session.role === 'daiyah' ? (
@@ -2901,6 +3076,9 @@ export default function App() {
             onSnapshotUpdated={(nextSnap) => setSnapshot(nextSnap)}
             onNotificationLogged={handleAppendNotificationLog}
             onNavigate={handleSelectMenu}
+            superAdminSessionToken={session.superAdminSessionToken}
+            superAdminSessionId={session.superAdminSessionId}
+            onForceSuperAdminLogout={handleForceSuperAdminLogout}
             onToast={showToast}
           />
         ) : null;
@@ -2961,6 +3139,9 @@ export default function App() {
             onDeleteKelompok={handleDeleteKelompok}
             waAdminPermissions={waAdminPermissions}
             onSaveWaAdminPermissions={handleSaveWaAdminPermissions}
+            superAdminSessionToken={session.superAdminSessionToken}
+            superAdminSessionId={session.superAdminSessionId}
+            onForceSuperAdminLogout={handleForceSuperAdminLogout}
             onToast={showToast}
           />
         ) : null;

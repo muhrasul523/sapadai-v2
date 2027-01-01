@@ -7,25 +7,34 @@ import {
   Award,
   Banknote,
   BarChart3,
+  BookOpen,
+  Building2,
   Calendar,
+  CheckCircle2,
   ChevronLeft,
   ChevronRight,
   Clock,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileCheck2,
+  Handshake,
+  ListChecks,
   Lock,
   LogOut,
   MapPin,
+  Megaphone,
   Phone,
   RefreshCw,
   Search,
   ShieldCheck,
+  Star,
   Table2,
   TrendingUp,
   UserCheck,
   Users,
+  Wallet,
 } from 'lucide-react';
 import {
   Bar,
@@ -48,11 +57,12 @@ import { SmartLoader } from '../components/SmartLoader';
 import { apiService } from '../services/apiService';
 import type {
   HistoricalArchiveRecord,
+  KafalahPenyaluranStatus,
   MonitoringDaiUser,
   MonitoringDataPayload,
   UserAccount,
 } from '../types/sapadai';
-import { formatNumberId, formatRupiah } from '../utils/formatters';
+import { formatNumberId, formatRupiah, roundToRibuan } from '../utils/formatters';
 import {
   buildHistoricalKafalahRow,
   resolveMonthsByRangePreset,
@@ -111,6 +121,216 @@ function getInitials(name: string): string {
   return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
+function toNum(v: unknown): number {
+  if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+  const cleaned = String(v ?? '')
+    .trim()
+    .replace(',', '.');
+  const n = Number(cleaned);
+  return Number.isFinite(n) ? n : 0;
+}
+
+function splitReportLines(raw?: string | null): string[] {
+  return String(raw || '')
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
+function parseApprovalUrls(raw?: string | null): string[] {
+  return String(raw || '')
+    .split(/[\n,]+/)
+    .map((s) => s.trim())
+    .filter((s) => /^https?:\/\//i.test(s));
+}
+
+interface KafalahSourceEntry {
+  label: string;
+  nominal: number;
+  isFull: boolean;
+  keterangan?: string;
+}
+
+interface MonitoringKafalahSources {
+  totalKafalah: number;
+  tanggunganLajnah: number;
+  persaudaraan: number;
+  persaudaraanItems: KafalahSourceEntry[];
+  tanggunganDpw: number;
+  tanggunganDpwItems: KafalahSourceEntry[];
+  tanggunganDpd: number;
+  tanggunganDpdItems: KafalahSourceEntry[];
+  tanggunganLainnya: number;
+  tanggunganLainnyaItems: KafalahSourceEntry[];
+  totalNonLajnah: number;
+  terbayarkanLajnah: number;
+  sisaLajnah: number;
+  lebihBayarLajnah: number;
+  statusPenyaluran: KafalahPenyaluranStatus;
+  summaryLabels: string[];
+}
+
+function classifyTanggunganPihak(pihakRaw?: string | null): 'dpw' | 'dpd' | 'lainnya' {
+  const s = String(pihakRaw || '').trim().toLowerCase();
+  if (!s) return 'lainnya';
+  if (/\bdpw\b|wilayah|provinsi/.test(s)) return 'dpw';
+  if (/\bdpd\b|daerah|kabupaten|kota/.test(s)) return 'dpd';
+  return 'lainnya';
+}
+
+function extractMonitoringKafalahSources(calc: DaiKafalahCalculationRow): MonitoringKafalahSources {
+  const hidden = Boolean(calc.nilaiTersembunyiBelumVerifikasi);
+  const totalKafalah = hidden ? 0 : calc.totalKafalah;
+  const tanggunganLajnah = hidden ? 0 : calc.tanggunganDpp;
+  const persaudaraan = hidden ? 0 : calc.tanggunganPersaudaraan;
+
+  const persaudaraanItems: KafalahSourceEntry[] = [];
+  if (!hidden && persaudaraan > 0) {
+    const rules = calc.persaudaraanRulesList || [];
+    if (rules.length > 0) {
+      const fixedSum = rules
+        .filter((r) => !r.isFullTanggungan)
+        .reduce((s, r) => s + roundToRibuan(Number(r.nominal) || 0), 0);
+      const fullRules = rules.filter((r) => Boolean(r.isFullTanggungan));
+      const fullShare =
+        fullRules.length > 0
+          ? roundToRibuan(Math.max(0, persaudaraan - fixedSum) / fullRules.length)
+          : 0;
+      rules.forEach((r) => {
+        const wilayah =
+          r.persaudaraanNamaWilayah ||
+          r.persaudaraanKabupaten ||
+          r.persaudaraanProvinsi ||
+          r.pihakPenanggung ||
+          '';
+        const tingkat = r.persaudaraanTingkat ? `${r.persaudaraanTingkat} ` : '';
+        const label = `Persaudaraan ${tingkat}${wilayah}`.trim() || 'Persaudaraan';
+        const nom = r.isFullTanggungan ? fullShare : roundToRibuan(Number(r.nominal) || 0);
+        persaudaraanItems.push({
+          label,
+          nominal: nom,
+          isFull: Boolean(r.isFullTanggungan),
+          keterangan: r.keterangan || undefined,
+        });
+      });
+    } else {
+      persaudaraanItems.push({
+        label: 'Persaudaraan',
+        nominal: persaudaraan,
+        isFull: Boolean(calc.isFullPersaudaraan),
+      });
+    }
+  }
+
+  const tanggunganDpwItems: KafalahSourceEntry[] = [];
+  const tanggunganDpdItems: KafalahSourceEntry[] = [];
+  const tanggunganLainnyaItems: KafalahSourceEntry[] = [];
+
+  if (!hidden && calc.tanggunganPihakLain > 0) {
+    const rules = calc.tanggunganRulesList || [];
+    if (rules.length > 0) {
+      const fixedSum = rules
+        .filter((r) => !r.isFullTanggungan)
+        .reduce((s, r) => s + roundToRibuan(Number(r.nominal) || 0), 0);
+      const fullRules = rules.filter((r) => Boolean(r.isFullTanggungan));
+      const fullShare =
+        fullRules.length > 0
+          ? roundToRibuan(Math.max(0, calc.tanggunganPihakLain - fixedSum) / fullRules.length)
+          : 0;
+      rules.forEach((r) => {
+        const pihak = String(r.pihakPenanggung || '').trim() || 'Pihak Lainnya';
+        const bucket = classifyTanggunganPihak(pihak);
+        const nom = r.isFullTanggungan ? fullShare : roundToRibuan(Number(r.nominal) || 0);
+        const entry: KafalahSourceEntry = {
+          label: pihak,
+          nominal: nom,
+          isFull: Boolean(r.isFullTanggungan),
+          keterangan: r.keterangan || undefined,
+        };
+        if (bucket === 'dpw') tanggunganDpwItems.push(entry);
+        else if (bucket === 'dpd') tanggunganDpdItems.push(entry);
+        else tanggunganLainnyaItems.push(entry);
+      });
+    } else {
+      tanggunganLainnyaItems.push({
+        label: 'Tanggungan Lainnya',
+        nominal: calc.tanggunganPihakLain,
+        isFull: Boolean(calc.isFullTanggungan),
+      });
+    }
+  }
+
+  const tanggunganDpw = tanggunganDpwItems.reduce((s, i) => s + i.nominal, 0);
+  const tanggunganDpd = tanggunganDpdItems.reduce((s, i) => s + i.nominal, 0);
+  const tanggunganLainnya = tanggunganLainnyaItems.reduce((s, i) => s + i.nominal, 0);
+  const totalNonLajnah = persaudaraan + tanggunganDpw + tanggunganDpd + tanggunganLainnya;
+
+  const summaryLabels: string[] = [];
+  if (tanggunganLajnah > 0) summaryLabels.push(`Lajnah ${formatRupiah(tanggunganLajnah)}`);
+  if (persaudaraan > 0) summaryLabels.push(`Persaudaraan ${formatRupiah(persaudaraan)}`);
+  if (tanggunganDpw > 0) summaryLabels.push(`DPW ${formatRupiah(tanggunganDpw)}`);
+  if (tanggunganDpd > 0) summaryLabels.push(`DPD ${formatRupiah(tanggunganDpd)}`);
+  if (tanggunganLainnya > 0) summaryLabels.push(`Lainnya ${formatRupiah(tanggunganLainnya)}`);
+
+  return {
+    totalKafalah,
+    tanggunganLajnah,
+    persaudaraan,
+    persaudaraanItems,
+    tanggunganDpw,
+    tanggunganDpwItems,
+    tanggunganDpd,
+    tanggunganDpdItems,
+    tanggunganLainnya,
+    tanggunganLainnyaItems,
+    totalNonLajnah,
+    terbayarkanLajnah: calc.kafalahDisalurkan,
+    sisaLajnah: calc.kafalahBelumTersalurkan,
+    lebihBayarLajnah: calc.kafalahLebihDisalurkan,
+    statusPenyaluran: calc.statusPenyaluran,
+    summaryLabels,
+  };
+}
+
+function getPenyaluranBadgeStyle(status: KafalahPenyaluranStatus): {
+  bg: string;
+  text: string;
+  border: string;
+} {
+  switch (status) {
+    case 'Lunas':
+      return {
+        bg: 'rgba(16, 185, 129, 0.14)',
+        text: '#047857',
+        border: 'rgba(16, 185, 129, 0.35)',
+      };
+    case 'Sebagian':
+      return {
+        bg: 'rgba(245, 158, 11, 0.15)',
+        text: '#b45309',
+        border: 'rgba(245, 158, 11, 0.38)',
+      };
+    case 'Ditanggung Daerah':
+      return {
+        bg: 'rgba(14, 165, 233, 0.14)',
+        text: '#0369a1',
+        border: 'rgba(14, 165, 233, 0.35)',
+      };
+    case 'Belum Disalurkan':
+      return {
+        bg: 'rgba(239, 68, 68, 0.12)',
+        text: '#b91c1c',
+        border: 'rgba(239, 68, 68, 0.32)',
+      };
+    default:
+      return {
+        bg: 'rgba(148, 163, 184, 0.14)',
+        text: '#475569',
+        border: 'rgba(148, 163, 184, 0.35)',
+      };
+  }
+}
+
 export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onExitToMain }) => {
   // Token sesi disimpan eksklusif di memori React (bukan localStorage/sessionStorage)
   const [authToken, setAuthToken] = useState<string>('');
@@ -123,14 +343,15 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
   const [loggingIn, setLoggingIn] = useState(false);
   const [loginError, setLoginError] = useState('');
 
-  // State Dashboard Monitoring
+  // State Dashboard Monitoring (Default: Dai Aktif Saja, untuk seluruh kelompok)
   const [selectedMonth, setSelectedMonth] = useState('');
   const [refreshing, setRefreshing] = useState(false);
   const [refreshError, setRefreshError] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterKabupaten, setFilterKabupaten] = useState('ALL');
+  const [filterKelompok, setFilterKelompok] = useState('ALL');
   const [filterStatusLapor, setFilterStatusLapor] = useState<'ALL' | 'SUDAH' | 'BELUM'>('ALL');
-  const [filterStatusAktif, setFilterStatusAktif] = useState<'ALL' | 'AKTIF' | 'NONAKTIF'>('ALL');
+  const [filterStatusAktif, setFilterStatusAktif] = useState<'ALL' | 'AKTIF' | 'NONAKTIF'>('AKTIF');
   const [mainSectionMode, setMainSectionMode] = useState<'monthly' | 'trend'>('monthly');
   const [regionalRangePreset, setRegionalRangePreset] = useState<PeriodRangePreset>('6m');
   const [regionalCustomStartYm, setRegionalCustomStartYm] = useState('');
@@ -296,19 +517,57 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
     ];
   }, [calculatedRows]);
 
+  const kelompokOptions = useMemo(() => {
+    const set = new Set<string>();
+    calculatedRows.forEach(({ raw }) => {
+      String(raw.kelompok || '')
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean)
+        .forEach((k) => set.add(k));
+    });
+    return [
+      { value: 'ALL', label: `Semua Kelompok (${set.size})` },
+      ...Array.from(set)
+        .sort((a, b) => a.localeCompare(b, 'id'))
+        .map((k) => ({ value: k, label: k })),
+    ];
+  }, [calculatedRows]);
+
+  const scopeStatusCounts = useMemo(() => {
+    let aktif = 0;
+    let lainnya = 0;
+    for (const { raw } of calculatedRows) {
+      if (String(raw.statusKeaktifan || 'Aktif').trim().toLowerCase() === 'aktif') {
+        aktif++;
+      } else {
+        lainnya++;
+      }
+    }
+    return { total: calculatedRows.length, aktif, lainnya };
+  }, [calculatedRows]);
+
   const filteredRows = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     return calculatedRows.filter(({ raw, calc }) => {
       if (filterKabupaten !== 'ALL' && calc.kabupatenPenempatan !== filterKabupaten) return false;
+      if (filterKelompok !== 'ALL') {
+        const kelParts = String(raw.kelompok || '')
+          .split(',')
+          .map((s) => s.trim())
+          .filter(Boolean);
+        if (!kelParts.includes(filterKelompok)) return false;
+      }
       if (filterStatusLapor === 'SUDAH' && !calc.hasReport) return false;
       if (filterStatusLapor === 'BELUM' && calc.hasReport) return false;
-      const isAktif = String(raw.statusKeaktifan || 'Aktif').toLowerCase() === 'aktif';
+      const isAktif = String(raw.statusKeaktifan || 'Aktif').trim().toLowerCase() === 'aktif';
       if (filterStatusAktif === 'AKTIF' && !isAktif) return false;
       if (filterStatusAktif === 'NONAKTIF' && isAktif) return false;
       if (!q) return true;
       const hay = [
         calc.namaDai,
         raw.id,
+        raw.kelompok,
         raw.skPenempatan,
         raw.nomorSK,
         calc.provinsiPenempatan,
@@ -319,7 +578,14 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
         .toLowerCase();
       return hay.includes(q);
     });
-  }, [calculatedRows, searchQuery, filterKabupaten, filterStatusLapor, filterStatusAktif]);
+  }, [
+    calculatedRows,
+    searchQuery,
+    filterKabupaten,
+    filterKelompok,
+    filterStatusLapor,
+    filterStatusAktif,
+  ]);
 
   const summary = useMemo(() => {
     const totalDai = filteredRows.length;
@@ -332,19 +598,22 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
     let totalTanggunganDaerah = 0;
     let totalLajnah = 0;
     let totalDisalurkan = 0;
+    let totalSisaLajnah = 0;
 
     for (const { raw, calc } of filteredRows) {
-      if (String(raw.statusKeaktifan || 'Aktif').toLowerCase() === 'aktif') aktifCount++;
+      if (String(raw.statusKeaktifan || 'Aktif').trim().toLowerCase() === 'aktif') aktifCount++;
       if (calc.hasReport) melaporCount++;
       if (calc.verifikasiStatus === 'Diterima') terverifikasiCount++;
       if (calc.hasReport && !calc.nilaiTersembunyiBelumVerifikasi && calc.evaluation) {
         sumNilai += calc.nilaiKinerja;
         nilaiCount++;
       }
-      totalKafalah += calc.totalKafalah;
-      totalTanggunganDaerah += calc.tanggunganPihakLain + calc.tanggunganPersaudaraan;
-      totalLajnah += calc.tanggunganDpp;
-      totalDisalurkan += calc.kafalahDisalurkan;
+      const src = extractMonitoringKafalahSources(calc);
+      totalKafalah += src.totalKafalah;
+      totalTanggunganDaerah += src.totalNonLajnah;
+      totalLajnah += src.tanggunganLajnah;
+      totalDisalurkan += src.terbayarkanLajnah;
+      totalSisaLajnah += src.sisaLajnah;
     }
 
     return {
@@ -358,12 +627,18 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
       totalTanggunganDaerah,
       totalLajnah,
       totalDisalurkan,
+      totalSisaLajnah,
     };
   }, [filteredRows]);
 
   const selectedDetailRow = useMemo(
     () => calculatedRows.find((r) => r.raw.id === detailDaiId) || null,
     [calculatedRows, detailDaiId]
+  );
+
+  const selectedDetailKafalahSources = useMemo(
+    () => (selectedDetailRow ? extractMonitoringKafalahSources(selectedDetailRow.calc) : null),
+    [selectedDetailRow]
   );
 
   // Tren multi-bulan wilayah (mengikuti filter Dai aktif & preset periode — default 6 bulan terakhir)
@@ -538,32 +813,96 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
 
   const handleExportExcel = () => {
     if (!payload || filteredRows.length === 0) return;
-    const rows = filteredRows.map(({ raw, calc }, idx) => ({
-      No: idx + 1,
-      'ID Dai': raw.id,
-      'Nama Dai / Daiyah': calc.namaDai,
-      Kategori: raw.gender === 'P' ? 'Daiyah' : 'Dai',
-      Status: raw.statusKeaktifan || 'Aktif',
-      'SK Tugas': raw.skPenempatan || raw.nomorSK || '-',
-      'Tanggal SK / Mutasi': raw.tanggalSK || raw.tanggalMutasi || '-',
-      Provinsi: calc.provinsiPenempatan || '-',
-      'Kabupaten / Kota': calc.kabupatenPenempatan || '-',
-      'Unit Penempatan': calc.unitPenempatan || '-',
-      'Status Laporan': calc.hasReport ? calc.verifikasiStatus : 'Belum Lapor',
-      'Total Nilai Kinerja':
-        calc.hasReport && !calc.nilaiTersembunyiBelumVerifikasi && calc.evaluation
-          ? calc.nilaiKinerja
-          : 0,
-      'Level Kinerja':
-        calc.hasReport && !calc.nilaiTersembunyiBelumVerifikasi && calc.evaluation
-          ? calc.evaluation.level.nama
-          : '-',
-      'Total Kafalah (Rp)': calc.totalKafalah,
-      'Tanggungan DPW/DPD/Lain (Rp)': calc.tanggunganPihakLain + calc.tanggunganPersaudaraan,
-      'Tagihan Lajnah (Rp)': calc.tanggunganDpp,
-      'Sudah Disalurkan (Rp)': calc.kafalahDisalurkan,
-      'Status Penyaluran': calc.statusPenyaluran,
-    }));
+    const rows = filteredRows.map(({ raw, calc }, idx) => {
+      const rep = calc.report;
+      const kf = extractMonitoringKafalahSources(calc);
+      return {
+        No: idx + 1,
+        'ID Dai': raw.id,
+        'Nama Dai / Daiyah': calc.namaDai,
+        Kategori: raw.gender === 'P' ? 'Daiyah' : 'Dai',
+        Kelompok: raw.kelompok || '-',
+        Status: raw.statusKeaktifan || 'Aktif',
+        'SK Tugas': raw.skPenempatan || raw.nomorSK || '-',
+        'Tanggal SK / Mutasi': raw.tanggalSK || raw.tanggalMutasi || '-',
+        Provinsi: calc.provinsiPenempatan || '-',
+        'Kabupaten / Kota': calc.kabupatenPenempatan || '-',
+        'Unit Penempatan': calc.unitPenempatan || '-',
+        'Status Laporan': calc.hasReport ? calc.verifikasiStatus : 'Belum Lapor',
+        'Total Nilai Kinerja':
+          calc.hasReport && !calc.nilaiTersembunyiBelumVerifikasi && calc.evaluation
+            ? calc.nilaiKinerja
+            : 0,
+        'Level Kinerja':
+          calc.hasReport && !calc.nilaiTersembunyiBelumVerifikasi && calc.evaluation
+            ? calc.evaluation.level.nama
+            : '-',
+        Amanah: calc.amanahLabel || rep?.amanah || '-',
+        'A1 Pengajar Al-Quran (Jml)': rep ? toNum(rep.a1_jml) : 0,
+        'A1 Pengajar Al-Quran (Rincian)': rep?.a1_rincian || '-',
+        'A2 Murabbi / Pra Murabbi (Jml)': rep ? toNum(rep.a2_jml) : 0,
+        'A2 Murabbi / Pra Murabbi (Rincian)': rep?.a2_rincian || '-',
+        'A3 Pengurus / Pra Pengurus (Jml)': rep ? toNum(rep.a3_jml) : 0,
+        'A3 Pengurus / Pra Pengurus (Rincian)': rep?.a3_rincian || '-',
+        'A4 Camaba STIBA (Jml)': rep ? toNum(rep.a4_jml) : 0,
+        'A4 Camaba STIBA (Rincian)': rep?.a4_rincian || '-',
+        'A5 Camaba Sekolah Dai (Jml)': rep ? toNum(rep.a5_jml) : 0,
+        'A5 Camaba Sekolah Dai (Rincian)': rep?.a5_rincian || '-',
+        'Waktu Berkantor (Jam)': rep ? toNum(rep.waktu_berkantor_jam) : 0,
+        'Sharing Dai (Kali)': rep ? toNum(rep.sharing_dai_jml) : 0,
+        'Rincian Sharing Dai': rep?.sharing_dai_rincian || '-',
+        'C1 Halaqah Tarbiyah': rep ? toNum(rep.c1_halaqah) : 0,
+        'C1 Peserta Tarbiyah': rep ? toNum(rep.c1_peserta) : 0,
+        'C1 Peserta Aktif': rep ? toNum(rep.c1_aktif) : 0,
+        'C1 Rincian Tarbiyah': rep?.c1_rincian || '-',
+        'C2 Dirosa Halaqah': rep ? toNum(rep.c2_dirosa_halaqah) : 0,
+        'C2 Dirosa Peserta': rep ? toNum(rep.c2_dirosa_peserta) : 0,
+        'C2 Dirosa Aktif': rep ? toNum(rep.c2_dirosa_aktif) : 0,
+        'C2 Tahsin Halaqah': rep ? toNum(rep.c2_tahsin_halaqah) : 0,
+        'C2 Tahsin Peserta': rep ? toNum(rep.c2_tahsin_peserta) : 0,
+        'C2 Tahsin Aktif': rep ? toNum(rep.c2_tahsin_aktif) : 0,
+        'C2 Total Halaqah Quran': rep ? toNum(rep.c2_total_halaqah) : 0,
+        'C2 Total Peserta Quran': rep ? toNum(rep.c2_total_peserta) : 0,
+        'C2 Total Aktif Quran': rep ? toNum(rep.c2_total_aktif) : 0,
+        'C2 Rincian Quran': rep?.c2_rincian || '-',
+        'Khotbah Jumat': rep ? toNum(rep.khotbah_jumat) : 0,
+        'Taklim / Tablig': rep ? toNum(rep.taklim_tablig) : 0,
+        'Silaturahmi Internal (Jml)': rep ? toNum(rep.silaturahmi_internal_jml) : 0,
+        'Silaturahmi Internal (Rincian)': rep?.silaturahmi_internal_rincian || '-',
+        'Silaturahmi Eksternal (Jml)': rep ? toNum(rep.silaturahmi_eksternal_jml) : 0,
+        'Silaturahmi Eksternal (Rincian)': rep?.silaturahmi_eksternal_rincian || '-',
+        'Kegiatan Lainnya': rep?.kegiatan_lainnya || '-',
+        Marhalah: rep?.marhalah || '-',
+        'Ketidakhadiran Tarbiyah': rep ? toNum(rep.ketidakhadiran_tarbiyah) : 0,
+        'Nama Murabbi / Murabbiyah': rep?.nama_murabbi || '-',
+        'WA Murabbi / Murabbiyah': rep?.wa_murabbi || '-',
+        'Nama Pimpinan': rep?.nama_pimpinan || '-',
+        'Jabatan Pimpinan': rep?.jabatan_pimpinan || '-',
+        'WA Pimpinan': rep?.wa_pimpinan || '-',
+        'Tantangan Dakwah': [rep?.tantangan_kategori, rep?.tantangan_judul, rep?.tantangan_uraian]
+          .filter(Boolean)
+          .join(' — ') || '-',
+        'Kisah Inspiratif': [rep?.kisah_kategori, rep?.kisah_judul, rep?.kisah_uraian]
+          .filter(Boolean)
+          .join(' — ') || '-',
+        'Total Kafalah (Rp)': kf.totalKafalah,
+        'Sumber: Tanggungan Lajnah (Rp)': kf.tanggunganLajnah,
+        'Sumber: Persaudaraan (Rp)': kf.persaudaraan,
+        'Sumber: Tanggungan DPW (Rp)': kf.tanggunganDpw,
+        'Sumber: Tanggungan DPD (Rp)': kf.tanggunganDpd,
+        'Sumber: Tanggungan Lainnya (Rp)': kf.tanggunganLainnya,
+        'Rincian Sumber Kafalah':
+          [
+            ...kf.persaudaraanItems.map((i) => `${i.label} (${formatRupiah(i.nominal)})`),
+            ...kf.tanggunganDpwItems.map((i) => `${i.label} (${formatRupiah(i.nominal)})`),
+            ...kf.tanggunganDpdItems.map((i) => `${i.label} (${formatRupiah(i.nominal)})`),
+            ...kf.tanggunganLainnyaItems.map((i) => `${i.label} (${formatRupiah(i.nominal)})`),
+          ].join('; ') || (kf.tanggunganLajnah > 0 ? 'Tanggungan Lajnah (DPP)' : '-'),
+        'Terbayarkan dari Lajnah (Rp)': kf.terbayarkanLajnah,
+        'Sisa Belum Terbayar Lajnah (Rp)': kf.sisaLajnah,
+        'Status Pembayaran Lajnah': kf.statusPenyaluran,
+      };
+    });
     const ws = XLSX.utils.json_to_sheet(rows);
     const wb = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(wb, ws, 'Monitoring Dai');
@@ -923,6 +1262,18 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
               </div>
             )}
 
+            {kelompokOptions.length > 2 && (
+              <div className="w-full sm:w-48">
+                <SearchableSelect
+                  value={filterKelompok}
+                  onChange={setFilterKelompok}
+                  options={kelompokOptions}
+                  placeholder="Semua Kelompok"
+                  searchPlaceholder="Cari kelompok..."
+                />
+              </div>
+            )}
+
             <div
               className="inline-flex items-center rounded-xl border p-0.5 h-9"
               style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}
@@ -963,9 +1314,9 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                 color: 'var(--text-primary)',
               }}
             >
-              <option value="ALL">Semua Status</option>
-              <option value="AKTIF">Aktif Saja</option>
-              <option value="NONAKTIF">Nonaktif / Cuti</option>
+              <option value="AKTIF">Aktif Saja (Default)</option>
+              <option value="ALL">Semua Status ({formatNumberId(scopeStatusCounts.total)})</option>
+              <option value="NONAKTIF">Nonaktif / Cuti ({formatNumberId(scopeStatusCounts.lainnya)})</option>
             </select>
           </div>
         </div>
@@ -974,14 +1325,16 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
           <div className="surface-card p-4 space-y-1">
             <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-              <span>Dai Dipantau</span>
+              <span>{filterStatusAktif === 'AKTIF' ? 'Dai Aktif Dipantau' : 'Dai Dipantau'}</span>
               <Users className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
             </div>
             <div className="text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
               {formatNumberId(summary.totalDai)}
             </div>
             <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-              {formatNumberId(summary.aktifCount)} aktif · {formatNumberId(summary.totalDai - summary.aktifCount)} lainnya
+              {filterStatusAktif === 'AKTIF'
+                ? `Semua kelompok · total ${formatNumberId(scopeStatusCounts.total)} (${formatNumberId(scopeStatusCounts.lainnya)} nonaktif/cuti)`
+                : `${formatNumberId(summary.aktifCount)} aktif · ${formatNumberId(summary.totalDai - summary.aktifCount)} lainnya`}
             </p>
           </div>
 
@@ -1022,8 +1375,14 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
             <div className="text-xl sm:text-2xl font-black tabular-nums text-emerald-700 dark:text-emerald-400">
               {formatRupiah(summary.totalKafalah)}
             </div>
-            <p className="text-[11px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
-              Lajnah: {formatRupiah(summary.totalLajnah)} · Daerah: {formatRupiah(summary.totalTanggunganDaerah)}
+            <p className="text-[11px] tabular-nums leading-snug" style={{ color: 'var(--text-muted)' }}>
+              Lajnah: {formatRupiah(summary.totalLajnah)} · Daerah/Lain: {formatRupiah(summary.totalTanggunganDaerah)}
+            </p>
+            <p className="text-[10px] tabular-nums leading-snug" style={{ color: 'var(--text-muted)' }}>
+              Terbayar Lajnah: <strong className="text-emerald-700 dark:text-emerald-400">{formatRupiah(summary.totalDisalurkan)}</strong> · Sisa:{' '}
+              <strong className={summary.totalSisaLajnah > 0 ? 'text-amber-600 dark:text-amber-400' : ''}>
+                {formatRupiah(summary.totalSisaLajnah)}
+              </strong>
             </p>
           </div>
         </div>
@@ -1235,7 +1594,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                 Daftar Kinerja &amp; Kafalah Dai — {formatYearMonthId(activeMonth)}
               </h2>
               <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                Klik tombol <strong>Rincian</strong> pada setiap Dai untuk melihat capaian indikator kinerja, breakdown kafalah &amp; riwayat grafik.
+                Klik tombol <strong>Rincian</strong> pada setiap Dai untuk melihat rincian kinerja lengkap, sumber &amp; status pembayaran kafalah, serta riwayat grafik.
               </p>
             </div>
             <span className="text-[11px] font-bold tabular-nums" style={{ color: 'var(--text-secondary)' }}>
@@ -1270,8 +1629,9 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                       <th className="py-3 px-4">Nama Dai / Daiyah &amp; Penempatan</th>
                       <th className="py-3 px-3">SK Tugas</th>
                       <th className="py-3 px-3 text-center">Total Kinerja</th>
-                      <th className="py-3 px-3 text-right">Total Kafalah</th>
-                      <th className="py-3 px-4 text-center w-36">Rincian</th>
+                      <th className="py-3 px-3 text-right">Total Kafalah &amp; Sumber</th>
+                      <th className="py-3 px-3 text-right">Status Lajnah</th>
+                      <th className="py-3 px-4 text-center w-32">Rincian</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -1284,7 +1644,9 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                       const levelStyle = showNilai && calc.evaluation
                         ? getLevelColorClasses(calc.evaluation.level.color)
                         : null;
-                      const isAktif = String(raw.statusKeaktifan || 'Aktif').toLowerCase() === 'aktif';
+                      const isAktif = String(raw.statusKeaktifan || 'Aktif').trim().toLowerCase() === 'aktif';
+                      const kf = extractMonitoringKafalahSources(calc);
+                      const payBadge = getPenyaluranBadgeStyle(kf.statusPenyaluran);
 
                       return (
                         <tr
@@ -1313,7 +1675,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                                 )}
                               </div>
                               <div className="min-w-0">
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex items-center gap-1.5 flex-wrap">
                                   <span className="font-extrabold text-xs truncate" style={{ color: 'var(--text-primary)' }}>
                                     {calc.namaDai}
                                   </span>
@@ -1326,6 +1688,18 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                                   >
                                     {raw.statusKeaktifan || 'Aktif'}
                                   </span>
+                                  {raw.kelompok && (
+                                    <span
+                                      className="rounded px-1.5 py-0.5 text-[9px] font-semibold shrink-0 border"
+                                      style={{
+                                        backgroundColor: 'var(--bg-surface-muted)',
+                                        borderColor: 'var(--border-subtle)',
+                                        color: 'var(--text-secondary)',
+                                      }}
+                                    >
+                                      {raw.kelompok}
+                                    </span>
+                                  )}
                                 </div>
                                 <div className="text-[11px] truncate" style={{ color: 'var(--text-muted)' }}>
                                   <span className="font-mono-code">{raw.id}</span> ·{' '}
@@ -1385,18 +1759,43 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                           </td>
 
                           <td className="py-3 px-3 text-right">
-                            <div className="text-sm font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                              {formatRupiah(calc.totalKafalah)}
+                            <div className="text-sm font-black tabular-nums text-emerald-700 dark:text-emerald-400">
+                              {formatRupiah(kf.totalKafalah)}
                             </div>
-                            <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                            <div className="text-[10px] tabular-nums leading-snug" style={{ color: 'var(--text-muted)' }}>
                               {calc.isHistoricalArchive
-                                ? 'Arsip Historis (Final Excel)'
-                                : `${
-                                    calc.tanggunganPihakLain + calc.tanggunganPersaudaraan > 0
-                                      ? `Daerah ${formatRupiah(calc.tanggunganPihakLain + calc.tanggunganPersaudaraan)} · `
-                                      : ''
-                                  }${calc.statusPenyaluran}`}
+                                ? 'Arsip Historis (Final)'
+                                : kf.summaryLabels.length > 0
+                                  ? kf.summaryLabels.join(' · ')
+                                  : '-'}
                             </div>
+                          </td>
+
+                          <td className="py-3 px-3 text-right">
+                            {calc.isHistoricalArchive ? (
+                              <span className="text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>
+                                Arsip Historis
+                              </span>
+                            ) : (
+                              <div className="inline-flex flex-col items-end gap-0.5">
+                                <span
+                                  className="rounded-md px-2 py-0.5 text-[10px] font-bold border"
+                                  style={{
+                                    backgroundColor: payBadge.bg,
+                                    color: payBadge.text,
+                                    borderColor: payBadge.border,
+                                  }}
+                                >
+                                  {kf.statusPenyaluran}
+                                </span>
+                                {(kf.terbayarkanLajnah > 0 || kf.sisaLajnah > 0) && (
+                                  <div className="text-[10px] tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                    Bayar: {formatRupiah(kf.terbayarkanLajnah)}
+                                    {kf.sisaLajnah > 0 ? ` · Sisa: ${formatRupiah(kf.sisaLajnah)}` : ''}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </td>
 
                           <td className="py-3 px-4 text-center">
@@ -1428,12 +1827,28 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                   const levelStyle = showNilai && calc.evaluation
                     ? getLevelColorClasses(calc.evaluation.level.color)
                     : null;
+                  const kf = extractMonitoringKafalahSources(calc);
+                  const payBadge = getPenyaluranBadgeStyle(kf.statusPenyaluran);
                   return (
                     <div key={raw.id} className="p-3.5 space-y-2.5">
                       <div className="flex items-start justify-between gap-2">
                         <div className="min-w-0">
-                          <div className="font-extrabold text-sm leading-snug" style={{ color: 'var(--text-primary)' }}>
-                            {calc.namaDai}
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-extrabold text-sm leading-snug" style={{ color: 'var(--text-primary)' }}>
+                              {calc.namaDai}
+                            </span>
+                            {raw.kelompok && (
+                              <span
+                                className="rounded px-1.5 py-0.5 text-[9px] font-semibold border"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface-muted)',
+                                  borderColor: 'var(--border-subtle)',
+                                  color: 'var(--text-secondary)',
+                                }}
+                              >
+                                {raw.kelompok}
+                              </span>
+                            )}
                           </div>
                           <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
                             {raw.id} · {calc.kabupatenPenempatan || calc.provinsiPenempatan || '-'}
@@ -1489,12 +1904,31 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                           </div>
                         </div>
                         <div className="rounded-lg border p-2" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                          <div className="text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>Kafalah</div>
+                          <div className="text-[10px] font-semibold" style={{ color: 'var(--text-muted)' }}>Total Kafalah</div>
                           <div className="font-black tabular-nums text-xs mt-0.5 text-emerald-700 dark:text-emerald-400">
-                            {formatRupiah(calc.totalKafalah)}
+                            {formatRupiah(kf.totalKafalah)}
                           </div>
                         </div>
                       </div>
+
+                      {!calc.isHistoricalArchive && (
+                        <div className="flex flex-wrap items-center justify-between gap-1.5 text-[10px]">
+                          <span className="truncate" style={{ color: 'var(--text-muted)' }}>
+                            {kf.summaryLabels.length > 0 ? kf.summaryLabels.join(' · ') : 'Belum ada sumber kafalah'}
+                          </span>
+                          <span
+                            className="rounded px-1.5 py-0.5 font-bold border shrink-0"
+                            style={{
+                              backgroundColor: payBadge.bg,
+                              color: payBadge.text,
+                              borderColor: payBadge.border,
+                            }}
+                          >
+                            {kf.statusPenyaluran}
+                            {kf.sisaLajnah > 0 ? ` · Sisa ${formatRupiah(kf.sisaLajnah)}` : ''}
+                          </span>
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1508,16 +1942,16 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
       {/* ====================================================================
           MODAL RINCIAN KINERJA & KAFALAH DAI
           ==================================================================== */}
-      {selectedDetailRow && (
+      {selectedDetailRow && selectedDetailKafalahSources && (
         <AppModal
           open={Boolean(selectedDetailRow)}
           onClose={() => setDetailDaiId(null)}
           title={selectedDetailRow.calc.namaDai}
-          subtitle={`${selectedDetailRow.raw.id} · ${selectedDetailRow.calc.kabupatenPenempatan || selectedDetailRow.calc.provinsiPenempatan || '-'} · SK: ${selectedDetailRow.raw.skPenempatan || selectedDetailRow.raw.nomorSK || '-'} · ${formatYearMonthId(activeMonth)}`}
+          subtitle={`${selectedDetailRow.raw.id}${selectedDetailRow.raw.kelompok ? ` · ${selectedDetailRow.raw.kelompok}` : ''} · ${selectedDetailRow.calc.kabupatenPenempatan || selectedDetailRow.calc.provinsiPenempatan || '-'} · SK: ${selectedDetailRow.raw.skPenempatan || selectedDetailRow.raw.nomorSK || '-'} · ${formatYearMonthId(activeMonth)}`}
           maxWidthClass="max-w-4xl"
         >
           <div className="space-y-4 text-xs">
-            {/* Quick Summary Strip */}
+            {/* Quick Summary Strip (Ringkasan Kinerja & Kafalah tanpa faktor internal) */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
               <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
                 <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>Total Kinerja</div>
@@ -1538,33 +1972,43 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
               <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
                 <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>Total Kafalah</div>
                 <div className="mt-1 text-lg font-black tabular-nums text-emerald-700 dark:text-emerald-400">
-                  {formatRupiah(selectedDetailRow.calc.totalKafalah)}
+                  {formatRupiah(selectedDetailKafalahSources.totalKafalah)}
                 </div>
-                <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                  {selectedDetailRow.calc.isKafalahKhusus ? 'Kafalah Khusus' : 'Formula Kinerja'}
+                <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                  {selectedDetailRow.calc.isHistoricalArchive
+                    ? 'Arsip Historis Final'
+                    : `Lajnah: ${formatRupiah(selectedDetailKafalahSources.tanggunganLajnah)}`}
                 </div>
               </div>
 
               <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>Tanggungan Daerah</div>
+                <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>Daerah / Persaudaraan</div>
                 <div className="mt-1 text-lg font-black tabular-nums text-sky-700 dark:text-sky-400">
-                  {formatRupiah(
-                    selectedDetailRow.calc.tanggunganPihakLain +
-                      selectedDetailRow.calc.tanggunganPersaudaraan
-                  )}
+                  {formatRupiah(selectedDetailKafalahSources.totalNonLajnah)}
                 </div>
-                <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                  Lajnah: {formatRupiah(selectedDetailRow.calc.tanggunganDpp)}
+                <div className="text-[10px] truncate" style={{ color: 'var(--text-muted)' }}>
+                  {selectedDetailKafalahSources.persaudaraan > 0
+                    ? `Persaudaraan: ${formatRupiah(selectedDetailKafalahSources.persaudaraan)}`
+                    : selectedDetailKafalahSources.tanggunganDpw > 0
+                      ? `DPW: ${formatRupiah(selectedDetailKafalahSources.tanggunganDpw)}`
+                      : selectedDetailKafalahSources.tanggunganDpd > 0
+                        ? `DPD: ${formatRupiah(selectedDetailKafalahSources.tanggunganDpd)}`
+                        : selectedDetailKafalahSources.tanggunganLainnya > 0
+                          ? `Lainnya: ${formatRupiah(selectedDetailKafalahSources.tanggunganLainnya)}`
+                          : 'Sepenuhnya Lajnah'}
                 </div>
               </div>
 
               <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>Penyaluran</div>
+                <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>Terbayar Lajnah</div>
                 <div className="mt-1 text-lg font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                  {formatRupiah(selectedDetailRow.calc.kafalahDisalurkan)}
+                  {formatRupiah(selectedDetailKafalahSources.terbayarkanLajnah)}
                 </div>
                 <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
-                  Status: {selectedDetailRow.calc.statusPenyaluran}
+                  {selectedDetailKafalahSources.statusPenyaluran}
+                  {selectedDetailKafalahSources.sisaLajnah > 0
+                    ? ` · Sisa ${formatRupiah(selectedDetailKafalahSources.sisaLajnah)}`
+                    : ''}
                 </div>
               </div>
             </div>
@@ -1601,10 +2045,10 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
               })}
             </div>
 
-            {/* TAB 1: RINCIAN KINERJA */}
+            {/* TAB 1: RINCIAN KINERJA LENGKAP (Karya Unggulan s.d. Pimpinan & Murabbi) */}
             {detailTab === 'kinerja' && (
               <div className="space-y-4">
-                {!selectedDetailRow.calc.hasReport ? (
+                {!selectedDetailRow.calc.hasReport || !selectedDetailRow.calc.report ? (
                   <div className="rounded-xl border p-6 text-center" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
                     <Clock className="h-7 w-7 mx-auto mb-2 opacity-50" style={{ color: 'var(--text-muted)' }} />
                     <div className="font-bold text-sm" style={{ color: 'var(--text-primary)' }}>
@@ -1614,137 +2058,477 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                       Dai/Daiyah ini belum mengirim laporan kinerja untuk periode {formatYearMonthId(activeMonth)}.
                     </p>
                   </div>
-                ) : selectedDetailRow.calc.nilaiTersembunyiBelumVerifikasi || !selectedDetailRow.calc.evaluation ? (
-                  <div className="rounded-xl border p-6 text-center" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                    <AlertCircle className="h-7 w-7 mx-auto mb-2 text-amber-500" />
-                    <div className="font-bold text-sm" style={{ color: 'var(--text-primary)' }}>
-                      Laporan Menunggu Verifikasi ({selectedDetailRow.calc.verifikasiStatus})
-                    </div>
-                    <p className="text-xs mt-1" style={{ color: 'var(--text-muted)' }}>
-                      Rincian skor dan kafalah akan tampil setelah laporan diverifikasi oleh Verifikator.
-                    </p>
-                  </div>
-                ) : (
-                  <>
-                    {/* Indikator Utama */}
-                    <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
-                      <table className="w-full text-left border-collapse">
-                        <thead>
-                          <tr
-                            className="text-[10px] font-bold uppercase border-b"
-                            style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
-                          >
-                            <th className="py-2 px-3">Indikator Kinerja</th>
-                            <th className="py-2 px-3 text-right">Capaian</th>
-                            <th className="py-2 px-3 text-right">Target</th>
-                            <th className="py-2 px-3 text-right">Persen</th>
-                            <th className="py-2 px-3 text-right">Skor</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
-                          {selectedDetailRow.calc.evaluation.indicatorBreakdown
-                            .filter((b) => b.aktif)
-                            .map((ind) => (
-                              <tr key={ind.key} style={{ borderColor: 'var(--border-subtle)' }}>
-                                <td className="py-2 px-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
-                                  {ind.label}
-                                  <span className="ml-1 text-[10px] font-normal" style={{ color: 'var(--text-muted)' }}>
-                                    ({ind.satuan})
-                                  </span>
-                                </td>
-                                <td className="py-2 px-3 text-right font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                                  {formatNumberId(ind.aktual)}
-                                </td>
-                                <td className="py-2 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>
-                                  {formatNumberId(ind.target)}
-                                </td>
-                                <td className="py-2 px-3 text-right tabular-nums font-semibold" style={{ color: 'var(--accent-primary)' }}>
-                                  {ind.capaianPct.toFixed(0)}%
-                                </td>
-                                <td className="py-2 px-3 text-right font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                                  {formatScoreId(ind.skor)}{' '}
-                                  <span className="text-[10px] font-normal" style={{ color: 'var(--text-muted)' }}>
-                                    / {formatScoreId(ind.nilaiMaks)}
-                                  </span>
-                                </td>
-                              </tr>
-                            ))}
-                        </tbody>
-                      </table>
-                    </div>
+                ) : (() => {
+                  const rep = selectedDetailRow.calc.report;
+                  const isDaiyah = selectedDetailRow.raw.gender === 'P';
+                  const approvalUrls = parseApprovalUrls(rep.upload_persetujuan);
+                  const evalData =
+                    !selectedDetailRow.calc.nilaiTersembunyiBelumVerifikasi &&
+                    selectedDetailRow.calc.evaluation
+                      ? selectedDetailRow.calc.evaluation
+                      : null;
 
-                    {/* Karya Unggulan Dai */}
-                    {selectedDetailRow.calc.evaluation.karyaUnggulanBreakdown.some((k) => k.jumlah > 0) && (
-                      <div className="rounded-xl border p-3.5 space-y-2" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                        <div className="font-bold text-xs flex items-center justify-between" style={{ color: 'var(--text-primary)' }}>
-                          <span>Karya Unggulan Dai (KUD)</span>
-                          <span className="text-emerald-700 dark:text-emerald-400 tabular-nums">
-                            +{formatRupiah(selectedDetailRow.calc.evaluation.totalKaryaUnggulanRp)}
-                          </span>
+                  return (
+                    <>
+                      {/* Info Verifikasi jika belum diverifikasi */}
+                      {selectedDetailRow.calc.nilaiTersembunyiBelumVerifikasi && (
+                        <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 flex items-start gap-2.5 text-xs">
+                          <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+                          <div>
+                            <div className="font-bold text-amber-800 dark:text-amber-200">
+                              Status Verifikasi: {selectedDetailRow.calc.verifikasiStatus}
+                            </div>
+                            <p className="text-[11px] text-amber-900/80 dark:text-amber-200/80 mt-0.5">
+                              Skor akhir dan nominal kafalah tampil setelah diverifikasi oleh Verifikator. Rincian data laporan yang dikirim tetap dapat ditinjau di bawah ini.
+                            </p>
+                          </div>
                         </div>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                          {selectedDetailRow.calc.evaluation.karyaUnggulanBreakdown
-                            .filter((k) => k.jumlah > 0)
-                            .map((k) => (
-                              <div
-                                key={k.key}
-                                className="rounded-lg border px-2.5 py-2 flex items-center justify-between gap-2"
-                                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                      )}
+
+                      {selectedDetailRow.calc.isHistoricalArchive && (
+                        <div className="rounded-xl border border-indigo-400/40 bg-indigo-500/10 p-3 flex items-center gap-2 text-xs font-semibold text-indigo-800 dark:text-indigo-200">
+                          <Archive className="h-4 w-4 shrink-0" />
+                          <span>Data ini berasal dari Arsip Historis ({formatYearMonthId(activeMonth)}).</span>
+                        </div>
+                      )}
+
+                      {/* Ringkasan Identitas Laporan, Amanah & Persetujuan */}
+                      <div
+                        className="rounded-xl border p-3.5 space-y-2.5"
+                        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div>
+                            <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+                              Amanah di Lokasi Tugas
+                            </div>
+                            <div className="font-bold mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                              {selectedDetailRow.calc.amanahLabel || rep.amanah || '-'}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+                              Status Verifikasi
+                            </div>
+                            <div className="font-bold mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                              {selectedDetailRow.calc.verifikasiStatus}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
+                              Waktu Kirim / Kode Laporan
+                            </div>
+                            <div className="font-semibold mt-0.5 tabular-nums" style={{ color: 'var(--text-secondary)' }}>
+                              {rep.timestamp || '-'}
+                              {rep.kode_laporan ? ` · ${rep.kode_laporan}` : ''}
+                            </div>
+                          </div>
+                        </div>
+
+                        {approvalUrls.length > 0 && (
+                          <div className="pt-2 border-t flex flex-wrap items-center gap-2" style={{ borderColor: 'var(--border-subtle)' }}>
+                            <span className="text-[11px] font-bold" style={{ color: 'var(--text-muted)' }}>
+                              Lampiran Persetujuan:
+                            </span>
+                            {approvalUrls.map((url, idx) => (
+                              <a
+                                key={url}
+                                href={url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition-colors hover:opacity-80"
+                                style={{
+                                  backgroundColor: 'var(--bg-surface)',
+                                  borderColor: 'var(--border-subtle)',
+                                  color: 'var(--accent-primary)',
+                                }}
                               >
-                                <span className="font-semibold truncate" style={{ color: 'var(--text-primary)' }}>
-                                  {k.label} ({k.jumlah} {k.satuan})
-                                </span>
-                                <span className="font-bold tabular-nums shrink-0 text-emerald-700 dark:text-emerald-400">
-                                  {formatRupiah(k.subtotalRp)}
-                                </span>
-                              </div>
+                                <span>Lampiran {idx + 1}</span>
+                                <ExternalLink className="h-3 w-3" />
+                              </a>
                             ))}
+                          </div>
+                        )}
+                      </div>
+
+                      {/* Tabel Rekap Capaian Indikator & Skor (jika sudah diverifikasi) */}
+                      {evalData && (
+                        <div className="overflow-x-auto rounded-xl border" style={{ borderColor: 'var(--border-subtle)' }}>
+                          <table className="w-full text-left border-collapse">
+                            <thead>
+                              <tr
+                                className="text-[10px] font-bold uppercase border-b"
+                                style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                              >
+                                <th className="py-2 px-3">Indikator Penilaian Kinerja</th>
+                                <th className="py-2 px-3 text-right">Capaian</th>
+                                <th className="py-2 px-3 text-right">Target</th>
+                                <th className="py-2 px-3 text-right">Persen</th>
+                                <th className="py-2 px-3 text-right">Skor</th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                              {evalData.indicatorBreakdown
+                                .filter((b) => b.aktif)
+                                .map((ind) => (
+                                  <tr key={ind.key} style={{ borderColor: 'var(--border-subtle)' }}>
+                                    <td className="py-2 px-3 font-semibold" style={{ color: 'var(--text-primary)' }}>
+                                      {ind.label}
+                                      <span className="ml-1 text-[10px] font-normal" style={{ color: 'var(--text-muted)' }}>
+                                        ({ind.satuan})
+                                      </span>
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                                      {formatNumberId(ind.aktual)}
+                                    </td>
+                                    <td className="py-2 px-3 text-right tabular-nums" style={{ color: 'var(--text-muted)' }}>
+                                      {formatNumberId(ind.target)}
+                                    </td>
+                                    <td className="py-2 px-3 text-right tabular-nums font-semibold" style={{ color: 'var(--accent-primary)' }}>
+                                      {ind.capaianPct.toFixed(0)}%
+                                    </td>
+                                    <td className="py-2 px-3 text-right font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                                      {formatScoreId(ind.skor)}{' '}
+                                      <span className="text-[10px] font-normal" style={{ color: 'var(--text-muted)' }}>
+                                        / {formatScoreId(ind.nilaiMaks)}
+                                      </span>
+                                    </td>
+                                  </tr>
+                                ))}
+                            </tbody>
+                          </table>
+                        </div>
+                      )}
+
+                      {/* A. Karya Unggulan Dai (A1–A5 Lengkap) */}
+                      <div className="rounded-xl border p-3.5 space-y-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                        <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm" style={{ color: 'var(--text-primary)' }}>
+                          <Star className="h-4 w-4 text-amber-500 shrink-0" />
+                          <span>A. Karya Unggulan Dai / KUD (A1–A5)</span>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          {[
+                            { label: '1. Pengajar Al-Qur\'an', jml: rep.a1_jml, rincian: rep.a1_rincian },
+                            {
+                              label: isDaiyah ? '2. Murabbiyah / Pra Murabbiyah' : '2. Murabbi / Pra Murabbi',
+                              jml: rep.a2_jml,
+                              rincian: rep.a2_rincian,
+                            },
+                            { label: '3. Pengurus / Pra Pengurus', jml: rep.a3_jml, rincian: rep.a3_rincian },
+                            { label: '4. Camaba STIBA', jml: rep.a4_jml, rincian: rep.a4_rincian },
+                            { label: '5. Camaba Sekolah Dai', jml: rep.a5_jml, rincian: rep.a5_rincian },
+                          ].map((item) => {
+                            const lines = splitReportLines(item.rincian);
+                            return (
+                              <div
+                                key={item.label}
+                                className="rounded-xl border p-3 space-y-1.5"
+                                style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                              >
+                                <div className="flex items-center justify-between gap-2">
+                                  <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                                    {item.label}
+                                  </span>
+                                  <span
+                                    className="rounded-full px-2 py-0.5 text-[11px] font-extrabold tabular-nums"
+                                    style={{ backgroundColor: 'var(--accent-soft)', color: 'var(--accent-primary)' }}
+                                  >
+                                    {formatNumberId(toNum(item.jml))}
+                                  </span>
+                                </div>
+                                {lines.length === 0 ? (
+                                  <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                                    Belum ada rincian.
+                                  </p>
+                                ) : (
+                                  <ul className="space-y-0.5 text-[11px] list-decimal list-inside" style={{ color: 'var(--text-secondary)' }}>
+                                    {lines.map((line, idx) => (
+                                      <li key={idx} className="leading-relaxed">
+                                        {line}
+                                      </li>
+                                    ))}
+                                  </ul>
+                                )}
+                              </div>
+                            );
+                          })}
                         </div>
                       </div>
-                    )}
 
-                    {/* Amanah & Catatan Laporan */}
-                    {selectedDetailRow.calc.report && (
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <div className="rounded-xl border p-3 space-y-1" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                          <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
-                            Amanah di Lokasi Tugas
+                      {/* B. Aktivitas Berkantor & Sharing Dai */}
+                      <div className="rounded-xl border p-3.5 space-y-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                        <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm" style={{ color: 'var(--text-primary)' }}>
+                          <Building2 className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                          <span>B. Aktivitas Berkantor &amp; Sharing Dai</span>
+                        </div>
+                        <div className="grid grid-cols-2 gap-2.5">
+                          <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Jumlah Jam Berkantor</div>
+                            <div className="text-base font-black tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                              {formatNumberId(toNum(rep.waktu_berkantor_jam))} Jam
+                            </div>
                           </div>
-                          <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
-                            {selectedDetailRow.calc.amanahLabel || '-'}
+                          <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Sharing Bersama Dai DPW Lain</div>
+                            <div className="text-base font-black tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                              {formatNumberId(toNum(rep.sharing_dai_jml))} Kali
+                            </div>
                           </div>
                         </div>
-                        <div className="rounded-xl border p-3 space-y-1" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
-                          <div className="text-[10px] font-bold uppercase" style={{ color: 'var(--text-muted)' }}>
-                            Kendala / Catatan Lapangan
+                        {splitReportLines(rep.sharing_dai_rincian).length > 0 && (
+                          <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                            <div className="font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
+                              Rincian Sharing Inspirasi:
+                            </div>
+                            <ul className="space-y-0.5 text-[11px] list-decimal list-inside" style={{ color: 'var(--text-secondary)' }}>
+                              {splitReportLines(rep.sharing_dai_rincian).map((line, idx) => (
+                                <li key={idx}>{line}</li>
+                              ))}
+                            </ul>
                           </div>
-                          <div style={{ color: 'var(--text-secondary)' }}>
-                            {String(
-                              selectedDetailRow.calc.report.tantangan_uraian ||
-                                selectedDetailRow.calc.report.evaluasi_pribadi ||
-                                selectedDetailRow.calc.report.kegiatan_lainnya ||
-                                '-'
+                        )}
+                      </div>
+
+                      {/* C. Halaqah Tarbiyah (C1) & Halaqah Al-Qur'an (C2) */}
+                      <div className="rounded-xl border p-3.5 space-y-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                        <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm" style={{ color: 'var(--text-primary)' }}>
+                          <Users className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                          <span>C. Halaqah Tarbiyah (C1) &amp; Halaqah Al-Qur&apos;an (C2)</span>
+                        </div>
+                        <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                          <div className="rounded-xl border p-3 space-y-1.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>Halaqah Tarbiyah (C1)</div>
+                            <div className="tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                              <strong>{formatNumberId(toNum(rep.c1_halaqah))}</strong> Halaqah ·{' '}
+                              <strong>{formatNumberId(toNum(rep.c1_peserta))}</strong> Peserta ·{' '}
+                              <strong>{formatNumberId(toNum(rep.c1_aktif))}</strong> Aktif
+                            </div>
+                            {splitReportLines(rep.c1_rincian).length > 0 && (
+                              <ul className="space-y-0.5 text-[11px] pt-1.5 border-t" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                                {splitReportLines(rep.c1_rincian).map((l, idx) => (
+                                  <li key={idx}>• {l}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+
+                          <div className="rounded-xl border p-3 space-y-1.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>Halaqah Al-Qur&apos;an (C2)</div>
+                            <div className="tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                              Total: <strong>{formatNumberId(toNum(rep.c2_total_halaqah))}</strong> HQ ·{' '}
+                              <strong>{formatNumberId(toNum(rep.c2_total_peserta))}</strong> Peserta ·{' '}
+                              <strong>{formatNumberId(toNum(rep.c2_total_aktif))}</strong> Aktif
+                            </div>
+                            <div className="text-[11px] tabular-nums space-y-0.5" style={{ color: 'var(--text-secondary)' }}>
+                              <div>
+                                Dirosa: {formatNumberId(toNum(rep.c2_dirosa_halaqah))} HQ ({formatNumberId(toNum(rep.c2_dirosa_peserta))} pst, {formatNumberId(toNum(rep.c2_dirosa_aktif))} aktif)
+                              </div>
+                              <div>
+                                Tahsin: {formatNumberId(toNum(rep.c2_tahsin_halaqah))} HQ ({formatNumberId(toNum(rep.c2_tahsin_peserta))} pst, {formatNumberId(toNum(rep.c2_tahsin_aktif))} aktif)
+                              </div>
+                            </div>
+                            {splitReportLines(rep.c2_rincian).length > 0 && (
+                              <ul className="space-y-0.5 text-[11px] pt-1.5 border-t" style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}>
+                                {splitReportLines(rep.c2_rincian).map((l, idx) => (
+                                  <li key={idx}>• {l}</li>
+                                ))}
+                              </ul>
                             )}
                           </div>
                         </div>
                       </div>
-                    )}
-                  </>
-                )}
+
+                      {/* D & E. Dakwah Umum & Silaturahmi */}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <div className="rounded-xl border p-3.5 space-y-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                          <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm" style={{ color: 'var(--text-primary)' }}>
+                            <Megaphone className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                            <span>D. Dakwah Umum</span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-2">
+                            <div className="rounded-xl border p-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Khotbah Jumat</div>
+                              <div className="text-base font-black tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                                {formatNumberId(toNum(rep.khotbah_jumat))} kali
+                              </div>
+                            </div>
+                            <div className="rounded-xl border p-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                              <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Taklim / Tablig</div>
+                              <div className="text-base font-black tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                                {formatNumberId(toNum(rep.taklim_tablig))} kali
+                              </div>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="rounded-xl border p-3.5 space-y-2.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                          <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm" style={{ color: 'var(--text-primary)' }}>
+                            <Handshake className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                            <span>E. Silaturahmi</span>
+                          </div>
+                          <div>
+                            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                              Internal ({formatNumberId(toNum(rep.silaturahmi_internal_jml))})
+                            </div>
+                            {splitReportLines(rep.silaturahmi_internal_rincian).length === 0 ? (
+                              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>-</p>
+                            ) : (
+                              <ul className="list-decimal list-inside text-[11px] mt-0.5 space-y-0.5" style={{ color: 'var(--text-secondary)' }}>
+                                {splitReportLines(rep.silaturahmi_internal_rincian).map((l, idx) => (
+                                  <li key={idx}>{l}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                          <div className="pt-2 border-t" style={{ borderColor: 'var(--border-subtle)' }}>
+                            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                              Eksternal ({formatNumberId(toNum(rep.silaturahmi_eksternal_jml))})
+                            </div>
+                            {splitReportLines(rep.silaturahmi_eksternal_rincian).length === 0 ? (
+                              <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>-</p>
+                            ) : (
+                              <ul className="list-decimal list-inside text-[11px] mt-0.5 space-y-0.5" style={{ color: 'var(--text-secondary)' }}>
+                                {splitReportLines(rep.silaturahmi_eksternal_rincian).map((l, idx) => (
+                                  <li key={idx}>{l}</li>
+                                ))}
+                              </ul>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* F. Kegiatan Lainnya, Tarbiyah/Murabbi & Pimpinan Tempat Tugas */}
+                      <div className="rounded-xl border p-3.5 space-y-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                        <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm" style={{ color: 'var(--text-primary)' }}>
+                          <ListChecks className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                          <span>F. Kegiatan Lainnya, Tarbiyah/Murabbi &amp; Pimpinan</span>
+                        </div>
+                        <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                          <div className="font-bold mb-1" style={{ color: 'var(--text-primary)' }}>Kegiatan Lainnya:</div>
+                          <p className="whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                            {String(rep.kegiatan_lainnya || '').trim() || '-'}
+                          </p>
+                        </div>
+                        <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                          <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Ketidakhadiran Tarbiyah</div>
+                            <div className="font-extrabold text-sm tabular-nums mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                              {formatNumberId(toNum(rep.ketidakhadiran_tarbiyah))} kali
+                            </div>
+                            <div className="text-[11px] mt-1" style={{ color: 'var(--text-secondary)' }}>
+                              Marhalah: <strong style={{ color: 'var(--text-primary)' }}>{rep.marhalah || '-'}</strong>
+                            </div>
+                          </div>
+                          <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+                              {isDaiyah ? 'Murabbiyah' : 'Murabbi'}
+                            </div>
+                            <div className="font-extrabold mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                              {rep.nama_murabbi || '-'}
+                            </div>
+                            <div className="text-[11px] font-mono-code mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                              {rep.wa_murabbi || '-'}
+                            </div>
+                          </div>
+                          <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                            <div className="text-[11px]" style={{ color: 'var(--text-muted)' }}>Pimpinan Tempat Tugas</div>
+                            <div className="font-extrabold mt-0.5" style={{ color: 'var(--text-primary)' }}>
+                              {rep.nama_pimpinan || '-'}
+                            </div>
+                            <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                              {rep.jabatan_pimpinan || '-'}
+                            </div>
+                            <div className="text-[11px] font-mono-code mt-0.5" style={{ color: 'var(--accent-primary)' }}>
+                              {rep.wa_pimpinan || '-'}
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* G. Tantangan Dakwah & Kisah Inspiratif */}
+                      {(String(rep.tantangan_uraian || '').trim() ||
+                        String(rep.tantangan_judul || '').trim() ||
+                        String(rep.kisah_uraian || '').trim() ||
+                        String(rep.kisah_judul || '').trim() ||
+                        String(rep.evaluasi_pribadi || '').trim()) && (
+                        <div className="rounded-xl border p-3.5 space-y-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}>
+                          <div className="flex items-center gap-2 font-extrabold text-xs sm:text-sm" style={{ color: 'var(--text-primary)' }}>
+                            <BookOpen className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
+                            <span>G. Tantangan Dakwah &amp; Kisah Inspiratif</span>
+                          </div>
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                            <div className="rounded-xl border p-3 space-y-1.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="font-bold text-amber-700 dark:text-amber-400">Tantangan Dakwah</span>
+                                {rep.tantangan_kategori?.trim() && (
+                                  <span
+                                    className="text-[10px] font-semibold px-2 py-0.5 rounded-md border"
+                                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                                  >
+                                    {rep.tantangan_kategori.trim()}
+                                  </span>
+                                )}
+                              </div>
+                              {rep.tantangan_judul?.trim() && (
+                                <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                                  {rep.tantangan_judul.trim()}
+                                </div>
+                              )}
+                              <p className="whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                                {rep.tantangan_uraian?.trim() || 'Belum diisi.'}
+                              </p>
+                            </div>
+                            <div className="rounded-xl border p-3 space-y-1.5" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                              <div className="flex items-center justify-between gap-2 flex-wrap">
+                                <span className="font-bold text-emerald-700 dark:text-emerald-400">Cerita Unik / Kisah Inspiratif</span>
+                                {rep.kisah_kategori?.trim() && (
+                                  <span
+                                    className="text-[10px] font-semibold px-2 py-0.5 rounded-md border"
+                                    style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', color: 'var(--text-secondary)' }}
+                                  >
+                                    {rep.kisah_kategori.trim()}
+                                  </span>
+                                )}
+                              </div>
+                              {rep.kisah_judul?.trim() && (
+                                <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                                  {rep.kisah_judul.trim()}
+                                </div>
+                              )}
+                              <p className="whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                                {rep.kisah_uraian?.trim() || 'Belum diisi.'}
+                              </p>
+                            </div>
+                          </div>
+                          {rep.evaluasi_pribadi?.trim() && (
+                            <div className="rounded-xl border p-3" style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}>
+                              <div className="font-bold mb-1" style={{ color: 'var(--text-primary)' }}>
+                                Catatan Evaluasi Pribadi:
+                              </div>
+                              <p className="whitespace-pre-wrap leading-relaxed" style={{ color: 'var(--text-secondary)' }}>
+                                {rep.evaluasi_pribadi.trim()}
+                              </p>
+                            </div>
+                          )}
+                        </div>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             )}
 
-            {/* TAB 2: RINCIAN KAFALAH */}
+            {/* TAB 2: RINCIAN KAFALAH (Total Kafalah, Sumber Kafalah & Status Pembayaran Lajnah) */}
             {detailTab === 'kafalah' && (
-              <div className="space-y-3">
+              <div className="space-y-3.5">
                 {selectedDetailRow.calc.isHistoricalArchive ? (
                   <div className="rounded-xl border border-indigo-400/40 bg-indigo-500/10 p-4 space-y-2.5">
                     <div className="flex items-center gap-2 text-xs font-extrabold text-indigo-800 dark:text-indigo-200">
                       <Archive className="h-4 w-4 shrink-0" />
-                      <span>Data Arsip Historis (Impor Excel)</span>
+                      <span>Data Arsip Historis</span>
                     </div>
                     <p className="text-xs leading-relaxed text-indigo-900/90 dark:text-indigo-200/90">
-                      Nominal kafalah bulan <strong>{formatYearMonthId(selectedDetailRow.calc.monthYm)}</strong> diambil langsung dari catatan arsip historis (tidak memakai rumus pokok, tunjangan, tanggungan, atau potongan sistem saat ini).
+                      Nominal kafalah bulan <strong>{formatYearMonthId(selectedDetailRow.calc.monthYm)}</strong> diambil langsung dari catatan arsip historis.
                     </p>
                     <div
                       className="rounded-xl border px-4 py-3 flex items-center justify-between gap-2"
@@ -1754,7 +2538,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                         Total Kafalah Final (Arsip)
                       </span>
                       <span className="text-lg font-black tabular-nums text-emerald-700 dark:text-emerald-400">
-                        {formatRupiah(selectedDetailRow.calc.totalKafalah)}
+                        {formatRupiah(selectedDetailKafalahSources.totalKafalah)}
                       </span>
                     </div>
                     {selectedDetailRow.calc.historicalNote ? (
@@ -1764,81 +2548,286 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                     ) : null}
                   </div>
                 ) : (
-                  <div className="rounded-xl border divide-y overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
-                    {[
-                      selectedDetailRow.calc.isKafalahKhusus
-                        ? { label: 'Nominal Kafalah Khusus', val: selectedDetailRow.calc.kafalahKhususNominal }
-                        : { label: 'Kafalah Pokok', val: selectedDetailRow.calc.kafalahPokok },
-                      ...(!selectedDetailRow.calc.isKafalahKhusus
-                        ? [
-                            { label: 'Tunjangan Kinerja', val: selectedDetailRow.calc.tunjanganKinerja },
-                            { label: 'Tunjangan Amanah', val: selectedDetailRow.calc.tunjanganAmanah },
-                            { label: 'Tunjangan Wilayah', val: selectedDetailRow.calc.tunjanganWilayah },
-                            {
-                              label: `Tunjangan Keluarga (${selectedDetailRow.calc.jumlahIstri} Istri, ${selectedDetailRow.calc.jumlahAnak} Anak)`,
-                              val: selectedDetailRow.calc.tunjanganKeluarga,
-                            },
-                          ]
-                        : []),
-                      { label: 'Bonus Karya Unggulan Dai (KUD)', val: selectedDetailRow.calc.bonusKud },
-                      ...(selectedDetailRow.calc.totalPenambah > 0
-                        ? [{ label: 'Penambah Kafalah', val: selectedDetailRow.calc.totalPenambah }]
-                        : []),
-                      ...(selectedDetailRow.calc.totalPengurang > 0
-                        ? [{ label: 'Pengurang Kafalah', val: -selectedDetailRow.calc.totalPengurang }]
-                        : []),
-                      ...(selectedDetailRow.calc.potonganIzin > 0
-                        ? [{ label: 'Potongan Izin / Cuti', val: -selectedDetailRow.calc.potonganIzin }]
-                        : []),
-                    ].map((row) => (
-                      <div
-                        key={row.label}
-                        className="px-4 py-2.5 flex items-center justify-between gap-2"
-                        style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
-                      >
-                        <span className="font-medium" style={{ color: 'var(--text-secondary)' }}>{row.label}</span>
-                        <span
-                          className={`font-bold tabular-nums ${
-                            row.val < 0 ? 'text-rose-600 dark:text-rose-400' : ''
-                          }`}
-                          style={row.val >= 0 ? { color: 'var(--text-primary)' } : undefined}
-                        >
-                          {row.val < 0 ? `- ${formatRupiah(Math.abs(row.val))}` : formatRupiah(row.val)}
+                  <>
+                    {selectedDetailRow.calc.nilaiTersembunyiBelumVerifikasi && (
+                      <div className="rounded-xl border border-amber-400/40 bg-amber-500/10 p-3 flex items-start gap-2 text-xs">
+                        <AlertCircle className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400 mt-0.5" />
+                        <span className="text-amber-900 dark:text-amber-200">
+                          Laporan bulan ini masih berstatus <strong>{selectedDetailRow.calc.verifikasiStatus}</strong>. Nominal kafalah akan tampil setelah laporan diverifikasi (Diterima).
                         </span>
                       </div>
-                    ))}
+                    )}
 
+                    {/* 1. Total Kafalah Bulanan */}
                     <div
-                      className="px-4 py-3 flex items-center justify-between gap-2 font-extrabold"
-                      style={{ backgroundColor: 'var(--bg-surface-muted)', color: 'var(--text-primary)' }}
+                      className="rounded-xl border px-4 py-3.5 flex items-center justify-between gap-3"
+                      style={{
+                        borderColor: 'rgba(16, 185, 129, 0.35)',
+                        backgroundColor: 'rgba(16, 185, 129, 0.08)',
+                      }}
                     >
-                      <span>Total Kafalah Bulanan</span>
-                      <span className="text-base tabular-nums text-emerald-700 dark:text-emerald-400">
-                        {formatRupiah(selectedDetailRow.calc.totalKafalah)}
+                      <div className="flex items-center gap-2.5">
+                        <Wallet className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                        <div>
+                          <div className="text-[11px] font-bold uppercase tracking-wide text-emerald-800 dark:text-emerald-300">
+                            Total Kafalah Bulanan
+                          </div>
+                          <div className="text-[11px]" style={{ color: 'var(--text-secondary)' }}>
+                            Periode {formatYearMonthId(activeMonth)}
+                          </div>
+                        </div>
+                      </div>
+                      <span className="text-xl font-black tabular-nums text-emerald-700 dark:text-emerald-400">
+                        {formatRupiah(selectedDetailKafalahSources.totalKafalah)}
                       </span>
                     </div>
-                    <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
-                      <span style={{ color: 'var(--text-secondary)' }}>Ditanggung DPW / DPD / Pihak Lain</span>
-                      <span className="font-bold tabular-nums text-sky-700 dark:text-sky-400">
-                        {formatRupiah(
-                          selectedDetailRow.calc.tanggunganPihakLain +
-                            selectedDetailRow.calc.tanggunganPersaudaraan
-                        )}
-                      </span>
+
+                    {/* 2. Sumber Kafalah */}
+                    <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
+                      <div
+                        className="px-4 py-2.5 border-b font-extrabold text-xs"
+                        style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)', color: 'var(--text-primary)' }}
+                      >
+                        Sumber Kafalah
+                      </div>
+                      <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                        {/* Tanggungan Lajnah (DPP) */}
+                        <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                          <div>
+                            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                              Tanggungan Lajnah (DPP)
+                            </div>
+                            <div className="text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                              Porsi kafalah yang ditanggung oleh Lajnah Dai DPP
+                            </div>
+                          </div>
+                          <span className="font-extrabold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                            {formatRupiah(selectedDetailKafalahSources.tanggunganLajnah)}
+                          </span>
+                        </div>
+
+                        {/* Persaudaraan */}
+                        <div className="px-4 py-2.5 space-y-1.5" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                              Persaudaraan
+                            </div>
+                            <span
+                              className={`font-extrabold tabular-nums ${selectedDetailKafalahSources.persaudaraan > 0 ? 'text-teal-700 dark:text-teal-400' : ''}`}
+                              style={selectedDetailKafalahSources.persaudaraan <= 0 ? { color: 'var(--text-muted)' } : undefined}
+                            >
+                              {formatRupiah(selectedDetailKafalahSources.persaudaraan)}
+                            </span>
+                          </div>
+                          {selectedDetailKafalahSources.persaudaraanItems.length > 0 && (
+                            <div className="pl-3 border-l-2 border-teal-500/40 space-y-1">
+                              {selectedDetailKafalahSources.persaudaraanItems.map((item, idx) => (
+                                <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span style={{ color: 'var(--text-secondary)' }}>
+                                    {item.label}
+                                    {item.isFull ? ' (Full 100%)' : ''}
+                                    {item.keterangan ? ` · ${item.keterangan}` : ''}
+                                  </span>
+                                  <span className="font-bold tabular-nums text-teal-700 dark:text-teal-400">
+                                    {formatRupiah(item.nominal)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Tanggungan DPW */}
+                        <div className="px-4 py-2.5 space-y-1.5" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                              Tanggungan DPW
+                            </div>
+                            <span
+                              className={`font-extrabold tabular-nums ${selectedDetailKafalahSources.tanggunganDpw > 0 ? 'text-sky-700 dark:text-sky-400' : ''}`}
+                              style={selectedDetailKafalahSources.tanggunganDpw <= 0 ? { color: 'var(--text-muted)' } : undefined}
+                            >
+                              {formatRupiah(selectedDetailKafalahSources.tanggunganDpw)}
+                            </span>
+                          </div>
+                          {selectedDetailKafalahSources.tanggunganDpwItems.length > 0 && (
+                            <div className="pl-3 border-l-2 border-sky-500/40 space-y-1">
+                              {selectedDetailKafalahSources.tanggunganDpwItems.map((item, idx) => (
+                                <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span style={{ color: 'var(--text-secondary)' }}>
+                                    {item.label}
+                                    {item.isFull ? ' (Full 100%)' : ''}
+                                    {item.keterangan ? ` · ${item.keterangan}` : ''}
+                                  </span>
+                                  <span className="font-bold tabular-nums text-sky-700 dark:text-sky-400">
+                                    {formatRupiah(item.nominal)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Tanggungan DPD */}
+                        <div className="px-4 py-2.5 space-y-1.5" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                              Tanggungan DPD
+                            </div>
+                            <span
+                              className={`font-extrabold tabular-nums ${selectedDetailKafalahSources.tanggunganDpd > 0 ? 'text-indigo-700 dark:text-indigo-400' : ''}`}
+                              style={selectedDetailKafalahSources.tanggunganDpd <= 0 ? { color: 'var(--text-muted)' } : undefined}
+                            >
+                              {formatRupiah(selectedDetailKafalahSources.tanggunganDpd)}
+                            </span>
+                          </div>
+                          {selectedDetailKafalahSources.tanggunganDpdItems.length > 0 && (
+                            <div className="pl-3 border-l-2 border-indigo-500/40 space-y-1">
+                              {selectedDetailKafalahSources.tanggunganDpdItems.map((item, idx) => (
+                                <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span style={{ color: 'var(--text-secondary)' }}>
+                                    {item.label}
+                                    {item.isFull ? ' (Full 100%)' : ''}
+                                    {item.keterangan ? ` · ${item.keterangan}` : ''}
+                                  </span>
+                                  <span className="font-bold tabular-nums text-indigo-700 dark:text-indigo-400">
+                                    {formatRupiah(item.nominal)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Tanggungan Lainnya */}
+                        <div className="px-4 py-2.5 space-y-1.5" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                          <div className="flex items-center justify-between gap-2">
+                            <div className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                              Tanggungan Lainnya
+                            </div>
+                            <span
+                              className={`font-extrabold tabular-nums ${selectedDetailKafalahSources.tanggunganLainnya > 0 ? 'text-violet-700 dark:text-violet-400' : ''}`}
+                              style={selectedDetailKafalahSources.tanggunganLainnya <= 0 ? { color: 'var(--text-muted)' } : undefined}
+                            >
+                              {formatRupiah(selectedDetailKafalahSources.tanggunganLainnya)}
+                            </span>
+                          </div>
+                          {selectedDetailKafalahSources.tanggunganLainnyaItems.length > 0 && (
+                            <div className="pl-3 border-l-2 border-violet-500/40 space-y-1">
+                              {selectedDetailKafalahSources.tanggunganLainnyaItems.map((item, idx) => (
+                                <div key={idx} className="flex items-center justify-between gap-2 text-[11px]">
+                                  <span style={{ color: 'var(--text-secondary)' }}>
+                                    {item.label}
+                                    {item.isFull ? ' (Full 100%)' : ''}
+                                    {item.keterangan ? ` · ${item.keterangan}` : ''}
+                                  </span>
+                                  <span className="font-bold tabular-nums text-violet-700 dark:text-violet-400">
+                                    {formatRupiah(item.nominal)}
+                                  </span>
+                                </div>
+                              ))}
+                            </div>
+                          )}
+                        </div>
+                      </div>
                     </div>
-                    <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
-                      <span style={{ color: 'var(--text-secondary)' }}>Tagihan Lajnah Dai DPP</span>
-                      <span className="font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
-                        {formatRupiah(selectedDetailRow.calc.tanggunganDpp)}
-                      </span>
-                    </div>
-                    <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
-                      <span style={{ color: 'var(--text-secondary)' }}>Sudah Disalurkan ({selectedDetailRow.calc.statusPenyaluran})</span>
-                      <span className="font-bold tabular-nums text-emerald-700 dark:text-emerald-400">
-                        {formatRupiah(selectedDetailRow.calc.kafalahDisalurkan)}
-                      </span>
-                    </div>
-                  </div>
+
+                    {/* 3. Status Pembayaran / Penyaluran dari Lajnah */}
+                    {(() => {
+                      const payBadge = getPenyaluranBadgeStyle(selectedDetailKafalahSources.statusPenyaluran);
+                      return (
+                        <div className="rounded-xl border overflow-hidden" style={{ borderColor: 'var(--border-subtle)' }}>
+                          <div
+                            className="px-4 py-2.5 border-b flex items-center justify-between gap-2"
+                            style={{ backgroundColor: 'var(--bg-surface-muted)', borderColor: 'var(--border-subtle)' }}
+                          >
+                            <span className="font-extrabold text-xs flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                              <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600 dark:text-emerald-400" />
+                              <span>Status Pembayaran dari Lajnah</span>
+                            </span>
+                            <span
+                              className="rounded-md px-2 py-0.5 text-[10px] font-bold border"
+                              style={{
+                                backgroundColor: payBadge.bg,
+                                color: payBadge.text,
+                                borderColor: payBadge.border,
+                              }}
+                            >
+                              {selectedDetailKafalahSources.statusPenyaluran}
+                            </span>
+                          </div>
+                          <div className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
+                            <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                              <span style={{ color: 'var(--text-secondary)' }}>Tagihan Tanggungan Lajnah</span>
+                              <span className="font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                                {formatRupiah(selectedDetailKafalahSources.tanggunganLajnah)}
+                              </span>
+                            </div>
+                            <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                              <span style={{ color: 'var(--text-secondary)' }}>Sudah Terbayarkan dari Lajnah</span>
+                              <span className="font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400">
+                                {formatRupiah(selectedDetailKafalahSources.terbayarkanLajnah)}
+                              </span>
+                            </div>
+                            <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                              <span style={{ color: 'var(--text-secondary)' }}>Sisa Belum Terbayar dari Lajnah</span>
+                              <span
+                                className={`font-extrabold tabular-nums ${
+                                  selectedDetailKafalahSources.sisaLajnah > 0
+                                    ? 'text-amber-600 dark:text-amber-400'
+                                    : 'text-emerald-700 dark:text-emerald-400'
+                                }`}
+                              >
+                                {formatRupiah(selectedDetailKafalahSources.sisaLajnah)}
+                              </span>
+                            </div>
+                            {selectedDetailKafalahSources.lebihBayarLajnah > 0 && (
+                              <div className="px-4 py-2.5 flex items-center justify-between gap-2" style={{ backgroundColor: 'var(--bg-surface)' }}>
+                                <span style={{ color: 'var(--text-secondary)' }}>Lebih Bayar dari Lajnah</span>
+                                <span className="font-bold tabular-nums text-sky-700 dark:text-sky-400">
+                                  {formatRupiah(selectedDetailKafalahSources.lebihBayarLajnah)}
+                                </span>
+                              </div>
+                            )}
+                          </div>
+
+                          {selectedDetailRow.calc.disbursementItems.length > 0 && (
+                            <div
+                              className="px-4 py-3 border-t space-y-2"
+                              style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface-muted)' }}
+                            >
+                              <div className="text-[11px] font-bold" style={{ color: 'var(--text-primary)' }}>
+                                Riwayat Penyaluran dari Lajnah ({selectedDetailRow.calc.disbursementItems.length} transaksi)
+                              </div>
+                              <div className="space-y-1.5">
+                                {selectedDetailRow.calc.disbursementItems.map((tr) => (
+                                  <div
+                                    key={tr.id}
+                                    className="rounded-lg border px-3 py-2 flex items-center justify-between gap-2 text-[11px]"
+                                    style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-surface)' }}
+                                  >
+                                    <div className="min-w-0">
+                                      <div className="font-bold tabular-nums" style={{ color: 'var(--text-primary)' }}>
+                                        Tgl: {tr.tanggalPenyaluran || '-'}
+                                      </div>
+                                      {tr.keterangan && (
+                                        <div className="truncate text-[10px]" style={{ color: 'var(--text-muted)' }}>
+                                          {tr.keterangan}
+                                        </div>
+                                      )}
+                                    </div>
+                                    <span className="font-extrabold tabular-nums text-emerald-700 dark:text-emerald-400 shrink-0">
+                                      {formatRupiah(tr.nominal)}
+                                    </span>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })()}
+                  </>
                 )}
               </div>
             )}
@@ -1944,7 +2933,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                               <th className="py-2 px-3">Status Laporan</th>
                               <th className="py-2 px-3 text-right">Nilai Kinerja</th>
                               <th className="py-2 px-3 text-right">Total Kafalah</th>
-                              <th className="py-2 px-3 text-right">Keterangan</th>
+                              <th className="py-2 px-3 text-right">Status Pembayaran Lajnah</th>
                             </tr>
                           </thead>
                           <tbody className="divide-y" style={{ borderColor: 'var(--border-subtle)' }}>
@@ -1973,8 +2962,12 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                                 </td>
                                 <td className="py-2 px-3 text-right tabular-nums" style={{ color: 'var(--text-secondary)' }}>
                                   {h.isHistoricalArchive
-                                    ? 'Final Arsip Excel'
-                                    : `${formatRupiah(h.kafalahDisalurkan)} (${h.statusPenyaluran})`}
+                                    ? 'Arsip Historis'
+                                    : `${h.statusPenyaluran} · Bayar ${formatRupiah(h.kafalahDisalurkan)}${
+                                        h.kafalahBelumTersalurkan > 0
+                                          ? ` · Sisa ${formatRupiah(h.kafalahBelumTersalurkan)}`
+                                          : ''
+                                      }`}
                                 </td>
                               </tr>
                             ))}

@@ -261,7 +261,7 @@ export const WA_TEMPLATE_PLACEHOLDERS: WaTemplatePlaceholderDef[] = [
   // Identitas & Akun
   { token: '{nama}', label: 'Nama Lengkap', group: 'identitas' },
   { token: '{nama_gelar}', label: 'Nama + Gelar', group: 'identitas' },
-  { token: '{sapaan}', label: 'Ustadz/Ustadzah', group: 'identitas' },
+  { token: '{sapaan}', label: 'Ustaz/Ustazah', group: 'identitas' },
   { token: '{id_dai}', label: 'ID Dai', group: 'identitas' },
   { token: '{gender}', label: 'Dai/Daiyah', group: 'identitas' },
   { token: '{wa}', label: 'Nomor WA', group: 'identitas' },
@@ -335,10 +335,15 @@ export function buildTemplateVarsFromUser(
     user.provinsiPenempatan,
   ].filter(Boolean);
 
+  const lettersOnly = canonicalNama.replace(/[^A-Za-z]/g, '');
+  const isAllCaps = Boolean(lettersOnly) && lettersOnly === lettersOnly.toUpperCase();
+  const sapaanLabel =
+    user.gender === 'P' ? (isAllCaps ? 'USTAZAH' : 'Ustazah') : isAllCaps ? 'USTAZ' : 'Ustaz';
+
   return {
     nama: canonicalNama,
     namaGelar,
-    sapaan: user.gender === 'P' ? 'Ustadzah' : 'Ustadz',
+    sapaan: sapaanLabel,
     id: user.id,
     gender: user.gender === 'P' ? 'Daiyah' : 'Dai',
     wa: normalizeWhatsApp(user.whatsapp),
@@ -393,7 +398,7 @@ export function interpolateWaTemplate(
     .replace(/\{tanggal_sk\}/gi, data.tanggalSk || '-')
     .replace(/\{tanggal_mutasi\}/gi, data.tanggalMutasi || '-')
     .replace(/\{nama_gelar\}/gi, data.namaGelar || data.nama || '')
-    .replace(/\{sapaan\}/gi, data.sapaan || 'Ustadz/Ustadzah')
+    .replace(/\{sapaan\}/gi, data.sapaan || 'Ustaz/Ustazah')
     .replace(/\{nama\}/gi, data.nama || '')
     .replace(/\{id_dai\}/gi, data.id || '')
     .replace(/\{gender\}/gi, data.gender || '')

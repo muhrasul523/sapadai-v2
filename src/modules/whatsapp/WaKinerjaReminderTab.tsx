@@ -264,12 +264,20 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
     [kelompokList]
   );
 
+  const lastPreviewFetchAtRef = useRef<number>(0);
+  const previewInFlightRef = useRef<boolean>(false);
+
   const handleLoadPreview = useCallback(
     async (silent = false) => {
+      if (previewInFlightRef.current && silent) return;
+      previewInFlightRef.current = true;
       setLoadingPreview(true);
       try {
         const res = await apiService.previewKinerjaReminder(actor, config, bulanOverride.trim());
         if (res.ok) {
+          const nextPreviews = res.previews || [];
+          const nextSamples = res.personalPreview?.samples || [];
+          lastPreviewFetchAtRef.current = Date.now();
           setPreviewBundle({
             bulanLabel: res.bulanLabel || res.bulan || '',
             bulanKapital: res.bulanKapital || (res.bulanLabel || '').toUpperCase(),
@@ -277,11 +285,15 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
             preOpenPreviews: res.preOpenPreviews,
             countdownPreviews: res.countdownPreviews,
             personalPreview: res.personalPreview,
-            previews: res.previews || [],
+            previews: nextPreviews,
             timestamp: res.timestamp,
           });
-          setSelectedPersonalIdx(0);
-          setSelectedRecapGroupIdx(0);
+          setSelectedPersonalIdx((prev) =>
+            nextSamples.length > 0 ? Math.min(prev, nextSamples.length - 1) : 0
+          );
+          setSelectedRecapGroupIdx((prev) =>
+            nextPreviews.length > 0 ? Math.min(prev, nextPreviews.length - 1) : 0
+          );
           if (!silent) {
             onToast(`Preview realtime periode ${res.bulanLabel || 'aktif'} berhasil diperbarui dari Google Sheets.`);
           }
@@ -293,18 +305,69 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
           onToast(err instanceof Error ? err.message : 'Gagal memuat preview realtime.');
         }
       } finally {
+        previewInFlightRef.current = false;
         setLoadingPreview(false);
       }
     },
     [actor, bulanOverride, config, onToast]
   );
 
+  const handleLoadPreviewRef = useRef(handleLoadPreview);
+  useEffect(() => {
+    handleLoadPreviewRef.current = handleLoadPreview;
+  }, [handleLoadPreview]);
+
   useEffect(() => {
     if (!didAutoLoadRef.current) {
       didAutoLoadRef.current = true;
-      void handleLoadPreview(true);
+      void handleLoadPreviewRef.current(true);
     }
-  }, [handleLoadPreview]);
+  }, []);
+
+  // Sinkronisasi realtime otomatis saat ada laporan masuk, verifikasi baru, atau perubahan kelompok
+  useEffect(() => {
+    const unsub = apiService.onDomainSyncUpdated((ev) => {
+      if (
+        ev.type === 'kinerja_report' ||
+        ev.type === 'kinerja_verifikasi' ||
+        ev.type === 'kelompok'
+      ) {
+        void handleLoadPreviewRef.current(true);
+      }
+    });
+    return unsub;
+  }, []);
+
+  // Muat ulang diam-diam saat pindah ke sub-tab Rekap Harian / Pengingat Personal bila data > 15 detik
+  useEffect(() => {
+    if (activeSubTab !== 'daily_recap' && activeSubTab !== 'personal') return;
+    if (Date.now() - lastPreviewFetchAtRef.current > 15_000) {
+      void handleLoadPreviewRef.current(true);
+    }
+  }, [activeSubTab]);
+
+  // Auto-refresh lembut tiap 45 detik saat membuka Rekap Harian / Personal dan saat kembali ke tab browser
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastPreviewFetchAtRef.current > 20_000) {
+        void handleLoadPreviewRef.current(true);
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    const timer = window.setInterval(() => {
+      if (
+        document.visibilityState === 'visible' &&
+        (activeSubTab === 'daily_recap' || activeSubTab === 'personal') &&
+        Date.now() - lastPreviewFetchAtRef.current > 40_000
+      ) {
+        void handleLoadPreviewRef.current(true);
+      }
+    }, 45_000);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+      window.clearInterval(timer);
+    };
+  }, [activeSubTab]);
 
   // Base live variables combining real backend data + instant edits
   const liveBaseVars = useMemo<Record<string, string | number>>(() => {
@@ -363,7 +426,7 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
       : false;
     const pVars: Record<string, string | number> = {
       ...liveBaseVars,
-      nama_dai: activePersonalSample?.namaDai || 'Ust. Ahmad bin Muhammad (Contoh)',
+      nama_dai: activePersonalSample?.namaDai || 'Ustaz Ahmad bin Muhammad (Contoh)',
       id_dai: activePersonalSample?.idDai || 'SDI140420260101',
       kelompok: activePersonalSample?.kelompok || 'Kelompok A',
       provinsi: activePersonalSample?.provinsi || 'Sulawesi Selatan',
@@ -2196,10 +2259,17 @@ export const WaKinerjaReminderTab: React.FC<WaKinerjaReminderTabProps> = ({
               style={{ backgroundColor: 'var(--surface-card)', borderColor: 'var(--border-subtle)' }}
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-xs font-bold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
-                  <MessageSquare className="w-3.5 h-3.5" style={{ color: 'var(--accent-primary)' }} />
-                  Preview Realtime per Grup Kelompok
-                </span>
+                <div className="min-w-0">
+                  <span className="text-xs font-bold flex items-center gap-1.5" style={{ color: 'var(--text-primary)' }}>
+                    <MessageSquare className="w-3.5 h-3.5" style={{ color: 'var(--accent-primary)' }} />
+                    Preview Realtime per Grup Kelompok
+                  </span>
+                  {previewBundle?.timestamp && (
+                    <span className="block text-[10px] mt-0.5" style={{ color: 'var(--text-muted)' }}>
+                      Sinkron otomatis · Update terakhir: {previewBundle.timestamp}
+                    </span>
+                  )}
+                </div>
                 <button
                   type="button"
                   onClick={() => void handleLoadPreview(false)}

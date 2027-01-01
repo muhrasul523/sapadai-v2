@@ -4006,6 +4006,11 @@ function processLogin_(payload) {
     if (!fullUser.email && matched.Email) fullUser.email = String(matched.Email).trim();
   }
 
+  // KEAMANAN WAJIB SUPER ADMIN: selalu wajib verifikasi OTP WhatsApp ke nomor resmi 6285342540658
+  if (isPrimarySuperAdmin || resolvedRole === 'super_admin') {
+    return initiateSuperAdminLoginOtp_(fullUser, loginType, userInput, payload && payload.deviceInfo);
+  }
+
   logLoginAttempt_(loginType, userInput, 'BERHASIL', 'Login sukses ID ' + matchedId + (activeCheck.active ? '' : ' (Status: ' + activeCheck.status + ')'));
   logActivity_({
     actorId: matchedId,
@@ -4020,6 +4025,628 @@ function processLogin_(payload) {
     emailInfo: fullUser.email || ''
   });
   return { ok: true, user: fullUser, isActive: activeCheck.active, statusKeaktifan: fullUser.statusKeaktifan, timestamp: nowWita_() };
+}
+
+/* ============================================================================
+ * KEAMANAN SUPER ADMIN: WAJIB OTP WA (6285342540658) + RIWAYAT & KELUARKAN PERANGKAT
+ * ============================================================================ */
+
+var SUPER_ADMIN_OTP_WA_DEFAULT_ = '6285342540658';
+var SUPER_ADMIN_SESSIONS_SETTING_KEY_ = 'SUPER_ADMIN_SESSIONS_V1';
+
+function getSuperAdminOtpWa_() {
+  try {
+    var fromProp = PropertiesService.getScriptProperties().getProperty('SUPER_ADMIN_OTP_WA');
+    var normProp = normalizeWhatsApp_(fromProp || '');
+    if (normProp && normProp.length >= 10) return normProp;
+  } catch (eProp) {}
+  return SUPER_ADMIN_OTP_WA_DEFAULT_;
+}
+
+function maskSuperAdminPhone_(phone) {
+  var p = normalizeWhatsApp_(phone || SUPER_ADMIN_OTP_WA_DEFAULT_);
+  if (p.length <= 7) return p;
+  return p.slice(0, 5) + '••••' + p.slice(-4);
+}
+
+function sha256Hex_(input) {
+  var bytes = Utilities.computeDigest(
+    Utilities.DigestAlgorithm.SHA_256,
+    String(input || ''),
+    Utilities.Charset.UTF_8
+  );
+  return bytes.map(function(b) {
+    var v = (b < 0 ? b + 256 : b).toString(16);
+    return v.length < 2 ? '0' + v : v;
+  }).join('');
+}
+
+function generateSecureSuperAdminToken_() {
+  var entropy =
+    Utilities.getUuid() + '|' +
+    Utilities.getUuid() + '|' +
+    String(Date.now()) + '|' +
+    String(Math.random());
+  return sha256Hex_(entropy);
+}
+
+function normalizeDeviceInfo_(raw) {
+  var d = (raw && typeof raw === 'object') ? raw : {};
+  var deviceType = String(d.deviceType || '').toLowerCase();
+  if (deviceType !== 'mobile' && deviceType !== 'tablet' && deviceType !== 'desktop') {
+    deviceType = 'desktop';
+  }
+  var os = String(d.os || 'Perangkat Tidak Dikenal').trim().slice(0, 60);
+  var browser = String(d.browser || 'Browser').trim().slice(0, 60);
+  var platform = String(d.platform || '').trim().slice(0, 60);
+  var screenSize = String(d.screenSize || '').trim().slice(0, 30);
+  var isPwa = Boolean(d.isPwa);
+  var deviceLabel = String(d.deviceName || '').trim().slice(0, 100);
+  if (!deviceLabel) {
+    var typeText = deviceType === 'mobile' ? 'HP' : (deviceType === 'tablet' ? 'Tablet' : 'Laptop/PC');
+    deviceLabel = os + ' · ' + browser + ' (' + typeText + (isPwa ? ' / App PWA' : '') + ')';
+  }
+  return {
+    deviceName: deviceLabel,
+    deviceType: deviceType,
+    os: os,
+    browser: browser,
+    platform: platform,
+    screenSize: screenSize,
+    isPwa: isPwa,
+    userAgent: String(d.userAgent || '').trim().slice(0, 220)
+  };
+}
+
+function readSuperAdminSessions_() {
+  try {
+    var parsed = readSettingJsonFromSheet_(SUPER_ADMIN_SESSIONS_SETTING_KEY_);
+    if (Array.isArray(parsed)) return parsed;
+  } catch (eRead) {}
+  return [];
+}
+
+function writeSuperAdminSessions_(sessions) {
+  var list = Array.isArray(sessions) ? sessions.slice(0, 60) : [];
+  var activeCount = list.filter(function(s) { return s && s.status === 'active'; }).length;
+  upsertSettingRowsToSheet_([
+    {
+      kode: SUPER_ADMIN_SESSIONS_SETTING_KEY_,
+      menu: 'Keamanan Super Admin',
+      nama_pengaturan: 'Riwayat & Sesi Perangkat Super Admin',
+      ringkasan_nilai: activeCount + ' aktif / ' + list.length + ' riwayat sesi',
+      nilai_json: list,
+      diperbarui_pada: nowWita_(),
+      diperbarui_oleh: 'Super Admin'
+    }
+  ]);
+  return list;
+}
+
+function sanitizeSuperAdminSessionForClient_(sess, currentSessionId) {
+  var fullName = String(sess.namaLengkap || sess.userName || 'Super Admin SAPADAI');
+  return {
+    sessionId: String(sess.sessionId || ''),
+    userId: String(sess.userId || SUPER_ADMIN_PRIMARY_ID),
+    namaLengkap: fullName,
+    userName: fullName,
+    deviceName: String(sess.deviceName || 'Perangkat Tidak Dikenal'),
+    deviceType: String(sess.deviceType || 'desktop'),
+    os: String(sess.os || '-'),
+    browser: String(sess.browser || '-'),
+    platform: String(sess.platform || '-'),
+    screenSize: String(sess.screenSize || '-'),
+    isPwa: Boolean(sess.isPwa),
+    loginMethod: String(sess.loginMethod || 'wa'),
+    loginIdentifier: String(sess.loginIdentifier || ''),
+    loginAt: String(sess.loginAt || ''),
+    loginAtMs: Number(sess.loginAtMs || sess.lastTouchMs || 0),
+    lastActiveAt: String(sess.lastActiveAt || ''),
+    lastActiveAtMs: Number(sess.lastTouchMs || sess.lastActiveAtMs || 0),
+    status: String(sess.status || 'active'),
+    revokedAt: String(sess.revokedAt || ''),
+    revokedReason: String(sess.revokedReason || ''),
+    isCurrent: Boolean(currentSessionId && sess.sessionId === currentSessionId)
+  };
+}
+
+function findActiveSuperAdminSessionByToken_(rawToken) {
+  var tok = String(rawToken || '').trim();
+  if (!tok || tok.length < 24) return null;
+  var hash = sha256Hex_(tok);
+  var sessions = readSuperAdminSessions_();
+  for (var i = 0; i < sessions.length; i++) {
+    if (sessions[i] && sessions[i].tokenHash === hash && sessions[i].status === 'active') {
+      return { session: sessions[i], index: i, sessions: sessions };
+    }
+  }
+  return null;
+}
+
+function initiateSuperAdminLoginOtp_(fullUser, loginType, userInput, rawDeviceInfo) {
+  var targetWa = getSuperAdminOtpWa_();
+  var device = normalizeDeviceInfo_(rawDeviceInfo);
+  var challengeId = 'SAL-' + Utilities.getUuid().replace(/-/g, '').slice(0, 20);
+  var otp = String(Math.floor(100000 + Math.random() * 900000));
+  var ttlSec = 300;
+  var expiresAtMs = Date.now() + ttlSec * 1000;
+
+  var cache = CacheService.getScriptCache();
+  cache.put('SA_LOGIN_OTP_' + challengeId, JSON.stringify({
+    otp: otp,
+    expiresAtMs: expiresAtMs,
+    lastSentAtMs: Date.now(),
+    attempts: 0,
+    loginType: loginType,
+    userInput: userInput,
+    device: device,
+    user: fullUser
+  }), ttlSec + 30);
+
+  var namaSapaan = formatNotifNameWithUstaz_(fullUser.namaLengkap || 'Super Admin', 'L');
+  var otpMsg =
+    '🔐 *[SAPADAI — OTP MASUK SUPER ADMIN]*\n\n' +
+    'Yth. ' + namaSapaan + ',\n' +
+    'Ada permintaan masuk ke akun *Super Admin SAPADAI*:\n\n' +
+    '• Perangkat: *' + device.deviceName + '*\n' +
+    '• Metode: ' + (loginType === 'wa' ? 'Nomor WhatsApp' : 'Email') + '\n' +
+    '• Waktu: ' + nowWita_() + '\n\n' +
+    'Kode OTP Anda:\n' +
+    '*' + otp + '*\n\n' +
+    'Berlaku *5 menit* (sekali pakai). *JANGAN berikan kode ini kepada siapa pun.* Jika bukan Anda, segera abaikan dan ganti kata sandi.';
+
+  var waRes = sendWapisenderMessage_(targetWa, otpMsg, {});
+  logActivity_({
+    actorId: fullUser.id,
+    actorName: fullUser.namaLengkap,
+    actorRole: 'super_admin',
+    module: 'Keamanan Super Admin',
+    action: 'OTP_LOGIN',
+    targetId: fullUser.id,
+    summary: 'Mengirim OTP masuk Super Admin ke WA ' + maskSuperAdminPhone_(targetWa) + ' untuk perangkat: ' + device.deviceName,
+    status: (waRes && waRes.ok) ? 'BERHASIL' : 'GAGAL',
+    waInfo: maskSuperAdminPhone_(targetWa)
+  });
+
+  if (!waRes || !waRes.ok) {
+    return {
+      ok: false,
+      error: 'Gagal mengirim kode OTP WhatsApp ke nomor pengaman Super Admin (' + maskSuperAdminPhone_(targetWa) + '). ' + ((waRes && waRes.error) ? waRes.error : 'Periksa koneksi gateway WhatsApp.')
+    };
+  }
+
+  return {
+    ok: true,
+    requiresOtp: true,
+    challengeId: challengeId,
+    maskedWa: maskSuperAdminPhone_(targetWa),
+    ttlSeconds: ttlSec,
+    expiresAtMs: expiresAtMs,
+    deviceName: device.deviceName,
+    waSent: true,
+    timestamp: nowWita_()
+  };
+}
+
+function resendSuperAdminLoginOtp_(payload) {
+  var challengeId = String((payload && payload.challengeId) || '').trim();
+  if (!challengeId) return { ok: false, error: 'Sesi OTP tidak ditemukan. Silakan ulangi login.' };
+  var cache = CacheService.getScriptCache();
+  var raw = cache.get('SA_LOGIN_OTP_' + challengeId);
+  if (!raw) return { ok: false, error: 'Kode OTP sudah kedaluwarsa. Silakan masukkan sandi dan minta OTP kembali.' };
+  var data = JSON.parse(raw);
+  var nowMs = Date.now();
+  var waitMs = 30000 - (nowMs - Number(data.lastSentAtMs || 0));
+  if (waitMs > 0) {
+    return { ok: false, error: 'Tunggu ' + Math.ceil(waitMs / 1000) + ' detik sebelum mengirim ulang OTP.' };
+  }
+
+  var targetWa = getSuperAdminOtpWa_();
+  var newOtp = String(Math.floor(100000 + Math.random() * 900000));
+  var ttlSec = 300;
+  data.otp = newOtp;
+  data.expiresAtMs = nowMs + ttlSec * 1000;
+  data.lastSentAtMs = nowMs;
+  data.attempts = 0;
+  cache.put('SA_LOGIN_OTP_' + challengeId, JSON.stringify(data), ttlSec + 30);
+
+  var namaSapaan = formatNotifNameWithUstaz_((data.user && data.user.namaLengkap) || 'Super Admin', 'L');
+  var otpMsg =
+    '🔐 *[SAPADAI — KIRIM ULANG OTP SUPER ADMIN]*\n\n' +
+    'Yth. ' + namaSapaan + ',\n' +
+    'Kode OTP baru untuk masuk akun *Super Admin* di perangkat *' + ((data.device && data.device.deviceName) || 'Perangkat') + '*:\n\n' +
+    '*' + newOtp + '*\n\n' +
+    'Berlaku *5 menit* (sekali pakai). Jangan berikan kode ini kepada siapa pun.';
+  var waRes = sendWapisenderMessage_(targetWa, otpMsg, {});
+  if (!waRes || !waRes.ok) {
+    return { ok: false, error: 'Gagal mengirim ulang OTP WhatsApp. ' + ((waRes && waRes.error) || '') };
+  }
+  return {
+    ok: true,
+    challengeId: challengeId,
+    maskedWa: maskSuperAdminPhone_(targetWa),
+    ttlSeconds: ttlSec,
+    expiresAtMs: data.expiresAtMs,
+    timestamp: nowWita_()
+  };
+}
+
+function verifySuperAdminLoginOtp_(payload) {
+  var challengeId = String((payload && payload.challengeId) || '').trim();
+  var otp = String((payload && payload.otp) || '').replace(/\D/g, '').trim();
+  if (!challengeId || otp.length !== 6) {
+    return { ok: false, error: 'Masukkan 6 digit kode OTP yang dikirim ke WhatsApp Super Admin.' };
+  }
+
+  var cache = CacheService.getScriptCache();
+  var cacheKey = 'SA_LOGIN_OTP_' + challengeId;
+  var raw = cache.get(cacheKey);
+  if (!raw) {
+    return { ok: false, error: 'Sesi OTP telah kedaluwarsa. Silakan ulangi proses masuk.' };
+  }
+  var data = JSON.parse(raw);
+  if (Date.now() > Number(data.expiresAtMs || 0)) {
+    cache.remove(cacheKey);
+    return { ok: false, error: 'Kode OTP sudah kedaluwarsa. Silakan minta kode OTP baru.' };
+  }
+
+  if (String(data.otp) !== otp) {
+    data.attempts = Number(data.attempts || 0) + 1;
+    if (data.attempts >= 5) {
+      cache.remove(cacheKey);
+      return { ok: false, error: 'Terlalu banyak percobaan OTP salah. Silakan ulangi login dari awal.' };
+    }
+    var remSec = Math.max(15, Math.ceil((Number(data.expiresAtMs) - Date.now()) / 1000));
+    cache.put(cacheKey, JSON.stringify(data), remSec + 10);
+    return { ok: false, error: 'Kode OTP tidak sesuai. Sisa percobaan: ' + (5 - data.attempts) + 'x.' };
+  }
+
+  // OTP valid! Hapus challenge sekali pakai dan buat sesi perangkat server-side
+  cache.remove(cacheKey);
+  var fullUser = data.user;
+  var device = normalizeDeviceInfo_((payload && payload.deviceInfo) || data.device);
+  var rawSessionToken = generateSecureSuperAdminToken_();
+  var tokenHash = sha256Hex_(rawSessionToken);
+  var sessionId = 'SAS-' + Utilities.formatDate(new Date(), 'Asia/Makassar', 'yyyyMMddHHmmss') + '-' + Utilities.getUuid().slice(0, 6).toUpperCase();
+  var nowStr = nowWita_();
+
+  var nowMs = Date.now();
+  var newSess = {
+    sessionId: sessionId,
+    tokenHash: tokenHash,
+    userId: String(fullUser.id || SUPER_ADMIN_PRIMARY_ID),
+    namaLengkap: String(fullUser.namaLengkap || 'Super Admin SAPADAI'),
+    userName: String(fullUser.namaLengkap || 'Super Admin SAPADAI'),
+    deviceName: device.deviceName,
+    deviceType: device.deviceType,
+    os: device.os,
+    browser: device.browser,
+    platform: device.platform,
+    screenSize: device.screenSize,
+    isPwa: device.isPwa,
+    userAgent: device.userAgent,
+    loginMethod: String(data.loginType || 'wa'),
+    loginIdentifier: String(data.userInput || ''),
+    loginAt: nowStr,
+    loginAtMs: nowMs,
+    lastActiveAt: nowStr,
+    lastActiveAtMs: nowMs,
+    lastTouchMs: nowMs,
+    status: 'active',
+    revokedAt: '',
+    revokedReason: ''
+  };
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var sessions = readSuperAdminSessions_();
+    sessions.unshift(newSess);
+    writeSuperAdminSessions_(sessions);
+  } finally {
+    lock.releaseLock();
+  }
+
+  logLoginAttempt_(data.loginType || 'wa', data.userInput || '', 'BERHASIL', 'Login Super Admin sukses dengan OTP · ' + device.deviceName);
+  logActivity_({
+    actorId: fullUser.id,
+    actorName: fullUser.namaLengkap,
+    actorRole: 'super_admin',
+    module: 'Keamanan Super Admin',
+    action: 'LOGIN',
+    targetId: sessionId,
+    summary: 'Login Super Admin terverifikasi OTP pada perangkat: ' + device.deviceName,
+    status: 'BERHASIL',
+    waInfo: maskSuperAdminPhone_(getSuperAdminOtpWa_())
+  });
+
+  // Notifikasi keamanan singkat ke WA Super Admin setiap login berhasil
+  try {
+    var targetWa = getSuperAdminOtpWa_();
+    var alertMsg =
+      '✅ *[SAPADAI — LOGIN SUPER ADMIN BERHASIL]*\n\n' +
+      'Akun *Super Admin* baru saja masuk pada:\n' +
+      '• Perangkat: *' + device.deviceName + '*\n' +
+      '• Waktu: ' + nowStr + '\n' +
+      '• ID Sesi: `' + sessionId + '`\n\n' +
+      'Jika bukan Anda, segera buka menu *Admin -> Keamanan & Perangkat* untuk mengeluarkan perangkat tersebut.';
+    sendWapisenderMessage_(targetWa, alertMsg, {});
+  } catch (eNotif) {}
+
+  return {
+    ok: true,
+    user: fullUser,
+    sessionToken: rawSessionToken,
+    sessionId: sessionId,
+    deviceName: device.deviceName,
+    isActive: true,
+    statusKeaktifan: fullUser.statusKeaktifan || 'Aktif',
+    timestamp: nowStr
+  };
+}
+
+function verifySuperAdminSession_(payload) {
+  var rawToken = String((payload && payload.sessionToken) || '').trim();
+  if (!rawToken) {
+    return {
+      ok: false,
+      revoked: true,
+      error: 'Sesi Super Admin belum terverifikasi OTP. Silakan masuk kembali menggunakan sandi & kode OTP WhatsApp.'
+    };
+  }
+  var found = findActiveSuperAdminSessionByToken_(rawToken);
+  if (!found) {
+    return {
+      ok: false,
+      revoked: true,
+      error: 'Sesi Super Admin di perangkat ini telah dikeluarkan atau kedaluwarsa. Silakan masuk kembali dengan OTP.'
+    };
+  }
+  // Perbarui waktu aktif terakhir (maksimal 1x setiap 2 menit agar hemat tulis ke Sheet)
+  var nowMs = Date.now();
+  var lastMs = Number(found.session.lastTouchMs || 0);
+  if (nowMs - lastMs >= 120000) {
+    var lock = LockService.getScriptLock();
+    if (lock.tryLock(5000)) {
+      try {
+        var fresh = readSuperAdminSessions_();
+        for (var i = 0; i < fresh.length; i++) {
+          if (fresh[i] && fresh[i].sessionId === found.session.sessionId && fresh[i].status === 'active') {
+            fresh[i].lastActiveAt = nowWita_();
+            fresh[i].lastTouchMs = nowMs;
+            writeSuperAdminSessions_(fresh);
+            break;
+          }
+        }
+      } finally {
+        lock.releaseLock();
+      }
+    }
+  }
+  return {
+    ok: true,
+    revoked: false,
+    sessionId: found.session.sessionId,
+    deviceName: found.session.deviceName,
+    timestamp: nowWita_()
+  };
+}
+
+function listSuperAdminSessions_(payload) {
+  var rawToken = String((payload && payload.sessionToken) || '').trim();
+  var found = findActiveSuperAdminSessionByToken_(rawToken);
+  if (!found) {
+    return {
+      ok: false,
+      revoked: true,
+      error: 'Akses ditolak. Sesi Super Admin Anda tidak valid atau telah dikeluarkan.'
+    };
+  }
+  var curId = found.session.sessionId;
+  var sanitized = found.sessions.map(function(s) {
+    return sanitizeSuperAdminSessionForClient_(s, curId);
+  });
+  var activeCount = sanitized.filter(function(s) { return s.status === 'active'; }).length;
+  var maskedWa = maskSuperAdminPhone_(getSuperAdminOtpWa_());
+  return {
+    ok: true,
+    currentSessionId: curId,
+    otpWaMasked: maskedWa,
+    maskedOtpWa: maskedWa,
+    activeCount: activeCount,
+    totalCount: sanitized.length,
+    sessions: sanitized,
+    timestamp: nowWita_()
+  };
+}
+
+function requestSuperAdminRevokeOtp_(payload) {
+  var rawToken = String((payload && payload.sessionToken) || '').trim();
+  var found = findActiveSuperAdminSessionByToken_(rawToken);
+  if (!found) {
+    return { ok: false, revoked: true, error: 'Sesi Super Admin Anda tidak valid atau telah dikeluarkan.' };
+  }
+  var revokeAllOthers = Boolean(payload && payload.revokeAllOthers);
+  var targetSessionId = String((payload && payload.targetSessionId) || '').trim();
+
+  var targetLabel = '';
+  if (revokeAllOthers) {
+    var otherCount = found.sessions.filter(function(s) {
+      return s && s.status === 'active' && s.sessionId !== found.session.sessionId;
+    }).length;
+    if (otherCount === 0) {
+      return { ok: false, error: 'Tidak ada perangkat aktif lain selain perangkat ini.' };
+    }
+    targetLabel = 'Semua perangkat aktif lain (' + otherCount + ' perangkat)';
+  } else {
+    var targetSess = null;
+    for (var i = 0; i < found.sessions.length; i++) {
+      if (found.sessions[i] && found.sessions[i].sessionId === targetSessionId && found.sessions[i].status === 'active') {
+        targetSess = found.sessions[i];
+        break;
+      }
+    }
+    if (!targetSess) {
+      return { ok: false, error: 'Perangkat target sudah tidak aktif atau tidak ditemukan.' };
+    }
+    targetLabel = targetSess.deviceName + ' (' + targetSess.sessionId + ')';
+  }
+
+  var targetWa = getSuperAdminOtpWa_();
+  var challengeId = 'SAR-' + Utilities.getUuid().replace(/-/g, '').slice(0, 20);
+  var otp = String(Math.floor(100000 + Math.random() * 900000));
+  var ttlSec = 300;
+  var expiresAtMs = Date.now() + ttlSec * 1000;
+
+  CacheService.getScriptCache().put('SA_REVOKE_OTP_' + challengeId, JSON.stringify({
+    otp: otp,
+    expiresAtMs: expiresAtMs,
+    attempts: 0,
+    requesterSessionId: found.session.sessionId,
+    revokeAllOthers: revokeAllOthers,
+    targetSessionId: targetSessionId,
+    targetLabel: targetLabel
+  }), ttlSec + 30);
+
+  var namaSapaan = formatNotifNameWithUstaz_(found.session.userName || 'Super Admin', 'L');
+  var otpMsg =
+    '🛡️ *[SAPADAI — OTP KELUARKAN PERANGKAT SUPER ADMIN]*\n\n' +
+    'Yth. ' + namaSapaan + ',\n' +
+    'Konfirmasi pengeluaran paksa sesi Super Admin untuk:\n' +
+    '• Target: *' + targetLabel + '*\n' +
+    '• Diminta dari: ' + found.session.deviceName + '\n' +
+    '• Waktu: ' + nowWita_() + '\n\n' +
+    'Kode OTP Konfirmasi:\n' +
+    '*' + otp + '*\n\n' +
+    'Berlaku *5 menit* (sekali pakai). Jangan berikan kode ini kepada siapa pun.';
+
+  var waRes = sendWapisenderMessage_(targetWa, otpMsg, {});
+  if (!waRes || !waRes.ok) {
+    return { ok: false, error: 'Gagal mengirim OTP ke WA ' + maskSuperAdminPhone_(targetWa) + '. ' + ((waRes && waRes.error) || '') };
+  }
+
+  return {
+    ok: true,
+    challengeId: challengeId,
+    maskedWa: maskSuperAdminPhone_(targetWa),
+    targetLabel: targetLabel,
+    ttlSeconds: ttlSec,
+    expiresAtMs: expiresAtMs,
+    timestamp: nowWita_()
+  };
+}
+
+function confirmSuperAdminRevokeSession_(payload) {
+  var rawToken = String((payload && payload.sessionToken) || '').trim();
+  var found = findActiveSuperAdminSessionByToken_(rawToken);
+  if (!found) {
+    return { ok: false, revoked: true, error: 'Sesi Super Admin Anda tidak valid atau telah dikeluarkan.' };
+  }
+  var challengeId = String((payload && payload.challengeId) || '').trim();
+  var otp = String((payload && payload.otp) || '').replace(/\D/g, '').trim();
+  if (!challengeId || otp.length !== 6) {
+    return { ok: false, error: 'Masukkan 6 digit kode OTP konfirmasi yang dikirim ke WhatsApp Super Admin.' };
+  }
+
+  var cache = CacheService.getScriptCache();
+  var cacheKey = 'SA_REVOKE_OTP_' + challengeId;
+  var raw = cache.get(cacheKey);
+  if (!raw) {
+    return { ok: false, error: 'Kode OTP konfirmasi sudah kedaluwarsa. Silakan minta ulang OTP.' };
+  }
+  var data = JSON.parse(raw);
+  if (data.requesterSessionId !== found.session.sessionId) {
+    return { ok: false, error: 'Permintaan OTP tidak cocok dengan sesi perangkat ini.' };
+  }
+  if (Date.now() > Number(data.expiresAtMs || 0)) {
+    cache.remove(cacheKey);
+    return { ok: false, error: 'Kode OTP sudah kedaluwarsa. Silakan minta kode baru.' };
+  }
+  if (String(data.otp) !== otp) {
+    data.attempts = Number(data.attempts || 0) + 1;
+    if (data.attempts >= 5) {
+      cache.remove(cacheKey);
+      return { ok: false, error: 'Terlalu banyak percobaan OTP salah. Silakan minta kode OTP baru.' };
+    }
+    var remSec = Math.max(15, Math.ceil((Number(data.expiresAtMs) - Date.now()) / 1000));
+    cache.put(cacheKey, JSON.stringify(data), remSec + 10);
+    return { ok: false, error: 'Kode OTP salah. Sisa percobaan: ' + (5 - data.attempts) + 'x.' };
+  }
+
+  cache.remove(cacheKey);
+  var revokedCount = 0;
+  var selfRevoked = false;
+  var nowStr = nowWita_();
+  var updatedSessions = [];
+
+  var lock = LockService.getScriptLock();
+  lock.waitLock(15000);
+  try {
+    var list = readSuperAdminSessions_();
+    for (var i = 0; i < list.length; i++) {
+      var s = list[i];
+      if (!s || s.status !== 'active') continue;
+      var shouldRevoke = data.revokeAllOthers
+        ? (s.sessionId !== found.session.sessionId)
+        : (s.sessionId === data.targetSessionId);
+      if (shouldRevoke) {
+        s.status = 'revoked';
+        s.revokedAt = nowStr;
+        s.revokedReason = 'Dikeluarkan oleh Super Admin (OTP WA)';
+        revokedCount++;
+        if (s.sessionId === found.session.sessionId) selfRevoked = true;
+      }
+    }
+    updatedSessions = writeSuperAdminSessions_(list);
+  } finally {
+    lock.releaseLock();
+  }
+
+  logActivity_({
+    actorId: found.session.userId,
+    actorName: found.session.userName,
+    actorRole: 'super_admin',
+    module: 'Keamanan Super Admin',
+    action: 'REVOKE_SESSION',
+    targetId: data.revokeAllOthers ? 'ALL_OTHERS' : data.targetSessionId,
+    summary: 'Mengeluarkan ' + revokedCount + ' perangkat Super Admin (' + data.targetLabel + ') dengan verifikasi OTP WA',
+    status: 'BERHASIL',
+    waInfo: maskSuperAdminPhone_(getSuperAdminOtpWa_())
+  });
+
+  return {
+    ok: true,
+    revokedCount: revokedCount,
+    selfRevoked: selfRevoked,
+    sessions: updatedSessions.map(function(s) {
+      return sanitizeSuperAdminSessionForClient_(s, found.session.sessionId);
+    }),
+    timestamp: nowStr
+  };
+}
+
+function logoutSuperAdminSession_(payload) {
+  var rawToken = String((payload && payload.sessionToken) || '').trim();
+  if (!rawToken) return { ok: true };
+  var hash = sha256Hex_(rawToken);
+  var lock = LockService.getScriptLock();
+  if (lock.tryLock(10000)) {
+    try {
+      var list = readSuperAdminSessions_();
+      for (var i = 0; i < list.length; i++) {
+        if (list[i] && list[i].tokenHash === hash && list[i].status === 'active') {
+          list[i].status = 'logged_out';
+          list[i].revokedAt = nowWita_();
+          list[i].revokedReason = 'Keluar (Log Out) mandiri';
+          writeSuperAdminSessions_(list);
+          break;
+        }
+      }
+    } finally {
+      lock.releaseLock();
+    }
+  }
+  return { ok: true, timestamp: nowWita_() };
 }
 
 function extractDriveFileId_(url) {
@@ -8890,9 +9517,10 @@ function requestPasswordToken_(payload) {
     email: email
   }), ttlSeconds);
 
+  var namaSapaan = formatNotifNameWithUstaz_(nama, payload.gender || '');
   var waMsg =
     '*[SAPADAI — KODE KEAMANAN]*\n' +
-    'Assalamualaikum ' + nama + ',\n\n' +
+    'Yth. ' + namaSapaan + ',\n\n' +
     'Kode Token Ganti/Reset Kata Sandi Anda:\n' +
     '*' + code + '*\n\n' +
     'Berlaku selama *' + ttlMinutes + ' menit* saja (sekali pakai).\n' +
@@ -8902,7 +9530,7 @@ function requestPasswordToken_(payload) {
   var htmlBody =
     '<div style="font-family:Montserrat,Arial,sans-serif;max-width:520px;padding:24px;border:1px solid #d5e2df;border-radius:14px;">' +
     '<h2 style="color:#016a5c;margin:0 0 12px;">SAPADAI — Verifikasi Kata Sandi</h2>' +
-    '<p style="color:#334155;font-size:14px;">Assalamualaikum <strong>' + nama + '</strong>,</p>' +
+    '<p style="color:#334155;font-size:14px;">Yth. <strong>' + namaSapaan + '</strong>,</p>' +
     '<p style="color:#334155;font-size:14px;">Gunakan kode token berikut untuk menyelesaikan pergantian kata sandi akun Anda:</p>' +
     '<div style="font-size:28px;font-weight:800;letter-spacing:6px;color:#016a5c;background:#f0f7f6;padding:14px;text-align:center;border-radius:10px;margin:16px 0;">' + code + '</div>' +
     '<p style="color:#64748b;font-size:12px;">Token ini <strong>hanya berlaku selama ' + ttlMinutes + ' menit</strong> dan otomatis hangus setelah digunakan.</p>' +
@@ -9413,9 +10041,10 @@ function accountRequestOtpWa_(payload) {
     email: targetEmail
   }), ttlSec);
 
+  var targetNamaSapaan = formatNotifNameWithUstaz_(targetNama, found && found.obj ? (found.obj.Gender || found.obj.gender || '') : '');
   var waMsg =
     '*[SAPADAI — KODE OTP GANTI WA]*\n\n' +
-    'Assalamualaikum ' + targetNama + ',\n' +
+    'Yth. ' + targetNamaSapaan + ',\n' +
     'Kode OTP verifikasi penggantian Nomor WhatsApp Anda:\n\n' +
     '*' + otp + '*\n\n' +
     'Berlaku selama *' + ttlMinutes + ' menit* (sekali pakai). Jangan berikan kode ini kepada siapa pun.';
@@ -9424,7 +10053,7 @@ function accountRequestOtpWa_(payload) {
   var emailHtml =
     '<div style="font-family:Montserrat,Arial,sans-serif;max-width:520px;padding:24px;border:1px solid #d5e2df;border-radius:14px;">' +
     '<h2 style="color:#016a5c;margin:0 0 12px;">SAPADAI — Verifikasi Ganti Nomor WA</h2>' +
-    '<p style="color:#334155;font-size:14px;">Assalamualaikum <strong>' + targetNama + '</strong>,</p>' +
+    '<p style="color:#334155;font-size:14px;">Yth. <strong>' + targetNamaSapaan + '</strong>,</p>' +
     '<p style="color:#334155;font-size:14px;">Gunakan kode OTP berikut untuk memverifikasi pergantian Nomor WhatsApp Anda ke <strong>' + waBaru + '</strong>:</p>' +
     '<div style="font-size:28px;font-weight:800;letter-spacing:6px;color:#016a5c;background:#f0f7f6;padding:14px;text-align:center;border-radius:10px;margin:16px 0;">' + otp + '</div>' +
     '<p style="color:#64748b;font-size:12px;">Kode ini <strong>hanya berlaku selama ' + ttlMinutes + ' menit</strong> dan otomatis hangus setelah digunakan.</p>' +
@@ -9567,9 +10196,10 @@ function accountExecuteChangeWa_(payload) {
     cache.remove(cacheKey);
 
     // Kirim peringatan keamanan ke WA Lama & Email terdaftar
+    var cachedNamaSapaan = formatNotifNameWithUstaz_(cached.nama, found && found.obj ? (found.obj.Gender || found.obj.gender || '') : '');
     var alertMsg =
       '*[SAPADAI — PERINGATAN KEAMANAN]*\n\n' +
-      'Assalamualaikum ' + cached.nama + ',\n' +
+      'Yth. ' + cachedNamaSapaan + ',\n' +
       'Nomor WhatsApp akun SAPADAI Anda telah diubah:\n' +
       '- WA Lama: ' + cached.waLama + '\n' +
       '- WA Baru: ' + waBaru + '\n' +
@@ -9693,9 +10323,10 @@ function accountRequestOtpPassword_(payload) {
     email: targetEmail
   }), ttlSecPass);
 
+  var targetNamaPassSapaan = formatNotifNameWithUstaz_(targetNama, found && found.obj ? (found.obj.Gender || found.obj.gender || '') : '');
   var waMsg =
     '*[SAPADAI — KODE OTP GANTI SANDI]*\n\n' +
-    'Assalamualaikum ' + targetNama + ',\n' +
+    'Yth. ' + targetNamaPassSapaan + ',\n' +
     'Kode OTP verifikasi ganti/reset kata sandi Anda:\n\n' +
     '*' + otp + '*\n\n' +
     'Berlaku selama *' + ttlMinutes + ' menit* (sekali pakai). Jangan berikan kode ini kepada siapa pun.';
@@ -9704,7 +10335,7 @@ function accountRequestOtpPassword_(payload) {
   var emailHtmlPass =
     '<div style="font-family:Montserrat,Arial,sans-serif;max-width:520px;padding:24px;border:1px solid #d5e2df;border-radius:14px;">' +
     '<h2 style="color:#016a5c;margin:0 0 12px;">SAPADAI — Verifikasi Kata Sandi</h2>' +
-    '<p style="color:#334155;font-size:14px;">Assalamualaikum <strong>' + targetNama + '</strong>,</p>' +
+    '<p style="color:#334155;font-size:14px;">Yth. <strong>' + targetNamaPassSapaan + '</strong>,</p>' +
     '<p style="color:#334155;font-size:14px;">Gunakan kode OTP berikut untuk mengganti atau mereset kata sandi akun SAPADAI Anda:</p>' +
     '<div style="font-size:28px;font-weight:800;letter-spacing:6px;color:#016a5c;background:#f0f7f6;padding:14px;text-align:center;border-radius:10px;margin:16px 0;">' + otp + '</div>' +
     '<p style="color:#64748b;font-size:12px;">Kode ini <strong>hanya berlaku selama ' + ttlMinutes + ' menit</strong> dan otomatis hangus setelah digunakan.</p>' +
@@ -9851,12 +10482,13 @@ function accountSendInfo_(payload) {
   var email = String(found.obj.Email || '').trim();
   var pass = cleanSheetText_(found.obj.Password !== undefined ? found.obj.Password : found.obj.password);
 
+  var namaInfoSapaan = formatNotifNameWithUstaz_(nama, found && found.obj ? (found.obj.Gender || found.obj.gender || '') : '');
   var msg =
     '*[SAPADAI — INFORMASI AKUN ANDA]*\n\n' +
-    'Assalamualaikum ' + nama + ',\n' +
+    'Yth. ' + namaInfoSapaan + ',\n' +
     'Berikut rincian akun SAPADAI Anda:\n\n' +
     '- ID Dai: ' + id + '\n' +
-    '- Nama: ' + nama + '\n' +
+    '- Nama: ' + namaInfoSapaan + '\n' +
     '- WhatsApp: ' + wa + '\n' +
     '- Email: ' + (email || '-') + '\n' +
     '- Kata Sandi: ' + (pass || '-') + '\n\n' +
@@ -11492,7 +12124,7 @@ function listKinerjaReports_(bulanFilter) {
     }
     var hm = getHeaderMap_(sheet);
     var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
-    var filterLower = String(bulanFilter || '').trim().toLowerCase();
+    var filterKey = bulanFilter ? normalizeBulanCompare_(bulanFilter) : '';
     var list = [];
 
     for (var i = values.length - 1; i >= 0; i--) {
@@ -11500,9 +12132,9 @@ function listKinerjaReports_(bulanFilter) {
       hm.headers.forEach(function(h, colIdx) {
         if (h) obj[h] = values[i][colIdx];
       });
-      var uid = String(obj.id_pengguna || '').trim();
+      var uid = cleanSheetText_(obj.id_pengguna || '').trim();
       if (!uid) continue;
-      if (filterLower && String(obj.bulan_laporan || '').trim().toLowerCase() !== filterLower) {
+      if (filterKey && normalizeBulanCompare_(obj.bulan_laporan, null, obj.kode_laporan || obj.id_laporan) !== filterKey) {
         continue;
       }
       obj.gender = inferGenderFromId_(uid, '');
@@ -11731,7 +12363,7 @@ function saveKinerjaLaporan_(payload) {
       timestamp: timestamp,
       kode_laporan: kodeLaporan,
       id_laporan: idLaporanDynamic,
-      bulan_laporan: bulanLaporan,
+      bulan_laporan: "'" + bulanLaporan.replace(/^'+/, ''),
       id_pengguna: daiId,
       nama_dai: String(payload.nama_dai || ''),
       amanah: String(payload.amanah || ''),
@@ -11875,6 +12507,7 @@ function saveKinerjaLaporan_(payload) {
       id_laporan: idLaporanDynamic,
       upload_persetujuan: fileUrls,
       record: Object.assign({}, rowMap, {
+        bulan_laporan: bulanLaporan,
         wa_murabbi: cleanSheetText_(rowMap.wa_murabbi),
         wa_pimpinan: cleanSheetText_(rowMap.wa_pimpinan),
         gender: inferGenderFromId_(daiId, '')
@@ -14298,7 +14931,7 @@ function listKinerjaVerifikasi_(bulanFilter) {
     }
     var hm = getHeaderMap_(sheet);
     var values = sheet.getRange(2, 1, sheet.getLastRow() - 1, hm.headers.length).getDisplayValues();
-    var targetBulan = String(bulanFilter || '').trim().toLowerCase();
+    var targetBulanKey = bulanFilter ? normalizeBulanCompare_(bulanFilter) : '';
     var records = [];
 
     for (var i = 0; i < values.length; i++) {
@@ -14311,7 +14944,7 @@ function listKinerjaVerifikasi_(bulanFilter) {
       var idDai = String(obj.id_dai || '').trim();
       var idLap = String(obj.id_laporan || '').trim();
       if (!idDai && !idLap) continue;
-      if (targetBulan && String(obj.bulan_laporan || '').trim().toLowerCase() !== targetBulan) {
+      if (targetBulanKey && normalizeBulanCompare_(obj.bulan_laporan, null, idLap) !== targetBulanKey) {
         continue;
       }
       records.push({
@@ -14363,7 +14996,10 @@ function saveKinerjaVerifikasi_(payload) {
       status: status,
       catatan: catatan
     };
-    writeRowByHeaderMap_(sheet, hm, -1, rowObj);
+    var sheetRowObj = Object.assign({}, rowObj, {
+      bulan_laporan: "'" + bulanLaporan.replace(/^'+/, '')
+    });
+    writeRowByHeaderMap_(sheet, hm, -1, sheetRowObj);
 
     logActivity_({
       actorId: idVerifikator,
@@ -15100,7 +15736,7 @@ function getDefaultWaNotifConfig_() {
           'Ringkasan: {ringkasan}\n' +
           'Waktu: {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Data profil Anda pada *{nama_aplikasi}* telah berhasil diperbarui pada {waktu_wita}.\n' +
           'Ringkasan: {ringkasan}\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
@@ -15116,7 +15752,7 @@ function getDefaultWaNotifConfig_() {
           'Status: {status}\n' +
           'Waktu: {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Alhamdulillah, Laporan Kinerja bulan *{bulan}* Anda telah kami terima ({status}) pada {waktu_wita}.\n' +
           'Jazakumullahu khairan atas amanah dan kedisiplinannya.\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
@@ -15133,7 +15769,7 @@ function getDefaultWaNotifConfig_() {
           'Catatan: {catatan}\n' +
           'Waktu: {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Laporan Kinerja Anda periode *{bulan}* telah diverifikasi oleh *{pelaku_nama}*.\n' +
           'Status: *{status}*\n' +
           'Catatan: {catatan}\n\n' +
@@ -15152,7 +15788,7 @@ function getDefaultWaNotifConfig_() {
           'Waktu: {waktu_wita}\n' +
           'Mohon segera ditinjau di menu Perizinan.',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Pengajuan perizinan Anda ({ringkasan}) telah kami terima dan berstatus *{status}*.\n' +
           'Kami akan menginformasikan kembali setelah diputuskan oleh Admin Lajnah Dai.\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
@@ -15169,7 +15805,7 @@ function getDefaultWaNotifConfig_() {
           'Catatan: {catatan}\n' +
           'Waktu: {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Pengajuan perizinan Anda ({ringkasan}) telah diputuskan oleh Admin Lajnah Dai.\n' +
           'Keputusan: *{status}*\n' +
           'Catatan: {catatan}\n\n' +
@@ -15186,7 +15822,7 @@ function getDefaultWaNotifConfig_() {
           'Ringkasan: {ringkasan}\n' +
           'Waktu: {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Data SDM Anda pada *{nama_aplikasi}* telah diperbarui oleh {pelaku_nama}.\n' +
           'Ringkasan: {ringkasan}\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
@@ -15202,7 +15838,7 @@ function getDefaultWaNotifConfig_() {
           'Pelaku: {pelaku_nama}\n' +
           'Waktu: {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Data Penempatan / Mutasi Anda telah diperbarui:\n' +
           '- Unit: {unit}\n' +
           '- Wilayah: {kabupaten}, {provinsi}\n' +
@@ -15219,7 +15855,7 @@ function getDefaultWaNotifConfig_() {
           'Ringkasan: {ringkasan}\n' +
           'Oleh: {pelaku_nama} · {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Informasi Kafalah periode *{bulan}* Anda telah diperbarui ({ringkasan}).\n' +
           'Silakan periksa detailnya pada menu Kafalah di {link_aplikasi}\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
@@ -15233,7 +15869,7 @@ function getDefaultWaNotifConfig_() {
           'Ringkasan: {ringkasan}\n' +
           'Oleh: {pelaku_nama} · {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Data tanggungan kafalah Anda telah diperbarui ({ringkasan}).\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
       },
@@ -15246,7 +15882,7 @@ function getDefaultWaNotifConfig_() {
           'Detail: {ringkasan}\n' +
           'Waktu: {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Nomor WhatsApp akun *{nama_aplikasi}* Anda telah berhasil diperbarui ({ringkasan}) pada {waktu_wita}.\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
       },
@@ -15259,7 +15895,7 @@ function getDefaultWaNotifConfig_() {
           'Detail: {ringkasan}\n' +
           'Waktu: {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Kata sandi akun *{nama_aplikasi}* Anda telah berhasil diperbarui pada {waktu_wita}. Jika bukan Anda, segera hubungi Admin Lajnah Dai.\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
       },
@@ -15272,7 +15908,7 @@ function getDefaultWaNotifConfig_() {
           'Ringkasan: {ringkasan}\n' +
           'Oleh: {pelaku_nama} · {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Data akun *{nama_aplikasi}* Anda telah diperbarui oleh Admin ({ringkasan}).\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
       },
@@ -15285,7 +15921,7 @@ function getDefaultWaNotifConfig_() {
           'Oleh: {pelaku_nama} ({pelaku_role})\n' +
           'Waktu: {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Terdapat pembaruan dokumen: {ringkasan}.\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
       },
@@ -15298,7 +15934,7 @@ function getDefaultWaNotifConfig_() {
           'Ringkasan: {ringkasan}\n' +
           'Oleh: {pelaku_nama} · {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Informasi kelompok/pembinaan: {ringkasan}.\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
       },
@@ -15311,7 +15947,7 @@ function getDefaultWaNotifConfig_() {
           'Ringkasan: {ringkasan}\n' +
           'Oleh: {pelaku_nama} · {waktu_wita}',
         templateDai:
-          'Assalamualaikum *{nama_dai}*,\n\n' +
+          'Yth. *{nama_dai}*,\n\n' +
           'Pembaruan sistem {nama_aplikasi}: {ringkasan}.\n\n' +
           '_Admin Lajnah Dai · {nama_aplikasi}_'
       }
@@ -15334,7 +15970,6 @@ function getDefaultWaNotifConfig_() {
       appShortLink: 'https://s.wahdah.or.id/sapadai',
       template:
         '📊 *[UPDATE REKAP LAPORAN KINERJA · {bulan_kapital}]*\n' +
-        'Assalamualaikum warahmatullahi wabarakatuh,\n' +
         'Grup: *{nama_grup}* ({kelompok})\n' +
         'Update per: *{tanggal} · {jam} WITA*\n' +
         '⏳ Sisa waktu: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n\n' +
@@ -15440,8 +16075,7 @@ function getDefaultWaNotifConfig_() {
         groupDelayMinutes: 2,
         enableOpenNotif: true,
         templateOpen:
-          '🟢 *[DIBUKA · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n' +
-          'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+          '🟢 *[DIBUKA · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n\n' +
           'Alhamdulillah, pengisian *Laporan Kinerja Dai* periode *{bulan}* telah resmi *DIBUKA* mulai hari ini tanggal {tgl_buka} pukul 00:00 WITA hingga tanggal {tgl_tutup} pukul 23:59:59 WITA.\n\n' +
           '⏳ Sisa waktu pengisian: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n\n' +
           'Silakan segera input laporan melalui portal SAPADAI:\n' +
@@ -15453,8 +16087,7 @@ function getDefaultWaNotifConfig_() {
         lastDayIntervalHours: 6,
         lastDaySendHours: ['00:00', '06:00', '12:00', '18:00'],
         templateCountdown:
-          '⏰ *[PENGINGAT WAKTU · LAPORAN KINERJA {bulan_kapital}]*\n' +
-          'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+          '⏰ *[PENGINGAT WAKTU · LAPORAN KINERJA {bulan_kapital}]*\n\n' +
           'Mengingatkan kembali kepada seluruh Dai/Daiyah di *{nama_grup}* bahwa batas akhir pengisian *Laporan Kinerja* periode *{bulan}* tersisa:\n\n' +
           '⏳ *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n' +
           '_(Ditutup otomatis pada tanggal {tgl_tutup} pukul 23:59:59 WITA)_\n\n' +
@@ -15463,8 +16096,7 @@ function getDefaultWaNotifConfig_() {
           '_Lajnah Dai DPP WI · {nama_aplikasi}_',
         enableCloseNotif: true,
         templateClose:
-          '🔒 *[DITUTUP · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n' +
-          'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+          '🔒 *[DITUTUP · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n\n' +
           'Waktu pengisian *Laporan Kinerja Dai* periode *{bulan}* telah resmi *DITUTUP* pada tanggal {tgl_tutup} pukul 23:59:59 WITA.\n\n' +
           'Jazakumullahu khairan kepada seluruh Dai/Daiyah yang telah menunaikan pelaporan tepat waktu. Semoga Allah memberkahi setiap amal dakwah kita.\n\n' +
           '_Lajnah Dai DPP WI · {nama_aplikasi}_'
@@ -15479,7 +16111,6 @@ function getDefaultWaNotifConfig_() {
         includeOpenNotif: true,
         subjectTemplate: 'Pengingat Laporan Kinerja {bulan} — Sisa {sisa_hari} Hari {sisa_jam} Jam ({status_laporan})',
         messageTemplate:
-          'Assalamualaikum warahmatullahi wabarakatuh,\n' +
           'Yth. *{nama_dai}* ({id_dai}),\n\n' +
           'Kami mengingatkan bahwa *Laporan Kinerja* Anda untuk periode *{bulan}* tercatat masih berstatus *{status_laporan}*.\n\n' +
           '⏳ Sisa waktu pengisian laporan: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n' +
@@ -15489,7 +16120,6 @@ function getDefaultWaNotifConfig_() {
           'Jazakumullahu khairan atas amanah dan kerja samanya.\n' +
           '_Lajnah Dai DPP WI · {nama_aplikasi}_',
         rejectedMessageTemplate:
-          'Assalamualaikum warahmatullahi wabarakatuh,\n' +
           'Yth. *{nama_dai}* ({id_dai}),\n\n' +
           'Laporan Kinerja Anda untuk periode *{bulan}* berstatus *DITOLAK / PERLU REVISI*.\n' +
           '📝 Catatan Verifikator: _{catatan_tolak}_\n\n' +
@@ -15550,8 +16180,8 @@ function mergeWaNotifConfig_(raw) {
       enabledDai: rEv.enabledDai !== undefined ? Boolean(rEv.enabledDai) : dEv.enabledDai,
       enabledDaiEmail: rEv.enabledDaiEmail !== undefined ? Boolean(rEv.enabledDaiEmail) : (dEv.enabledDaiEmail !== undefined ? Boolean(dEv.enabledDaiEmail) : true),
       enabledDaiApp: rEv.enabledDaiApp !== undefined ? Boolean(rEv.enabledDaiApp) : (dEv.enabledDaiApp !== undefined ? Boolean(dEv.enabledDaiApp) : true),
-      templateAdminGroup: String(rEv.templateAdminGroup || dEv.templateAdminGroup),
-      templateDai: String(rEv.templateDai || dEv.templateDai)
+      templateAdminGroup: stripAssalamGreeting_(String(rEv.templateAdminGroup || dEv.templateAdminGroup)),
+      templateDai: stripAssalamGreeting_(String(rEv.templateDai || dEv.templateDai))
     };
   });
   merged.events = evMerged;
@@ -15606,7 +16236,7 @@ function mergeWaNotifConfig_(raw) {
     includeRejectedNames: rawRem.includeRejectedNames !== undefined ? Boolean(rawRem.includeRejectedNames) : true,
     groupByProvinceCode: rawRem.groupByProvinceCode !== undefined ? Boolean(rawRem.groupByProvinceCode) : true,
     appShortLink: String(rawRem.appShortLink || defRem.appShortLink).trim(),
-    template: upgradeLegacySplitRecapTemplate_(rawRem.template, defRem.template),
+    template: stripAssalamGreeting_(upgradeLegacySplitRecapTemplate_(rawRem.template, defRem.template)),
     preOpen: {
       enabled: rPre.enabled !== undefined ? Boolean(rPre.enabled) : dPre.enabled,
       hoursBeforeOpen: Math.max(1, Math.min(48, Number(rPre.hoursBeforeOpen !== undefined ? rPre.hoursBeforeOpen : dPre.hoursBeforeOpen) || 6)),
@@ -15614,11 +16244,11 @@ function mergeWaNotifConfig_(raw) {
       groupDelayMinutes: Math.max(0, Math.min(60, Number(rPre.groupDelayMinutes !== undefined ? rPre.groupDelayMinutes : dPre.groupDelayMinutes))),
       messageStepDelaySec: Math.max(2, Math.min(120, Number(rPre.messageStepDelaySec !== undefined ? rPre.messageStepDelaySec : dPre.messageStepDelaySec) || 8)),
       sendFormatLaporan: rPre.sendFormatLaporan !== undefined ? Boolean(rPre.sendFormatLaporan) : true,
-      templateFormatLaporan: String(rPre.templateFormatLaporan || dPre.templateFormatLaporan),
+      templateFormatLaporan: stripAssalamGreeting_(String(rPre.templateFormatLaporan || dPre.templateFormatLaporan)),
       sendFormatPersetujuan: rPre.sendFormatPersetujuan !== undefined ? Boolean(rPre.sendFormatPersetujuan) : true,
-      templateFormatPersetujuan: String(rPre.templateFormatPersetujuan || dPre.templateFormatPersetujuan),
+      templateFormatPersetujuan: stripAssalamGreeting_(String(rPre.templateFormatPersetujuan || dPre.templateFormatPersetujuan)),
       sendArahanUmum: rPre.sendArahanUmum !== undefined ? Boolean(rPre.sendArahanUmum) : true,
-      templateArahanUmum: String(rPre.templateArahanUmum || dPre.templateArahanUmum)
+      templateArahanUmum: stripAssalamGreeting_(String(rPre.templateArahanUmum || dPre.templateArahanUmum))
     },
     countdown: {
       enabled: rCd.enabled !== undefined ? Boolean(rCd.enabled) : dCd.enabled,
@@ -15628,15 +16258,15 @@ function mergeWaNotifConfig_(raw) {
       closeTime: /^\d{2}:\d{2}$/.test(String(rCd.closeTime || '').trim()) ? String(rCd.closeTime).trim() : dCd.closeTime,
       groupDelayMinutes: Math.max(0, Math.min(60, Number(rCd.groupDelayMinutes !== undefined ? rCd.groupDelayMinutes : dCd.groupDelayMinutes))),
       enableOpenNotif: rCd.enableOpenNotif !== undefined ? Boolean(rCd.enableOpenNotif) : true,
-      templateOpen: String(rCd.templateOpen || dCd.templateOpen),
+      templateOpen: stripAssalamGreeting_(String(rCd.templateOpen || dCd.templateOpen)),
       enableDailyCountdown: rCd.enableDailyCountdown !== undefined ? Boolean(rCd.enableDailyCountdown) : true,
       dailySendHours: sanitizeHourList_(rCd.dailySendHours, dCd.dailySendHours),
       enableLastDayInterval: rCd.enableLastDayInterval !== undefined ? Boolean(rCd.enableLastDayInterval) : true,
       lastDayIntervalHours: Math.max(1, Math.min(12, Number(rCd.lastDayIntervalHours !== undefined ? rCd.lastDayIntervalHours : dCd.lastDayIntervalHours) || 6)),
       lastDaySendHours: sanitizeHourList_(rCd.lastDaySendHours, dCd.lastDaySendHours),
-      templateCountdown: String(rCd.templateCountdown || dCd.templateCountdown),
+      templateCountdown: stripAssalamGreeting_(String(rCd.templateCountdown || dCd.templateCountdown)),
       enableCloseNotif: rCd.enableCloseNotif !== undefined ? Boolean(rCd.enableCloseNotif) : true,
-      templateClose: String(rCd.templateClose || dCd.templateClose)
+      templateClose: stripAssalamGreeting_(String(rCd.templateClose || dCd.templateClose))
     },
     personal: {
       enabled: rPer.enabled !== undefined ? Boolean(rPer.enabled) : dPer.enabled,
@@ -15647,8 +16277,8 @@ function mergeWaNotifConfig_(raw) {
       followCountdownSchedule: rPer.followCountdownSchedule !== undefined ? Boolean(rPer.followCountdownSchedule) : true,
       includeOpenNotif: rPer.includeOpenNotif !== undefined ? Boolean(rPer.includeOpenNotif) : true,
       subjectTemplate: String(rPer.subjectTemplate || dPer.subjectTemplate),
-      messageTemplate: String(rPer.messageTemplate || dPer.messageTemplate),
-      rejectedMessageTemplate: String(rPer.rejectedMessageTemplate || dPer.rejectedMessageTemplate)
+      messageTemplate: stripAssalamGreeting_(String(rPer.messageTemplate || dPer.messageTemplate)),
+      rejectedMessageTemplate: stripAssalamGreeting_(String(rPer.rejectedMessageTemplate || dPer.rejectedMessageTemplate))
     },
     lastSentLog: (rawRem.lastSentLog && typeof rawRem.lastSentLog === 'object') ? rawRem.lastSentLog : {}
   };
@@ -15824,8 +16454,54 @@ function checkOtpRateLimit_(scope, identifier) {
   };
 }
 
+function formatNotifNameWithUstaz_(rawName, gender, forceUpper) {
+  var name = String(rawName || '').trim();
+  if (!name || name === '-') return name || '-';
+  // Jangan tambahkan gelar pada label sistem atau jabatan non-personal
+  if (/^(sistem|system|super\s*admin|admin(\s|$)|operator|otomatis|ketua\s+(dpw|dpd|lajnah)|sekretaris\s+(dpw|dpd|lajnah))/i.test(name)) {
+    return name;
+  }
+  var hasFemaleTitle = /^(ustadzah|ustazah|usth\.?)\s+/i.test(name);
+  var stripped = name.replace(/^(ustadzah|ustazah|ustadz|ustaz|usth\.?|ust\.?)\s+/i, '').trim();
+  if (!stripped) return name;
+  var gStr = String(gender || '').trim().toUpperCase();
+  var isFemale = hasFemaleTitle || gStr === 'P' || gStr === 'DAIYAH' || gStr === 'PEREMPUAN' || gStr === 'AKHWAT';
+  var lettersOnly = stripped.replace(/[^A-Za-z]/g, '');
+  var isAllCaps = Boolean(lettersOnly) && lettersOnly === lettersOnly.toUpperCase();
+  var useUpper = Boolean(forceUpper) || isAllCaps;
+  var title = isFemale ? (useUpper ? 'USTAZAH' : 'Ustazah') : (useUpper ? 'USTAZ' : 'Ustaz');
+  return title + ' ' + stripped;
+}
+
+function stripAssalamGreeting_(text) {
+  var raw = String(text || '');
+  if (!raw) return raw;
+  var lines = raw.replace(/\r\n/g, '\n').split('\n');
+  var out = [];
+  var greetRe = /^\s*assalamu['’`]?alaikum(?:\s+warahmatullahi(?:\s+wabarakatuh)?)?[\s,.:!–-]*\s*/i;
+  for (var i = 0; i < lines.length; i++) {
+    var ln = lines[i];
+    if (greetRe.test(ln)) {
+      var rest = ln.replace(greetRe, '').trim();
+      if (!rest) {
+        // Baris salam berdiri sendiri -> hapus baris ini
+        continue;
+      }
+      // Jika masih ada nama/sapaan setelah kata salam pada baris yang sama
+      if (!/^yth\./i.test(rest)) {
+        out.push('Yth. ' + rest);
+      } else {
+        out.push(rest);
+      }
+    } else {
+      out.push(ln);
+    }
+  }
+  return out.join('\n').replace(/^\n+/, '').replace(/\n{3,}/g, '\n\n');
+}
+
 function interpolateWaNotifTemplate_(template, vars) {
-  var out = String(template || '');
+  var out = stripAssalamGreeting_(String(template || ''));
   var map = vars || {};
   Object.keys(map).forEach(function(key) {
     var token = '{' + key + '}';
@@ -16076,11 +16752,21 @@ function enqueueWaNotification_(eventKey, ctx) {
     }
 
     var nowDate = new Date();
+    var daiGenderCode = daiInfo.gender === 'Daiyah' ? 'P' : 'L';
+    var formattedDaiName = formatNotifNameWithUstaz_(daiInfo.nama_dai, daiGenderCode);
+    var formattedPimpinanName = (daiInfo.nama_pimpinan && daiInfo.nama_pimpinan !== '-')
+      ? formatNotifNameWithUstaz_(daiInfo.nama_pimpinan, 'L')
+      : '-';
+    var rawActorName = String(ctx.actorName || daiInfo.nama_dai || 'Sistem').trim();
+    var actorIsSameDai = Boolean(ctx.actorId && String(ctx.actorId).trim().toUpperCase() === daiInfo.id_dai);
+    var formattedActorName = formatNotifNameWithUstaz_(rawActorName, actorIsSameDai ? daiGenderCode : 'L');
     var vars = Object.assign({}, daiInfo, {
-      nama: daiInfo.nama_dai,
+      nama_dai: formattedDaiName,
+      nama: formattedDaiName,
+      nama_pimpinan: formattedPimpinanName,
       wa: daiInfo.wa_dai,
       email: daiInfo.email_dai,
-      pelaku_nama: String(ctx.actorName || daiInfo.nama_dai || 'Sistem').trim(),
+      pelaku_nama: formattedActorName,
       pelaku_id: String(ctx.actorId || daiInfo.id_dai || '-').trim(),
       pelaku_role: String(ctx.actorRole || '-').trim(),
       menu: String(ctx.menu || eventKey).trim(),
@@ -16556,7 +17242,6 @@ function sendTestLinkPreview_(payload) {
   var message = String((payload && payload.message) || '').trim();
   if (!message) {
     message =
-      'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
       'Ini adalah pesan uji *Preview Link SAPADAI* (' + lpOverride.title + ').\n' +
       'Silakan klik tautan berikut:\n' +
       testUrl;
@@ -16937,8 +17622,85 @@ function resolveReminderTargetBulan_(mode, overrideBulan) {
   return WA_MONTH_NAMES_ID_[mo - 1] + ' ' + yr;
 }
 
-function normalizeBulanCompare_(s) {
-  return String(s || '').trim().toLowerCase().replace(/\s+/g, ' ');
+function normalizeBulanCompare_(val, rawVal, fallbackCodeOrId, tz) {
+  var zone = tz || 'Asia/Makassar';
+  // 1. Jika val adalah Date object (mis. hasil getValues() Google Sheets), konversi langsung ke YYYY-MM
+  if (val instanceof Date && !isNaN(val.getTime())) {
+    try {
+      return Utilities.formatDate(val, zone, 'yyyy-MM');
+    } catch (eD1) {}
+  }
+  // 2. Parse teks tampilan (mis. "Desember 2026", "2026-12", "December 2026", "'Desember 2026", "01/12/2026")
+  var clean = cleanSheetText_(val);
+  if (clean) {
+    var ym = parseIndoBulanToYm_(clean);
+    if (ym) return ym;
+  }
+  // 3. Jika rawVal adalah Date object (mis. display format Google Sheets disingkat "Des-26" atau "12/1/2026")
+  if (rawVal instanceof Date && !isNaN(rawVal.getTime())) {
+    try {
+      return Utilities.formatDate(rawVal, zone, 'yyyy-MM');
+    } catch (eD2) {}
+  }
+  if (rawVal !== undefined && rawVal !== null) {
+    var cleanRaw = cleanSheetText_(rawVal);
+    if (cleanRaw) {
+      var ymRaw = parseIndoBulanToYm_(cleanRaw);
+      if (ymRaw) return ymRaw;
+    }
+  }
+  // 4. Fallback dari kode_laporan ("Desember 2026 - SDI...") atau id_laporan ("LAP-202612-SDI...-01")
+  if (fallbackCodeOrId) {
+    var fb = cleanSheetText_(fallbackCodeOrId);
+    if (fb) {
+      var mLap = fb.match(/LAP-(\d{4})(\d{2})-/i);
+      if (mLap) {
+        var yrL = Number(mLap[1]);
+        var moL = Number(mLap[2]);
+        if (yrL >= 2000 && yrL <= 2100 && moL >= 1 && moL <= 12) {
+          return String(yrL) + '-' + (moL < 10 ? '0' + moL : String(moL));
+        }
+      }
+      var ymFb = parseIndoBulanToYm_(fb);
+      if (ymFb) return ymFb;
+    }
+  }
+  return clean.toLowerCase().replace(/\s+/g, ' ');
+}
+
+function parseIndoTimestampMsGas_(val, rawVal) {
+  if (rawVal instanceof Date && !isNaN(rawVal.getTime())) return rawVal.getTime();
+  if (val instanceof Date && !isNaN(val.getTime())) return val.getTime();
+  var s = cleanSheetText_(val || rawVal);
+  if (!s) return 0;
+  // Format d/M/yyyy HH:mm:ss atau dd-MM-yyyy HH.mm.ss (WITA UTC+8)
+  var mDmy = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:[\sT,]+(\d{1,2})[:.](\d{1,2})(?:[:.](\d{1,2}))?)?/);
+  if (mDmy) {
+    var d1 = Number(mDmy[1]);
+    var mo1 = Number(mDmy[2]);
+    var y1 = Number(mDmy[3]);
+    var h1 = Number(mDmy[4] || 0);
+    var mi1 = Number(mDmy[5] || 0);
+    var s1 = Number(mDmy[6] || 0);
+    if (mo1 >= 1 && mo1 <= 12 && d1 >= 1 && d1 <= 31) {
+      return Date.UTC(y1, mo1 - 1, d1, h1, mi1, s1) - (8 * 3600000);
+    }
+  }
+  // Format yyyy-MM-dd HH:mm:ss (WITA UTC+8)
+  var mYmd = s.match(/^(\d{4})[\/\-](\d{1,2})[\/\-](\d{1,2})(?:[\sT]+(\d{1,2})[:.](\d{1,2})(?:[:.](\d{1,2}))?)?/);
+  if (mYmd) {
+    var y2 = Number(mYmd[1]);
+    var mo2 = Number(mYmd[2]);
+    var d2 = Number(mYmd[3]);
+    var h2 = Number(mYmd[4] || 0);
+    var mi2 = Number(mYmd[5] || 0);
+    var s2 = Number(mYmd[6] || 0);
+    if (mo2 >= 1 && mo2 <= 12 && d2 >= 1 && d2 <= 31) {
+      return Date.UTC(y2, mo2 - 1, d2, h2, mi2, s2) - (8 * 3600000);
+    }
+  }
+  var parsed = Date.parse(s);
+  return isNaN(parsed) ? 0 : parsed;
 }
 
 var PROVINCE_CODE_TABLE_ = [
@@ -17058,7 +17820,7 @@ function formatDaiListByProvince_(daiItems, groupByProvince, enabledFlag, emptyT
     return String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' });
   });
   if (!groupByProvince) {
-    return sorted.map(function(d, idx) { return (idx + 1) + '. ' + d.nama; }).join('\n');
+    return sorted.map(function(d, idx) { return (idx + 1) + '. ' + formatNotifNameWithUstaz_(d.nama, d.gender); }).join('\n');
   }
   var byProv = {};
   sorted.forEach(function(d) {
@@ -17074,7 +17836,7 @@ function formatDaiListByProvince_(daiItems, groupByProvince, enabledFlag, emptyT
     return a.name.localeCompare(b.name, 'id', { sensitivity: 'base' });
   });
   return groups.map(function(g) {
-    var lines = g.items.map(function(d, idx) { return (idx + 1) + '. ' + d.nama; }).join('\n');
+    var lines = g.items.map(function(d, idx) { return (idx + 1) + '. ' + formatNotifNameWithUstaz_(d.nama, d.gender); }).join('\n');
     return '📍 *' + g.name + ' (' + g.items.length + ')*\n' + lines;
   }).join('\n\n');
 }
@@ -17098,7 +17860,7 @@ function formatDaiUnifiedByProvince_(daiItems, groupByProvince, emptyText) {
   });
   if (!groupByProvince) {
     return sorted.map(function(d) {
-      return getDaiStatusIcon_(d.bucket) + ' ' + d.nama;
+      return getDaiStatusIcon_(d.bucket) + ' ' + formatNotifNameWithUstaz_(d.nama, d.gender);
     }).join('\n');
   }
   var byProv = {};
@@ -17116,7 +17878,7 @@ function formatDaiUnifiedByProvince_(daiItems, groupByProvince, emptyText) {
   });
   return groups.map(function(g) {
     var lines = g.items.map(function(d) {
-      return getDaiStatusIcon_(d.bucket) + ' ' + d.nama;
+      return getDaiStatusIcon_(d.bucket) + ' ' + formatNotifNameWithUstaz_(d.nama, d.gender);
     }).join('\n');
     return '📍 *' + g.name + ' (' + g.items.length + ')*\n' + lines;
   }).join('\n\n');
@@ -17205,6 +17967,7 @@ function collectKinerjaReminderContext_(payload) {
   var appLink = String(rem.appShortLink || 'https://s.wahdah.or.id/sapadai').trim();
 
   var ss = getSpreadsheet_();
+  var ssTz = (ss && typeof ss.getSpreadsheetTimeZone === 'function' && ss.getSpreadsheetTimeZone()) || 'Asia/Makassar';
   var sdmSh = resolveSheet_(ss, 'SDM');
   var penSh = resolveSheet_(ss, 'Penempatan');
   var kelSh = resolveSheet_(ss, 'KelompokDai');
@@ -17216,67 +17979,92 @@ function collectKinerjaReminderContext_(payload) {
   var provMap = {};
   var kodeWilMap = {};
   if (penSh && penSh.getLastRow() >= 2) {
-    var pRows = penSh.getDataRange().getValues();
     var pHm = getHeaderMap_(penSh);
-    var colPid = pHm.map.ID_Dai !== undefined ? pHm.map.ID_Dai : (pHm.map.id_dai !== undefined ? pHm.map.id_dai : -1);
-    var colProv = pHm.map.Provinsi !== undefined ? pHm.map.Provinsi : (pHm.map.provinsi !== undefined ? pHm.map.provinsi : -1);
-    var colKode = pHm.map.Kode_Wilayah !== undefined ? pHm.map.Kode_Wilayah : (pHm.map.kode_wilayah !== undefined ? pHm.map.kode_wilayah : -1);
-    for (var pi = 1; pi < pRows.length; pi++) {
-      var pid = colPid >= 0 ? String(pRows[pi][colPid] || '').trim().toUpperCase() : '';
+    var pRows = penSh.getRange(2, 1, penSh.getLastRow() - 1, pHm.headers.length).getDisplayValues();
+    var colPid = colIdx_(pHm, 'ID_Dai', ['id_dai', 'dai_id', 'ID', 'id']);
+    var colPStatus = colIdx_(pHm, 'Status', ['status', 'statusKeaktifan', 'status_keaktifan']);
+    var colPUnit = colIdx_(pHm, 'Unit', ['unit', 'unit_penempatan']);
+    var colProv = colIdx_(pHm, 'Provinsi', ['provinsi']);
+    var colKode = colIdx_(pHm, 'Kode_Wilayah', ['kode_wilayah', 'id_wilayah', 'kodeWilayah']);
+    for (var pi = 0; pi < pRows.length; pi++) {
+      var pid = colPid >= 0 ? cleanSheetText_(pRows[pi][colPid]).toUpperCase() : '';
       if (!pid) continue;
-      if (pHm.map.Status !== undefined) statusMap[pid] = String(pRows[pi][pHm.map.Status] || '').trim();
-      if (pHm.map.Unit !== undefined) unitMap[pid] = String(pRows[pi][pHm.map.Unit] || '').trim();
-      if (colProv >= 0) provMap[pid] = String(pRows[pi][colProv] || '').trim();
-      if (colKode >= 0) kodeWilMap[pid] = String(pRows[pi][colKode] || '').trim();
+      if (colPStatus >= 0) statusMap[pid] = cleanSheetText_(pRows[pi][colPStatus]);
+      if (colPUnit >= 0) unitMap[pid] = cleanSheetText_(pRows[pi][colPUnit]);
+      if (colProv >= 0) provMap[pid] = cleanSheetText_(pRows[pi][colProv]);
+      if (colKode >= 0) kodeWilMap[pid] = cleanSheetText_(pRows[pi][colKode]);
     }
   }
 
-  var kelompokByDai = {};
+  var kelompoksByDai = {};
   if (kelSh && kelSh.getLastRow() >= 2) {
-    var kRows = kelSh.getDataRange().getValues();
     var kHm = getHeaderMap_(kelSh);
-    for (var ki = 1; ki < kRows.length; ki++) {
-      var kName = kHm.map.namaKelompok !== undefined ? String(kRows[ki][kHm.map.namaKelompok] || '').trim() : '';
-      var mJson = kHm.map.memberIdsJson !== undefined ? String(kRows[ki][kHm.map.memberIdsJson] || '[]') : '[]';
+    var kRows = kelSh.getRange(2, 1, kelSh.getLastRow() - 1, kHm.headers.length).getDisplayValues();
+    var colKName = colIdx_(kHm, 'namaKelompok', ['nama_kelompok', 'Nama_Kelompok']);
+    var colKMembers = colIdx_(kHm, 'memberIdsJson', ['member_ids_json', 'memberIds', 'members']);
+    for (var ki = 0; ki < kRows.length; ki++) {
+      var kName = colKName >= 0 ? cleanSheetText_(kRows[ki][colKName]) : '';
+      var mJson = colKMembers >= 0 ? cleanSheetText_(kRows[ki][colKMembers]) : '[]';
+      if (!kName || !mJson) continue;
+      var mArr = [];
       try {
-        var mArr = JSON.parse(mJson);
-        if (Array.isArray(mArr)) {
-          mArr.forEach(function(mid) {
-            var uId = String(mid || '').trim().toUpperCase();
-            if (uId && kName) kelompokByDai[uId] = kName;
-          });
+        var parsedM = JSON.parse(mJson);
+        if (Array.isArray(parsedM)) mArr = parsedM;
+      } catch (eKm) {
+        mArr = mJson.split(/[\s,;]+/).filter(Boolean);
+      }
+      for (var mi = 0; mi < mArr.length; mi++) {
+        var uId = cleanSheetText_(mArr[mi]).toUpperCase();
+        if (!uId) continue;
+        if (!kelompoksByDai[uId]) kelompoksByDai[uId] = [];
+        if (kelompoksByDai[uId].indexOf(kName) === -1) {
+          kelompoksByDai[uId].push(kName);
         }
-      } catch (eKm) {}
+      }
     }
   }
 
   var activeDaiList = [];
   if (sdmSh && sdmSh.getLastRow() >= 2) {
-    var sRows = sdmSh.getDataRange().getValues();
     var sHm = getHeaderMap_(sdmSh);
-    var colWa = sHm.map.whatsapp !== undefined ? sHm.map.whatsapp : (sHm.map.noWa !== undefined ? sHm.map.noWa : -1);
-    var colEmail = sHm.map.email !== undefined ? sHm.map.email : -1;
-    for (var si = 1; si < sRows.length; si++) {
+    var sRows = sdmSh.getRange(2, 1, sdmSh.getLastRow() - 1, sHm.headers.length).getDisplayValues();
+    var colSid = colIdx_(sHm, 'id', ['ID', 'id_dai', 'ID_Dai']);
+    var colRole = colIdx_(sHm, 'role', ['Role']);
+    var colNama = colIdx_(sHm, 'namaLengkap', ['nama_lengkap', 'nama', 'Nama']);
+    var colGender = colIdx_(sHm, 'gender', ['Gender', 'jk', 'jenis_kelamin']);
+    var colWa = colIdx_(sHm, 'whatsapp', ['noWa', 'no_wa', 'wa', 'WA']);
+    var colEmail = colIdx_(sHm, 'email', ['Email']);
+    var adminRolesSkip = {
+      super_admin: true,
+      admin: true,
+      admin_muslimah: true,
+      pj_transfer: true,
+      admin_viewer: true
+    };
+    for (var si = 0; si < sRows.length; si++) {
       var sr = sRows[si];
-      var sid = sHm.map.id !== undefined ? String(sr[sHm.map.id] || '').trim().toUpperCase() : '';
+      var sid = colSid >= 0 ? cleanSheetText_(sr[colSid]).toUpperCase() : '';
       if (!sid) continue;
-      var roleStr = sHm.map.role !== undefined ? String(sr[sHm.map.role] || '').trim().toLowerCase() : '';
-      if (roleStr === 'super_admin' || roleStr === 'admin' || roleStr === 'admin_muslimah') continue;
+      if (typeof SUPER_ADMIN_PRIMARY_ID !== 'undefined' && sid === String(SUPER_ADMIN_PRIMARY_ID).toUpperCase()) continue;
+      var roleStr = colRole >= 0 ? cleanSheetText_(sr[colRole]).toLowerCase() : '';
+      if (adminRolesSkip[roleStr]) continue;
       var stAktif = (statusMap[sid] || 'Aktif').toLowerCase();
       if (stAktif !== 'aktif') continue;
-      var nama = sHm.map.namaLengkap !== undefined ? String(sr[sHm.map.namaLengkap] || sid).trim() : sid;
-      var gender = sHm.map.gender !== undefined ? String(sr[sHm.map.gender] || 'L').trim().toUpperCase() : 'L';
+      var nama = colNama >= 0 ? (cleanSheetText_(sr[colNama]) || sid) : sid;
+      var gender = colGender >= 0 ? cleanSheetText_(sr[colGender]).toUpperCase() : 'L';
       var provInfo = resolveProvinceCodeAndName_(provMap[sid] || '', kodeWilMap[sid] || '');
+      var kelList = kelompoksByDai[sid] || [];
       activeDaiList.push({
         id: sid,
         nama: nama,
         gender: gender === 'P' ? 'P' : 'L',
-        kelompok: kelompokByDai[sid] || '',
+        kelompok: kelList[0] || '',
+        kelompoks: kelList,
         unit: unitMap[sid] || '',
         provCode: provInfo.code,
         provName: provInfo.name,
-        wa: colWa >= 0 ? normalizeKinerjaWaDigits_(sr[colWa]) : '',
-        email: colEmail >= 0 ? String(sr[colEmail] || '').trim() : ''
+        wa: colWa >= 0 ? normalizeKinerjaWaDigits_(cleanSheetText_(sr[colWa])) : '',
+        email: colEmail >= 0 ? cleanSheetText_(sr[colEmail]) : ''
       });
     }
   }
@@ -17284,40 +18072,72 @@ function collectKinerjaReminderContext_(payload) {
     return a.nama.localeCompare(b.nama, 'id', { sensitivity: 'base' });
   });
 
-  // 2. Cek siapa yang sudah kirim laporan di bulan target
-  var submittedSet = {};
+  // 2. Cek laporan terakhir yang dikirim per Dai di bulan target (tahan Date object, apostrof, & variasi format bulan)
+  var latestReportByDai = {};
   if (lapSh && lapSh.getLastRow() >= 2) {
-    var lRows = lapSh.getDataRange().getValues();
     var lHm = getHeaderMap_(lapSh);
-    var colId = lHm.map.id_pengguna !== undefined ? lHm.map.id_pengguna : (lHm.map.dai_id !== undefined ? lHm.map.dai_id : -1);
-    var colBln = lHm.map.bulan_laporan !== undefined ? lHm.map.bulan_laporan : -1;
-    if (colId >= 0 && colBln >= 0) {
-      for (var li = 1; li < lRows.length; li++) {
-        if (normalizeBulanCompare_(lRows[li][colBln]) === bulanKey) {
-          var lid = String(lRows[li][colId] || '').trim().toUpperCase();
-          if (lid) submittedSet[lid] = true;
+    var lRange = lapSh.getRange(2, 1, lapSh.getLastRow() - 1, lHm.headers.length);
+    var lDisp = lRange.getDisplayValues();
+    var lRaw = lRange.getValues();
+    var colId = colIdx_(lHm, 'id_pengguna', ['dai_id', 'id_dai', 'ID_Dai']);
+    var colBln = colIdx_(lHm, 'bulan_laporan', ['bulan', 'Bulan_Laporan']);
+    var colLapId = colIdx_(lHm, 'id_laporan', ['id', 'ID_Laporan']);
+    var colKodeLap = colIdx_(lHm, 'kode_laporan', ['Kode_Laporan']);
+    var colLapTs = colIdx_(lHm, 'timestamp', ['Timestamp', 'updated_at', 'created_at']);
+    if (colId >= 0 && (colBln >= 0 || colKodeLap >= 0 || colLapId >= 0)) {
+      for (var li = 0; li < lDisp.length; li++) {
+        var dBln = colBln >= 0 ? lDisp[li][colBln] : '';
+        var rBln = colBln >= 0 ? lRaw[li][colBln] : '';
+        var fbLap = (colKodeLap >= 0 ? lDisp[li][colKodeLap] : '') || (colLapId >= 0 ? lDisp[li][colLapId] : '');
+        if (normalizeBulanCompare_(dBln, rBln, fbLap, ssTz) !== bulanKey) continue;
+        var lid = cleanSheetText_(lDisp[li][colId]).toUpperCase();
+        if (!lid) continue;
+        var idLapVal = colLapId >= 0 ? cleanSheetText_(lDisp[li][colLapId]) : '';
+        var tsMs = colLapTs >= 0 ? parseIndoTimestampMsGas_(lDisp[li][colLapTs], lRaw[li][colLapTs]) : 0;
+        var prevRep = latestReportByDai[lid];
+        if (!prevRep || tsMs > prevRep.tsMs || (tsMs === prevRep.tsMs && li >= prevRep.rowIdx)) {
+          latestReportByDai[lid] = {
+            idLaporan: idLapVal,
+            tsMs: tsMs,
+            rowIdx: li
+          };
         }
       }
     }
   }
 
-  // 3. Cek status verifikasi terakhir + catatan revisi per dai di bulan target
-  var latestVerStatus = {};
-  var latestVerNote = {};
+  // 3. Cek seluruh riwayat verifikasi per Dai di bulan target (dipasangkan dengan id_laporan terakhir agar revisi -02/-03 otomatis berstatus Menunggu Verifikasi)
+  var verifListByDai = {};
   if (verSh && verSh.getLastRow() >= 2) {
-    var vRows = verSh.getDataRange().getValues();
     var vHm = getHeaderMap_(verSh);
-    var colNote = vHm.map.catatan !== undefined ? vHm.map.catatan : (vHm.map.keterangan !== undefined ? vHm.map.keterangan : -1);
-    if (vHm.map.id_dai !== undefined && vHm.map.bulan_laporan !== undefined && vHm.map.status !== undefined) {
-      for (var vi = 1; vi < vRows.length; vi++) {
-        if (normalizeBulanCompare_(vRows[vi][vHm.map.bulan_laporan]) === bulanKey) {
-          var vid = String(vRows[vi][vHm.map.id_dai] || '').trim().toUpperCase();
-          var vst = String(vRows[vi][vHm.map.status] || '').trim();
-          if (vid && vst) {
-            latestVerStatus[vid] = vst;
-            latestVerNote[vid] = colNote >= 0 ? String(vRows[vi][colNote] || '').trim() : '';
-          }
-        }
+    var vRange = verSh.getRange(2, 1, verSh.getLastRow() - 1, vHm.headers.length);
+    var vDisp = vRange.getDisplayValues();
+    var vRaw = vRange.getValues();
+    var colVId = colIdx_(vHm, 'id_dai', ['dai_id', 'id_pengguna', 'ID_Dai']);
+    var colVBln = colIdx_(vHm, 'bulan_laporan', ['bulan', 'Bulan_Laporan']);
+    var colVLapId = colIdx_(vHm, 'id_laporan', ['ID_Laporan']);
+    var colVStatus = colIdx_(vHm, 'status', ['Status']);
+    var colVNote = colIdx_(vHm, 'catatan', ['keterangan', 'Catatan', 'Keterangan']);
+    var colVTs = colIdx_(vHm, 'timestamp', ['Timestamp', 'created_at']);
+    if (colVId >= 0 && colVStatus >= 0 && (colVBln >= 0 || colVLapId >= 0)) {
+      for (var vi = 0; vi < vDisp.length; vi++) {
+        var vdBln = colVBln >= 0 ? vDisp[vi][colVBln] : '';
+        var vrBln = colVBln >= 0 ? vRaw[vi][colVBln] : '';
+        var vLapId = colVLapId >= 0 ? cleanSheetText_(vDisp[vi][colVLapId]) : '';
+        if (normalizeBulanCompare_(vdBln, vrBln, vLapId, ssTz) !== bulanKey) continue;
+        var vid = cleanSheetText_(vDisp[vi][colVId]).toUpperCase();
+        var vst = cleanSheetText_(vDisp[vi][colVStatus]);
+        if (!vid || !vst) continue;
+        var vNote = colVNote >= 0 ? cleanSheetText_(vDisp[vi][colVNote]) : '';
+        var vTsMs = colVTs >= 0 ? parseIndoTimestampMsGas_(vDisp[vi][colVTs], vRaw[vi][colVTs]) : 0;
+        if (!verifListByDai[vid]) verifListByDai[vid] = [];
+        verifListByDai[vid].push({
+          idLaporan: vLapId,
+          status: vst,
+          catatan: vNote,
+          tsMs: vTsMs,
+          rowIdx: vi
+        });
       }
     }
   }
@@ -17346,19 +18166,39 @@ function collectKinerjaReminderContext_(payload) {
     link_aplikasi: appLink
   };
 
-  // Klasifikasi global 4 status per Dai
+  // Klasifikasi global 4 status per Dai — sinkron 100% dengan logika Verifikasi Laporan (resolveDaiMonthVerificationStatus)
   var classifiedDai = activeDaiList.map(function(d) {
-    var vSt = String(latestVerStatus[d.id] || '').toLowerCase();
+    var rep = latestReportByDai[d.id] || null;
+    if (!rep) {
+      return Object.assign({}, d, {
+        bucket: 'belum',
+        verStatus: '',
+        verNote: ''
+      });
+    }
+    var vList = (verifListByDai[d.id] || []).slice().sort(function(a, b) {
+      if (a.tsMs !== b.tsMs) return a.tsMs - b.tsMs;
+      return a.rowIdx - b.rowIdx;
+    });
+    var targetLapId = String(rep.idLaporan || '').trim().toUpperCase();
+    var matchedVerifs = targetLapId
+      ? vList.filter(function(v) {
+          return String(v.idLaporan || '').trim().toUpperCase() === targetLapId;
+        })
+      : vList;
+    var lastVer = matchedVerifs.length > 0 ? matchedVerifs[matchedVerifs.length - 1] : null;
+    var verStatus = lastVer ? lastVer.status : '';
+    var verNote = lastVer ? lastVer.catatan : '';
+    var vSt = String(verStatus || '').toLowerCase();
     var isRejected = vSt.indexOf('tolak') !== -1 || vSt.indexOf('revisi') !== -1;
     var isApproved = vSt.indexOf('terima') !== -1 || vSt.indexOf('setuju') !== -1 || vSt.indexOf('valid') !== -1 || vSt === 'ok';
-    var bucket = 'belum';
+    var bucket = 'menunggu';
     if (isRejected) bucket = 'ditolak';
-    else if (submittedSet[d.id] && isApproved) bucket = 'diterima';
-    else if (submittedSet[d.id]) bucket = 'menunggu';
+    else if (isApproved) bucket = 'diterima';
     return Object.assign({}, d, {
       bucket: bucket,
-      verStatus: latestVerStatus[d.id] || '',
-      verNote: latestVerNote[d.id] || ''
+      verStatus: verStatus,
+      verNote: verNote
     });
   });
 
@@ -17422,8 +18262,9 @@ function collectKinerjaReminderContext_(payload) {
     if (d.wa && d.wa.length >= 10) totalPersWa++;
     var isRej = d.bucket === 'ditolak';
     var stLabel = isRej ? 'Ditolak / Perlu Revisi' : (d.bucket === 'belum' ? 'Belum Masuk' : (d.bucket === 'menunggu' ? 'Menunggu Verifikasi' : 'Diterima'));
+    var formattedPersonalName = formatNotifNameWithUstaz_(d.nama, d.gender);
     var pVars = Object.assign({}, baseVars, {
-      nama_dai: d.nama,
+      nama_dai: formattedPersonalName,
       id_dai: d.id,
       kelompok: d.kelompok || '-',
       provinsi: d.provName,
@@ -17434,7 +18275,7 @@ function collectKinerjaReminderContext_(payload) {
     return {
       dai: d,
       idDai: d.id,
-      namaDai: d.nama,
+      namaDai: formattedPersonalName,
       email: d.email,
       wa: d.wa,
       provinsi: d.provName,
@@ -17452,7 +18293,16 @@ function collectKinerjaReminderContext_(payload) {
     var scoped = classifiedDai.filter(function(d) {
       if (grp.genderFilter === 'L' && d.gender !== 'L') return false;
       if (grp.genderFilter === 'P' && d.gender !== 'P') return false;
-      if (grp.kelompokFilter && d.kelompok.toLowerCase() !== grp.kelompokFilter.toLowerCase()) return false;
+      if (grp.kelompokFilter) {
+        var targetKel = String(grp.kelompokFilter || '').trim().toLowerCase();
+        var kList = Array.isArray(d.kelompoks) && d.kelompoks.length > 0
+          ? d.kelompoks
+          : (d.kelompok ? [d.kelompok] : []);
+        var inKel = kList.some(function(kName) {
+          return String(kName || '').trim().toLowerCase() === targetKel;
+        });
+        if (!inKel) return false;
+      }
       return true;
     });
 
@@ -19242,7 +20092,28 @@ function resolveMonitoringAccountByWa_(cleanWa, cfg, dpwList) {
 }
 
 function buildMonitoringPayload_(account, requestedBulan) {
-  var allUsers = mergeSdmAndPenempatan_({ lite: true });
+  var allUsers = mergeSdmAndPenempatan_({ lite: false });
+  var kelompokByDai = {};
+  try {
+    var kelRes = listKelompokDai_();
+    var kelItems = (kelRes && Array.isArray(kelRes.items)) ? kelRes.items : [];
+    kelItems.forEach(function(k) {
+      var kName = String((k && k.namaKelompok) || '').trim();
+      var members = (k && Array.isArray(k.memberIds)) ? k.memberIds : [];
+      if (!kName) return;
+      members.forEach(function(mid) {
+        var uidKey = String(mid || '').trim().toUpperCase();
+        if (uidKey) {
+          if (!kelompokByDai[uidKey]) {
+            kelompokByDai[uidKey] = kName;
+          } else if (kelompokByDai[uidKey].indexOf(kName) === -1) {
+            kelompokByDai[uidKey] = kelompokByDai[uidKey] + ', ' + kName;
+          }
+        }
+      });
+    });
+  } catch (eKelMon) {}
+
   var provKeySet = {};
   (account.provinsiList || []).forEach(function(p) {
     var k = normalizeProvinceKeyMon_(p);
@@ -19259,12 +20130,18 @@ function buildMonitoringPayload_(account, requestedBulan) {
     if (u) excludedIdSet[u] = true;
   });
 
+  var adminRolesSet = { super_admin: true, admin: true, admin_muslimah: true, admin_viewer: true };
   var allowedUsers = [];
   var allowedIdSet = {};
   for (var i = 0; i < allUsers.length; i++) {
     var u = allUsers[i];
     var uid = String(u.id || '').trim().toUpperCase();
     if (!uid || excludedIdSet[uid]) continue;
+    var uRole = String(u.role || '').trim().toLowerCase();
+    var uRolesArr = Array.isArray(u.roles) ? u.roles.map(function(r) { return String(r || '').trim().toLowerCase(); }) : [];
+    var isOnlyAdmin = adminRolesSet[uRole] && uRolesArr.indexOf('dai') === -1 && uRolesArr.indexOf('daiyah') === -1;
+    if (isOnlyAdmin && !extraIdSet[uid]) continue;
+
     var match = false;
     if (account.scopeMode === 'all') {
       match = true;
@@ -19291,6 +20168,7 @@ function buildMonitoringPayload_(account, requestedBulan) {
       namaLengkap: String(u.namaLengkap || ''),
       gender: String(u.gender || 'L'),
       statusKeaktifan: String(u.statusKeaktifan || 'Aktif'),
+      kelompok: String(kelompokByDai[uid] || ''),
       provinsiPenempatan: String(u.provinsiPenempatan || ''),
       kabupatenPenempatan: String(u.kabupatenPenempatan || ''),
       kecamatanPenempatan: String(u.kecamatanPenempatan || ''),
@@ -19544,9 +20422,9 @@ var INDO_BULAN_LIST_ARCHIVE_ = [
 ];
 
 function parseIndoBulanToYm_(raw) {
-  var s = String(raw || '').trim();
+  var s = cleanSheetText_(raw);
   if (!s) return '';
-  var mYm = s.match(/^(\d{4})[-\/](\d{1,2})$/);
+  var mYm = s.match(/^(\d{4})[-\/](\d{1,2})(?:[-\/]\d{1,2})?(?:\s|$)/);
   if (mYm) {
     var yr = Number(mYm[1]);
     var mo = Number(mYm[2]);
@@ -19554,20 +20432,28 @@ function parseIndoBulanToYm_(raw) {
       return String(yr) + '-' + (mo < 10 ? '0' + mo : String(mo));
     }
   }
+  var mMy = s.match(/^(\d{1,2})[-\/](\d{4})$/);
+  if (mMy) {
+    var moM = Number(mMy[1]);
+    var yrM = Number(mMy[2]);
+    if (yrM >= 2000 && yrM <= 2100 && moM >= 1 && moM <= 12) {
+      return String(yrM) + '-' + (moM < 10 ? '0' + moM : String(moM));
+    }
+  }
   var lower = s.toLowerCase();
   var monthNames = [
-    ['januari', 'jan'],
-    ['februari', 'feb', 'pebruari'],
-    ['maret', 'mar'],
+    ['januari', 'january', 'jan'],
+    ['februari', 'february', 'pebruari', 'feb'],
+    ['maret', 'march', 'mar'],
     ['april', 'apr'],
     ['mei', 'may'],
-    ['juni', 'jun'],
-    ['juli', 'jul'],
-    ['agustus', 'agu', 'agt', 'aug'],
-    ['september', 'sep', 'sept'],
-    ['oktober', 'okt', 'oct'],
-    ['november', 'nov', 'nop'],
-    ['desember', 'des', 'dec']
+    ['juni', 'june', 'jun'],
+    ['juli', 'july', 'jul'],
+    ['agustus', 'august', 'agu', 'agt', 'aug'],
+    ['september', 'sept', 'sep'],
+    ['oktober', 'october', 'okt', 'oct'],
+    ['november', 'nopember', 'nov', 'nop'],
+    ['desember', 'december', 'des', 'dec']
   ];
   var yearMatch = lower.match(/\b(20\d{2})\b/);
   if (!yearMatch) return '';
@@ -19997,6 +20883,13 @@ function doPost(e) {
   // Penjaga global Mode Pemeliharaan: non-Super Admin tidak dapat mengisi atau mengubah data apa pun saat pemeliharaan aktif
   var MAINTENANCE_READ_EXEMPT = {
     processLogin: true,
+    verifySuperAdminLoginOtp: true,
+    resendSuperAdminLoginOtp: true,
+    verifySuperAdminSession: true,
+    listSuperAdminSessions: true,
+    requestSuperAdminRevokeOtp: true,
+    confirmSuperAdminRevokeSession: true,
+    logoutSuperAdminSession: true,
     getMaintenanceConfig: true,
     saveMaintenanceConfig: true,
     getUiExperienceConfig: true,
@@ -20180,6 +21073,13 @@ function doPost(e) {
   if (action === 'verifyPasswordToken') return jsonOut_(verifyPasswordToken_(pObj));
   if (action === 'sendDualNotification') return jsonOut_(sendDualNotification_(pObj));
   if (action === 'processLogin') return jsonOut_(processLogin_(pObj));
+  if (action === 'verifySuperAdminLoginOtp') return jsonOut_(verifySuperAdminLoginOtp_(pObj));
+  if (action === 'resendSuperAdminLoginOtp') return jsonOut_(resendSuperAdminLoginOtp_(pObj));
+  if (action === 'verifySuperAdminSession') return jsonOut_(verifySuperAdminSession_(pObj));
+  if (action === 'listSuperAdminSessions') return jsonOut_(listSuperAdminSessions_(pObj));
+  if (action === 'requestSuperAdminRevokeOtp') return jsonOut_(requestSuperAdminRevokeOtp_(pObj));
+  if (action === 'confirmSuperAdminRevokeSession') return jsonOut_(confirmSuperAdminRevokeSession_(pObj));
+  if (action === 'logoutSuperAdminSession') return jsonOut_(logoutSuperAdminSession_(pObj));
   if (action === 'saveProfile') return finishWrite_(saveProfile_(pObj));
   if (action === 'batchImportProfiles') return jsonOut_(batchImportProfiles_(pObj));
   if (action === 'batchUpdateBerkahMobile') return jsonOut_(batchUpdateBerkahMobile_(pObj));

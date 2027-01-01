@@ -15,6 +15,7 @@ import type {
   AppPushPopupConfig,
   AuthRole,
   BackendConfig,
+  ClientDeviceInfo,
   ContactPerson,
   DocumentCategoryItem,
   DocumentItem,
@@ -51,6 +52,7 @@ import type {
   RollbackBatchItem,
   RollbackResult,
   SapadaiStateSnapshot,
+  SuperAdminSessionItem,
   UiExperienceConfig,
   UserAccount,
   UserPushNotificationItem,
@@ -216,6 +218,13 @@ const MAINTENANCE_CONFIG_CACHE_KEY = 'sapadai_maintenance_config_v1';
 
 const MAINTENANCE_CLIENT_READ_EXEMPT = new Set<string>([
   'processLogin',
+  'verifySuperAdminLoginOtp',
+  'resendSuperAdminLoginOtp',
+  'verifySuperAdminSession',
+  'listSuperAdminSessions',
+  'requestSuperAdminRevokeOtp',
+  'confirmSuperAdminRevokeSession',
+  'logoutSuperAdminSession',
   'getMaintenanceConfig',
   'saveMaintenanceConfig',
   'getUiExperienceConfig',
@@ -2914,8 +2923,102 @@ export const apiService = {
     return { snapshot: snap, ok: q.ok, error: q.error };
   },
 
+  collectClientDeviceInfo(): ClientDeviceInfo {
+    if (typeof navigator === 'undefined') {
+      return {
+        deviceName: 'Perangkat Tidak Dikenal',
+        deviceType: 'desktop',
+        os: 'Tidak diketahui',
+        browser: 'Browser',
+        platform: '',
+        screenSize: '',
+        isPwa: false,
+        userAgent: '',
+      };
+    }
+    const ua = String(navigator.userAgent || '');
+    const uaLower = ua.toLowerCase();
+    let os = 'Sistem Lainnya';
+    if (/android/i.test(ua)) {
+      const m = ua.match(/Android\s+([0-9.]+)/i);
+      os = m ? `Android ${m[1]}` : 'Android';
+    } else if (/iphone|ipad|ipod/i.test(ua)) {
+      const m = ua.match(/OS\s+([0-9_]+)/i);
+      os = /ipad/i.test(ua)
+        ? `iPadOS${m ? ` ${m[1].replace(/_/g, '.')}` : ''}`
+        : `iOS${m ? ` ${m[1].replace(/_/g, '.')}` : ''}`;
+    } else if (/windows nt 10/i.test(ua)) {
+      os = 'Windows 10/11';
+    } else if (/windows/i.test(ua)) {
+      os = 'Windows';
+    } else if (/mac os x|macintosh/i.test(ua)) {
+      os = 'macOS';
+    } else if (/cros/i.test(ua)) {
+      os = 'ChromeOS';
+    } else if (/linux/i.test(ua)) {
+      os = 'Linux';
+    }
+
+    let browser = 'Browser';
+    if (/samsungbrowser/i.test(ua)) browser = 'Samsung Internet';
+    else if (/edg\//i.test(ua) || /edga\//i.test(ua) || /edgios\//i.test(ua)) browser = 'Microsoft Edge';
+    else if (/opr\//i.test(ua) || /opera/i.test(ua)) browser = 'Opera';
+    else if (/firefox|fxios/i.test(ua)) browser = 'Firefox';
+    else if (/crios/i.test(ua) || (/chrome/i.test(ua) && !/edg/i.test(ua))) browser = 'Google Chrome';
+    else if (/safari/i.test(ua) && !/chrome|crios|android/i.test(ua)) browser = 'Safari';
+
+    let deviceType: 'mobile' | 'tablet' | 'desktop' = 'desktop';
+    if (/ipad|tablet|playbook|silk/i.test(ua) || (/android/i.test(ua) && !/mobile/i.test(ua))) {
+      deviceType = 'tablet';
+    } else if (/iphone|ipod|android.*mobile|windows phone|blackberry|mobile/i.test(uaLower)) {
+      deviceType = 'mobile';
+    }
+
+    let modelLabel = '';
+    if (/iphone/i.test(ua)) {
+      modelLabel = 'iPhone';
+    } else if (/ipad/i.test(ua)) {
+      modelLabel = 'iPad';
+    } else if (/android/i.test(ua)) {
+      const m = ua.match(/Android[^;]*;\s*([^;)]+)/i);
+      const rawModel = m && m[1] ? m[1].replace(/\s*Build\/.*/i, '').trim() : '';
+      if (rawModel && rawModel.toUpperCase() !== 'K' && rawModel.length >= 2 && rawModel.length <= 40) {
+        modelLabel = rawModel;
+      } else {
+        modelLabel = deviceType === 'tablet' ? 'Tablet Android' : 'HP Android';
+      }
+    }
+
+    const isPwa = Boolean(
+      typeof window !== 'undefined' &&
+        (window.matchMedia?.('(display-mode: standalone)')?.matches ||
+          (navigator as Navigator & { standalone?: boolean }).standalone === true)
+    );
+    const screenSize =
+      typeof window !== 'undefined' && window.screen
+        ? `${window.screen.width}x${window.screen.height}`
+        : '';
+    const platform = String(navigator.platform || '');
+    const kindPrefix =
+      modelLabel ||
+      (deviceType === 'mobile' ? 'HP' : deviceType === 'tablet' ? 'Tablet' : 'Komputer / Laptop');
+    const deviceName = `${kindPrefix} · ${browser} (${os})${isPwa ? ' [Aplikasi]' : ''}`;
+
+    return {
+      deviceName,
+      deviceType,
+      os,
+      browser,
+      platform,
+      screenSize,
+      isPwa,
+      userAgent: ua.slice(0, 260),
+    };
+  },
+
   /**
    * Login dengan metode Nomor WA atau Email (langsung melalui Sheet Akun di GAS).
+   * Khusus Super Admin, server akan selalu meminta verifikasi OTP WhatsApp 6 digit.
    */
   async loginWithCredentials(
     loginType: 'wa' | 'email',
@@ -2936,6 +3039,7 @@ export const apiService = {
     }
 
     try {
+      const deviceInfo = this.collectClientDeviceInfo();
       const res = await fetch(cfg.gasEndpointUrl.trim(), {
         method: 'POST',
         headers: { 'Content-Type': 'text/plain;charset=utf-8' },
@@ -2946,10 +3050,24 @@ export const apiService = {
             loginType,
             userInput: cleanId,
             password,
+            deviceInfo,
           },
         }),
       });
       const json = await res.json();
+      if (json?.ok && json?.requiresOtp && json?.challengeId) {
+        return {
+          ok: true,
+          requiresOtp: true,
+          challengeId: String(json.challengeId),
+          maskedWa: String(json.maskedWa || '62853••••0658'),
+          ttlSeconds: Number(json.ttlSeconds || 300),
+          expiresAtMs: Number(json.expiresAtMs || Date.now() + 300000),
+          deviceName: String(json.deviceName || deviceInfo.deviceName),
+          waSent: json.waSent !== false,
+          source: 'gas',
+        };
+      }
       if (json?.ok && json?.user) {
         const snap = this.loadLocalSnapshot();
         const serverUser = normalizeUserRolesList([json.user as UserAccount])[0];
@@ -2962,7 +3080,13 @@ export const apiService = {
           snap.users.push(serverUser);
         }
         this.saveLocalSnapshot(snap);
-        return { ok: true, user: serverUser, source: 'gas' };
+        return {
+          ok: true,
+          user: serverUser,
+          sessionToken: json.sessionToken ? String(json.sessionToken) : undefined,
+          sessionId: json.sessionId ? String(json.sessionId) : undefined,
+          source: 'gas',
+        };
       }
       if (json?.maintenanceConfig && typeof json.maintenanceConfig === 'object') {
         saveCachedMaintenanceConfigSafe(
@@ -2986,6 +3110,251 @@ export const apiService = {
         source: 'gas',
       };
     }
+  },
+
+  async verifySuperAdminLoginOtp(
+    challengeId: string,
+    otp: string
+  ): Promise<LoginAuthResponse> {
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: false, error: 'Layanan masuk belum aktif.', source: 'gas' };
+    }
+    try {
+      const deviceInfo = this.collectClientDeviceInfo();
+      const res = await fetch(cfg.gasEndpointUrl.trim(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'verifySuperAdminLoginOtp',
+          token: cfg.apiToken || undefined,
+          payload: {
+            challengeId: String(challengeId || '').trim(),
+            otp: String(otp || '').replace(/\D+/g, ''),
+            deviceInfo,
+          },
+        }),
+      });
+      const json = await res.json();
+      if (json?.ok && json?.user && json?.sessionToken) {
+        const snap = this.loadLocalSnapshot();
+        const serverUser = normalizeUserRolesList([json.user as UserAccount])[0];
+        const idx = snap.users.findIndex(
+          (u) => u.id.toUpperCase() === serverUser.id.toUpperCase()
+        );
+        if (idx >= 0) {
+          snap.users[idx] = { ...snap.users[idx], ...serverUser };
+        } else {
+          snap.users.push(serverUser);
+        }
+        this.saveLocalSnapshot(snap);
+        return {
+          ok: true,
+          user: serverUser,
+          sessionToken: String(json.sessionToken),
+          sessionId: String(json.sessionId || ''),
+          deviceName: String(json.deviceName || deviceInfo.deviceName),
+          source: 'gas',
+        };
+      }
+      return {
+        ok: false,
+        error: json?.error || 'Kode OTP tidak valid atau sudah kedaluwarsa.',
+        source: 'gas',
+      };
+    } catch {
+      return {
+        ok: false,
+        error: 'Koneksi sedang terputus. Coba verifikasi OTP kembali.',
+        source: 'gas',
+      };
+    }
+  },
+
+  async resendSuperAdminLoginOtp(challengeId: string): Promise<{
+    ok: boolean;
+    maskedWa?: string;
+    ttlSeconds?: number;
+    expiresAtMs?: number;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('resendSuperAdminLoginOtp', {
+      challengeId: String(challengeId || '').trim(),
+    });
+    if (!res.ok) {
+      return { ok: false, error: res.error || 'Gagal mengirim ulang OTP.' };
+    }
+    const d = res.data || {};
+    return {
+      ok: true,
+      maskedWa: d.maskedWa ? String(d.maskedWa) : undefined,
+      ttlSeconds: d.ttlSeconds ? Number(d.ttlSeconds) : 300,
+      expiresAtMs: d.expiresAtMs ? Number(d.expiresAtMs) : Date.now() + 300000,
+    };
+  },
+
+  async verifySuperAdminSession(sessionToken: string): Promise<{
+    ok: boolean;
+    revoked?: boolean;
+    sessionId?: string;
+    deviceName?: string;
+    error?: string;
+    networkError?: boolean;
+  }> {
+    const token = String(sessionToken || '').trim();
+    if (!token) {
+      return { ok: false, revoked: true, error: 'Token sesi Super Admin tidak ditemukan.' };
+    }
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return { ok: true };
+    }
+    try {
+      const res = await fetch(cfg.gasEndpointUrl.trim(), {
+        method: 'POST',
+        headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+        body: JSON.stringify({
+          action: 'verifySuperAdminSession',
+          token: cfg.apiToken || undefined,
+          payload: { sessionToken: token },
+        }),
+      });
+      const text = await res.text();
+      let json: Record<string, unknown> = {};
+      try {
+        json = JSON.parse(text);
+      } catch {
+        return { ok: true, networkError: true };
+      }
+      if (json.ok) {
+        return {
+          ok: true,
+          sessionId: json.sessionId ? String(json.sessionId) : undefined,
+          deviceName: json.deviceName ? String(json.deviceName) : undefined,
+        };
+      }
+      return {
+        ok: false,
+        revoked: Boolean(json.revoked),
+        error: json.error ? String(json.error) : 'Sesi Super Admin tidak berlaku lagi.',
+      };
+    } catch {
+      // Saat offline sementara, jangan tendang sesi aktif secara salah
+      return { ok: true, networkError: true };
+    }
+  },
+
+  async listSuperAdminSessions(sessionToken: string): Promise<{
+    ok: boolean;
+    sessions: SuperAdminSessionItem[];
+    activeCount: number;
+    totalCount: number;
+    otpWaMasked?: string;
+    revoked?: boolean;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('listSuperAdminSessions', {
+      sessionToken: String(sessionToken || '').trim(),
+    });
+    const d = res.data || {};
+    if (!res.ok) {
+      return {
+        ok: false,
+        sessions: [],
+        activeCount: 0,
+        totalCount: 0,
+        revoked: Boolean(d.revoked),
+        error: res.error || 'Gagal memuat daftar perangkat Super Admin.',
+      };
+    }
+    const rawList = Array.isArray(d.sessions) ? (d.sessions as SuperAdminSessionItem[]) : [];
+    return {
+      ok: true,
+      sessions: rawList,
+      activeCount: Number(d.activeCount ?? rawList.filter((s) => s.status === 'active').length),
+      totalCount: Number(d.totalCount ?? rawList.length),
+      otpWaMasked: d.otpWaMasked ? String(d.otpWaMasked) : '62853••••0658',
+    };
+  },
+
+  async requestSuperAdminRevokeOtp(
+    sessionToken: string,
+    params: { targetSessionId?: string; revokeAllOthers?: boolean }
+  ): Promise<{
+    ok: boolean;
+    challengeId?: string;
+    maskedWa?: string;
+    ttlSeconds?: number;
+    expiresAtMs?: number;
+    targetLabel?: string;
+    targetCount?: number;
+    revoked?: boolean;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('requestSuperAdminRevokeOtp', {
+      sessionToken: String(sessionToken || '').trim(),
+      targetSessionId: params.targetSessionId || '',
+      revokeAllOthers: Boolean(params.revokeAllOthers),
+    });
+    const d = res.data || {};
+    if (!res.ok) {
+      return {
+        ok: false,
+        revoked: Boolean(d.revoked),
+        error: res.error || 'Gagal mengirim OTP konfirmasi pengeluaran perangkat.',
+      };
+    }
+    return {
+      ok: true,
+      challengeId: d.challengeId ? String(d.challengeId) : undefined,
+      maskedWa: d.maskedWa ? String(d.maskedWa) : '62853••••0658',
+      ttlSeconds: Number(d.ttlSeconds || 300),
+      expiresAtMs: Number(d.expiresAtMs || Date.now() + 300000),
+      targetLabel: d.targetLabel ? String(d.targetLabel) : '',
+      targetCount: Number(d.targetCount || 1),
+    };
+  },
+
+  async confirmSuperAdminRevokeSession(
+    sessionToken: string,
+    challengeId: string,
+    otp: string
+  ): Promise<{
+    ok: boolean;
+    revokedCount?: number;
+    selfRevoked?: boolean;
+    sessions?: SuperAdminSessionItem[];
+    revoked?: boolean;
+    error?: string;
+  }> {
+    const res = await this.postToGasIfEnabled('confirmSuperAdminRevokeSession', {
+      sessionToken: String(sessionToken || '').trim(),
+      challengeId: String(challengeId || '').trim(),
+      otp: String(otp || '').replace(/\D+/g, ''),
+    });
+    const d = res.data || {};
+    if (!res.ok) {
+      return {
+        ok: false,
+        revoked: Boolean(d.revoked),
+        error: res.error || 'Kode OTP tidak sesuai atau gagal mengeluarkan perangkat.',
+      };
+    }
+    return {
+      ok: true,
+      revokedCount: Number(d.revokedCount || 0),
+      selfRevoked: Boolean(d.selfRevoked),
+      sessions: Array.isArray(d.sessions) ? (d.sessions as SuperAdminSessionItem[]) : undefined,
+    };
+  },
+
+  async logoutSuperAdminSession(sessionToken: string): Promise<{ ok: boolean }> {
+    const token = String(sessionToken || '').trim();
+    if (!token) return { ok: true };
+    const res = await this.postToGasIfEnabled('logoutSuperAdminSession', {
+      sessionToken: token,
+    });
+    return { ok: res.ok };
   },
 
   /**

@@ -165,7 +165,7 @@ export const WaGroupsManagerTab: React.FC<WaGroupsManagerTabProps> = ({
   const [addLongPauseSec, setAddLongPauseSec] = useState(30);
   const [addFallbackInvite, setAddFallbackInvite] = useState(true);
   const [addInviteMsg, setAddInviteMsg] = useState(
-    'Assalamualaikum Ustadz/Ustadzah {nama}, silakan bergabung ke grup WhatsApp *{nama_grup}* melalui tautan berikut:\n{link_grup}'
+    'Yth. {sapaan} {nama}, silakan bergabung ke grup WhatsApp *{nama_grup}* melalui tautan berikut:\n{link_grup}'
   );
 
   const { userByPhone, specialByPhone } = useMemo(
@@ -1614,7 +1614,7 @@ export const WaCreateGroupTab: React.FC<WaCreateGroupTabProps> = ({
   const [fallbackInvite, setFallbackInvite] = useState(true);
   const [autoMonitorAudit, setAutoMonitorAudit] = useState(true);
   const [inviteTemplate, setInviteTemplate] = useState(
-    'Assalamualaikum Ustadz/Ustadzah {nama}, silakan bergabung ke grup WhatsApp *{nama_grup}* melalui tautan berikut:\n{link_grup}'
+    'Yth. {sapaan} {nama}, silakan bergabung ke grup WhatsApp *{nama_grup}* melalui tautan berikut:\n{link_grup}'
   );
   const [creating, setCreating] = useState(false);
 

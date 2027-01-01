@@ -12,6 +12,7 @@ import {
   FileSpreadsheet,
   History,
   KeyRound,
+  MonitorSmartphone,
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
@@ -29,6 +30,7 @@ import {
 } from '../components/DataTableControls';
 import { SaveButton } from '../components/SaveButton';
 import { SmartLoader } from '../components/SmartLoader';
+import { SuperAdminSessionsPanel } from '../components/SuperAdminSessionsPanel';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { useKelompokFilter } from '../contexts/KelompokFilterContext';
 import { AccountManagementView } from './AccountProfileModule';
@@ -54,6 +56,9 @@ interface AccountAdminModuleProps {
   onSnapshotUpdated: (snapshot: SapadaiStateSnapshot) => void;
   onNotificationLogged?: (entry: NotificationLogEntry) => void;
   onNavigate?: (menu: MenuKey) => void;
+  superAdminSessionToken?: string;
+  superAdminSessionId?: string;
+  onForceSuperAdminLogout?: (reason?: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -140,10 +145,13 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
   onSnapshotUpdated,
   onNotificationLogged,
   onNavigate,
+  superAdminSessionToken,
+  superAdminSessionId,
+  onForceSuperAdminLogout,
   onToast,
 }) => {
   const { isKelompokFiltered } = useKelompokFilter();
-  const [viewMode, setViewMode] = useState<'directory' | 'history' | 'mine'>('directory');
+  const [viewMode, setViewMode] = useState<'directory' | 'history' | 'mine' | 'keamanan'>('directory');
   const [accountRows, setAccountRows] = useState<AccountCredentialRow[]>(() =>
     apiService.loadCachedAccounts()
   );
@@ -787,6 +795,20 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
                 Akun Saya
               </button>
             )}
+            {currentUser?.role === 'super_admin' && (
+              <button
+                type="button"
+                onClick={() => setViewMode('keamanan')}
+                className="inline-flex items-center gap-1 rounded-lg px-3 py-1.5 cursor-pointer transition-all"
+                style={{
+                  backgroundColor: viewMode === 'keamanan' ? 'var(--bg-surface)' : 'transparent',
+                  color: viewMode === 'keamanan' ? 'var(--accent-primary)' : 'var(--text-secondary)',
+                }}
+              >
+                <MonitorSmartphone className="h-3.5 w-3.5" />
+                <span>Perangkat Super Admin</span>
+              </button>
+            )}
           </div>
 
           {viewMode === 'history' && (
@@ -858,7 +880,14 @@ export const AccountAdminModule: React.FC<AccountAdminModuleProps> = ({
         </div>
       </div>
 
-      {viewMode === 'mine' && currentUser && gateway && onNotificationLogged && onNavigate ? (
+      {viewMode === 'keamanan' && currentUser?.role === 'super_admin' ? (
+        <SuperAdminSessionsPanel
+          sessionToken={superAdminSessionToken}
+          currentSessionId={superAdminSessionId}
+          onForceLocalLogout={(reason) => onForceSuperAdminLogout?.(reason)}
+          onToast={onToast}
+        />
+      ) : viewMode === 'mine' && currentUser && gateway && onNotificationLogged && onNavigate ? (
         <AccountManagementView
           currentUser={currentUser}
           gateway={gateway}

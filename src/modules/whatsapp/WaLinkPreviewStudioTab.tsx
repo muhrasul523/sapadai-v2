@@ -1138,7 +1138,7 @@ export const WaLinkPreviewStudioTab: React.FC<WaLinkPreviewStudioTabProps> = ({
                 </div>
 
                 <p className="text-xs leading-relaxed text-slate-600">
-                  Assalamualaikum warahmatullahi wabarakatuh, silakan lengkapi Laporan Kinerja Anda melalui tautan resmi di bawah ini:
+                  Yth. Ustaz Abdullah, silakan lengkapi Laporan Kinerja Anda melalui tautan resmi di bawah ini:
                 </p>
 
                 {lp.enabled && lp.enableEmail ? (

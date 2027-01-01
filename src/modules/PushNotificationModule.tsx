@@ -727,7 +727,7 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
     if (devStatusFilter === 'NOT_INSTALLED' || devStatusFilter === 'NOT_MOBILE_LOGIN') {
       setTitle('Ajakan Memasang Aplikasi Mobile SAPADAI');
       setBody(
-        'Assalamu’alaikum warahmatullahi wabarakatuh. Mohon berkenan memasang aplikasi SAPADAI di layar utama HP Anda dan mengaktifkan notifikasi agar informasi laporan & kafalah dapat diterima lebih cepat.'
+        'Mohon berkenan memasang aplikasi SAPADAI di layar utama HP Anda dan mengaktifkan notifikasi agar informasi laporan & kafalah dapat diterima lebih cepat.'
       );
     }
     setActiveTab('compose');

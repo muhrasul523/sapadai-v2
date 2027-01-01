@@ -915,7 +915,7 @@ export const MonitoringAdminModule: React.FC<MonitoringAdminModuleProps> = ({
                               onClick={() =>
                                 void copyText(
                                   `dpw_${row.provKey}`,
-                                  `Assalamualaikum ${row.namaKetua || 'Ketua DPW ' + row.master.provinsi},\nBerikut akses Portal Monitoring Kinerja & Kafalah Dai DPW ${row.master.provinsi}:\nLink: ${monitoringUrl}\nNomor WA Login: ${row.waKetua}\nKata Sandi: (gunakan kata sandi yang telah diberikan Admin Lajnah Dai)`,
+                                  `Yth. ${row.namaKetua ? (/^(ustaz|ustadz|ust\.|ketua)/i.test(row.namaKetua.trim()) ? row.namaKetua.trim() : (row.namaKetua.trim() === row.namaKetua.trim().toUpperCase() ? `USTAZ ${row.namaKetua.trim()}` : `Ustaz ${row.namaKetua.trim()}`)) : 'Ketua DPW ' + row.master.provinsi},\nBerikut akses Portal Monitoring Kinerja & Kafalah Dai DPW ${row.master.provinsi}:\nLink: ${monitoringUrl}\nNomor WA Login: ${row.waKetua}\nKata Sandi: (gunakan kata sandi yang telah diberikan Admin Lajnah Dai)`,
                                   `Info login DPW ${row.master.provinsi}`
                                 )
                               }
@@ -1036,7 +1036,7 @@ export const MonitoringAdminModule: React.FC<MonitoringAdminModuleProps> = ({
                           onClick={() =>
                             void copyText(
                               `acc_${acc.id}`,
-                              `Assalamualaikum ${acc.nama},\nBerikut akses Portal Monitoring SAPADAI:\nLink: ${monitoringUrl}\nNomor WA Login: ${acc.wa}\nKata Sandi: (gunakan kata sandi yang diberikan Admin Lajnah Dai)`,
+                              `Yth. ${/^(ustaz|ustadz|ust\.|ketua|admin)/i.test(acc.nama.trim()) ? acc.nama.trim() : (acc.nama.trim() === acc.nama.trim().toUpperCase() ? `USTAZ ${acc.nama.trim()}` : `Ustaz ${acc.nama.trim()}`)},\nBerikut akses Portal Monitoring SAPADAI:\nLink: ${monitoringUrl}\nNomor WA Login: ${acc.wa}\nKata Sandi: (gunakan kata sandi yang diberikan Admin Lajnah Dai)`,
                               `Info login ${acc.nama}`
                             )
                           }

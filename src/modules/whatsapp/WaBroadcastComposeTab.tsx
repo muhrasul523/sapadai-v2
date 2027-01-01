@@ -779,7 +779,7 @@ export const WaBroadcastComposeTab: React.FC<WaBroadcastComposeTabProps> = ({
                     next[idx] = e.target.value;
                     setMessageVariants(next);
                   }}
-                  placeholder="Assalamualaikum Ustadz {nama}, mohon berkenan mengisi laporan kinerja bulan ini..."
+                  placeholder="Yth. Ustaz {nama}, mohon berkenan mengisi laporan kinerja bulan ini..."
                   className="input-field text-xs leading-relaxed"
                 />
               </div>

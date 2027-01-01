@@ -7,6 +7,7 @@ import {
   EyeOff,
   KeyRound,
   MessageCircle,
+  MonitorSmartphone,
   Plus,
   RefreshCw,
   Shield,
@@ -29,6 +30,7 @@ import {
 } from '../components/DataTableControls';
 import { KelompokDaiModal } from '../components/KelompokDaiModal';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
+import { SuperAdminSessionsPanel } from '../components/SuperAdminSessionsPanel';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { WaNumberValidatorInline } from '../components/WaNumberValidatedField';
 import {
@@ -78,6 +80,9 @@ interface AdminAccessModuleProps {
   onSaveWaAdminPermissions?: (
     cfg: WaAdminPermissionConfig
   ) => Promise<{ ok: boolean; error?: string }>;
+  superAdminSessionToken?: string;
+  superAdminSessionId?: string;
+  onForceSuperAdminLogout?: (reason?: string) => void;
   onToast: (msg: string) => void;
 }
 
@@ -125,6 +130,9 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   onDeleteKelompok,
   waAdminPermissions,
   onSaveWaAdminPermissions,
+  superAdminSessionToken,
+  superAdminSessionId,
+  onForceSuperAdminLogout,
   onToast,
 }) => {
   const normalizedWaPerms = useMemo(
@@ -135,7 +143,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   const [waCustomFlags, setWaCustomFlags] = useState<WaAdminFeatureFlags>(
     () => normalizedWaPerms.defaultAdminPermissions
   );
-  const [activeTab, setActiveTab] = useState<'admins' | 'kelompok'>('admins');
+  const [activeTab, setActiveTab] = useState<'admins' | 'kelompok' | 'keamanan'>('admins');
   const [search, setSearch] = useState('');
   const [searchKelompok, setSearchKelompok] = useState('');
   const [filterGender, setFilterGender] = useState<'ALL' | 'L' | 'P' | 'PJ_TRANSFER' | 'ADMIN_VIEWER'>('ALL');
@@ -773,9 +781,28 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
           <UsersRound className="h-3.5 w-3.5" />
           <span>Kelompok Dai / PJ Dai ({formatNumberId(kelompokList.length)})</span>
         </button>
+        <button
+          type="button"
+          onClick={() => setActiveTab('keamanan')}
+          className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-xs font-bold cursor-pointer transition-colors"
+          style={{
+            backgroundColor: activeTab === 'keamanan' ? 'var(--accent-primary)' : 'transparent',
+            color: activeTab === 'keamanan' ? '#ffffff' : 'var(--text-secondary)',
+          }}
+        >
+          <MonitorSmartphone className="h-3.5 w-3.5" />
+          <span>Perangkat &amp; OTP Super Admin</span>
+        </button>
       </div>
 
-      {activeTab === 'admins' ? (
+      {activeTab === 'keamanan' ? (
+        <SuperAdminSessionsPanel
+          sessionToken={superAdminSessionToken}
+          currentSessionId={superAdminSessionId}
+          onForceLocalLogout={(reason) => onForceSuperAdminLogout?.(reason)}
+          onToast={onToast}
+        />
+      ) : activeTab === 'admins' ? (
         <>
           {/* Baris Filter Terpadu Daftar Admin */}
           <UnifiedFilterBar

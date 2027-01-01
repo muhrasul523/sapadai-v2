@@ -520,7 +520,7 @@ export const BackendConfigModule: React.FC<BackendConfigModuleProps> = ({
       recipientEmail: testEmailTarget.trim(),
       recipientWa: testWaTarget.trim(),
       subject: '[SAPADAI] Uji Koneksi Notifikasi Resmi',
-      bodyText: `Assalamu'alaikum warahmatullahi wabarakatuh.\n\nIni adalah pesan uji pengiriman nyata dari Portal SAPADAI (Lajnah Dai DPP Wahdah Islamiyah).\nWaktu uji: ${new Date().toLocaleString('id-ID')}.\nAlias Email: ${gateway.emailSenderAlias || DEFAULT_EMAIL_ALIAS}.`,
+      bodyText: `Ini adalah pesan uji pengiriman nyata dari Portal SAPADAI (Lajnah Dai DPP Wahdah Islamiyah).\nWaktu uji: ${new Date().toLocaleString('id-ID')}.\nAlias Email: ${gateway.emailSenderAlias || DEFAULT_EMAIL_ALIAS}.`,
       category: 'Uji Notifikasi',
       gateway,
       channelMode,

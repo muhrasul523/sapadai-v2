@@ -265,9 +265,52 @@ export interface MaintenanceConfig {
   updatedBy?: string;
 }
 
+export interface ClientDeviceInfo {
+  deviceName: string;
+  deviceType: 'mobile' | 'tablet' | 'desktop';
+  os: string;
+  browser: string;
+  platform: string;
+  screenSize: string;
+  isPwa: boolean;
+  userAgent: string;
+}
+
+export interface SuperAdminSessionItem {
+  sessionId: string;
+  userId: string;
+  namaLengkap: string;
+  deviceName: string;
+  deviceType: 'mobile' | 'tablet' | 'desktop';
+  os: string;
+  browser: string;
+  platform: string;
+  screenSize: string;
+  isPwa: boolean;
+  loginMethod: string;
+  loginIdentifier: string;
+  loginAt: string;
+  loginAtMs: number;
+  lastActiveAt: string;
+  lastActiveAtMs: number;
+  status: 'active' | 'revoked' | 'logged_out';
+  revokedAt?: string;
+  revokedReason?: string;
+  isCurrent?: boolean;
+}
+
 export interface LoginAuthResponse {
   ok: boolean;
   user?: UserAccount;
+  requiresOtp?: boolean;
+  challengeId?: string;
+  maskedWa?: string;
+  ttlSeconds?: number;
+  expiresAtMs?: number;
+  deviceName?: string;
+  waSent?: boolean;
+  sessionToken?: string;
+  sessionId?: string;
   error?: string;
   maintenanceBlocked?: boolean;
   maintenanceConfig?: MaintenanceConfig;
@@ -2320,6 +2363,7 @@ export interface MonitoringDaiUser {
   namaLengkap: string;
   gender: 'L' | 'P' | string;
   statusKeaktifan: string;
+  kelompok?: string;
   provinsiPenempatan: string;
   kabupatenPenempatan: string;
   kecamatanPenempatan?: string;

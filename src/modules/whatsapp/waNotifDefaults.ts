@@ -68,7 +68,7 @@ export const WA_NOTIF_EVENT_META: WaNotifEventMeta[] = [
       aksi: 'VERIFIKASI',
       bulan: 'November 2026',
       status: 'Disetujui (Level A)',
-      pelaku_nama: 'Ust. Ahmad Verifikator',
+      pelaku_nama: 'Ustaz Ahmad Verifikator',
       pelaku_role: 'Admin',
       catatan: 'Alhamdulillah capaian halaqah & karya unggulan lengkap.',
     },
@@ -231,7 +231,7 @@ export const WA_NOTIF_EVENT_META: WaNotifEventMeta[] = [
 
 export const WA_NOTIF_PLACEHOLDERS: WaNotifPlaceholderMeta[] = [
   // Identitas Dai
-  { token: '{nama_dai}', label: 'Nama Lengkap Dai', category: 'Identitas Dai', description: 'Nama lengkap Dai/Daiyah terkait aktivitas', sample: 'Ust. Abdullah Al-Makassari' },
+  { token: '{nama_dai}', label: 'Nama Lengkap Dai', category: 'Identitas Dai', description: 'Nama lengkap Dai/Daiyah terkait aktivitas (otomatis diawali Ustaz/USTAZ)', sample: 'Ustaz Abdullah Al-Makassari' },
   { token: '{id_dai}', label: 'ID Dai', category: 'Identitas Dai', description: 'Nomor induk/ID Dai di SAPADAI', sample: 'DUWD-2023-014' },
   { token: '{wa_dai}', label: 'Nomor WA Dai', category: 'Identitas Dai', description: 'Nomor WhatsApp terdaftar Dai (format 628...)', sample: '6281234567890' },
   { token: '{email_dai}', label: 'Email Dai', category: 'Identitas Dai', description: 'Alamat email terdaftar Dai', sample: 'abdullah@contoh.id' },
@@ -241,7 +241,7 @@ export const WA_NOTIF_PLACEHOLDERS: WaNotifPlaceholderMeta[] = [
   { token: '{alumni}', label: 'Almamater / Alumni', category: 'Identitas Dai', description: 'Almamater pendidikan Dai', sample: 'STIBA Makassar' },
   { token: '{tahun_diutus}', label: 'Tahun Diutus', category: 'Identitas Dai', description: 'Tahun mulai pengutusan Dai', sample: '2023' },
   { token: '{marhalah}', label: 'Marhalah Tarbiyah', category: 'Identitas Dai', description: 'Tingkat marhalah Dai', sample: 'Takwiniyah' },
-  { token: '{nama_pimpinan}', label: 'Nama Pimpinan Unit', category: 'Identitas Dai', description: 'Nama pimpinan di lokasi penempatan', sample: 'Ust. Muhammad Yusuf' },
+  { token: '{nama_pimpinan}', label: 'Nama Pimpinan Unit', category: 'Identitas Dai', description: 'Nama pimpinan di lokasi penempatan', sample: 'Ustaz Muhammad Yusuf' },
 
   // Wilayah & Penempatan
   { token: '{unit}', label: 'Unit Penempatan', category: 'Wilayah & Penempatan', description: 'DPD / DPW / Pondok / Unit tugas Dai', sample: 'DPD WI Gowa' },
@@ -251,7 +251,7 @@ export const WA_NOTIF_PLACEHOLDERS: WaNotifPlaceholderMeta[] = [
   { token: '{sk_penempatan}', label: 'Nomor SK Penempatan', category: 'Wilayah & Penempatan', description: 'Nomor SK penugasan/mutasi terbaru', sample: 'SK-DUWD/2026/045' },
 
   // Aktivitas & Pelaku
-  { token: '{pelaku_nama}', label: 'Nama Pelaku Aksi', category: 'Aktivitas & Pelaku', description: 'Nama pengguna/admin yang melakukan penginputan', sample: 'Ust. Abdullah Al-Makassari' },
+  { token: '{pelaku_nama}', label: 'Nama Pelaku Aksi', category: 'Aktivitas & Pelaku', description: 'Nama pengguna/admin yang melakukan penginputan', sample: 'Ustaz Abdullah Al-Makassari' },
   { token: '{pelaku_id}', label: 'ID Pelaku Aksi', category: 'Aktivitas & Pelaku', description: 'ID akun pelaku aksi', sample: 'DUWD-2023-014' },
   { token: '{pelaku_role}', label: 'Peran Pelaku', category: 'Aktivitas & Pelaku', description: 'Super Admin / Admin / Admin Muslimah / Dai / Daiyah', sample: 'Dai' },
   { token: '{menu}', label: 'Nama Menu / Modul', category: 'Aktivitas & Pelaku', description: 'Nama menu tempat penginputan terjadi', sample: 'Laporan Kinerja' },
@@ -292,12 +292,12 @@ export const WA_REMINDER_PLACEHOLDERS: WaNotifPlaceholderMeta[] = [
   { token: '{jml_belum}', label: 'Jumlah Belum Masuk', category: 'Rekap Grup', description: 'Jumlah Dai aktif yang belum mengirim laporan', sample: '20' },
   { token: '{jml_ditolak}', label: 'Jumlah Ditolak / Revisi', category: 'Rekap Grup', description: 'Jumlah laporan berstatus ditolak/perlu revisi', sample: '3' },
   { token: '{persen_sudah}', label: 'Persentase Kepatuhan (%)', category: 'Rekap Grup', description: 'Angka persentase sudah masuk tanpa simbol %', sample: '73' },
-  { token: '{rincian_semua}', label: 'Rincian Gabungan Semua Status (Per Provinsi)', category: 'Rekap Grup', description: '1 daftar per Provinsi (urut Kode Wilayah 11–96, Lainnya paling bawah) berisi ikon status (✅ 🟡 ⚠️ ⏳) & nama urut A-Z', sample: '📍 *Aceh (3)*\n1. ⚠️ ABDURROSYID\n2. ⏳ ARDIANSYAH\n3. ✅ ASNADI' },
-  { token: '{rincian_belum}', label: 'Rincian Belum Masuk (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai belum masuk dikelompokkan per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Sulawesi Selatan (2)*\n1. Ahmad\n2. Abdullah' },
-  { token: '{rincian_menunggu}', label: 'Rincian Menunggu Verifikasi (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai menunggu verifikasi per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Jawa Barat (1)*\n1. Fulan' },
-  { token: '{rincian_ditolak}', label: 'Rincian Ditolak / Revisi (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai ditolak/revisi per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Riau (1)*\n1. Fulan' },
-  { token: '{rincian_diterima}', label: 'Rincian Diterima (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai diterima per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Aceh (1)*\n1. Fulan' },
-  { token: '{nama_dai}', label: 'Nama Dai (Personal)', category: 'Personal (Email/App)', description: 'Nama lengkap Dai penerima pengingat personal', sample: 'Ust. Ahmad bin Muhammad' },
+  { token: '{rincian_semua}', label: 'Rincian Gabungan Semua Status (Per Provinsi)', category: 'Rekap Grup', description: '1 daftar per Provinsi (urut Kode Wilayah 11–96, Lainnya paling bawah) berisi ikon status (✅ 🟡 ⚠️ ⏳) & nama urut A-Z', sample: '📍 *Aceh (3)*\n⚠️ USTAZ ABDURROSYID\n⏳ USTAZ ARDIANSYAH\n✅ USTAZ ASNADI' },
+  { token: '{rincian_belum}', label: 'Rincian Belum Masuk (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai belum masuk dikelompokkan per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Sulawesi Selatan (2)*\n1. Ustaz Ahmad\n2. Ustaz Abdullah' },
+  { token: '{rincian_menunggu}', label: 'Rincian Menunggu Verifikasi (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai menunggu verifikasi per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Jawa Barat (1)*\n1. Ustaz Fulan' },
+  { token: '{rincian_ditolak}', label: 'Rincian Ditolak / Revisi (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai ditolak/revisi per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Riau (1)*\n1. Ustaz Fulan' },
+  { token: '{rincian_diterima}', label: 'Rincian Diterima (Per Provinsi)', category: 'Rekap Grup', description: 'Daftar Dai diterima per Provinsi (urut Kode Wilayah) & nama A-Z', sample: '📍 *Aceh (1)*\n1. Ustaz Fulan' },
+  { token: '{nama_dai}', label: 'Nama Dai (Personal)', category: 'Personal (Email/App)', description: 'Nama lengkap Dai penerima pengingat personal (otomatis diawali Ustaz/USTAZ)', sample: 'Ustaz Ahmad bin Muhammad' },
   { token: '{id_dai}', label: 'ID Dai (Personal)', category: 'Personal (Email/App)', description: 'ID Dai SAPADAI penerima pengingat personal', sample: 'SDI140420260101' },
   { token: '{status_laporan}', label: 'Status Laporan Dai', category: 'Personal (Email/App)', description: 'Status laporan Dai (Belum Masuk / Ditolak)', sample: 'Belum Masuk' },
   { token: '{catatan_tolak}', label: 'Catatan Revisi / Penolakan', category: 'Personal (Email/App)', description: 'Alasan penolakan dari verifikator jika status Ditolak', sample: 'Mohon lengkapi dokumentasi halaqah.' },
@@ -385,8 +385,7 @@ export const DEFAULT_PREOPEN_ARAHAN_UMUM =
   '*Lajnah Dai DPP WI*';
 
 export const DEFAULT_COUNTDOWN_OPEN_TEMPLATE =
-  '🟢 *[DIBUKA · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n' +
-  'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+  '🟢 *[DIBUKA · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n\n' +
   'Alhamdulillah, pengisian *Laporan Kinerja Dai* periode *{bulan}* telah resmi *DIBUKA* mulai hari ini tanggal {tgl_buka} pukul 00:00 WITA hingga tanggal {tgl_tutup} pukul 23:59:59 WITA.\n\n' +
   '⏳ Sisa waktu pengisian: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n\n' +
   'Silakan segera input laporan melalui portal SAPADAI:\n' +
@@ -394,8 +393,7 @@ export const DEFAULT_COUNTDOWN_OPEN_TEMPLATE =
   '_Jazakumullahu khairan · Lajnah Dai DPP WI_';
 
 export const DEFAULT_COUNTDOWN_REMINDER_TEMPLATE =
-  '⏰ *[PENGINGAT WAKTU · LAPORAN KINERJA {bulan_kapital}]*\n' +
-  'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+  '⏰ *[PENGINGAT WAKTU · LAPORAN KINERJA {bulan_kapital}]*\n\n' +
   'Mengingatkan kembali kepada seluruh Dai/Daiyah di *{nama_grup}* bahwa batas akhir pengisian *Laporan Kinerja* periode *{bulan}* tersisa:\n\n' +
   '⏳ *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n' +
   '_(Ditutup otomatis pada tanggal {tgl_tutup} pukul 23:59:59 WITA)_\n\n' +
@@ -404,8 +402,7 @@ export const DEFAULT_COUNTDOWN_REMINDER_TEMPLATE =
   '_Lajnah Dai DPP WI · {nama_aplikasi}_';
 
 export const DEFAULT_COUNTDOWN_CLOSE_TEMPLATE =
-  '🔒 *[DITUTUP · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n' +
-  'Assalamualaikum warahmatullahi wabarakatuh,\n\n' +
+  '🔒 *[DITUTUP · PENGISIAN LAPORAN KINERJA {bulan_kapital}]*\n\n' +
   'Waktu pengisian *Laporan Kinerja Dai* periode *{bulan}* telah resmi *DITUTUP* pada tanggal {tgl_tutup} pukul 23:59:59 WITA.\n\n' +
   'Jazakumullahu khairan kepada seluruh Dai/Daiyah yang telah menunaikan pelaporan tepat waktu. Semoga Allah memberkahi setiap amal dakwah kita.\n\n' +
   '_Lajnah Dai DPP WI · {nama_aplikasi}_';
@@ -414,7 +411,6 @@ export const DEFAULT_PERSONAL_SUBJECT =
   'Pengingat Laporan Kinerja {bulan} — Sisa {sisa_hari} Hari {sisa_jam} Jam ({status_laporan})';
 
 export const DEFAULT_PERSONAL_MESSAGE =
-  'Assalamualaikum warahmatullahi wabarakatuh,\n' +
   'Yth. *{nama_dai}* ({id_dai}),\n\n' +
   'Kami mengingatkan bahwa *Laporan Kinerja* Anda untuk periode *{bulan}* tercatat masih berstatus *{status_laporan}*.\n\n' +
   '⏳ Sisa waktu pengisian laporan: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n' +
@@ -425,7 +421,6 @@ export const DEFAULT_PERSONAL_MESSAGE =
   '_Lajnah Dai DPP WI · {nama_aplikasi}_';
 
 export const DEFAULT_PERSONAL_REJECTED_MESSAGE =
-  'Assalamualaikum warahmatullahi wabarakatuh,\n' +
   'Yth. *{nama_dai}* ({id_dai}),\n\n' +
   'Laporan Kinerja Anda untuk periode *{bulan}* berstatus *DITOLAK / PERLU REVISI*.\n' +
   '📝 Catatan Verifikator: _{catatan_tolak}_\n\n' +
@@ -438,7 +433,6 @@ export const DEFAULT_PERSONAL_REJECTED_MESSAGE =
 
 export const DEFAULT_REMINDER_TEMPLATE =
   '📊 *[UPDATE REKAP LAPORAN KINERJA · {bulan_kapital}]*\n' +
-  'Assalamualaikum warahmatullahi wabarakatuh,\n' +
   'Grup: *{nama_grup}* ({kelompok})\n' +
   'Update per: *{tanggal} · {jam} WITA*\n' +
   '⏳ Sisa waktu: *{sisa_hari} hari, {sisa_jam} jam, {sisa_menit} menit*\n\n' +
@@ -478,7 +472,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Ringkasan: {ringkasan}\n' +
       'Waktu: {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Data profil Anda pada *{nama_aplikasi}* telah berhasil diperbarui pada {waktu_wita}.\n' +
       'Ringkasan: {ringkasan}\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
@@ -494,7 +488,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Status: {status}\n' +
       'Waktu: {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Alhamdulillah, Laporan Kinerja bulan *{bulan}* Anda telah kami terima ({status}) pada {waktu_wita}.\n' +
       'Jazakumullahu khairan atas amanah dan kedisiplinannya.\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
@@ -511,7 +505,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Catatan: {catatan}\n' +
       'Waktu: {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Laporan Kinerja Anda periode *{bulan}* telah diverifikasi oleh *{pelaku_nama}*.\n' +
       'Status: *{status}*\n' +
       'Catatan: {catatan}\n\n' +
@@ -530,7 +524,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Waktu: {waktu_wita}\n' +
       'Mohon segera ditinjau di menu Perizinan.',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Pengajuan perizinan Anda ({ringkasan}) telah kami terima dan berstatus *{status}*.\n' +
       'Kami akan menginformasikan kembali setelah diputuskan oleh Admin Lajnah Dai.\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
@@ -547,7 +541,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Catatan: {catatan}\n' +
       'Waktu: {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Pengajuan perizinan Anda ({ringkasan}) telah diputuskan oleh Admin Lajnah Dai.\n' +
       'Keputusan: *{status}*\n' +
       'Catatan: {catatan}\n\n' +
@@ -564,7 +558,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Ringkasan: {ringkasan}\n' +
       'Waktu: {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Data SDM Anda pada *{nama_aplikasi}* telah diperbarui oleh {pelaku_nama}.\n' +
       'Ringkasan: {ringkasan}\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
@@ -580,7 +574,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Pelaku: {pelaku_nama}\n' +
       'Waktu: {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Data Penempatan / Mutasi Anda telah diperbarui:\n' +
       '- Unit: {unit}\n' +
       '- Wilayah: {kabupaten}, {provinsi}\n' +
@@ -597,7 +591,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Ringkasan: {ringkasan}\n' +
       'Oleh: {pelaku_nama} · {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Informasi Kafalah periode *{bulan}* Anda telah diperbarui ({ringkasan}).\n' +
       'Silakan periksa detailnya pada menu Kafalah di {link_aplikasi}\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
@@ -611,7 +605,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Ringkasan: {ringkasan}\n' +
       'Oleh: {pelaku_nama} · {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Data tanggungan kafalah Anda telah diperbarui ({ringkasan}).\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
   },
@@ -624,7 +618,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Detail: {ringkasan}\n' +
       'Waktu: {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Nomor WhatsApp akun *{nama_aplikasi}* Anda telah berhasil diperbarui ({ringkasan}) pada {waktu_wita}.\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
   },
@@ -637,7 +631,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Detail: {ringkasan}\n' +
       'Waktu: {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Kata sandi akun *{nama_aplikasi}* Anda telah berhasil diperbarui pada {waktu_wita}. Jika bukan Anda, segera hubungi Admin Lajnah Dai.\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
   },
@@ -650,7 +644,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Ringkasan: {ringkasan}\n' +
       'Oleh: {pelaku_nama} · {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Data akun *{nama_aplikasi}* Anda telah diperbarui oleh Admin ({ringkasan}).\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
   },
@@ -663,7 +657,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Oleh: {pelaku_nama} ({pelaku_role})\n' +
       'Waktu: {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Terdapat pembaruan dokumen: {ringkasan}.\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
   },
@@ -676,7 +670,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Ringkasan: {ringkasan}\n' +
       'Oleh: {pelaku_nama} · {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Informasi kelompok/pembinaan: {ringkasan}.\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
   },
@@ -689,7 +683,7 @@ export const DEFAULT_WA_NOTIF_EVENTS: Record<WaNotifEventKey, WaNotifEventConfig
       'Ringkasan: {ringkasan}\n' +
       'Oleh: {pelaku_nama} · {waktu_wita}',
     templateDai:
-      'Assalamualaikum *{nama_dai}*,\n\n' +
+      'Yth. *{nama_dai}*,\n\n' +
       'Pembaruan sistem {nama_aplikasi}: {ringkasan}.\n\n' +
       '_Admin Lajnah Dai · {nama_aplikasi}_',
   },
@@ -832,8 +826,8 @@ export function mergeClientWaNotifConfig(
         incoming?.enabledDaiApp !== undefined
           ? Boolean(incoming.enabledDaiApp)
           : defEv.enabledDaiApp !== false,
-      templateAdminGroup: incoming?.templateAdminGroup || defEv.templateAdminGroup,
-      templateDai: incoming?.templateDai || defEv.templateDai,
+      templateAdminGroup: stripAssalamGreeting(incoming?.templateAdminGroup || defEv.templateAdminGroup),
+      templateDai: stripAssalamGreeting(incoming?.templateDai || defEv.templateDai),
     };
   }
 
@@ -870,7 +864,7 @@ export function mergeClientWaNotifConfig(
     includeRejectedNames: rawRem?.includeRejectedNames !== false,
     groupByProvinceCode: rawRem?.groupByProvinceCode !== false,
     appShortLink: String(rawRem?.appShortLink || 'https://s.wahdah.or.id/sapadai').trim(),
-    template: (() => {
+    template: stripAssalamGreeting((() => {
       const incomingTpl = String(rawRem?.template || '');
       if (!incomingTpl.trim()) return DEFAULT_REMINDER_TEMPLATE;
       if (!incomingTpl.includes('{rincian_semua}')) {
@@ -883,7 +877,7 @@ export function mergeClientWaNotifConfig(
         }
       }
       return incomingTpl;
-    })(),
+    })()),
     preOpen: {
       enabled: rawPre?.enabled !== undefined ? Boolean(rawPre.enabled) : defPre.enabled,
       hoursBeforeOpen: Math.max(1, Math.min(48, Number(rawPre?.hoursBeforeOpen ?? defPre.hoursBeforeOpen) || 6)),
@@ -891,11 +885,11 @@ export function mergeClientWaNotifConfig(
       groupDelayMinutes: Math.max(0, Math.min(60, Number(rawPre?.groupDelayMinutes ?? defPre.groupDelayMinutes))),
       messageStepDelaySec: Math.max(2, Math.min(120, Number(rawPre?.messageStepDelaySec ?? defPre.messageStepDelaySec) || 8)),
       sendFormatLaporan: rawPre?.sendFormatLaporan !== false,
-      templateFormatLaporan: rawPre?.templateFormatLaporan || defPre.templateFormatLaporan,
+      templateFormatLaporan: stripAssalamGreeting(rawPre?.templateFormatLaporan || defPre.templateFormatLaporan),
       sendFormatPersetujuan: rawPre?.sendFormatPersetujuan !== false,
-      templateFormatPersetujuan: rawPre?.templateFormatPersetujuan || defPre.templateFormatPersetujuan,
+      templateFormatPersetujuan: stripAssalamGreeting(rawPre?.templateFormatPersetujuan || defPre.templateFormatPersetujuan),
       sendArahanUmum: rawPre?.sendArahanUmum !== false,
-      templateArahanUmum: rawPre?.templateArahanUmum || defPre.templateArahanUmum,
+      templateArahanUmum: stripAssalamGreeting(rawPre?.templateArahanUmum || defPre.templateArahanUmum),
     },
     countdown: {
       enabled: rawCd?.enabled !== undefined ? Boolean(rawCd.enabled) : defCd.enabled,
@@ -905,7 +899,7 @@ export function mergeClientWaNotifConfig(
       closeTime: String(rawCd?.closeTime || defCd.closeTime).trim(),
       groupDelayMinutes: Math.max(0, Math.min(60, Number(rawCd?.groupDelayMinutes ?? defCd.groupDelayMinutes))),
       enableOpenNotif: rawCd?.enableOpenNotif !== false,
-      templateOpen: rawCd?.templateOpen || defCd.templateOpen,
+      templateOpen: stripAssalamGreeting(rawCd?.templateOpen || defCd.templateOpen),
       enableDailyCountdown: rawCd?.enableDailyCountdown !== false,
       dailySendHours:
         Array.isArray(rawCd?.dailySendHours) && rawCd.dailySendHours.length > 0
@@ -917,9 +911,9 @@ export function mergeClientWaNotifConfig(
         Array.isArray(rawCd?.lastDaySendHours) && rawCd.lastDaySendHours.length > 0
           ? rawCd.lastDaySendHours
           : defCd.lastDaySendHours,
-      templateCountdown: rawCd?.templateCountdown || defCd.templateCountdown,
+      templateCountdown: stripAssalamGreeting(rawCd?.templateCountdown || defCd.templateCountdown),
       enableCloseNotif: rawCd?.enableCloseNotif !== false,
-      templateClose: rawCd?.templateClose || defCd.templateClose,
+      templateClose: stripAssalamGreeting(rawCd?.templateClose || defCd.templateClose),
     },
     personal: {
       enabled: rawPer?.enabled !== undefined ? Boolean(rawPer.enabled) : defPer.enabled,
@@ -930,8 +924,8 @@ export function mergeClientWaNotifConfig(
       followCountdownSchedule: rawPer?.followCountdownSchedule !== false,
       includeOpenNotif: rawPer?.includeOpenNotif !== false,
       subjectTemplate: rawPer?.subjectTemplate || defPer.subjectTemplate,
-      messageTemplate: rawPer?.messageTemplate || defPer.messageTemplate,
-      rejectedMessageTemplate: rawPer?.rejectedMessageTemplate || defPer.rejectedMessageTemplate,
+      messageTemplate: stripAssalamGreeting(rawPer?.messageTemplate || defPer.messageTemplate),
+      rejectedMessageTemplate: stripAssalamGreeting(rawPer?.rejectedMessageTemplate || defPer.rejectedMessageTemplate),
     },
     lastSentLog: rawRem?.lastSentLog || {},
   };
@@ -1024,12 +1018,65 @@ export function buildSampleNotifVars(eventKey: WaNotifEventKey): Record<string, 
   return vars;
 }
 
+export function formatNotifNameWithUstaz(
+  rawName: string,
+  gender?: string,
+  forceUpper?: boolean
+): string {
+  const name = String(rawName || '').trim();
+  if (!name || name === '-') return name || '-';
+  if (
+    /^(sistem|system|super\s*admin|admin(\s|$)|operator|otomatis|ketua\s+(dpw|dpd|lajnah)|sekretaris\s+(dpw|dpd|lajnah))/i.test(
+      name
+    )
+  ) {
+    return name;
+  }
+  const hasFemaleTitle = /^(ustadzah|ustazah|usth\.?)\s+/i.test(name);
+  const stripped = name.replace(/^(ustadzah|ustazah|ustadz|ustaz|usth\.?|ust\.?)\s+/i, '').trim();
+  if (!stripped) return name;
+  const gStr = String(gender || '').trim().toUpperCase();
+  const isFemale =
+    hasFemaleTitle ||
+    gStr === 'P' ||
+    gStr === 'DAIYAH' ||
+    gStr === 'PEREMPUAN' ||
+    gStr === 'AKHWAT';
+  const lettersOnly = stripped.replace(/[^A-Za-z]/g, '');
+  const isAllCaps = Boolean(lettersOnly) && lettersOnly === lettersOnly.toUpperCase();
+  const useUpper = Boolean(forceUpper) || isAllCaps;
+  const title = isFemale ? (useUpper ? 'USTAZAH' : 'Ustazah') : useUpper ? 'USTAZ' : 'Ustaz';
+  return `${title} ${stripped}`;
+}
+
+export function stripAssalamGreeting(text: string): string {
+  const raw = String(text || '');
+  if (!raw) return raw;
+  const lines = raw.replace(/\r\n/g, '\n').split('\n');
+  const out: string[] = [];
+  const greetRe =
+    /^\s*assalamu['’`]?alaikum(?:\s+warahmatullahi(?:\s+wabarakatuh)?)?[\s,.:!–-]*\s*/i;
+  for (const ln of lines) {
+    if (greetRe.test(ln)) {
+      const rest = ln.replace(greetRe, '').trim();
+      if (!rest) continue;
+      out.push(/^yth\./i.test(rest) ? rest : `Yth. ${rest}`);
+    } else {
+      out.push(ln);
+    }
+  }
+  return out.join('\n').replace(/^\n+/, '').replace(/\n{3,}/g, '\n\n');
+}
+
 export function interpolateClientNotifTemplate(
   template: string,
   vars: Record<string, string | number>
 ): string {
-  return String(template || '').replace(/\{([a-z0-9_]+)\}/gi, (_, key: string) => {
-    const k = key.toLowerCase();
-    return vars[k] !== undefined && vars[k] !== '' ? String(vars[k]) : `{${key}}`;
-  });
+  return stripAssalamGreeting(String(template || '')).replace(
+    /\{([a-z0-9_]+)\}/gi,
+    (_, key: string) => {
+      const k = key.toLowerCase();
+      return vars[k] !== undefined && vars[k] !== '' ? String(vars[k]) : `{${key}}`;
+    }
+  );
 }

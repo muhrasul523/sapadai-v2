@@ -371,7 +371,7 @@ export const WaAuditMatrixTab: React.FC<WaAuditMatrixTabProps> = ({
       maxDelaySec: 14,
       fallbackInvite: true,
       inviteMessageTemplate:
-        'Assalamualaikum Ustadz/Ustadzah {nama}, silakan bergabung ke grup WhatsApp *{nama_grup}* melalui tautan berikut:\n{link_grup}',
+        'Yth. {sapaan} {nama}, silakan bergabung ke grup WhatsApp *{nama_grup}* melalui tautan berikut:\n{link_grup}',
     });
     setSelectedMissingKeys(new Set());
   };
@@ -409,7 +409,7 @@ export const WaAuditMatrixTab: React.FC<WaAuditMatrixTabProps> = ({
     onStartInviteBroadcast({
       recipients,
       messageTemplate:
-        'Assalamualaikum warahmatullahi wabarakatuh Ustadz/Ustadzah {nama},\n\nMohon berkenan bergabung ke grup WhatsApp resmi *{nama_grup}* melalui tautan berikut:\n{link_grup}\n\nJazakumullahu khairan.',
+        'Yth. {sapaan} {nama},\n\nMohon berkenan bergabung ke grup WhatsApp resmi *{nama_grup}* melalui tautan berikut:\n{link_grup}\n\nJazakumullahu khairan.',
       batchSize: 6,
       minDelaySec: 5,
       maxDelaySec: 10,
