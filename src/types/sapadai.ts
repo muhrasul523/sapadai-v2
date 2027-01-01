@@ -725,7 +725,7 @@ export const VIEWER_CONFIGURABLE_MENUS: {
   },
   {
     key: 'rekap_dpw_dpd',
-    label: 'Rekap DPW & DPD',
+    label: 'DPW DPD',
     desc: 'Lihat rekapitulasi sebaran & kinerja per DPW/DPD',
   },
   {

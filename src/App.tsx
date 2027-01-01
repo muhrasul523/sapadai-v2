@@ -2987,6 +2987,11 @@ export default function App() {
             role={session.role}
             currentUser={currentUser}
             scopedUsers={scopedUsers}
+            allUsers={snapshot.users}
+            monitoringActor={monitoringActor}
+            onOpenMonitoringPortal={
+              session.role === 'super_admin' ? handleOpenMonitoringPortal : undefined
+            }
             kinerjaInit={kinerjaInit}
             reports={effectiveKinerjaReports}
             verifikasiList={effectiveKinerjaVerifikasi}
@@ -3060,7 +3065,7 @@ export default function App() {
               } else if (masterRes.master) {
                 setSnapshot((prev) => ({ ...prev, dpwDpdMaster: masterRes.master }));
               }
-              showToast('Data Rekap DPW & DPD berhasil diperbarui.');
+              showToast('Data DPW DPD berhasil diperbarui.');
             }}
             onToast={showToast}
           />

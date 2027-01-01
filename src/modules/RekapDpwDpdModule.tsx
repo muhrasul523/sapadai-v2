@@ -29,6 +29,7 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  ShieldCheck,
   TrendingDown,
   TrendingUp,
   UserCheck,
@@ -36,6 +37,7 @@ import {
   Wallet,
 } from 'lucide-react';
 import { AppModal } from '../components/AppModal';
+import { MonitoringAdminModule } from './MonitoringAdminModule';
 import {
   SortableHeader,
   TablePagination,
@@ -103,6 +105,10 @@ interface RekapDpwDpdModuleProps {
   disbursements: KafalahPenyaluranItem[];
   quotaCutiSemester: number;
   dpwDpdMaster?: DpwDpdMasterSyncData | null;
+  allUsers?: UserAccount[];
+  monitoringActor?: { actorId: string; actorName: string; actorRole: string };
+  onOpenMonitoringPortal?: () => void;
+  initialSection?: 'rekap' | 'monitoring';
   isLoading?: boolean;
   onRefresh?: () => Promise<void>;
   onSyncDpwDpdMaster?: (force?: boolean) => Promise<void>;
@@ -237,7 +243,12 @@ function DeltaBadge({
 
 export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
   role,
+  currentUser,
   scopedUsers,
+  allUsers,
+  monitoringActor,
+  onOpenMonitoringPortal,
+  initialSection = 'rekap',
   kinerjaInit,
   reports,
   verifikasiList,
@@ -256,6 +267,17 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
   onToast,
 }) => {
   const isSuperAdmin = role === 'super_admin';
+  const canAccessMonitoring = isSuperAdmin && Boolean(onOpenMonitoringPortal);
+  const [topSection, setTopSection] = useState<'rekap' | 'monitoring'>(
+    initialSection === 'monitoring' && canAccessMonitoring ? 'monitoring' : 'rekap'
+  );
+  useEffect(() => {
+    if (initialSection === 'monitoring' && canAccessMonitoring) {
+      setTopSection('monitoring');
+    } else if (initialSection === 'rekap') {
+      setTopSection('rekap');
+    }
+  }, [initialSection, canAccessMonitoring]);
   const terms = getGenderTerms(role);
 
   // Daftar bulan tersedia HANYA dari bulan yang benar-benar memiliki data laporan kinerja / kafalah / penyaluran
@@ -1284,6 +1306,55 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
 
   return (
     <div className="space-y-4 sm:space-y-5">
+      {canAccessMonitoring && (
+        <div className="surface-card p-1.5 inline-flex flex-wrap items-center gap-1.5">
+          <button
+            type="button"
+            onClick={() => setTopSection('rekap')}
+            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-all ${
+              topSection === 'rekap' ? 'shadow-sm' : 'hover:opacity-90'
+            }`}
+            style={{
+              backgroundColor: topSection === 'rekap' ? 'var(--accent-primary)' : 'transparent',
+              color: topSection === 'rekap' ? '#ffffff' : 'var(--text-secondary)',
+            }}
+          >
+            <Building2 className="h-3.5 w-3.5" />
+            <span>Rekap DPW &amp; DPD</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setTopSection('monitoring')}
+            className={`inline-flex items-center gap-2 rounded-xl px-3.5 py-2 text-xs font-bold transition-all ${
+              topSection === 'monitoring' ? 'shadow-sm' : 'hover:opacity-90'
+            }`}
+            style={{
+              backgroundColor: topSection === 'monitoring' ? 'var(--accent-primary)' : 'transparent',
+              color: topSection === 'monitoring' ? '#ffffff' : 'var(--text-secondary)',
+            }}
+          >
+            <ShieldCheck className="h-3.5 w-3.5" />
+            <span>Portal Monitoring</span>
+          </button>
+        </div>
+      )}
+
+      {canAccessMonitoring && topSection === 'monitoring' && onOpenMonitoringPortal ? (
+        <MonitoringAdminModule
+          users={allUsers || scopedUsers}
+          dpwDpdMaster={dpwDpdMaster}
+          actor={
+            monitoringActor || {
+              actorId: currentUser.id,
+              actorName: currentUser.namaLengkap,
+              actorRole: role,
+            }
+          }
+          onOpenMonitoringPortal={onOpenMonitoringPortal}
+          onToast={onToast}
+        />
+      ) : (
+        <>
       {/* Header */}
       <div className="surface-card p-4 sm:p-5 space-y-3">
         <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3">
@@ -1300,7 +1371,7 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <h1 className="text-base sm:text-lg font-extrabold tracking-tight" style={{ color: 'var(--text-primary)' }}>
-                  Rekap Wilayah DPW &amp; DPD
+                  DPW DPD
                 </h1>
                 <span
                   className="inline-flex items-center gap-1 rounded-lg px-2 py-0.5 text-[11px] font-bold"
@@ -3159,6 +3230,8 @@ export const RekapDpwDpdModule: React.FC<RekapDpwDpdModuleProps> = ({
           </div>
         </form>
       </AppModal>
+        </>
+      )}
     </div>
   );
 };

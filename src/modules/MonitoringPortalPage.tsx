@@ -81,6 +81,10 @@ import {
   normalizeKinerjaScoringConfig,
 } from '../utils/kinerjaScoring';
 import { toDriveImagePreviewUrl } from '../utils/kinerjaHelpers';
+import {
+  MonitoringAllDaiNumericTab,
+  MonitoringPerDaiTrendSection,
+} from './MonitoringAnalyticsTabs';
 
 interface MonitoringPortalPageProps {
   onExitToMain: () => void;
@@ -455,7 +459,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
     'ALL' | 'DITERIMA' | 'MENUNGGU' | 'DITOLAK' | 'BELUM'
   >('ALL');
   const [filterStatusAktif, setFilterStatusAktif] = useState<'ALL' | 'AKTIF' | 'NONAKTIF'>('AKTIF');
-  const [mainSectionMode, setMainSectionMode] = useState<'monthly' | 'trend'>('monthly');
+  const [mainSectionMode, setMainSectionMode] = useState<'monthly' | 'rincian_semua' | 'trend'>('monthly');
   const [regionalRangePreset, setRegionalRangePreset] = useState<PeriodRangePreset>('6m');
   const [regionalCustomStartYm, setRegionalCustomStartYm] = useState('');
   const [regionalCustomEndYm, setRegionalCustomEndYm] = useState('');
@@ -1271,7 +1275,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
   const { session, branding } = payload;
 
   return (
-    <div className="min-h-screen flex flex-col" style={{ backgroundColor: 'var(--bg-canvas)' }}>
+    <div className="min-h-screen flex flex-col overflow-x-hidden" style={{ backgroundColor: 'var(--bg-canvas)' }}>
       {/* Top Executive Header */}
       <header
         className="sticky top-0 z-30 border-b backdrop-blur-md"
@@ -1280,7 +1284,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
           borderColor: 'var(--border-subtle)',
         }}
       >
-        <div className="max-w-7xl mx-auto px-3 sm:px-5 py-3 flex flex-wrap items-center justify-between gap-3">
+        <div className="w-full max-w-full mx-auto px-3 sm:px-5 lg:px-6 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <div
               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border"
@@ -1352,7 +1356,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-5 py-5 space-y-4">
+      <main className="flex-1 w-full max-w-full mx-auto px-3 sm:px-5 lg:px-6 py-4 sm:py-5 space-y-4 min-w-0">
         {refreshError && (
           <div
             className="rounded-xl border px-3.5 py-2.5 flex items-center gap-2 text-xs font-semibold"
@@ -1425,8 +1429,8 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
           </div>
 
           {/* Search & Filters */}
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative flex-1 min-w-[200px] sm:w-64">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            <div className="relative flex-1 min-w-0 w-full sm:w-64 sm:min-w-[200px]">
               <Search
                 className="h-3.5 w-3.5 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
                 style={{ color: 'var(--text-muted)' }}
@@ -1504,7 +1508,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
               aria-label="Filter status keaktifan"
               value={filterStatusAktif}
               onChange={(e) => setFilterStatusAktif(e.target.value as 'ALL' | 'AKTIF' | 'NONAKTIF')}
-              className="h-9 rounded-xl border px-2.5 text-xs font-semibold cursor-pointer"
+              className="h-9 w-full sm:w-auto rounded-xl border px-2.5 text-xs font-semibold cursor-pointer"
               style={{
                 borderColor: 'var(--border-subtle)',
                 backgroundColor: 'var(--bg-surface)',
@@ -1519,30 +1523,30 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
         </div>
 
         {/* 4 KPI Summary Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-          <div className="surface-card p-4 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-              <span>{filterStatusAktif === 'AKTIF' ? 'Dai Aktif Dipantau' : 'Dai Dipantau'}</span>
-              <Users className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-2.5 sm:gap-3">
+          <div className="surface-card p-3 sm:p-4 space-y-1 min-w-0">
+            <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+              <span className="truncate">{filterStatusAktif === 'AKTIF' ? 'Dai Aktif Dipantau' : 'Dai Dipantau'}</span>
+              <Users className="h-4 w-4 shrink-0" style={{ color: 'var(--accent-primary)' }} />
             </div>
-            <div className="text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
+            <div className="text-xl sm:text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
               {formatNumberId(summary.totalDai)}
             </div>
-            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <p className="text-[10.5px] sm:text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
               {filterStatusAktif === 'AKTIF'
                 ? `Semua kelompok · total ${formatNumberId(scopeStatusCounts.total)} (${formatNumberId(scopeStatusCounts.lainnya)} nonaktif/cuti)`
                 : `${formatNumberId(summary.aktifCount)} aktif · ${formatNumberId(summary.totalDai - summary.aktifCount)} lainnya`}
             </p>
           </div>
 
-          <div className="surface-card p-4 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-              <span>Kepatuhan Lapor</span>
-              <UserCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+          <div className="surface-card p-3 sm:p-4 space-y-1 min-w-0">
+            <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+              <span className="truncate">Kepatuhan Lapor</span>
+              <UserCheck className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             </div>
-            <div className="text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
+            <div className="text-xl sm:text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
               {formatNumberId(summary.melaporCount)}
-              <span className="text-sm font-semibold ml-1" style={{ color: 'var(--text-muted)' }}>
+              <span className="text-xs sm:text-sm font-semibold ml-1" style={{ color: 'var(--text-muted)' }}>
                 / {formatNumberId(summary.totalDai)}
               </span>
             </div>
@@ -1554,28 +1558,28 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
             </p>
           </div>
 
-          <div className="surface-card p-4 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-              <span>Rata-rata Kinerja</span>
-              <Award className="h-4 w-4 text-amber-600 dark:text-amber-400" />
+          <div className="surface-card p-3 sm:p-4 space-y-1 min-w-0">
+            <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+              <span className="truncate">Rata-rata Kinerja</span>
+              <Award className="h-4 w-4 shrink-0 text-amber-600 dark:text-amber-400" />
             </div>
-            <div className="text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
+            <div className="text-xl sm:text-2xl font-black tabular-nums" style={{ color: 'var(--text-primary)' }}>
               {summary.nilaiCount > 0 ? formatScoreId(summary.avgNilai) : '-'}
             </div>
-            <p className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
+            <p className="text-[10.5px] sm:text-[11px] leading-snug" style={{ color: 'var(--text-muted)' }}>
               Dari {formatNumberId(summary.nilaiCount)} Dai dinilai bulan ini
             </p>
           </div>
 
-          <div className="surface-card p-4 space-y-1">
-            <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
-              <span>Total Kafalah</span>
-              <Banknote className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
+          <div className="surface-card p-3 sm:p-4 space-y-1 min-w-0">
+            <div className="flex items-center justify-between gap-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider" style={{ color: 'var(--text-muted)' }}>
+              <span className="truncate">Total Kafalah</span>
+              <Banknote className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
             </div>
-            <div className="text-xl sm:text-2xl font-black tabular-nums text-emerald-700 dark:text-emerald-400">
+            <div className="text-base sm:text-xl lg:text-2xl font-black tabular-nums text-emerald-700 dark:text-emerald-400 break-words">
               {formatRupiah(summary.totalKafalah)}
             </div>
-            <p className="text-[11px] tabular-nums leading-snug" style={{ color: 'var(--text-muted)' }}>
+            <p className="text-[10px] sm:text-[11px] tabular-nums leading-snug" style={{ color: 'var(--text-muted)' }}>
               Lajnah: {formatRupiah(summary.totalLajnah)} · Daerah/Lain: {formatRupiah(summary.totalTanggunganDaerah)}
             </p>
             <p className="text-[10px] tabular-nums leading-snug" style={{ color: 'var(--text-muted)' }}>
@@ -1587,10 +1591,10 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
           </div>
         </div>
 
-        {/* Mode Switcher: Bulan Aktif (Tabel Dai) vs Tren Multi-Bulan (Grafik & Tabel) */}
+        {/* Mode Switcher: Daftar Dai vs Rincian Keseluruhan Dai vs Tren Multi-Bulan (Wilayah & Per Dai) */}
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div
-            className="inline-flex items-center rounded-xl border p-1"
+            className="inline-flex flex-wrap items-center rounded-xl border p-1 gap-1 max-w-full"
             style={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)' }}
           >
             <button
@@ -1602,8 +1606,20 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                 color: mainSectionMode === 'monthly' ? '#ffffff' : 'var(--text-secondary)',
               }}
             >
-              <Table2 className="h-3.5 w-3.5" />
-              Daftar Dai ({formatYearMonthId(activeMonth)})
+              <Table2 className="h-3.5 w-3.5 shrink-0" />
+              <span>Daftar Dai ({formatYearMonthId(activeMonth)})</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setMainSectionMode('rincian_semua')}
+              className="inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer"
+              style={{
+                backgroundColor: mainSectionMode === 'rincian_semua' ? 'var(--accent-primary)' : 'transparent',
+                color: mainSectionMode === 'rincian_semua' ? '#ffffff' : 'var(--text-secondary)',
+              }}
+            >
+              <ListChecks className="h-3.5 w-3.5 shrink-0" />
+              <span>Rincian Keseluruhan Dai</span>
             </button>
             <button
               type="button"
@@ -1614,19 +1630,32 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                 color: mainSectionMode === 'trend' ? '#ffffff' : 'var(--text-secondary)',
               }}
             >
-              <TrendingUp className="h-3.5 w-3.5" />
-              Tren Multi-Bulan (Grafik &amp; Tabel)
+              <TrendingUp className="h-3.5 w-3.5 shrink-0" />
+              <span>Tren Multi-Bulan &amp; Per Dai</span>
             </button>
           </div>
           {historicalByDaiYm.size > 0 && (
             <span className="inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-[11px] font-bold text-indigo-700 dark:text-indigo-300 border-indigo-400/40 bg-indigo-500/10">
-              <Archive className="h-3.5 w-3.5" />
+              <Archive className="h-3.5 w-3.5 shrink-0" />
               Mencakup {formatNumberId(historicalByDaiYm.size)} data arsip historis
             </span>
           )}
         </div>
 
-        {/* Tren Multi-Bulan Wilayah (Grafik & Tabel) */}
+        {/* Tab Baru: Rincian Keseluruhan Dai (Semua Item Angka Kinerja + Nilai & Kafalah) */}
+        {mainSectionMode === 'rincian_semua' && (
+          <MonitoringAllDaiNumericTab
+            activeMonth={activeMonth}
+            filteredRows={filteredRows}
+            scopeLabel={session.jabatan}
+            onOpenDaiDetail={(id, tab) => {
+              setDetailDaiId(id);
+              setDetailTab(tab);
+            }}
+          />
+        )}
+
+        {/* Tren Multi-Bulan Wilayah & Per Dai (Grafik & Tabel) */}
         {mainSectionMode === 'trend' && (
           <div className="space-y-4">
             <PeriodRangeControlBar
@@ -1779,6 +1808,20 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
                 </div>
               </div>
             )}
+            {/* Matriks Tren Bulan ke Bulan Per Dai (Nilai & Kafalah Bersamaan + Indikator Angka) */}
+            <MonitoringPerDaiTrendSection
+              filteredRows={filteredRows}
+              selectedMonthsAsc={regionalSelectedMonthsAsc}
+              reportMaps={reportMaps}
+              historicalByDaiYm={historicalByDaiYm}
+              payload={payload}
+              scoringConfig={scoringConfig}
+              viewMode={regionalViewMode}
+              onOpenDaiDetail={(id, tab) => {
+                setDetailDaiId(id);
+                setDetailTab(tab);
+              }}
+            />
           </div>
         )}
 
@@ -2195,7 +2238,7 @@ export const MonitoringPortalPage: React.FC<MonitoringPortalPageProps> = ({ onEx
           onClose={() => setDetailDaiId(null)}
           title={selectedDetailRow.calc.namaDai}
           subtitle={`${selectedDetailRow.raw.id}${selectedDetailRow.raw.kelompok ? ` · ${selectedDetailRow.raw.kelompok}` : ''} · ${selectedDetailRow.calc.kabupatenPenempatan || selectedDetailRow.calc.provinsiPenempatan || '-'} · SK: ${selectedDetailRow.raw.skPenempatan || selectedDetailRow.raw.nomorSK || '-'} · ${formatYearMonthId(activeMonth)}`}
-          maxWidthClass="max-w-4xl"
+          maxWidthClass="max-w-5xl"
         >
           <div className="space-y-4 text-xs">
             {/* Quick Summary Strip (Ringkasan Kinerja & Kafalah tanpa faktor internal) */}

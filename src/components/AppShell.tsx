@@ -140,13 +140,6 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
     groupId: 'utama',
   },
   {
-    key: 'monitoring_admin',
-    label: 'Portal Monitoring',
-    icon: ShieldCheck,
-    roles: ['super_admin'],
-    groupId: 'utama',
-  },
-  {
     key: 'sdm',
     label: 'SDM',
     icon: Users,
@@ -262,7 +255,7 @@ export const SIDEBAR_NAV_ITEMS: NavItem[] = [
   },
   {
     key: 'rekap_dpw_dpd',
-    label: 'Rekap DPW & DPD',
+    label: 'DPW DPD',
     icon: Building2,
     roles: ['super_admin', 'admin', 'admin_muslimah'],
     groupId: 'kinerja_layanan',
