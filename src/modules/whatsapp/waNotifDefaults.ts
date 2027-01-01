@@ -872,14 +872,15 @@ export function mergeClientWaNotifConfig(
     appShortLink: String(rawRem?.appShortLink || 'https://s.wahdah.or.id/sapadai').trim(),
     template: (() => {
       const incomingTpl = String(rawRem?.template || '');
-      if (!incomingTpl) return DEFAULT_REMINDER_TEMPLATE;
-      if (
-        incomingTpl.startsWith('📊 *[UPDATE REKAP LAPORAN KINERJA · {bulan_kapital}]*') &&
-        !incomingTpl.includes('{rincian_semua}') &&
-        incomingTpl.includes('{rincian_belum}') &&
-        incomingTpl.includes('{rincian_diterima}')
-      ) {
-        return DEFAULT_REMINDER_TEMPLATE;
+      if (!incomingTpl.trim()) return DEFAULT_REMINDER_TEMPLATE;
+      if (!incomingTpl.includes('{rincian_semua}')) {
+        const isLegacyV1Split =
+          incomingTpl.includes('{daftar_sudah}') && incomingTpl.includes('{daftar_belum}');
+        const isLegacyV2Split =
+          incomingTpl.includes('{rincian_belum}') && incomingTpl.includes('{rincian_diterima}');
+        if (isLegacyV1Split || isLegacyV2Split) {
+          return DEFAULT_REMINDER_TEMPLATE;
+        }
       }
       return incomingTpl;
     })(),

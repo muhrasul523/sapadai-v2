@@ -15488,7 +15488,7 @@ function mergeWaNotifConfig_(raw) {
     includeRejectedNames: rawRem.includeRejectedNames !== undefined ? Boolean(rawRem.includeRejectedNames) : true,
     groupByProvinceCode: rawRem.groupByProvinceCode !== undefined ? Boolean(rawRem.groupByProvinceCode) : true,
     appShortLink: String(rawRem.appShortLink || defRem.appShortLink).trim(),
-    template: String(rawRem.template || defRem.template),
+    template: upgradeLegacySplitRecapTemplate_(rawRem.template, defRem.template),
     preOpen: {
       enabled: rPre.enabled !== undefined ? Boolean(rPre.enabled) : dPre.enabled,
       hoursBeforeOpen: Math.max(1, Math.min(48, Number(rPre.hoursBeforeOpen !== undefined ? rPre.hoursBeforeOpen : dPre.hoursBeforeOpen) || 6)),
@@ -16876,12 +16876,9 @@ function resolveProvinceCodeAndName_(provinsiRaw, kodeWilayahRaw) {
 
   // Pusat / DPP / Lainnya / kosong selalu digabung menjadi "Lainnya" dan diletakkan paling bawah (kode 999)
   if (
-    norm === 'pusat' ||
-    norm.indexOf('pusat ') === 0 ||
-    norm === 'kantor pusat' ||
+    norm.indexOf('pusat') !== -1 ||
     norm === 'dpp' ||
-    norm === 'dpp wi' ||
-    norm === 'dpp wahdah islamiyah' ||
+    /^dpp[\s\/\-]/.test(norm) ||
     norm === 'lainnya' ||
     norm === 'eksternal' ||
     norm === 'non provinsi' ||
@@ -16964,14 +16961,26 @@ function formatDaiListByProvince_(daiItems, groupByProvince, enabledFlag, emptyT
   }).join('\n\n');
 }
 
+function upgradeLegacySplitRecapTemplate_(rawTpl, defaultTpl) {
+  var tpl = String(rawTpl || '').trim();
+  if (!tpl) return String(defaultTpl || '');
+  if (tpl.indexOf('{rincian_semua}') !== -1) return String(rawTpl);
+  var isLegacyV1Split = tpl.indexOf('{daftar_sudah}') !== -1 && tpl.indexOf('{daftar_belum}') !== -1;
+  var isLegacyV2Split = tpl.indexOf('{rincian_belum}') !== -1 && tpl.indexOf('{rincian_diterima}') !== -1;
+  if (isLegacyV1Split || isLegacyV2Split) {
+    return String(defaultTpl || '');
+  }
+  return String(rawTpl);
+}
+
 function formatDaiUnifiedByProvince_(daiItems, groupByProvince, emptyText) {
   if (!Array.isArray(daiItems) || daiItems.length === 0) return emptyText;
   var sorted = daiItems.slice().sort(function(a, b) {
     return String(a.nama || '').localeCompare(String(b.nama || ''), 'id', { sensitivity: 'base' });
   });
   if (!groupByProvince) {
-    return sorted.map(function(d, idx) {
-      return (idx + 1) + '. ' + getDaiStatusIcon_(d.bucket) + ' ' + d.nama;
+    return sorted.map(function(d) {
+      return getDaiStatusIcon_(d.bucket) + ' ' + d.nama;
     }).join('\n');
   }
   var byProv = {};
@@ -16988,8 +16997,8 @@ function formatDaiUnifiedByProvince_(daiItems, groupByProvince, emptyText) {
     return a.name.localeCompare(b.name, 'id', { sensitivity: 'base' });
   });
   return groups.map(function(g) {
-    var lines = g.items.map(function(d, idx) {
-      return (idx + 1) + '. ' + getDaiStatusIcon_(d.bucket) + ' ' + d.nama;
+    var lines = g.items.map(function(d) {
+      return getDaiStatusIcon_(d.bucket) + ' ' + d.nama;
     }).join('\n');
     return '📍 *' + g.name + ' (' + g.items.length + ')*\n' + lines;
   }).join('\n\n');
@@ -17383,16 +17392,11 @@ function collectKinerjaReminderContext_(payload) {
       daftar_ditolak: rincianDitolak
     });
 
-    // Jika template tersimpan masih memakai template default versi terpisah sebelumnya, otomatis gunakan format gabungan
-    var activeRecapTpl = String(rem.template || '');
-    if (
-      activeRecapTpl.indexOf('📊 *[UPDATE REKAP LAPORAN KINERJA · {bulan_kapital}]*') === 0 &&
-      activeRecapTpl.indexOf('{rincian_semua}') === -1 &&
-      activeRecapTpl.indexOf('{rincian_belum}') !== -1 &&
-      activeRecapTpl.indexOf('{rincian_diterima}') !== -1
-    ) {
-      activeRecapTpl = getDefaultWaNotifConfig_().kinerjaReminder.template;
-    }
+    // Jika template tersimpan masih memakai template versi terpisah (v1 {daftar_sudah}/{daftar_belum} atau v2 {rincian_belum}/{rincian_diterima}), otomatis gunakan format gabungan per provinsi
+    var activeRecapTpl = upgradeLegacySplitRecapTemplate_(
+      rem.template,
+      getDefaultWaNotifConfig_().kinerjaReminder.template
+    );
 
     return {
       groupJid: grp.jid,
