@@ -365,11 +365,17 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
     kelId: '',
     kelurahan: '',
   });
+  const getTodayLocalIsoDate = (): string => {
+    const now = new Date();
+    const y = now.getFullYear();
+    const m = String(now.getMonth() + 1).padStart(2, '0');
+    const d = String(now.getDate()).padStart(2, '0');
+    return `${y}-${m}-${d}`;
+  };
+
   const [formSk, setFormSk] = useState('');
   const [skManuallyEdited, setSkManuallyEdited] = useState(false);
-  const [formTanggalMutasi, setFormTanggalMutasi] = useState(
-    new Date().toISOString().slice(0, 10)
-  );
+  const [formTanggalMutasi, setFormTanggalMutasi] = useState(() => getTodayLocalIsoDate());
   const [formRecordHistory, setFormRecordHistory] = useState(true);
   const [saveState, setSaveState] = useState<SaveVisualState>('idle');
   const [formError, setFormError] = useState('');
@@ -521,6 +527,20 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
     [allUsers]
   );
 
+  const buildLiveAutoSk = (unitName: string, wilayah: WilayahSelection): string => {
+    const unitKode = unitList.find((u) => u.unit === unitName)?.kode || '';
+    const ids = computePlacementIds(unitKode, unitName, wilayah);
+    const liveStatus = resolveLiveDpwDpdStatus(
+      unitName,
+      wilayah.provinsi,
+      wilayah.kabupaten,
+      ids.idWilayah
+    );
+    return generateAutoSkPenempatan(unitName, wilayah, {
+      isFormed: liveStatus ? liveStatus.isFormed : undefined,
+    });
+  };
+
   const loadUserIntoModal = (u: UserAccount) => {
     const allowedUnits = getUnitsForGender(u.gender, unitList);
     const defaultUnit = u.gender === 'P' ? 'MWD' : 'DPD';
@@ -565,9 +585,11 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
     setFormUnit(currentUnit);
     setFormWilayah(wilayah);
     const existingSk = u.skPenempatan || (u.nomorSK !== '-' ? u.nomorSK : '');
-    setFormSk(existingSk || generateAutoSkPenempatan(currentUnit, wilayah));
-    setSkManuallyEdited(Boolean(existingSk));
-    setFormTanggalMutasi(u.tanggalMutasi || new Date().toISOString().slice(0, 10));
+    setFormSk(existingSk || buildLiveAutoSk(currentUnit, wilayah));
+    // Mulai dalam mode sinkron otomatis: jika Unit atau Wilayah diubah, SK langsung menyesuaikan otomatis (kecuali user mengedit kolom SK secara manual)
+    setSkManuallyEdited(false);
+    // Tanggal mutasi selalu terisi otomatis sesuai tanggal hari ini (tetap bisa diubah manual)
+    setFormTanggalMutasi(getTodayLocalIsoDate());
     setFormRecordHistory(true);
     setFormError('');
     setSaveState('idle');
@@ -593,10 +615,10 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
     const prevMode = getUnitLocationMode(formUnit);
     const nextMode = getUnitLocationMode(nextUnit);
     setFormUnit(nextUnit);
-    // Jika tingkat wilayah sama (mis. DPD <-> Non DPD), pertahankan wilayah yang sudah dipilih agar admin tidak perlu memilih ulang
+    // Jika tingkat wilayah sama (mis. DPD <-> Non DPD atau DPW <-> Non DPW), pertahankan wilayah yang sudah dipilih
     if (prevMode === nextMode) {
       if (!skManuallyEdited) {
-        setFormSk(generateAutoSkPenempatan(nextUnit, formWilayah));
+        setFormSk(buildLiveAutoSk(nextUnit, formWilayah));
       }
       return;
     }
@@ -614,14 +636,14 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
     };
     setFormWilayah(cleared);
     if (!skManuallyEdited) {
-      setFormSk(generateAutoSkPenempatan(nextUnit, cleared));
+      setFormSk(buildLiveAutoSk(nextUnit, cleared));
     }
   };
 
   const handleWilayahChange = (nextWilayah: WilayahSelection) => {
     setFormWilayah(nextWilayah);
     if (!skManuallyEdited) {
-      setFormSk(generateAutoSkPenempatan(formUnit, nextWilayah));
+      setFormSk(buildLiveAutoSk(formUnit, nextWilayah));
     }
   };
 
@@ -643,7 +665,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
     }
 
     const finalSk =
-      formSk.trim() || generateAutoSkPenempatan(formUnit, formWilayah) || `${formUnit}`;
+      formSk.trim() || buildLiveAutoSk(formUnit, formWilayah) || `${formUnit}`;
 
     setSaveState('saving');
     try {
@@ -1211,7 +1233,18 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
         const finalIdPenempatan =
           ids.idPenempatan ||
           (unitKode && finalIdWilayah ? `${unitKode}.${finalIdWilayah}` : '');
-        const finalSk = rawSk || generateAutoSkPenempatan(resolvedUnit, wilayahSel) || resolvedUnit;
+        const liveImportStatus = resolveLiveDpwDpdStatus(
+          resolvedUnit,
+          wilayahSel.provinsi,
+          wilayahSel.kabupaten,
+          finalIdWilayah
+        );
+        const finalSk =
+          rawSk ||
+          generateAutoSkPenempatan(resolvedUnit, wilayahSel, {
+            isFormed: liveImportStatus ? liveImportStatus.isFormed : undefined,
+          }) ||
+          resolvedUnit;
 
         const baseAccount: UserAccount = existingUser
           ? {
@@ -2366,7 +2399,7 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
                 type="button"
                 onClick={() => {
                   setSkManuallyEdited(false);
-                  setFormSk(generateAutoSkPenempatan(formUnit, formWilayah));
+                  setFormSk(buildLiveAutoSk(formUnit, formWilayah));
                 }}
                 className="inline-flex items-center gap-1 text-[11px] font-semibold hover:underline cursor-pointer"
                 style={{ color: 'var(--accent-primary)' }}
@@ -2379,10 +2412,11 @@ export const PlacementModule: React.FC<PlacementModuleProps> = ({
               type="text"
               value={formSk}
               onChange={(e) => {
-                setFormSk(e.target.value);
-                setSkManuallyEdited(true);
+                const nextVal = e.target.value;
+                setFormSk(nextVal);
+                setSkManuallyEdited(nextVal.trim().length > 0);
               }}
-              placeholder="Contoh: Dewan Pimpinan Daerah Wahdah Islamiyah Kab. Gowa"
+              placeholder="Contoh: Dewan Pimpinan Daerah Wahdah Islamiyah Kab. Gowa, Sulawesi Selatan"
               className="input-field w-full px-3.5 py-2.5 text-xs"
             />
           </div>

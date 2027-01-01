@@ -134,7 +134,11 @@ export type UnitLocationMode = 'provinsi' | 'kabupaten' | 'kecamatan' | 'kelurah
 
 export function getUnitLocationMode(unitName: string): UnitLocationMode {
   const u = (unitName || '').trim().toUpperCase().replace(/\s+/g, ' ');
-  if (u === 'DPW' || u === 'MWW') return 'provinsi';
+  if (
+    ['DPW', 'MWW', 'NON DPW', 'NON-DPW', 'NONDPW', 'NON MWW', 'NON-MWW', 'NONMWW'].includes(u)
+  ) {
+    return 'provinsi';
+  }
   if (u === 'DPC' || u === 'MWC') return 'kecamatan';
   if (u === 'DPR' || u === 'MWR') return 'kelurahan';
   if (
@@ -146,6 +150,7 @@ export function getUnitLocationMode(unitName: string): UnitLocationMode {
       'NONDPD',
       'NON MWD',
       'NON-MWD',
+      'NONMWD',
       'RINTISAN',
       'PENDIDIKAN/PONPES WI',
       'INTERNAL LAINNYA',
@@ -157,46 +162,95 @@ export function getUnitLocationMode(unitName: string): UnitLocationMode {
 }
 
 /**
- * Menghasilkan teks SK Penempatan otomatis berdasarkan Unit & Wilayah terpilih.
+ * Menghasilkan teks SK Penempatan otomatis berdasarkan Unit, status terbentuk (DPD/Non DPD & DPW/Non DPW),
+ * serta Wilayah terpilih (mencantumkan Kabupaten & Provinsi untuk DPD / Non DPD).
  * Tetap dapat diedit bebas oleh Super Admin di kolom input.
  */
 export function generateAutoSkPenempatan(
   unitName: string,
-  sel: Partial<WilayahSelection>
+  sel: Partial<WilayahSelection>,
+  options?: { isFormed?: boolean }
 ): string {
   const unit = String(unitName || '').trim();
   if (!unit) return '';
-  const mode = getUnitLocationMode(unit);
+  const u = unit.toUpperCase().replace(/\s+/g, ' ');
+  const prov = String(sel.provinsi || '').trim();
+  const kab = String(sel.kabupaten || '').trim();
+  const kec = String(sel.kecamatan || '').trim();
+  const kel = String(sel.kelurahan || '').trim();
 
-  if (mode === 'provinsi') {
-    return sel.provinsi ? `${unit} ${sel.provinsi}` : unit;
-  }
-  if (mode === 'kabupaten') {
-    if (sel.kabupaten) {
-      return `${unit} ${sel.kabupaten}`;
+  const joinKabProv = [kab, prov].filter(Boolean).join(', ');
+  const kecLabel = kec ? (/^kec\.?\s/i.test(kec) ? kec : `Kec. ${kec}`) : '';
+
+  // DPD / Non DPD (Ikhwan) — wajib cantumkan Kabupaten & Provinsi
+  const isExplicitNonDpd =
+    u === 'NON DPD' || u === 'NON-DPD' || u === 'NONDPD' || u === 'RINTISAN';
+  if (u === 'DPD' || isExplicitNonDpd) {
+    if (isExplicitNonDpd || options?.isFormed === false) {
+      return joinKabProv
+        ? `Non DPD Wahdah Islamiyah ${joinKabProv}`
+        : 'Non DPD Wahdah Islamiyah';
     }
-    return unit;
-  }
-  if (mode === 'kecamatan') {
-    if (sel.kecamatan && sel.kabupaten) {
-      return `${unit} ${sel.kecamatan} (${sel.kabupaten})`;
-    }
-    if (sel.kecamatan) return `${unit} ${sel.kecamatan}`;
-    return unit;
-  }
-  if (mode === 'kelurahan') {
-    if (sel.kelurahan && sel.kecamatan) {
-      return `${unit} ${sel.kelurahan}, Kec. ${sel.kecamatan}`;
-    }
-    if (sel.kelurahan) return `${unit} ${sel.kelurahan}`;
-    return unit;
+    return joinKabProv
+      ? `Dewan Pimpinan Daerah Wahdah Islamiyah ${joinKabProv}`
+      : 'Dewan Pimpinan Daerah Wahdah Islamiyah';
   }
 
-  // Unit Pusat / Eksternal (DPP, MWP, STIBA, Lajnah Dai, WIZ, dll)
-  if (sel.kabupaten) return `${unit} — ${sel.kabupaten}`;
-  if (sel.provinsi) return `${unit} — ${sel.provinsi}`;
-  if (unit === 'DPP') return 'DPP Wahdah Islamiyah';
-  if (unit === 'MWP') return 'MWP Muslimah Wahdah';
+  // MWD / Non MWD (Muslimah Wahdah Daerah) — wajib cantumkan Kabupaten & Provinsi
+  const isExplicitNonMwd = u === 'NON MWD' || u === 'NON-MWD' || u === 'NONMWD';
+  if (u === 'MWD' || isExplicitNonMwd) {
+    if (isExplicitNonMwd || options?.isFormed === false) {
+      return joinKabProv
+        ? `Non MWD Muslimah Wahdah ${joinKabProv}`
+        : 'Non MWD Muslimah Wahdah';
+    }
+    return joinKabProv
+      ? `Muslimah Wahdah Daerah ${joinKabProv}`
+      : 'Muslimah Wahdah Daerah';
+  }
+
+  // DPW / Non DPW (Ikhwan)
+  const isExplicitNonDpw = u === 'NON DPW' || u === 'NON-DPW' || u === 'NONDPW';
+  if (u === 'DPW' || isExplicitNonDpw) {
+    if (isExplicitNonDpw || options?.isFormed === false) {
+      return prov ? `Non DPW Wahdah Islamiyah ${prov}` : 'Non DPW Wahdah Islamiyah';
+    }
+    return prov
+      ? `Dewan Pimpinan Wilayah Wahdah Islamiyah ${prov}`
+      : 'Dewan Pimpinan Wilayah Wahdah Islamiyah';
+  }
+
+  // MWW / Non MWW (Muslimah Wahdah Wilayah)
+  const isExplicitNonMww = u === 'NON MWW' || u === 'NON-MWW' || u === 'NONMWW';
+  if (u === 'MWW' || isExplicitNonMww) {
+    if (isExplicitNonMww || options?.isFormed === false) {
+      return prov ? `Non MWW Muslimah Wahdah ${prov}` : 'Non MWW Muslimah Wahdah';
+    }
+    return prov ? `Muslimah Wahdah Wilayah ${prov}` : 'Muslimah Wahdah Wilayah';
+  }
+
+  // DPC / MWC (Kecamatan)
+  if (u === 'DPC' || u === 'MWC') {
+    const loc = [kecLabel, kab, prov].filter(Boolean).join(', ');
+    const prefix =
+      u === 'MWC' ? 'Muslimah Wahdah Cabang' : 'Dewan Pimpinan Cabang Wahdah Islamiyah';
+    return loc ? `${prefix} ${loc}` : prefix;
+  }
+
+  // DPR / MWR (Kelurahan / Desa)
+  if (u === 'DPR' || u === 'MWR') {
+    const loc = [kel, kecLabel, kab, prov].filter(Boolean).join(', ');
+    const prefix =
+      u === 'MWR' ? 'Muslimah Wahdah Ranting' : 'Dewan Pimpinan Ranting Wahdah Islamiyah';
+    return loc ? `${prefix} ${loc}` : prefix;
+  }
+
+  // DPP / MWP
+  if (u === 'DPP') return 'Dewan Pimpinan Pusat Wahdah Islamiyah';
+  if (u === 'MWP') return 'Muslimah Wahdah Pusat';
+
+  // Unit Pendidikan, Lembaga, Pusat lainnya, & Eksternal
+  if (joinKabProv) return `${unit} — ${joinKabProv}`;
   return unit;
 }
 
