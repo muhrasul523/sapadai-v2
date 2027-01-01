@@ -308,25 +308,24 @@ export const PushNotificationModule: React.FC<PushNotificationModuleProps> = ({
         void loadDeviceStatus(true);
       }
     });
+    let lastLiveRefreshAt = Date.now();
     const refreshLive = () => {
       if (document.visibilityState !== 'visible') return;
+      // Jangan refresh saat admin sedang mengetik template atau pop-up
+      if (activeTab === 'auto_notif' || activeTab === 'popup_settings') return;
+      const now = Date.now();
+      if (now - lastLiveRefreshAt < 45000) return;
+      lastLiveRefreshAt = now;
       if (activeTab === 'compose') {
         void loadCampaigns(true);
       } else if (activeTab === 'device_status') {
         void loadDeviceStatus(true);
-      } else {
-        void loadCampaigns(true);
-        void loadDeviceStatus(true);
       }
     };
-    const interval = window.setInterval(refreshLive, 20000);
-    window.addEventListener('focus', refreshLive);
-    document.addEventListener('visibilitychange', refreshLive);
+    const interval = window.setInterval(refreshLive, 60000);
     return () => {
       unsub();
       window.clearInterval(interval);
-      window.removeEventListener('focus', refreshLive);
-      document.removeEventListener('visibilitychange', refreshLive);
     };
   }, [activeTab, loadCampaigns, loadDeviceStatus]);
 

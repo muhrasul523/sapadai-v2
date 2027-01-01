@@ -74,6 +74,15 @@ import {
   type SharingRowItem,
   type SilaRowItem,
 } from '../utils/kinerjaHelpers';
+import {
+  clearKinerjaFormDraft,
+  getLastActiveDraftMonth,
+  loadKinerjaDraftPhotos,
+  loadKinerjaFormDraft,
+  saveKinerjaDraftPhotos,
+  saveKinerjaFormDraft,
+  type KinerjaFormDraftData,
+} from '../utils/kinerjaDraftStorage';
 import { renderVerifikasiStatusBadge } from './KinerjaVerifikasiModule';
 
 interface KinerjaFormSectionProps {
@@ -225,11 +234,16 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     total: number;
   } | null>(null);
 
-  // Uploaded / existing approval photos (NO compression — original files preserved)
+  // Uploaded / existing approval photos (memory-safe on iOS/Android, crisp screenshot quality)
   const [existingPhotoUrls, setExistingPhotoUrls] = useState<string[]>([]);
   const [brokenPreviewUrls, setBrokenPreviewUrls] = useState<Record<string, boolean>>({});
   const [uploadedFiles, setUploadedFiles] = useState<UploadedPhotoItem[]>([]);
   const [readingPhotos, setReadingPhotos] = useState(false);
+  const [readingPhotoProgress, setReadingPhotoProgress] = useState('');
+  const [draftRestoredAt, setDraftRestoredAt] = useState<number | null>(null);
+  const [lastDraftSavedAt, setLastDraftSavedAt] = useState<number | null>(null);
+  const draftHydratedRef = useRef<string>('');
+  const suppressDraftSaveRef = useRef<boolean>(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   // Core form fields
@@ -538,12 +552,167 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     [currentUser.id, selectedBulan, selectedMonthExistingReport, verifikasiList]
   );
 
-  const executeProceedMonth = async () => {
+  const applyDraftToForm = (draft: KinerjaFormDraftData) => {
+    setExistingPhotoUrls(Array.isArray(draft.existingPhotoUrls) ? draft.existingPhotoUrls : []);
+    setBrokenPreviewUrls({});
+    setAmanah(draft.amanah || '');
+    setKaryaQuran(Array.isArray(draft.karyaQuran) ? draft.karyaQuran : []);
+    setKaryaMurabbi(Array.isArray(draft.karyaMurabbi) ? draft.karyaMurabbi : []);
+    setKaryaPengurus(Array.isArray(draft.karyaPengurus) ? draft.karyaPengurus : []);
+    setKaryaStiba(Array.isArray(draft.karyaStiba) ? draft.karyaStiba : []);
+    setKaryaDai(Array.isArray(draft.karyaDai) ? draft.karyaDai : []);
+    setWaktuBerkantorJam(draft.waktuBerkantorJam || '');
+    setSharingRows(Array.isArray(draft.sharingRows) ? draft.sharingRows : []);
+    setHalaqahTarbiyah(Array.isArray(draft.halaqahTarbiyah) ? draft.halaqahTarbiyah : []);
+    setHalaqahQuran(Array.isArray(draft.halaqahQuran) ? draft.halaqahQuran : []);
+    setKhotbahJumat(draft.khotbahJumat || '');
+    setTaklimTablig(draft.taklimTablig || '');
+    setSilaInternal(Array.isArray(draft.silaInternal) ? draft.silaInternal : []);
+    setSilaEksternal(Array.isArray(draft.silaEksternal) ? draft.silaEksternal : []);
+    setKegiatanLainnya(draft.kegiatanLainnya || '');
+    setKetidakhadiranTarbiyah(draft.ketidakhadiranTarbiyah || '');
+    setEvaluasiPribadi(draft.evaluasiPribadi || '');
+    setTantanganKategori(draft.tantanganKategori || '');
+    setTantanganJudul(draft.tantanganJudul || '');
+    setTantanganUraian(draft.tantanganUraian || '');
+    setKisahKategori(draft.kisahKategori || '');
+    setKisahJudul(draft.kisahJudul || '');
+    setKisahUraian(draft.kisahUraian || '');
+    setSubmitErrorMsg(null);
+    setFieldErrors({});
+    setErrorOrder([]);
+    setHistoryLoadedNotice(false);
+    setKaryaAutoFilledMeta(null);
+    setDraftRestoredAt(draft.savedAt || Date.now());
+  };
+
+  // Pulihkan draf lokal secara otomatis saat halaman dibuka kembali (misalnya jika Safari iOS sempat memuat ulang tab)
+  useEffect(() => {
+    const uid = String(currentUser.id || '').trim().toUpperCase();
+    if (!uid || draftHydratedRef.current === uid) return;
+    draftHydratedRef.current = uid;
+    const activeDraftMonth = getLastActiveDraftMonth(uid);
+    if (!activeDraftMonth) return;
+    const draft = loadKinerjaFormDraft(uid, activeDraftMonth);
+    if (!draft) return;
+
+    suppressDraftSaveRef.current = true;
+    setSelectedBulan(draft.bulan);
+    applyDraftToForm(draft);
+    setStep('form');
+    void loadKinerjaDraftPhotos(uid, draft.bulan).then((photos) => {
+      if (photos.length > 0) {
+        setUploadedFiles(photos);
+      }
+      suppressDraftSaveRef.current = false;
+    });
+  }, [currentUser.id]);
+
+  // Pilih otomatis bulan jika hanya ada 1 bulan laporan aktif agar tombol Lanjut langsung siap diklik
+  useEffect(() => {
+    if (step === 'month' && !selectedBulan && activeMonths.length === 1 && activeMonths[0]) {
+      setSelectedBulan(activeMonths[0]);
+    }
+  }, [step, selectedBulan, activeMonths]);
+
+  // Auto-save seluruh isian teks & tabel ke draf lokal setiap kali pengguna mengetik (debounce 400ms)
+  useEffect(() => {
+    if (step !== 'form' || !selectedBulan || !currentUser.id || suppressDraftSaveRef.current) return;
+    const timer = window.setTimeout(() => {
+      const now = Date.now();
+      saveKinerjaFormDraft({
+        version: 1,
+        userId: currentUser.id,
+        bulan: selectedBulan,
+        savedAt: now,
+        existingPhotoUrls,
+        amanah,
+        karyaQuran,
+        karyaMurabbi,
+        karyaPengurus,
+        karyaStiba,
+        karyaDai,
+        waktuBerkantorJam,
+        sharingRows,
+        halaqahTarbiyah,
+        halaqahQuran,
+        khotbahJumat,
+        taklimTablig,
+        silaInternal,
+        silaEksternal,
+        kegiatanLainnya,
+        ketidakhadiranTarbiyah,
+        evaluasiPribadi,
+        tantanganKategori,
+        tantanganJudul,
+        tantanganUraian,
+        kisahKategori,
+        kisahJudul,
+        kisahUraian,
+      });
+      setLastDraftSavedAt(now);
+    }, 400);
+    return () => window.clearTimeout(timer);
+  }, [
+    step,
+    selectedBulan,
+    currentUser.id,
+    existingPhotoUrls,
+    amanah,
+    karyaQuran,
+    karyaMurabbi,
+    karyaPengurus,
+    karyaStiba,
+    karyaDai,
+    waktuBerkantorJam,
+    sharingRows,
+    halaqahTarbiyah,
+    halaqahQuran,
+    khotbahJumat,
+    taklimTablig,
+    silaInternal,
+    silaEksternal,
+    kegiatanLainnya,
+    ketidakhadiranTarbiyah,
+    evaluasiPribadi,
+    tantanganKategori,
+    tantanganJudul,
+    tantanganUraian,
+    kisahKategori,
+    kisahJudul,
+    kisahUraian,
+  ]);
+
+  // Simpan lampiran foto sementara ke IndexedDB agar foto juga tidak hilang jika browser HP di-suspend
+  useEffect(() => {
+    if (step !== 'form' || !selectedBulan || !currentUser.id || suppressDraftSaveRef.current) return;
+    void saveKinerjaDraftPhotos(currentUser.id, selectedBulan, uploadedFiles);
+  }, [step, selectedBulan, currentUser.id, uploadedFiles]);
+
+  const executeProceedMonth = async (ignoreLocalDraft = false) => {
     if (!selectedBulan) {
       onToast('Pilih bulan laporan terlebih dahulu.');
       return;
     }
+
+    // Jika ada draf lokal yang belum terkirim untuk bulan ini, pulihkan langsung tanpa menghapus ketikan pengguna
+    if (!ignoreLocalDraft) {
+      const existingDraft = loadKinerjaFormDraft(currentUser.id, selectedBulan);
+      if (existingDraft) {
+        suppressDraftSaveRef.current = true;
+        applyDraftToForm(existingDraft);
+        const savedPhotos = await loadKinerjaDraftPhotos(currentUser.id, selectedBulan);
+        setUploadedFiles(savedPhotos);
+        suppressDraftSaveRef.current = false;
+        setStep('form');
+        onToast(`Draf isian bulan ${selectedBulan} berhasil dipulihkan otomatis.`);
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        return;
+      }
+    }
+
     setCheckingHistory(true);
+    setDraftRestoredAt(null);
     resetFormFields();
     try {
       const res = await apiService.checkKinerjaBulan(currentUser.id, selectedBulan);
@@ -678,32 +847,55 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
     await executeProceedMonth();
   };
 
-  // Original photo upload — ZERO compression, preserves original resolution & file size (max 5 total)
+  // Memory-safe sequential photo upload for iOS Safari, Android & Desktop (max 5 total)
   const handleFilesChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
-    if (files.length + totalPhotoCount > 5) {
+    const remainingSlots = Math.max(0, 5 - totalPhotoCount);
+    if (files.length > remainingSlots) {
       onToast(
         `Maksimal 5 foto persetujuan (saat ini sudah ada ${totalPhotoCount} foto). Hapus sebagian jika ingin mengganti.`
       );
       e.target.value = '';
       return;
     }
-    const oversized = files.find((f) => f.size > 15 * 1024 * 1024);
+    const oversized = files.find((f) => f.size > 20 * 1024 * 1024);
     if (oversized) {
-      onToast(`Ukuran foto "${oversized.name}" melebihi 15 MB. Pilih berkas maksimal 15 MB.`);
+      onToast(`Ukuran foto "${oversized.name}" melebihi 20 MB. Pilih berkas maksimal 20 MB.`);
       e.target.value = '';
       return;
     }
     setReadingPhotos(true);
+    const loaded: UploadedPhotoItem[] = [];
+    const failedNames: string[] = [];
     try {
-      const loaded = await Promise.all(files.map((f) => readOriginalApprovalPhoto(f)));
-      setUploadedFiles((prev) => [...prev, ...loaded].slice(0, Math.max(0, 5 - existingPhotoUrls.length)));
-      clearFieldError('upload_persetujuan');
-    } catch {
-      onToast('Sebagian berkas gambar gagal dibaca. Pastikan format JPG, PNG, atau WEBP.');
+      // Baca foto satu per satu (sekuensial) agar RAM Safari iOS / Android tidak melonjak & me-reload halaman
+      for (let i = 0; i < files.length; i++) {
+        setReadingPhotoProgress(
+          files.length > 1 ? `Memproses foto ${i + 1}/${files.length}...` : 'Memproses foto...'
+        );
+        try {
+          const item = await readOriginalApprovalPhoto(files[i]);
+          loaded.push(item);
+        } catch (err) {
+          failedNames.push(
+            err instanceof Error ? err.message : `Gagal memproses "${files[i].name}"`
+          );
+        }
+      }
+      if (loaded.length > 0) {
+        setUploadedFiles((prev) =>
+          [...prev, ...loaded].slice(0, Math.max(0, 5 - existingPhotoUrls.length))
+        );
+        clearFieldError('upload_persetujuan');
+        onToast(`${loaded.length} foto persetujuan berhasil dilampirkan.`);
+      }
+      if (failedNames.length > 0) {
+        onToast(failedNames[0]);
+      }
     } finally {
       setReadingPhotos(false);
+      setReadingPhotoProgress('');
       e.target.value = '';
     }
   };
@@ -1227,6 +1419,9 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
       if (res.record && onReportSaved) {
         onReportSaved(res.record);
       }
+      clearKinerjaFormDraft(currentUser.id, selectedBulan);
+      setDraftRestoredAt(null);
+      setLastDraftSavedAt(null);
       setStep('success');
       onToast(res.message || `Laporan bulan ${selectedBulan} berhasil dikirim.`);
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -1567,11 +1762,13 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
             <select
               value={selectedBulan}
               onChange={(e) => setSelectedBulan(e.target.value)}
-              disabled={initLoading || checkingHistory}
+              disabled={checkingHistory || (initLoading && activeMonths.length === 0)}
               className="input-field w-full px-4 py-3 text-sm font-semibold text-center"
             >
               <option value="">
-                {initLoading ? '-- Memuat Daftar Bulan --' : '-- Pilih Bulan Laporan --'}
+                {initLoading && activeMonths.length === 0
+                  ? '-- Memuat Daftar Bulan --'
+                  : '-- Pilih Bulan Laporan --'}
               </option>
               {activeMonths.map((b) => (
                 <option key={b} value={b}>
@@ -1649,7 +1846,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           <button
             type="button"
             onClick={handleProceedMonth}
-            disabled={!selectedBulan || checkingHistory || initLoading}
+            disabled={!selectedBulan || checkingHistory || (initLoading && activeMonths.length === 0)}
             className="btn-primary w-full inline-flex items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-bold cursor-pointer disabled:opacity-50"
           >
             {checkingHistory ? (
@@ -1777,6 +1974,43 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           </button>
         </div>
 
+        {(draftRestoredAt || lastDraftSavedAt) && (
+          <div
+            className="rounded-xl border px-3.5 py-2.5 text-xs flex flex-wrap items-center justify-between gap-2"
+            style={{
+              borderColor: 'rgba(16, 185, 129, 0.32)',
+              backgroundColor: 'rgba(16, 185, 129, 0.08)',
+              color: 'var(--text-primary)',
+            }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600 dark:text-emerald-400" />
+              <span className="leading-snug">
+                {draftRestoredAt
+                  ? `Draf isian bulan ${selectedBulan} dipulihkan otomatis — ketikan Anda tersimpan aman di perangkat.`
+                  : 'Draf otomatis tersimpan di perangkat ini agar isian tidak hilang.'}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                clearKinerjaFormDraft(currentUser.id, selectedBulan);
+                setDraftRestoredAt(null);
+                setLastDraftSavedAt(null);
+                void executeProceedMonth(true);
+              }}
+              className="text-[11px] font-bold px-2.5 py-1 rounded-lg border hover:opacity-85 cursor-pointer shrink-0"
+              style={{
+                borderColor: 'var(--border-subtle)',
+                backgroundColor: 'var(--bg-surface)',
+                color: 'var(--text-secondary)',
+              }}
+            >
+              Reset & Muat Data Server
+            </button>
+          </div>
+        )}
+
         {historyLoadedNotice && (
           <div
             className="rounded-xl border px-3.5 py-2.5 text-xs flex items-start gap-2"
@@ -1865,7 +2099,7 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
             stepNo="01"
             icon={<Camera className="h-4 w-4" />}
             title="Foto Persetujuan Pimpinan *"
-            subtitle="Unggah maksimal 5 tangkapan layar persetujuan pimpinan sesuai berkas asli (tanpa kompresi)."
+            subtitle="Unggah maksimal 5 tangkapan layar / foto persetujuan pimpinan (otomatis dioptimalkan aman untuk HP agar tidak gagal kirim)."
             rightSlot={
               <span
                 className="text-xs font-bold tabular-nums px-2.5 py-1 rounded-lg"
@@ -1894,31 +2128,39 @@ export const KinerjaFormSection: React.FC<KinerjaFormSectionProps> = ({
           >
             <div className="text-center space-y-3">
               <p className="text-xs" style={{ color: 'var(--text-secondary)' }}>
-                Format JPG, PNG, atau WEBP (maksimal 5 foto, ukuran asli tetap terjaga).
+                Format JPG, PNG, WEBP, atau foto kamera HP (maksimal 5 foto — foto berukuran sangat besar otomatis dioptimalkan agar lancar diunggah).
               </p>
-              <input
-                ref={fileInputRef}
-                type="file"
-                multiple
-                accept="image/*"
-                onChange={handleFilesChange}
-                className="hidden"
-              />
-              <button
-                type="button"
-                onClick={() => fileInputRef.current?.click()}
-                disabled={readingPhotos || totalPhotoCount >= 5}
-                className="btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold cursor-pointer disabled:opacity-50"
+              <label
+                className={`btn-primary inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-xs font-bold transition-opacity ${
+                  readingPhotos || totalPhotoCount >= 5
+                    ? 'opacity-50 pointer-events-none'
+                    : 'cursor-pointer hover:opacity-95'
+                }`}
               >
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  multiple
+                  accept="image/*"
+                  disabled={readingPhotos || totalPhotoCount >= 5}
+                  onChange={handleFilesChange}
+                  className="sr-only"
+                />
                 {readingPhotos ? (
-                  <SmartLoader size="xs" inline tone="inherit" context="kinerja-read-photos" label="Membaca Foto Asli..." />
+                  <SmartLoader
+                    size="xs"
+                    inline
+                    tone="inherit"
+                    context="kinerja-read-photos"
+                    label={readingPhotoProgress || 'Memproses Foto...'}
+                  />
                 ) : (
                   <>
                     <Camera className="h-3.5 w-3.5" />
                     <span>Pilih Foto Persetujuan ({totalPhotoCount}/5)</span>
                   </>
                 )}
-              </button>
+              </label>
             </div>
 
             {/* Existing saved screenshots (visual thumbnail previews + remove/open actions) */}

@@ -598,13 +598,7 @@ export function buildHalaqahQuranRincian(rows: HalaqahQuranRow[]): string {
     .join('\n');
 }
 
-/**
- * Membaca file foto persetujuan sesuai file aslinya TANPA kompresi / resize.
- * Menjaga resolusi, ukuran, tipe MIME, dan nama file asli.
- */
-export function readOriginalApprovalPhoto(
-  file: File
-): Promise<{ name: string; base64: string; mimeType: string; size: number }> {
+function readBlobAsDataUrl(file: Blob): Promise<string> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader();
     reader.onerror = () => reject(new Error('Gagal membaca berkas gambar.'));
@@ -614,18 +608,137 @@ export function readOriginalApprovalPhoto(
         reject(new Error('Format berkas gambar tidak valid.'));
         return;
       }
-      resolve({
-        name: file.name || `lampiran_${Date.now()}.jpg`,
-        base64: result,
-        mimeType: file.type || 'image/jpeg',
-        size: file.size || 0,
-      });
+      resolve(result);
     };
     reader.readAsDataURL(file);
   });
 }
 
-/** Alias kompatibilitas agar pemanggil lama tetap memakai berkas asli tanpa kompresi */
+function optimizeLargePhotoForMobile(
+  file: File,
+  maxSide = 1600,
+  quality = 0.86
+): Promise<{ name: string; base64: string; mimeType: string; size: number }> {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.decoding = 'async';
+
+    const cleanup = () => {
+      try {
+        URL.revokeObjectURL(objectUrl);
+      } catch {
+        // ignore
+      }
+    };
+
+    img.onerror = () => {
+      cleanup();
+      reject(new Error('Browser gagal mendekode gambar ini.'));
+    };
+
+    img.onload = () => {
+      let canvas: HTMLCanvasElement | null = null;
+      try {
+        const origW = img.naturalWidth || img.width || 0;
+        const origH = img.naturalHeight || img.height || 0;
+        if (!origW || !origH) {
+          throw new Error('Dimensi gambar tidak terbaca.');
+        }
+
+        const scale = Math.min(1, maxSide / Math.max(origW, origH));
+        const targetW = Math.max(1, Math.round(origW * scale));
+        const targetH = Math.max(1, Math.round(origH * scale));
+
+        canvas = document.createElement('canvas');
+        canvas.width = targetW;
+        canvas.height = targetH;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('Kanvas gambar tidak tersedia.');
+
+        // Latar putih agar screenshot PNG transparan tetap terbaca tajam di JPEG
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, targetW, targetH);
+        ctx.drawImage(img, 0, 0, targetW, targetH);
+
+        let dataUrl = canvas.toDataURL('image/jpeg', quality);
+        // Jika hasil masih > 1.8 MB (sekitar 2.4M karakter base64), turunkan kualitas ringan agar anti-timeout di jaringan seluler
+        if (dataUrl.length > 2_400_000) {
+          dataUrl = canvas.toDataURL('image/jpeg', 0.75);
+        }
+
+        const base64Body = dataUrl.split('base64,')[1] || '';
+        const approxBytes = Math.round((base64Body.length * 3) / 4);
+        const baseName = (file.name || `lampiran_${Date.now()}`).replace(/\.[^.]+$/, '');
+
+        resolve({
+          name: `${baseName}.jpg`,
+          base64: dataUrl,
+          mimeType: 'image/jpeg',
+          size: approxBytes,
+        });
+      } catch (err) {
+        reject(err instanceof Error ? err : new Error('Gagal mengoptimalkan foto.'));
+      } finally {
+        // Bebaskan memori GPU kanvas segera agar Safari iOS tidak crash/reload
+        if (canvas) {
+          canvas.width = 0;
+          canvas.height = 0;
+        }
+        cleanup();
+      }
+    };
+
+    img.src = objectUrl;
+  });
+}
+
+/**
+ * Membaca file foto persetujuan secara aman untuk HP (iOS Safari & Android) maupun Desktop.
+ * - Foto standar <= 1.2 MB (JPG/PNG/WEBP) dipertahankan 100% file aslinya tanpa kompresi.
+ * - Foto beresolusi sangat besar (> 1.2 MB atau HEIC/iPhone) otomatis dioptimalkan hingga 1600px
+ *   dengan teks tetap tajam terbaca agar tidak menyebabkan Safari kehabisan RAM/reload atau gagal unggah.
+ */
+export async function readOriginalApprovalPhoto(
+  file: File
+): Promise<{ name: string; base64: string; mimeType: string; size: number }> {
+  const mime = String(file.type || '').toLowerCase();
+  const isStandardWebImage =
+    mime === 'image/jpeg' || mime === 'image/jpg' || mime === 'image/png' || mime === 'image/webp';
+  const SMALL_THRESHOLD = 1.2 * 1024 * 1024;
+
+  // File ringan & format standar: baca langsung tanpa re-encode
+  if (isStandardWebImage && file.size > 0 && file.size <= SMALL_THRESHOLD) {
+    const base64 = await readBlobAsDataUrl(file);
+    return {
+      name: file.name || `lampiran_${Date.now()}.jpg`,
+      base64,
+      mimeType: file.type || 'image/jpeg',
+      size: file.size || 0,
+    };
+  }
+
+  // Foto besar (> 1.2 MB) atau format kamera HP (HEIC/tanpa mime): optimalkan aman memori
+  try {
+    return await optimizeLargePhotoForMobile(file, 1600, 0.86);
+  } catch {
+    // Fallback baca langsung jika masih dalam batas aman upload GAS (<= 6 MB)
+    if (file.size <= 6 * 1024 * 1024) {
+      const base64 = await readBlobAsDataUrl(file);
+      return {
+        name: file.name || `lampiran_${Date.now()}.jpg`,
+        base64,
+        mimeType: file.type || 'image/jpeg',
+        size: file.size || 0,
+      };
+    }
+    throw new Error(
+      `Foto "${file.name}" terlalu besar (${(file.size / (1024 * 1024)).toFixed(1)} MB) atau format tidak didukung browser. Silakan pilih tangkapan layar (JPG/PNG).`
+    );
+  }
+}
+
+/** Alias kompatibilitas agar pemanggil lama tetap memakai helper foto persetujuan */
 export const compressApprovalPhoto = readOriginalApprovalPhoto;
 
 /** Ekstrak ID berkas dari berbagai format tautan Google Drive */

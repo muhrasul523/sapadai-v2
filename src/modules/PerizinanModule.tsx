@@ -1207,30 +1207,27 @@ export const PerizinanModule: React.FC<PerizinanModuleProps> = ({
                   </span>
                 </div>
 
-                <input
-                  ref={fileInputRef}
-                  type="file"
-                  accept="image/*"
-                  multiple
-                  onChange={handleSelectPhotos}
-                  className="hidden"
-                />
-
                 {pendingPhotos.length < MAX_LEAVE_PHOTOS && (
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
+                  <label
                     className="w-full rounded-xl border-2 border-dashed p-5 flex flex-col items-center justify-center gap-2 hover:opacity-85 transition cursor-pointer"
                     style={{ borderColor: 'var(--border-subtle)', backgroundColor: 'var(--bg-muted)' }}
                   >
+                    <input
+                      ref={fileInputRef}
+                      type="file"
+                      accept="image/*"
+                      multiple
+                      onChange={handleSelectPhotos}
+                      className="sr-only"
+                    />
                     <Upload className="h-6 w-6" style={{ color: 'var(--accent-primary)' }} />
                     <span className="text-xs font-bold" style={{ color: 'var(--text-primary)' }}>
                       Pilih Foto Bukti Persetujuan Pimpinan
                     </span>
                     <span className="text-[11px]" style={{ color: 'var(--text-muted)' }}>
-                      Format JPG, PNG, atau WEBP (maksimal {MAX_LEAVE_PHOTOS} foto, resolusi asli)
+                      Format JPG, PNG, atau WEBP (maksimal {MAX_LEAVE_PHOTOS} foto)
                     </span>
-                  </button>
+                  </label>
                 )}
 
                 {pendingPhotos.length > 0 && (

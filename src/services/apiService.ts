@@ -4472,27 +4472,58 @@ export const apiService = {
       kisah_uraian: payload.kisah_uraian,
     };
 
-    this.enqueueGasWrite('saveKinerjaLaporan', payload, {
-      label: `Laporan Kinerja ${payload.bulan_laporan} (${payload.nama_dai || payload.id_pengguna})`,
-      scope: `kinerja_laporan:${payload.id_pengguna}:${payload.bulan_laporan}`,
-      dedupeKey: `kinerjaLaporan:${payload.id_pengguna}:${payload.bulan_laporan}`,
-      onSuccess: (res, ctx) => {
-        if (ctx.hasMorePendingInScope) return;
-        if (res.ok && res.data && res.data.record) {
-          emitDomainSyncUpdated({
-            type: 'kinerja_report',
-            record: res.data.record as KinerjaReportRecord,
-          });
-        }
-      },
+    const cfg = this.getConfig();
+    if (!cfg.gasEndpointUrl.trim()) {
+      return {
+        ok: true,
+        id_laporan: optimisticId,
+        upload_persetujuan: payload.existing_file_urls || '',
+        record: optimisticRecord,
+        message: `Laporan bulan ${payload.bulan_laporan} tersimpan di mode lokal.`,
+      };
+    }
+
+    // Kirim langsung & tunggu konfirmasi server (dengan 1x retry otomatis) agar unggahan foto persetujuan
+    // benar-benar masuk ke Google Drive dan tidak pernah hilang jika pengguna menutup browser HP.
+    let res = await this.postToGasIfEnabled('saveKinerjaLaporan', payload);
+    if (!res.ok && !(res.data && res.data.maintenanceBlocked)) {
+      await new Promise((r) => window.setTimeout(r, 1500));
+      res = await this.postToGasIfEnabled('saveKinerjaLaporan', payload);
+    }
+
+    if (!res.ok) {
+      return {
+        ok: false,
+        error:
+          res.error ||
+          'Gagal mengirim laporan & foto ke server. Isian Anda tetap tersimpan di draf—silakan tekan Kirim kembali.',
+      };
+    }
+
+    const serverData = (res.data || {}) as Record<string, unknown>;
+    const savedRecord = (serverData.record as KinerjaReportRecord | undefined) || {
+      ...optimisticRecord,
+      id_laporan: String(serverData.id_laporan || optimisticId),
+      upload_persetujuan: String(
+        serverData.upload_persetujuan || payload.existing_file_urls || ''
+      ),
+    };
+
+    emitDomainSyncUpdated({
+      type: 'kinerja_report',
+      record: savedRecord,
     });
 
     return {
       ok: true,
-      id_laporan: optimisticId,
-      upload_persetujuan: payload.existing_file_urls || '',
-      record: optimisticRecord,
-      message: `Laporan bulan ${payload.bulan_laporan} diterima dan sedang disimpan di latar belakang.`,
+      id_laporan: String(serverData.id_laporan || savedRecord.id_laporan || optimisticId),
+      upload_persetujuan: String(
+        serverData.upload_persetujuan || savedRecord.upload_persetujuan || payload.existing_file_urls || ''
+      ),
+      record: savedRecord,
+      message: String(
+        serverData.message || `Laporan bulan ${payload.bulan_laporan} berhasil dikirim dan tersimpan.`
+      ),
     };
   },
 

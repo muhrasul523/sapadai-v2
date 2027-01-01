@@ -18,7 +18,7 @@ export default defineConfig(() => {
       react(),
       tailwindcss(),
       VitePWA({
-        registerType: 'autoUpdate',
+        registerType: 'prompt',
         includeAssets: [
           'logo-official.png',
           'favicon.png',
@@ -68,8 +68,8 @@ export default defineConfig(() => {
         },
         workbox: {
           importScripts: ['./sw-push.js'],
-          skipWaiting: true,
-          clientsClaim: true,
+          skipWaiting: false,
+          clientsClaim: false,
           cleanupOutdatedCaches: true,
           navigateFallback: null,
           // Jangan precache index.html agar setiap deploy baru langsung aktif di semua browser tanpa nyangkut di versi lama

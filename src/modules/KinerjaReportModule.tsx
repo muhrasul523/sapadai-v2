@@ -229,44 +229,57 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
     setEditConfig(defaultConfigFrom(data.config));
   }, []);
 
-  const loadInit = useCallback(async () => {
-    setInitLoading(true);
+  const hasInitRef = React.useRef<boolean>(Boolean(initData));
+  hasInitRef.current = Boolean(initData);
+  const hasReportsRef = React.useRef<boolean>(reports.length > 0);
+  hasReportsRef.current = reports.length > 0;
+
+  const loadInit = useCallback(async (forceSpinner = false) => {
+    if (forceSpinner || !hasInitRef.current) {
+      setInitLoading(true);
+    }
     try {
       const res = await apiService.getKinerjaInit();
       if (res.ok && res.data) {
         syncEditorFromInit(res.data);
         onInitDataUpdated?.(res.data);
-      } else if (res.error) {
+      } else if (res.error && !hasInitRef.current) {
         onToast(`Gagal memuat konfigurasi Laporan Kinerja: ${res.error}`);
       }
     } catch (err) {
-      onToast(
-        err instanceof Error
-          ? `Gagal memuat konfigurasi Laporan Kinerja: ${err.message}`
-          : 'Gagal memuat konfigurasi Laporan Kinerja.'
-      );
+      if (!hasInitRef.current) {
+        onToast(
+          err instanceof Error
+            ? `Gagal memuat konfigurasi Laporan Kinerja: ${err.message}`
+            : 'Gagal memuat konfigurasi Laporan Kinerja.'
+        );
+      }
     } finally {
       setInitLoading(false);
     }
   }, [onToast, onInitDataUpdated, syncEditorFromInit]);
 
-  const loadReports = useCallback(async () => {
-    setReportsLoading(true);
+  const loadReports = useCallback(async (forceSpinner = false) => {
+    if (forceSpinner || !hasReportsRef.current) {
+      setReportsLoading(true);
+    }
     try {
       const res = await apiService.listKinerjaReports();
       if (res.ok) {
         const list = res.reports || [];
         setReports(list);
         onReportsUpdated?.(list);
-      } else if (res.error) {
+      } else if (res.error && !hasReportsRef.current) {
         onToast(`Gagal memuat daftar Laporan Kinerja: ${res.error}`);
       }
     } catch (err) {
-      onToast(
-        err instanceof Error
-          ? `Gagal memuat daftar Laporan Kinerja: ${err.message}`
-          : 'Gagal memuat daftar Laporan Kinerja.'
-      );
+      if (!hasReportsRef.current) {
+        onToast(
+          err instanceof Error
+            ? `Gagal memuat daftar Laporan Kinerja: ${err.message}`
+            : 'Gagal memuat daftar Laporan Kinerja.'
+        );
+      }
     } finally {
       setReportsLoading(false);
     }
@@ -304,9 +317,12 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
     [onVerifikasiUpdated]
   );
 
+  const didInitialLoadRef = React.useRef<boolean>(false);
   useEffect(() => {
-    void loadInit();
-    void loadReports();
+    if (didInitialLoadRef.current) return;
+    didInitialLoadRef.current = true;
+    void loadInit(false);
+    void loadReports(false);
     void loadVerifikasi();
   }, [loadInit, loadReports, loadVerifikasi]);
 

@@ -500,19 +500,33 @@ export default function App() {
     };
   }, [showToast]);
 
-  // Sinkronisasi diam-diam lintas perangkat saat tab kembali aktif atau berkala tiap 60 detik (saat antrean kosong)
+  // Simpan activeMenu terkini di ref agar sinkronisasi latar belakang tidak mengganggu formulir yang sedang diisi
+  const activeMenuRef = useRef<MenuKey>(activeMenu);
+  activeMenuRef.current = activeMenu;
+
+  // Sinkronisasi ringan lintas perangkat tiap 5 menit (HANYA saat antrean kosong dan user TIDAK sedang mengisi formulir)
   const lastSilentCloudSyncRef = useRef<number>(Date.now());
   useEffect(() => {
     if (session.role === 'public') return;
     let cancelled = false;
 
+    const isUserActivelyEditingForm = (): boolean => {
+      const formMenus: MenuKey[] = ['laporan', 'perizinan', 'profil', 'akun', 'push_notifikasi', 'whatsapp_hub'];
+      if (formMenus.includes(activeMenuRef.current)) return true;
+      const el = document.activeElement as HTMLElement | null;
+      if (!el) return false;
+      const tag = el.tagName;
+      return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable;
+    };
+
     const runSilentCloudRefresh = async (minGapMs: number) => {
       if (cancelled) return;
       if (document.visibilityState !== 'visible') return;
+      if (isUserActivelyEditingForm()) return;
       if (backgroundSyncQueue.getPendingCount() > 0) return;
       // Jangan timpa data lokal sesaat setelah antrean simpan baru selesai agar tidak bentrok dengan cache server
       const bgState = backgroundSyncQueue.getState();
-      if (bgState.lastAllDoneAt > 0 && Date.now() - bgState.lastAllDoneAt < 15000) return;
+      if (bgState.lastAllDoneAt > 0 && Date.now() - bgState.lastAllDoneAt < 25000) return;
       const now = Date.now();
       if (now - lastSilentCloudSyncRef.current < minGapMs) return;
       lastSilentCloudSyncRef.current = now;
@@ -527,7 +541,7 @@ export default function App() {
           apiService.listKinerjaVerifikasi(),
           apiService.listHistoricalArchive(),
         ]);
-        if (cancelled) return;
+        if (cancelled || isUserActivelyEditingForm()) return;
         // Jika ada mutasi baru yang masuk atau baru selesai saat refresh berjalan, abaikan hasil refresh lama ini
         const latestBg = backgroundSyncQueue.getState();
         if (latestBg.pendingCount > 0 || latestBg.lastAllDoneAt >= refreshStartedAt) return;
@@ -550,23 +564,13 @@ export default function App() {
       }
     };
 
-    const handleVisible = () => {
-      if (document.visibilityState === 'visible') {
-        void runSilentCloudRefresh(30000);
-      }
-    };
-
     const intervalId = window.setInterval(() => {
-      void runSilentCloudRefresh(55000);
-    }, 60000);
+      void runSilentCloudRefresh(295000);
+    }, 300000);
 
-    window.addEventListener('focus', handleVisible);
-    document.addEventListener('visibilitychange', handleVisible);
     return () => {
       cancelled = true;
       window.clearInterval(intervalId);
-      window.removeEventListener('focus', handleVisible);
-      document.removeEventListener('visibilitychange', handleVisible);
     };
   }, [session.role]);
 
@@ -1029,17 +1033,6 @@ export default function App() {
       return;
     }
     void reportCurrentUserDeviceStatus(false);
-    const handleReReport = () => {
-      if (document.visibilityState === 'visible') {
-        void reportCurrentUserDeviceStatus(false);
-      }
-    };
-    window.addEventListener('focus', handleReReport);
-    document.addEventListener('visibilitychange', handleReReport);
-    return () => {
-      window.removeEventListener('focus', handleReReport);
-      document.removeEventListener('visibilitychange', handleReReport);
-    };
   }, [
     session.role,
     currentUser.id,
@@ -1204,23 +1197,24 @@ export default function App() {
       void syncAppIconBadge(0);
       return;
     }
+    let lastPushCheckAt = Date.now();
     void fetchMyPushNotifications(true);
     const interval = window.setInterval(() => {
       if (document.visibilityState === 'visible') {
+        lastPushCheckAt = Date.now();
         void fetchMyPushNotifications(true);
       }
-    }, 20000);
-    const handleFocusOrVisible = () => {
-      if (document.visibilityState === 'visible') {
+    }, 90000);
+    const handleVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastPushCheckAt >= 60000) {
+        lastPushCheckAt = Date.now();
         void fetchMyPushNotifications(true);
       }
     };
-    window.addEventListener('focus', handleFocusOrVisible);
-    document.addEventListener('visibilitychange', handleFocusOrVisible);
+    document.addEventListener('visibilitychange', handleVisible);
     return () => {
       window.clearInterval(interval);
-      window.removeEventListener('focus', handleFocusOrVisible);
-      document.removeEventListener('visibilitychange', handleFocusOrVisible);
+      document.removeEventListener('visibilitychange', handleVisible);
     };
   }, [session.role, currentUser.id, fetchMyPushNotifications]);
 
@@ -1357,8 +1351,8 @@ export default function App() {
     }
   }, [session.role, activeMenu, canAccessWhatsAppHub]);
 
-  // Reset daftar menu yang pernah dibuka saat berganti sesi / akun agar state filter terisolasi per user
-  const sessionMenuOwnerKey = `${session.role}:${currentUser.id.toUpperCase()}`;
+  // Reset daftar menu yang pernah dibuka HANYA saat berganti sesi / akun (gunakan session.userId agar hidrasi snapshot tidak pernah me-reset modul)
+  const sessionMenuOwnerKey = `${session.role}:${(session.userId || currentUser.id || 'ANON').trim().toUpperCase()}`;
   const prevMenuOwnerKeyRef = useRef<string>(sessionMenuOwnerKey);
   useEffect(() => {
     if (prevMenuOwnerKeyRef.current !== sessionMenuOwnerKey) {
