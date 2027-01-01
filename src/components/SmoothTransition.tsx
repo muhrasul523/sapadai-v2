@@ -1,30 +1,61 @@
 import React from 'react';
 import { AnimatePresence, motion } from 'motion/react';
 
-export const SMOOTH_EASE: [number, number, number, number] = [0.22, 1, 0.36, 1];
+/**
+ * Kurva decelerate lembut ala macOS/iOS (cubic-bezier 0.16, 1, 0.3, 1)
+ * untuk perpindahan layar, tab, modal, dan panel yang halus tanpa patah.
+ */
+export const SMOOTH_EASE: [number, number, number, number] = [0.16, 1, 0.3, 1];
+export const SMOOTH_EXIT_EASE: [number, number, number, number] = [0.4, 0, 1, 1];
 
 interface SmoothPageSlideProps {
+  /** Unique key representing the current view / session */
   pageKey: string;
-  direction?: number; // 1 = slide from right, -1 = slide from left
+  /** Direction of horizontal slide: 1 = forward (slides from right), -1 = backward (slides from left) */
+  direction?: number;
+  className?: string;
   children: React.ReactNode;
 }
 
 /**
- * Transisi halaman/tab lembut bergeser halus (tanpa cut/patah-patah).
+ * Smooth directional screen transition for switching views/sessions.
+ * Menggunakan pergeseran tipis + fade lembut berbasis GPU (transform & opacity)
+ * agar perpindahan layar terasa halus, ringan, dan bebas flicker.
  */
 export const SmoothPageSlide: React.FC<SmoothPageSlideProps> = ({
   pageKey,
   direction = 1,
+  className = '',
   children,
 }) => {
+  const enterX = direction >= 0 ? 16 : -16;
+  const exitX = direction >= 0 ? -10 : 10;
+
   return (
     <AnimatePresence mode="wait" initial={false}>
       <motion.div
         key={pageKey}
-        initial={{ opacity: 0, x: direction >= 0 ? 18 : -18, y: 4 }}
-        animate={{ opacity: 1, x: 0, y: 0 }}
-        exit={{ opacity: 0, x: direction >= 0 ? -14 : 14, y: -2 }}
-        transition={{ duration: 0.26, ease: SMOOTH_EASE }}
+        initial={{ opacity: 0, x: enterX, y: 3 }}
+        animate={{
+          opacity: 1,
+          x: 0,
+          y: 0,
+          transition: {
+            duration: 0.32,
+            ease: SMOOTH_EASE,
+          },
+        }}
+        exit={{
+          opacity: 0,
+          x: exitX,
+          y: -2,
+          transition: {
+            duration: 0.18,
+            ease: SMOOTH_EXIT_EASE,
+          },
+        }}
+        style={{ willChange: 'transform, opacity' }}
+        className={className}
       >
         {children}
       </motion.div>
@@ -34,60 +65,83 @@ export const SmoothPageSlide: React.FC<SmoothPageSlideProps> = ({
 
 interface SmoothTabPanelProps {
   tabKey: string;
-  children: React.ReactNode;
   className?: string;
-}
-
-export const SmoothTabPanel: React.FC<SmoothTabPanelProps> = ({
-  tabKey,
-  children,
-  className = '',
-}) => {
-  return (
-    <AnimatePresence mode="wait" initial={false}>
-      <motion.div
-        key={tabKey}
-        className={className}
-        initial={{ opacity: 0, y: 10 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={{ opacity: 0, y: -8 }}
-        transition={{ duration: 0.22, ease: SMOOTH_EASE }}
-      >
-        {children}
-      </motion.div>
-    </AnimatePresence>
-  );
-};
-
-interface TopTransitionBarProps {
-  active: boolean;
+  children: React.ReactNode;
 }
 
 /**
- * Garis progres tipis di atas viewport saat perpindahan peran atau sinkronisasi GAS.
+ * Subtle velvety lift + fade transition for tab switching inside modules.
  */
-export const TopTransitionBar: React.FC<TopTransitionBarProps> = ({ active }) => {
-  return (
-    <AnimatePresence>
-      {active && (
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: 0.2 }}
-          className="fixed top-0 left-0 right-0 z-[60] h-[3px] overflow-hidden pointer-events-none"
-          style={{ backgroundColor: 'rgba(1, 106, 92, 0.14)' }}
-        >
-          <motion.div
-            className="h-full w-1/3 rounded-full"
-            style={{
-              background: 'linear-gradient(90deg, var(--accent-primary), var(--accent-gold))',
-            }}
-            animate={{ x: ['-100%', '340%'] }}
-            transition={{ duration: 0.9, repeat: Infinity, ease: [0.4, 0, 0.2, 1] }}
-          />
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
-};
+export const SmoothTabPanel: React.FC<SmoothTabPanelProps> = ({
+  tabKey,
+  className = '',
+  children,
+}) => (
+  <AnimatePresence mode="wait" initial={false}>
+    <motion.div
+      key={tabKey}
+      initial={{ opacity: 0, y: 7 }}
+      animate={{
+        opacity: 1,
+        y: 0,
+        transition: { duration: 0.28, ease: SMOOTH_EASE },
+      }}
+      exit={{
+        opacity: 0,
+        y: -4,
+        transition: { duration: 0.16, ease: SMOOTH_EXIT_EASE },
+      }}
+      style={{ willChange: 'transform, opacity' }}
+      className={className}
+    >
+      {children}
+    </motion.div>
+  </AnimatePresence>
+);
+
+interface SmoothRevealProps {
+  className?: string;
+  delay?: number;
+  children: React.ReactNode;
+}
+
+/**
+ * Gentle entrance for cards, sections, and collapsible containers.
+ */
+export const SmoothReveal: React.FC<SmoothRevealProps> = ({
+  className = '',
+  delay = 0,
+  children,
+}) => (
+  <motion.div
+    initial={{ opacity: 0, y: 8 }}
+    animate={{ opacity: 1, y: 0 }}
+    transition={{ duration: 0.3, delay, ease: SMOOTH_EASE }}
+    style={{ willChange: 'transform, opacity' }}
+    className={className}
+  >
+    {children}
+  </motion.div>
+);
+
+/**
+ * Slim top transition progress bar that glides softly during route/session changes.
+ */
+export const TopTransitionBar: React.FC<{ active: boolean }> = ({ active }) => (
+  <AnimatePresence>
+    {active && (
+      <motion.div
+        initial={{ scaleX: 0, opacity: 0.9 }}
+        animate={{ scaleX: 0.85, opacity: 1 }}
+        exit={{ scaleX: 1, opacity: 0 }}
+        transition={{ duration: 0.36, ease: SMOOTH_EASE }}
+        className="fixed top-0 left-0 right-0 h-[2.5px] z-[9999] origin-left pointer-events-none"
+        style={{
+          background:
+            'linear-gradient(90deg, var(--accent-primary), var(--accent-secondary, var(--accent-primary)))',
+        }}
+      />
+    )}
+  </AnimatePresence>
+);
+

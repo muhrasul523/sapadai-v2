@@ -412,6 +412,8 @@ export function roleLabel(role: string): string {
       return 'Admin Muslimah';
     case 'pj_transfer':
       return 'PJ Transfer Kafalah';
+    case 'admin_viewer':
+      return 'Admin Pemantau (Lihat Saja)';
     case 'dai':
       return 'Dai Utusan';
     case 'daiyah':

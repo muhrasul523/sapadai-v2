@@ -226,7 +226,8 @@ var SAPADAI_SHEETS = {
   ],
   Admin: [
     'id', 'nama', 'wa', 'kode_akses', 'gender', 'role', 'email',
-    'status', 'kode_verifikator', 'created_at', 'updated_at'
+    'status', 'kode_verifikator', 'allowed_menus', 'gender_scope', 'read_only',
+    'created_at', 'updated_at'
   ],
   TanggunganKafalah: [
     'id', 'daiId', 'namaDai', 'gender', 'kategori',
@@ -3805,7 +3806,9 @@ function processLogin_(payload) {
       }
       var aGender = String(ar.gender || 'L').trim().toUpperCase() === 'P' ? 'P' : 'L';
       var rawAdminRole = String(ar.role || ar.Role || '').trim().toLowerCase();
-      var aRole = rawAdminRole === 'pj_transfer' ? 'pj_transfer' : (aGender === 'P' ? 'admin_muslimah' : 'admin');
+      var aRole = resolveAdminRole_(rawAdminRole, aGender);
+      var aAllowedMenus = aRole === 'admin_viewer' ? parseViewerAllowedMenus_(ar.allowed_menus) : [];
+      var aGenderScope = aRole === 'admin_viewer' ? normalizeViewerGenderScope_(ar.gender_scope) : (aGender === 'P' ? 'P' : 'L');
       var aId = cleanSheetText_(ar.id || ('ADM-' + (a + 1)));
       var aNama = String(ar.nama || aId).trim();
       var adminUser = {
@@ -3818,6 +3821,9 @@ function processLogin_(payload) {
         email: String(ar.email || '').trim(),
         statusKeaktifan: 'Aktif',
         akunTerverifikasi: true,
+        readOnly: aRole === 'admin_viewer',
+        allowedMenus: aRole === 'admin_viewer' ? aAllowedMenus : undefined,
+        genderScope: aRole === 'admin_viewer' ? aGenderScope : undefined,
         passwordUpdatedAt: todayWita_(),
         nomorSK: cleanSheetText_(ar.kode_verifikator || ''),
         tanggalSK: '',
@@ -3835,7 +3841,9 @@ function processLogin_(payload) {
       };
       var adminRoleLabel = aRole === 'pj_transfer'
         ? 'PJ Transfer Kafalah'
-        : (aGender === 'P' ? 'Admin Muslimah' : 'Admin');
+        : aRole === 'admin_viewer'
+          ? 'Admin Pemantau (Lihat Saja)'
+          : (aGender === 'P' ? 'Admin Muslimah' : 'Admin');
       logLoginAttempt_(loginType, userInput, 'BERHASIL', 'Login ' + adminRoleLabel + ' sukses ID ' + aId);
       logActivity_({
         actorId: aId,
@@ -14491,6 +14499,103 @@ function saveVerifikatorAssignments_(payload) {
    MANAJEMEN ADMIN & ADMIN MUSLIMAH TERPISAH (Sheet 13_Admin — Di Luar SDM)
    ============================================================================ */
 
+var VIEWER_ALLOWED_MENU_ALLOWLIST_ = {
+  dashboard: true,
+  sdm: true,
+  penempatan: true,
+  laporan: true,
+  kisah_cerita: true,
+  tren_kinerja: true,
+  tanggungan_kafalah: true,
+  kinerja_kafalah: true,
+  penyaluran_kafalah: true,
+  perizinan: true,
+  dokumen: true,
+  narahubung: true,
+  rekap_dpw_dpd: true
+};
+
+function resolveAdminRole_(rawRole, gender) {
+  var r = String(rawRole || '').trim().toLowerCase();
+  if (r === 'pj_transfer') return 'pj_transfer';
+  if (r === 'admin_viewer' || r === 'viewer') return 'admin_viewer';
+  return String(gender || 'L').trim().toUpperCase() === 'P' ? 'admin_muslimah' : 'admin';
+}
+
+function normalizeViewerGenderScope_(raw) {
+  var g = String(raw || 'ALL').trim().toUpperCase();
+  if (g === 'L' || g === 'P') return g;
+  return 'ALL';
+}
+
+function parseViewerAllowedMenus_(raw) {
+  var arr = [];
+  if (Array.isArray(raw)) {
+    arr = raw;
+  } else {
+    var str = String(raw || '').trim();
+    if (str) {
+      if (str.charAt(0) === '[') {
+        try {
+          var parsed = JSON.parse(str);
+          if (Array.isArray(parsed)) arr = parsed;
+        } catch (err) {
+          arr = str.split(',');
+        }
+      } else {
+        arr = str.split(',');
+      }
+    }
+  }
+  var seen = {};
+  var clean = [];
+  for (var i = 0; i < arr.length; i++) {
+    var key = String(arr[i] || '').trim().toLowerCase();
+    if (key && VIEWER_ALLOWED_MENU_ALLOWLIST_[key] && !seen[key]) {
+      seen[key] = true;
+      clean.push(key);
+    }
+  }
+  if (clean.length === 0) {
+    return ['laporan', 'kisah_cerita'];
+  }
+  return clean;
+}
+
+function isReadOnlyViewerRequest_(body, pObj) {
+  var actorRole = String(
+    (body && (body.actorRole || body._actorRole)) ||
+    (pObj && (pObj.actorRole || pObj._actorRole)) ||
+    ''
+  ).trim().toLowerCase();
+  if (actorRole === 'admin_viewer' || actorRole === 'viewer') {
+    return true;
+  }
+  var actorId = String(
+    (body && (body.actorId || body._actorId)) ||
+    (pObj && (pObj.actorId || pObj._actorId)) ||
+    ''
+  ).trim().toUpperCase();
+  if (!actorId || actorId === SUPER_ADMIN_PRIMARY_ID) {
+    return false;
+  }
+  if (actorId.indexOf('ADM-') === 0) {
+    try {
+      var rows = readSheetObjects_('Admin', false);
+      for (var i = 0; i < rows.length; i++) {
+        var rowId = cleanSheetText_(rows[i].id || rows[i].ID || '').toUpperCase();
+        if (rowId === actorId) {
+          var r = resolveAdminRole_(rows[i].role || rows[i].Role || '', rows[i].gender || 'L');
+          return r === 'admin_viewer';
+        }
+      }
+    } catch (err) {
+      // ignore lookup failure
+    }
+  }
+  return false;
+}
+
 function listAdmins_() {
   try {
     var rows = readSheetObjects_('Admin', false);
@@ -14501,9 +14606,9 @@ function listAdmins_() {
       var nama = String(r.nama || r.Nama || '').trim();
       if (!id && !nama) continue;
       var gender = String(r.gender || 'L').trim().toUpperCase() === 'P' ? 'P' : 'L';
-      var rawRole = String(r.role || r.Role || '').trim().toLowerCase();
-      var role = rawRole === 'pj_transfer' ? 'pj_transfer' : (gender === 'P' ? 'admin_muslimah' : 'admin');
+      var role = resolveAdminRole_(r.role || r.Role || '', gender);
       var statusRaw = String(r.status || 'Aktif').trim();
+      var isViewer = role === 'admin_viewer';
       admins.push({
         id: id || ('ADM-' + String(i + 1).padStart(3, '0')),
         nama: nama || id,
@@ -14514,6 +14619,9 @@ function listAdmins_() {
         email: String(r.email || '').trim(),
         status: statusRaw.toLowerCase() === 'nonaktif' ? 'Nonaktif' : 'Aktif',
         kodeVerifikator: cleanSheetText_(r.kode_verifikator || ''),
+        readOnly: isViewer,
+        allowedMenus: isViewer ? parseViewerAllowedMenus_(r.allowed_menus) : undefined,
+        genderScope: isViewer ? normalizeViewerGenderScope_(r.gender_scope) : undefined,
         createdAt: String(r.created_at || '').trim(),
         updatedAt: String(r.updated_at || '').trim()
       });
@@ -14532,8 +14640,10 @@ function saveAdmin_(payload) {
     var wa = normalizeWhatsApp_(payload.whatsapp || payload.wa || '');
     var kodeAkses = cleanSheetText_(payload.kodeAkses !== undefined ? payload.kodeAkses : payload.kode_akses);
     var gender = String(payload.gender || 'L').trim().toUpperCase() === 'P' ? 'P' : 'L';
-    var requestedRole = String(payload.role || '').trim().toLowerCase();
-    var role = requestedRole === 'pj_transfer' ? 'pj_transfer' : (gender === 'P' ? 'admin_muslimah' : 'admin');
+    var role = resolveAdminRole_(payload.role || '', gender);
+    var isViewer = role === 'admin_viewer';
+    var allowedMenus = isViewer ? parseViewerAllowedMenus_(payload.allowedMenus !== undefined ? payload.allowedMenus : payload.allowed_menus) : [];
+    var genderScope = isViewer ? normalizeViewerGenderScope_(payload.genderScope !== undefined ? payload.genderScope : payload.gender_scope) : (gender === 'P' ? 'P' : 'L');
     var email = String(payload.email || '').trim();
     var status = String(payload.status || 'Aktif').trim().toLowerCase() === 'nonaktif' ? 'Nonaktif' : 'Aktif';
     var kodeVerif = cleanSheetText_(payload.kodeVerifikator || payload.kode_verifikator || '');
@@ -14579,7 +14689,7 @@ function saveAdmin_(payload) {
     }
 
     if (!kodeVerif) {
-      var prefixCode = role === 'pj_transfer' ? 'TF-' : 'V-';
+      var prefixCode = role === 'pj_transfer' ? 'TF-' : (isViewer ? 'VW-' : 'V-');
       var maxV = 0;
       existingList.forEach(function(it) {
         var mv = String(it.kodeVerifikator || '').match(/(\d+)$/);
@@ -14603,6 +14713,9 @@ function saveAdmin_(payload) {
       email: email,
       status: status,
       kode_verifikator: "'" + kodeVerif,
+      allowed_menus: isViewer ? JSON.stringify(allowedMenus) : '',
+      gender_scope: isViewer ? genderScope : '',
+      read_only: isViewer ? 'TRUE' : 'FALSE',
       created_at: existingCreatedAt || tsNow,
       updated_at: tsNow
     };
@@ -14618,13 +14731,18 @@ function saveAdmin_(payload) {
       email: email,
       status: status,
       kodeVerifikator: kodeVerif,
+      readOnly: isViewer,
+      allowedMenus: isViewer ? allowedMenus : undefined,
+      genderScope: isViewer ? genderScope : undefined,
       createdAt: existingCreatedAt || tsNow,
       updatedAt: tsNow
     };
 
     var savedRoleLabel = role === 'pj_transfer'
       ? 'PJ Transfer Kafalah'
-      : (gender === 'P' ? 'Admin Muslimah' : 'Admin');
+      : isViewer
+        ? 'Admin Pemantau (Lihat Saja)'
+        : (gender === 'P' ? 'Admin Muslimah' : 'Admin');
     logActivity_({
       actorId: String(payload.actorId || SUPER_ADMIN_PRIMARY_ID),
       actorName: String(payload.actorName || 'Super Admin'),
@@ -14632,7 +14750,7 @@ function saveAdmin_(payload) {
       module: 'Admin',
       action: isEdit ? 'EDIT' : 'TAMBAH',
       targetId: targetId,
-      summary: (isEdit ? 'Memperbarui' : 'Menambahkan') + ' akun ' + savedRoleLabel + ': ' + nama + ' (' + targetId + ')',
+      summary: (isEdit ? 'Memperbarui' : 'Menambahkan') + ' akun ' + savedRoleLabel + ': ' + nama + ' (' + targetId + ')' + (isViewer ? ' [Menu: ' + allowedMenus.join(', ') + ']' : ''),
       status: 'BERHASIL',
       waInfo: wa
     });
@@ -19937,6 +20055,15 @@ function doPost(e) {
     getMonitoringData: true,
     listHistoricalArchive: true
   };
+  // Penjaga global Admin Pemantau (Read-Only): blokir seluruh aksi tulis/ubah data di sisi server
+  if (!MAINTENANCE_READ_EXEMPT[action] && isReadOnlyViewerRequest_(body, pObj)) {
+    return jsonOut_({
+      ok: false,
+      readOnlyBlocked: true,
+      error: 'Akun Admin Pemantau bersifat Hanya Lihat (Read-Only). Perubahan data tidak diizinkan.'
+    });
+  }
+
   if (!MAINTENANCE_READ_EXEMPT[action] && !isSuperAdminRequest_(body, pObj)) {
     var activeMaint = getMaintenanceConfig_().config;
     if (activeMaint && activeMaint.enabled) {

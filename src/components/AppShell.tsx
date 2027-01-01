@@ -305,6 +305,7 @@ export const ROLE_LABELS: Record<UserRole, string> = {
   admin: 'Admin (Ikhwan)',
   admin_muslimah: 'Admin Muslimah',
   pj_transfer: 'PJ Transfer Kafalah',
+  admin_viewer: 'Admin Pemantau (Lihat Saja)',
   dai: 'Dai Utusan',
   daiyah: 'Daiyah Utusan',
 };
@@ -338,6 +339,8 @@ interface AppShellProps {
   totalRoleScopedCount?: number;
   filteredScopedCount?: number;
   canAccessWhatsAppHub?: boolean;
+  /** Khusus Admin Pemantau (admin_viewer): daftar menu kustom yang diizinkan Super Admin */
+  allowedMenusOverride?: MenuKey[];
   pushNotifications?: UserPushNotificationItem[];
   pushUnreadCount?: number;
   loadingPushNotifications?: boolean;
@@ -398,6 +401,7 @@ export const AppShell: React.FC<AppShellProps> = ({
   totalRoleScopedCount = 0,
   filteredScopedCount = 0,
   canAccessWhatsAppHub,
+  allowedMenusOverride,
   pushNotifications = [],
   pushUnreadCount = 0,
   loadingPushNotifications = false,
@@ -461,12 +465,19 @@ export const AppShell: React.FC<AppShellProps> = ({
   const visibleItems = useMemo(
     () =>
       SIDEBAR_NAV_ITEMS.filter((item) => {
+        if (role === 'admin_viewer') {
+          const allowed =
+            Array.isArray(allowedMenusOverride) && allowedMenusOverride.length > 0
+              ? allowedMenusOverride
+              : (['laporan', 'kisah_cerita'] as MenuKey[]);
+          return allowed.includes(item.key);
+        }
         if (item.key === 'whatsapp_hub') {
           return allowWaMenu;
         }
         return item.roles.includes(role);
       }),
-    [role, allowWaMenu]
+    [role, allowWaMenu, allowedMenusOverride]
   );
 
   // Urutan kategori & sub-menu SELALU TETAP sesuai SIDEBAR_GROUP_DEFS & SIDEBAR_NAV_ITEMS
@@ -517,9 +528,11 @@ export const AppShell: React.FC<AppShellProps> = ({
       ? ['dashboard', 'sdm', 'verifikasi_laporan', 'konfigurasi_gas']
       : role === 'pj_transfer'
         ? ['penyaluran_kafalah']
-        : role === 'dai' || role === 'daiyah'
-          ? ['dashboard', 'laporan', 'kinerja_kafalah', 'perizinan']
-          : ['dashboard', 'sdm', 'laporan', 'verifikasi_laporan'];
+        : role === 'admin_viewer'
+          ? visibleItems.slice(0, 4).map((i) => i.key)
+          : role === 'dai' || role === 'daiyah'
+            ? ['dashboard', 'laporan', 'kinerja_kafalah', 'perizinan']
+            : ['dashboard', 'sdm', 'laporan', 'verifikasi_laporan'];
 
   const renderSidebarBody = (isMobile = false) => {
     const isMini = collapsed && !isMobile;

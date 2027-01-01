@@ -767,9 +767,12 @@ export default function App() {
       const aRole: AuthRole =
         matchedAdmin.role === 'pj_transfer'
           ? 'pj_transfer'
-          : matchedAdmin.gender === 'P'
-            ? 'admin_muslimah'
-            : 'admin';
+          : matchedAdmin.role === 'admin_viewer'
+            ? 'admin_viewer'
+            : matchedAdmin.gender === 'P'
+              ? 'admin_muslimah'
+              : 'admin';
+      const isViewer = aRole === 'admin_viewer';
       return {
         ...FALLBACK_LIVE_SESSION_USER,
         id: matchedAdmin.id,
@@ -780,6 +783,17 @@ export default function App() {
         whatsapp: matchedAdmin.whatsapp,
         email: matchedAdmin.email || '',
         statusKeaktifan: matchedAdmin.status === 'Nonaktif' ? 'Nonaktif' : 'Aktif',
+        readOnly: isViewer,
+        allowedMenus: isViewer
+          ? Array.isArray(matchedAdmin.allowedMenus) && matchedAdmin.allowedMenus.length > 0
+            ? matchedAdmin.allowedMenus
+            : ['laporan', 'kisah_cerita']
+          : undefined,
+        genderScope: isViewer
+          ? matchedAdmin.genderScope === 'L' || matchedAdmin.genderScope === 'P'
+            ? matchedAdmin.genderScope
+            : 'ALL'
+          : undefined,
         nomorSK: matchedAdmin.kodeVerifikator || '',
         profil: {
           ...FALLBACK_LIVE_SESSION_USER.profil,
@@ -1339,17 +1353,32 @@ export default function App() {
     pwaStatus.notificationPermission,
   ]);
 
-  // Keep activeMenu valid when switching roles
+  const isReadOnlyViewer = session.role === 'admin_viewer';
+  const viewerAllowedMenus = useMemo<MenuKey[]>(() => {
+    if (!isReadOnlyViewer) return [];
+    const list = currentUser.allowedMenus;
+    return Array.isArray(list) && list.length > 0 ? list : ['laporan', 'kisah_cerita'];
+  }, [isReadOnlyViewer, currentUser.allowedMenus]);
+
+  const viewerGenderScope: 'ALL' | 'L' | 'P' =
+    isReadOnlyViewer && (currentUser.genderScope === 'L' || currentUser.genderScope === 'P')
+      ? currentUser.genderScope
+      : 'ALL';
+
+  // Keep activeMenu valid when switching roles or when admin_viewer menus change
   useEffect(() => {
     if (session.role === 'public') return;
     const allowed = SIDEBAR_NAV_ITEMS.filter((item) => {
+      if (session.role === 'admin_viewer') {
+        return viewerAllowedMenus.includes(item.key);
+      }
       if (item.key === 'whatsapp_hub') return canAccessWhatsAppHub;
       return item.roles.includes(session.role as AuthRole);
     }).map((i) => i.key);
     if (!allowed.includes(activeMenu)) {
-      setActiveMenu(allowed[0] || 'dashboard');
+      setActiveMenu(allowed[0] || 'laporan');
     }
-  }, [session.role, activeMenu, canAccessWhatsAppHub]);
+  }, [session.role, activeMenu, canAccessWhatsAppHub, viewerAllowedMenus]);
 
   // Reset daftar menu yang pernah dibuka HANYA saat berganti sesi / akun (gunakan session.userId agar hidrasi snapshot tidak pernah me-reset modul)
   const sessionMenuOwnerKey = `${session.role}:${(session.userId || currentUser.id || 'ANON').trim().toUpperCase()}`;
@@ -1365,23 +1394,23 @@ export default function App() {
 
   // Strictly RBAC-scoped data views (pre-Kelompok filter)
   const roleScopedUsers = useMemo(
-    () => filterUsersByRole(snapshot.users, session.role, currentUser?.id || ''),
-    [snapshot.users, session.role, currentUser?.id]
+    () => filterUsersByRole(snapshot.users, session.role, currentUser?.id || '', viewerGenderScope),
+    [snapshot.users, session.role, currentUser?.id, viewerGenderScope]
   );
 
   const roleScopedReports = useMemo(
-    () => filterRecordsByRole(snapshot.reports, session.role, currentUser?.id || ''),
-    [snapshot.reports, session.role, currentUser?.id]
+    () => filterRecordsByRole(snapshot.reports, session.role, currentUser?.id || '', viewerGenderScope),
+    [snapshot.reports, session.role, currentUser?.id, viewerGenderScope]
   );
 
   const roleScopedKafalah = useMemo(
-    () => filterRecordsByRole(snapshot.kafalah, session.role, currentUser?.id || ''),
-    [snapshot.kafalah, session.role, currentUser?.id]
+    () => filterRecordsByRole(snapshot.kafalah, session.role, currentUser?.id || '', viewerGenderScope),
+    [snapshot.kafalah, session.role, currentUser?.id, viewerGenderScope]
   );
 
   const roleScopedLeaves = useMemo(
-    () => filterRecordsByRole(snapshot.leaves, session.role, currentUser?.id || ''),
-    [snapshot.leaves, session.role, currentUser?.id]
+    () => filterRecordsByRole(snapshot.leaves, session.role, currentUser?.id || '', viewerGenderScope),
+    [snapshot.leaves, session.role, currentUser?.id, viewerGenderScope]
   );
 
   // Kelompok Dai yang dipimpin oleh user yang sedang login (PJ Dai)
@@ -1607,7 +1636,8 @@ export default function App() {
         /^ADM-/i.test(syncedUser.id) &&
         (syncedUser.role === 'admin' ||
           syncedUser.role === 'admin_muslimah' ||
-          syncedUser.role === 'pj_transfer');
+          syncedUser.role === 'pj_transfer' ||
+          syncedUser.role === 'admin_viewer');
       if (isSeparatedAdmin) {
         setSnapshot((prev) => {
           const list = Array.isArray(prev.admins) ? [...prev.admins] : [];
@@ -1615,9 +1645,12 @@ export default function App() {
           const resolvedAdminRole: AdminAccount['role'] =
             syncedUser.role === 'pj_transfer'
               ? 'pj_transfer'
-              : syncedUser.gender === 'P'
-                ? 'admin_muslimah'
-                : 'admin';
+              : syncedUser.role === 'admin_viewer'
+                ? 'admin_viewer'
+                : syncedUser.gender === 'P'
+                  ? 'admin_muslimah'
+                  : 'admin';
+          const isViewer = resolvedAdminRole === 'admin_viewer';
           const entry: AdminAccount = {
             id: syncedUser.id,
             nama: syncedUser.namaLengkap,
@@ -1628,6 +1661,15 @@ export default function App() {
             email: syncedUser.email,
             status: 'Aktif',
             kodeVerifikator: syncedUser.nomorSK || list[idx]?.kodeVerifikator || '',
+            readOnly: isViewer,
+            allowedMenus: isViewer
+              ? syncedUser.allowedMenus && syncedUser.allowedMenus.length > 0
+                ? syncedUser.allowedMenus
+                : list[idx]?.allowedMenus || ['laporan', 'kisah_cerita']
+              : undefined,
+            genderScope: isViewer
+              ? syncedUser.genderScope || list[idx]?.genderScope || 'ALL'
+              : undefined,
           };
           if (idx >= 0) list[idx] = { ...list[idx], ...entry };
           else list.push(entry);
@@ -1657,8 +1699,21 @@ export default function App() {
       role === 'pj_transfer' ||
       (isPjTransferPortal &&
         (role === 'super_admin' || role === 'admin' || role === 'admin_muslimah'));
-    setActiveMenu(shouldLandOnPenyaluran ? 'penyaluran_kafalah' : 'dashboard');
-    if (role !== 'public' && !shouldLandOnPenyaluran) {
+    const viewerFirstMenu: MenuKey =
+      role === 'admin_viewer'
+        ? syncedUser?.allowedMenus?.[0] ||
+          (snapshot.admins || []).find((a) => a.id.toUpperCase() === resolvedId.toUpperCase())
+            ?.allowedMenus?.[0] ||
+          'laporan'
+        : 'dashboard';
+    setActiveMenu(
+      shouldLandOnPenyaluran
+        ? 'penyaluran_kafalah'
+        : role === 'admin_viewer'
+          ? viewerFirstMenu
+          : 'dashboard'
+    );
+    if (role !== 'public' && !shouldLandOnPenyaluran && role !== 'admin_viewer') {
       setBerandaVisitSeq((n) => n + 1);
     }
     showToast(
@@ -2094,7 +2149,8 @@ export default function App() {
       maintenanceConfig.mode === 'read_only' &&
       !isSuperAdminSession
   );
-  const isWriteLockedNonSuper = isInactiveDaiAccount || isMaintenanceReadOnlyForUser;
+  const isWriteLockedNonSuper =
+    isInactiveDaiAccount || isMaintenanceReadOnlyForUser || isReadOnlyViewer;
 
   // Jika opsi "Langsung Terbuka Otomatis" dipilih, lepaskan mode pemeliharaan otomatis tepat saat waktu estimasi habis
   useEffect(() => {
@@ -2345,7 +2401,8 @@ export default function App() {
       case 'kisah_cerita':
         return session.role === 'super_admin' ||
           session.role === 'admin' ||
-          session.role === 'admin_muslimah' ? (
+          session.role === 'admin_muslimah' ||
+          session.role === 'admin_viewer' ? (
           <KisahCeritaModule
             role={session.role}
             currentUser={currentUser}
@@ -2600,7 +2657,8 @@ export default function App() {
         return session.role === 'super_admin' ||
           session.role === 'admin' ||
           session.role === 'admin_muslimah' ||
-          session.role === 'pj_transfer' ? (
+          session.role === 'pj_transfer' ||
+          session.role === 'admin_viewer' ? (
           <PenyaluranKafalahModule
             role={session.role}
             currentUser={currentUser}
@@ -2652,7 +2710,8 @@ export default function App() {
       case 'tanggungan_kafalah':
         return session.role === 'super_admin' ||
           session.role === 'admin' ||
-          session.role === 'admin_muslimah' ? (
+          session.role === 'admin_muslimah' ||
+          session.role === 'admin_viewer' ? (
           <TanggunganKafalahModule
             role={session.role}
             currentUser={currentUser}
@@ -2677,7 +2736,8 @@ export default function App() {
       case 'rekap_dpw_dpd':
         return session.role === 'super_admin' ||
           session.role === 'admin' ||
-          session.role === 'admin_muslimah' ? (
+          session.role === 'admin_muslimah' ||
+          session.role === 'admin_viewer' ? (
           <RekapDpwDpdModule
             role={session.role}
             currentUser={currentUser}
@@ -3141,6 +3201,7 @@ export default function App() {
                 totalRoleScopedCount={roleScopedUsers.length}
                 filteredScopedCount={scopedUsers.length}
                 canAccessWhatsAppHub={canAccessWhatsAppHub}
+                allowedMenusOverride={isReadOnlyViewer ? viewerAllowedMenus : undefined}
                 pushNotifications={myPushNotifications}
                 pushUnreadCount={myPushUnreadCount}
                 loadingPushNotifications={loadingMyPush}
@@ -3240,8 +3301,33 @@ export default function App() {
                         </div>
                       </div>
                     )}
+                  {isReadOnlyViewer && (
+                    <div
+                      className="mb-4 rounded-2xl border px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+                      style={{
+                        borderColor: 'rgba(14,165,233,0.35)',
+                        backgroundColor: 'rgba(14,165,233,0.08)',
+                        color: 'var(--text-primary)',
+                      }}
+                    >
+                      <div className="font-semibold">
+                        <span className="font-extrabold text-sky-700 dark:text-sky-300">
+                          Mode Admin Pemantau (Lihat Saja)
+                        </span>{' '}
+                        · Anda dapat memantau seluruh data pada menu yang diizinkan serta mengunduh laporan <strong>CSV, Excel, dan PDF</strong> tanpa mengubah data.
+                      </div>
+                    </div>
+                  )}
                   <div
                     onSubmitCapture={(e) => {
+                      if (isReadOnlyViewer) {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        showToast(
+                          'Akun Admin Pemantau bersifat Hanya Lihat (Read-Only). Perubahan data tidak diizinkan.'
+                        );
+                        return;
+                      }
                       if (isMaintenanceReadOnlyForUser) {
                         e.preventDefault();
                         e.stopPropagation();
@@ -3256,7 +3342,11 @@ export default function App() {
                       return (
                         <div
                           key={`${sessionMenuOwnerKey}-${menuKey}`}
-                          className={isActive ? 'block' : 'hidden'}
+                          className={
+                            isActive
+                              ? `block ${slideDir >= 0 ? 'sapadai-menu-slide-next' : 'sapadai-menu-slide-prev'}`
+                              : 'hidden'
+                          }
                           aria-hidden={!isActive}
                         >
                           {renderStandardModule(menuKey)}

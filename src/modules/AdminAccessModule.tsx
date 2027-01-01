@@ -31,13 +31,16 @@ import { KelompokDaiModal } from '../components/KelompokDaiModal';
 import { SaveButton, type SaveVisualState } from '../components/SaveButton';
 import { UnifiedFilterBar } from '../components/UnifiedFilterBar';
 import { WaNumberValidatorInline } from '../components/WaNumberValidatedField';
-import type {
-  AdminAccount,
-  GenderCode,
-  KelompokDai,
-  UserAccount,
-  WaAdminFeatureFlags,
-  WaAdminPermissionConfig,
+import {
+  DEFAULT_VIEWER_ALLOWED_MENUS,
+  VIEWER_CONFIGURABLE_MENUS,
+  type AdminAccount,
+  type GenderCode,
+  type KelompokDai,
+  type MenuKey,
+  type UserAccount,
+  type WaAdminFeatureFlags,
+  type WaAdminPermissionConfig,
 } from '../types/sapadai';
 import {
   formatDateId,
@@ -88,6 +91,8 @@ interface AdminFormState {
   email: string;
   kodeVerifikator: string;
   status: 'Aktif' | 'Nonaktif';
+  allowedMenus: MenuKey[];
+  genderScope: 'ALL' | 'L' | 'P';
 }
 
 const EMPTY_FORM: AdminFormState = {
@@ -99,6 +104,8 @@ const EMPTY_FORM: AdminFormState = {
   email: '',
   kodeVerifikator: '',
   status: 'Aktif',
+  allowedMenus: [...DEFAULT_VIEWER_ALLOWED_MENUS],
+  genderScope: 'ALL',
 };
 
 function generateAccessCode(): string {
@@ -131,7 +138,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
   const [activeTab, setActiveTab] = useState<'admins' | 'kelompok'>('admins');
   const [search, setSearch] = useState('');
   const [searchKelompok, setSearchKelompok] = useState('');
-  const [filterGender, setFilterGender] = useState<'ALL' | 'L' | 'P' | 'PJ_TRANSFER'>('ALL');
+  const [filterGender, setFilterGender] = useState<'ALL' | 'L' | 'P' | 'PJ_TRANSFER' | 'ADMIN_VIEWER'>('ALL');
   const [filterStatus, setFilterStatus] = useState<'ALL' | 'Aktif' | 'Nonaktif'>('Aktif');
   const [modalOpen, setModalOpen] = useState(false);
   const [form, setForm] = useState<AdminFormState>(EMPTY_FORM);
@@ -198,9 +205,11 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
     let ikhwan = 0;
     let akhwat = 0;
     let pjTransfer = 0;
+    let viewer = 0;
     let aktif = 0;
     for (const a of admins) {
       if (a.role === 'pj_transfer') pjTransfer++;
+      else if (a.role === 'admin_viewer') viewer++;
       else if (a.gender === 'P') akhwat++;
       else ikhwan++;
       if (a.status === 'Aktif') aktif++;
@@ -216,6 +225,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       ikhwan,
       akhwat,
       pjTransfer,
+      viewer,
       aktif,
       totalKelompok: kelompokList.length,
       totalDaiInKelompok: uniqueDaiAssigned.size,
@@ -226,8 +236,9 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
     const q = search.trim().toLowerCase();
     return admins.filter((a) => {
       if (filterGender === 'PJ_TRANSFER' && a.role !== 'pj_transfer') return false;
-      if (filterGender === 'L' && (a.role === 'pj_transfer' || a.gender !== 'L')) return false;
-      if (filterGender === 'P' && (a.role === 'pj_transfer' || a.gender !== 'P')) return false;
+      if (filterGender === 'ADMIN_VIEWER' && a.role !== 'admin_viewer') return false;
+      if (filterGender === 'L' && (a.role === 'pj_transfer' || a.role === 'admin_viewer' || a.gender !== 'L')) return false;
+      if (filterGender === 'P' && (a.role === 'pj_transfer' || a.role === 'admin_viewer' || a.gender !== 'P')) return false;
       if (filterStatus !== 'ALL' && a.status !== filterStatus) return false;
       if (!q) return true;
       return (
@@ -235,7 +246,8 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
         a.id.toLowerCase().includes(q) ||
         (a.whatsapp || '').includes(q) ||
         (a.kodeVerifikator || '').toLowerCase().includes(q) ||
-        (a.role === 'pj_transfer' && 'pj transfer kafalah'.includes(q))
+        (a.role === 'pj_transfer' && 'pj transfer kafalah'.includes(q)) ||
+        (a.role === 'admin_viewer' && 'admin pemantau lihat saja viewer read only'.includes(q))
       );
     });
   }, [admins, filterGender, filterStatus, search]);
@@ -280,7 +292,13 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
 
   const openEditModal = (a: AdminAccount) => {
     const resolvedRole: AdminAccount['role'] =
-      a.role === 'pj_transfer' ? 'pj_transfer' : a.gender === 'P' ? 'admin_muslimah' : 'admin';
+      a.role === 'pj_transfer'
+        ? 'pj_transfer'
+        : a.role === 'admin_viewer'
+          ? 'admin_viewer'
+          : a.gender === 'P'
+            ? 'admin_muslimah'
+            : 'admin';
     setForm({
       id: a.id,
       nama: a.nama,
@@ -291,6 +309,11 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       email: a.email || '',
       kodeVerifikator: a.kodeVerifikator || '',
       status: a.status,
+      allowedMenus:
+        Array.isArray(a.allowedMenus) && a.allowedMenus.length > 0
+          ? [...a.allowedMenus]
+          : [...DEFAULT_VIEWER_ALLOWED_MENUS],
+      genderScope: a.genderScope === 'L' || a.genderScope === 'P' ? a.genderScope : 'ALL',
     });
     const adminKey = a.id.trim().toUpperCase();
     const existingOverride = normalizedWaPerms.byAdminId[adminKey];
@@ -329,9 +352,16 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
     const resolvedRole: AdminAccount['role'] =
       form.role === 'pj_transfer'
         ? 'pj_transfer'
-        : form.gender === 'P'
-          ? 'admin_muslimah'
-          : 'admin';
+        : form.role === 'admin_viewer'
+          ? 'admin_viewer'
+          : form.gender === 'P'
+            ? 'admin_muslimah'
+            : 'admin';
+
+    if (resolvedRole === 'admin_viewer' && form.allowedMenus.length === 0) {
+      setFormError('Pilih minimal 1 menu yang boleh dilihat oleh Admin Pemantau.');
+      return;
+    }
 
     setSaveState('saving');
     try {
@@ -356,6 +386,9 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
         email: form.email.trim(),
         kodeVerifikator: form.kodeVerifikator.trim().toUpperCase(),
         status: form.status,
+        readOnly: resolvedRole === 'admin_viewer',
+        allowedMenus: resolvedRole === 'admin_viewer' ? form.allowedMenus : undefined,
+        genderScope: resolvedRole === 'admin_viewer' ? form.genderScope : undefined,
       });
       if (!res.ok) {
         setFormError(res.error || 'Gagal menyimpan data Admin.');
@@ -363,11 +396,12 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
         return;
       }
 
-      // Simpan pengaturan hak akses menu WA khusus untuk Admin (non PJ Transfer) jika berubah
+      // Simpan pengaturan hak akses menu WA khusus untuk Admin operasional (non PJ Transfer & non Pemantau) jika berubah
       const savedAdminId = (res.admin?.id || form.id || '').trim().toUpperCase();
       if (
         savedAdminId &&
         resolvedRole !== 'pj_transfer' &&
+        resolvedRole !== 'admin_viewer' &&
         onSaveWaAdminPermissions &&
         waAdminPermissions
       ) {
@@ -389,7 +423,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       setSaveState('saved');
       const isNew = !form.id;
       const createdAdminObj: AdminAccount | null =
-        isNew && resolvedRole !== 'pj_transfer'
+        isNew && resolvedRole !== 'pj_transfer' && resolvedRole !== 'admin_viewer'
           ? res.admin || {
               id: `ADM-${Date.now()}`,
               nama,
@@ -412,9 +446,11 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       const roleToastLabel =
         resolvedRole === 'pj_transfer'
           ? 'PJ Transfer Kafalah'
-          : resolvedRole === 'admin_muslimah'
-            ? 'Admin Muslimah'
-            : 'Admin';
+          : resolvedRole === 'admin_viewer'
+            ? 'Admin Pemantau (Lihat Saja)'
+            : resolvedRole === 'admin_muslimah'
+              ? 'Admin Muslimah'
+              : 'Admin';
       onToast(
         form.id
           ? `Data ${roleToastLabel} ${nama} berhasil diperbarui.`
@@ -495,11 +531,19 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
 
   const handleCopyCredentials = async (a: AdminAccount) => {
     const isPjTransfer = a.role === 'pj_transfer';
+    const isViewer = a.role === 'admin_viewer';
+    const viewerMenuLabels = isViewer
+      ? (a.allowedMenus && a.allowedMenus.length > 0 ? a.allowedMenus : DEFAULT_VIEWER_ALLOWED_MENUS)
+          .map((k) => VIEWER_CONFIGURABLE_MENUS.find((m) => m.key === k)?.label || k)
+          .join(', ')
+      : '';
     const roleText = isPjTransfer
       ? 'PJ Transfer Kafalah (Khusus Penyaluran Kafalah)'
-      : a.gender === 'P'
-        ? 'Admin Muslimah (Cakupan Daiyah)'
-        : 'Admin (Cakupan Dai)';
+      : isViewer
+        ? 'Admin Pemantau (Lihat Saja · Unduh CSV/Excel/PDF)'
+        : a.gender === 'P'
+          ? 'Admin Muslimah (Cakupan Daiyah)'
+          : 'Admin (Cakupan Dai)';
     const basePortalUrl =
       typeof window !== 'undefined' && window.location?.origin
         ? `${window.location.origin}${window.location.pathname}`
@@ -512,8 +556,11 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       `Nama: ${a.nama}`,
       `Nomor WA: ${a.whatsapp}`,
       `Kode Akses: ${a.kodeAkses}`,
+      isViewer ? `Menu Akses (Baca Saja): ${viewerMenuLabels}` : '',
       `Alamat Portal: ${portalUrl}`,
-    ].join('\n');
+    ]
+      .filter(Boolean)
+      .join('\n');
     try {
       await navigator.clipboard.writeText(text);
       setCopiedId(a.id);
@@ -627,7 +674,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
       )}
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-5 gap-3">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
         <div className="surface-card p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Total Akun</span>
@@ -662,6 +709,15 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
         </div>
         <div className="surface-card p-4">
           <div className="flex items-center justify-between">
+            <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Admin Pemantau</span>
+            <Eye className="h-4 w-4 text-sky-600 dark:text-sky-400" />
+          </div>
+          <div className="mt-2 text-2xl font-extrabold tabular-nums text-sky-600 dark:text-sky-400">
+            {formatNumberId(stats.viewer)}
+          </div>
+        </div>
+        <div className="surface-card p-4">
+          <div className="flex items-center justify-between">
             <span className="text-xs" style={{ color: 'var(--text-muted)' }}>PJ Transfer Kafalah</span>
             <UserCheck className="h-4 w-4 text-emerald-600 dark:text-emerald-400" />
           </div>
@@ -669,7 +725,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
             {formatNumberId(stats.pjTransfer)}
           </div>
         </div>
-        <div className="surface-card p-4 col-span-2 lg:col-span-1">
+        <div className="surface-card p-4">
           <div className="flex items-center justify-between">
             <span className="text-xs" style={{ color: 'var(--text-muted)' }}>Kelompok Dai (PJ)</span>
             <UsersRound className="h-4 w-4" style={{ color: 'var(--accent-primary)' }} />
@@ -752,9 +808,10 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                   { value: 'ALL', label: 'Semua' },
                   { value: 'L', label: 'Admin (L)' },
                   { value: 'P', label: 'Admin Muslimah (P)' },
+                  { value: 'ADMIN_VIEWER', label: 'Admin Pemantau (Lihat Saja)' },
                   { value: 'PJ_TRANSFER', label: 'PJ Transfer' },
                 ],
-                onChange: (v) => setFilterGender(v as 'ALL' | 'L' | 'P' | 'PJ_TRANSFER'),
+                onChange: (v) => setFilterGender(v as 'ALL' | 'L' | 'P' | 'PJ_TRANSFER' | 'ADMIN_VIEWER'),
               },
             ]}
             sort={{
@@ -886,6 +943,20 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                                 Khusus Penyaluran Kafalah · Dai &amp; Daiyah
                               </div>
                             </>
+                          ) : a.role === 'admin_viewer' ? (
+                            <>
+                              <div className="font-bold text-sky-700 dark:text-sky-300">
+                                Admin Pemantau (Lihat Saja)
+                              </div>
+                              <div className="text-[11px] font-medium" style={{ color: 'var(--text-muted)' }}>
+                                {a.genderScope === 'L'
+                                  ? 'Khusus Dai (L)'
+                                  : a.genderScope === 'P'
+                                    ? 'Khusus Daiyah (P)'
+                                    : 'Dai & Daiyah'}{' '}
+                                · {(a.allowedMenus && a.allowedMenus.length > 0 ? a.allowedMenus : DEFAULT_VIEWER_ALLOWED_MENUS).length} menu
+                              </div>
+                            </>
                           ) : (
                             <>
                               <div className="font-semibold" style={{ color: 'var(--text-primary)' }}>
@@ -951,6 +1022,33 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                             <span className="inline-flex items-center rounded-md bg-emerald-500/10 border border-emerald-500/30 px-2 py-0.5 text-[10px] font-bold text-emerald-700 dark:text-emerald-300">
                               Khusus Transfer Kafalah
                             </span>
+                          ) : a.role === 'admin_viewer' ? (
+                            <div className="flex flex-wrap gap-1 max-w-[230px]">
+                              {(a.allowedMenus && a.allowedMenus.length > 0
+                                ? a.allowedMenus
+                                : DEFAULT_VIEWER_ALLOWED_MENUS
+                              )
+                                .slice(0, 3)
+                                .map((mk) => {
+                                  const meta = VIEWER_CONFIGURABLE_MENUS.find((m) => m.key === mk);
+                                  return (
+                                    <span
+                                      key={mk}
+                                      className="inline-flex items-center rounded-md bg-sky-500/10 border border-sky-500/30 px-2 py-0.5 text-[10px] font-bold text-sky-700 dark:text-sky-300"
+                                    >
+                                      {meta?.label || mk}
+                                    </span>
+                                  );
+                                })}
+                              {(a.allowedMenus?.length || 0) > 3 && (
+                                <span
+                                  className="inline-flex items-center rounded-md border px-1.5 py-0.5 text-[10px] font-semibold"
+                                  style={{ borderColor: 'var(--border-subtle)', color: 'var(--text-muted)' }}
+                                >
+                                  +{(a.allowedMenus?.length || 0) - 3}
+                                </span>
+                              )}
+                            </div>
                           ) : ledGroups.length > 0 ? (
                             <div className="flex flex-wrap gap-1 max-w-[230px]">
                               {ledGroups.map((g) => (
@@ -994,7 +1092,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                         </td>
                         <td className="py-3.5 px-4 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-1.5">
-                            {a.role !== 'pj_transfer' && (
+                            {a.role !== 'pj_transfer' && a.role !== 'admin_viewer' && (
                               <button
                                 type="button"
                                 onClick={() => openCreateKelompokForAdmin(a)}
@@ -1396,7 +1494,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
             <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
               Peran &amp; Cakupan Akses <span className="text-rose-500">*</span>
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               {(
                 [
                   {
@@ -1410,6 +1508,12 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                     genderVal: 'P' as const,
                     title: 'Admin Muslimah',
                     desc: 'Kelola & verifikasi data Daiyah (Perempuan)',
+                  },
+                  {
+                    roleVal: 'admin_viewer' as const,
+                    genderVal: form.gender,
+                    title: 'Admin Pemantau (Lihat Saja)',
+                    desc: 'Hanya baca & unduh CSV/Excel/PDF pada menu terpilih (tanpa bisa edit)',
                   },
                   {
                     roleVal: 'pj_transfer' as const,
@@ -1428,7 +1532,14 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                       setForm((f) => ({
                         ...f,
                         role: opt.roleVal,
-                        gender: opt.roleVal === 'pj_transfer' ? f.gender : opt.genderVal,
+                        gender:
+                          opt.roleVal === 'pj_transfer' || opt.roleVal === 'admin_viewer'
+                            ? f.gender
+                            : opt.genderVal,
+                        allowedMenus:
+                          opt.roleVal === 'admin_viewer' && f.allowedMenus.length === 0
+                            ? [...DEFAULT_VIEWER_ALLOWED_MENUS]
+                            : f.allowedMenus,
                       }))
                     }
                     className="text-left rounded-xl border p-3 transition-all cursor-pointer"
@@ -1447,6 +1558,142 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
                 );
               })}
             </div>
+            {form.role === 'admin_viewer' && (
+              <div
+                className="mt-2.5 rounded-xl border p-3.5 space-y-3 text-[11px]"
+                style={{
+                  borderColor: 'rgba(14,165,233,0.35)',
+                  backgroundColor: 'rgba(14,165,233,0.06)',
+                }}
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="font-bold text-sky-700 dark:text-sky-300">
+                      Hak Akses Khusus Admin Pemantau (Hanya Lihat &amp; Unduh)
+                    </div>
+                    <p className="mt-0.5" style={{ color: 'var(--text-secondary)' }}>
+                      Akun ini <strong>tidak dapat mengubah, menambah, atau menghapus data</strong> di mana pun, namun tetap bisa memantau dan mengunduh <strong>CSV, Excel, serta PDF</strong>.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Cakupan Data Dai / Daiyah */}
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-semibold" style={{ color: 'var(--text-primary)' }}>
+                    Cakupan Data:
+                  </span>
+                  {(
+                    [
+                      { value: 'ALL' as const, label: 'Semua (Dai & Daiyah)' },
+                      { value: 'L' as const, label: 'Khusus Dai (L)' },
+                      { value: 'P' as const, label: 'Khusus Daiyah (P)' },
+                    ] as const
+                  ).map((sc) => {
+                    const active = form.genderScope === sc.value;
+                    return (
+                      <button
+                        key={sc.value}
+                        type="button"
+                        onClick={() => setForm((f) => ({ ...f, genderScope: sc.value }))}
+                        className="rounded-lg border px-2.5 py-1 font-bold cursor-pointer transition-colors"
+                        style={{
+                          borderColor: active ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                          backgroundColor: active ? 'var(--accent-primary)' : 'var(--bg-surface)',
+                          color: active ? '#ffffff' : 'var(--text-secondary)',
+                        }}
+                      >
+                        {sc.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Pilih Menu yang Diizinkan */}
+                <div className="space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="font-bold" style={{ color: 'var(--text-primary)' }}>
+                      Menu yang Dapat Dilihat ({form.allowedMenus.length} dipilih):
+                    </span>
+                    <div className="flex items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((f) => ({ ...f, allowedMenus: [...DEFAULT_VIEWER_ALLOWED_MENUS] }))
+                        }
+                        className="font-semibold underline cursor-pointer text-sky-700 dark:text-sky-300"
+                      >
+                        Default (Laporan &amp; Kisah Unik)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setForm((f) => ({
+                            ...f,
+                            allowedMenus: VIEWER_CONFIGURABLE_MENUS.map((m) => m.key),
+                          }))
+                        }
+                        className="font-semibold underline cursor-pointer"
+                        style={{ color: 'var(--text-secondary)' }}
+                      >
+                        Pilih Semua
+                      </button>
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-56 overflow-y-auto pr-0.5">
+                    {VIEWER_CONFIGURABLE_MENUS.map((menuOpt) => {
+                      const checked = form.allowedMenus.includes(menuOpt.key);
+                      return (
+                        <button
+                          key={menuOpt.key}
+                          type="button"
+                          onClick={() =>
+                            setForm((f) => {
+                              const exists = f.allowedMenus.includes(menuOpt.key);
+                              return {
+                                ...f,
+                                allowedMenus: exists
+                                  ? f.allowedMenus.filter((k) => k !== menuOpt.key)
+                                  : [...f.allowedMenus, menuOpt.key],
+                              };
+                            })
+                          }
+                          className="text-left rounded-lg border px-2.5 py-2 flex items-start gap-2 cursor-pointer transition-colors"
+                          style={{
+                            borderColor: checked ? 'var(--accent-primary)' : 'var(--border-subtle)',
+                            backgroundColor: checked ? 'var(--accent-soft)' : 'var(--bg-surface)',
+                          }}
+                        >
+                          <span
+                            className="mt-0.5 inline-flex h-4 w-4 items-center justify-center rounded border shrink-0"
+                            style={{
+                              borderColor: checked ? 'var(--accent-primary)' : 'var(--border-strong, var(--border-subtle))',
+                              backgroundColor: checked ? 'var(--accent-primary)' : 'var(--bg-surface)',
+                              color: '#ffffff',
+                            }}
+                          >
+                            {checked && <Check className="h-3 w-3 stroke-[3]" />}
+                          </span>
+                          <span className="min-w-0">
+                            <span
+                              className="block font-bold leading-snug"
+                              style={{ color: 'var(--text-primary)' }}
+                            >
+                              {menuOpt.label}
+                            </span>
+                            <span
+                              className="block text-[10px] leading-snug mt-0.5"
+                              style={{ color: 'var(--text-muted)' }}
+                            >
+                              {menuOpt.desc}
+                            </span>
+                          </span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+            )}
             {form.role === 'pj_transfer' && (
               <div
                 className="mt-2.5 rounded-xl border p-3 space-y-2 text-[11px]"
@@ -1495,20 +1742,22 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div>
-              <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
-                Kode Verifikator
-              </label>
-              <input
-                type="text"
-                value={form.kodeVerifikator}
-                onChange={(e) => setForm((f) => ({ ...f, kodeVerifikator: e.target.value }))}
-                placeholder="Otomatis (V-01)"
-                className="input-field text-xs font-mono-code uppercase"
-              />
-            </div>
+            {form.role !== 'admin_viewer' && (
+              <div>
+                <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
+                  Kode Verifikator
+                </label>
+                <input
+                  type="text"
+                  value={form.kodeVerifikator}
+                  onChange={(e) => setForm((f) => ({ ...f, kodeVerifikator: e.target.value }))}
+                  placeholder="Otomatis (V-01)"
+                  className="input-field text-xs font-mono-code uppercase"
+                />
+              </div>
+            )}
 
-            <div>
+            <div className={form.role === 'admin_viewer' ? 'sm:col-span-2' : ''}>
               <label className="block text-xs font-bold mb-1.5" style={{ color: 'var(--text-primary)' }}>
                 Email (Opsional)
               </label>
@@ -1538,7 +1787,7 @@ export const AdminAccessModule: React.FC<AdminAccessModuleProps> = ({
             </div>
           </div>
 
-          {form.role !== 'pj_transfer' && waAdminPermissions && onSaveWaAdminPermissions && (
+          {form.role !== 'pj_transfer' && form.role !== 'admin_viewer' && waAdminPermissions && onSaveWaAdminPermissions && (
             <div
               className="rounded-xl border p-3 space-y-2.5"
               style={{

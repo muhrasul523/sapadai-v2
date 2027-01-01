@@ -58,6 +58,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     left: number;
     width: number;
     openUp: boolean;
+    maxListHeight: number;
   } | null>(null);
   const wrapperRef = useRef<HTMLDivElement>(null);
   const menuRef = useRef<HTMLDivElement>(null);
@@ -67,15 +68,22 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
     const el = wrapperRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < 240 && rect.top > spaceBelow;
+    const viewportMargin = 20;
+    const chromeHeight = 48;
+    const spaceBelow = window.innerHeight - rect.bottom - viewportMargin;
+    const spaceAbove = rect.top - viewportMargin;
+    const openUp = spaceBelow < 185 && spaceAbove > spaceBelow;
+    const availableSpace = openUp ? spaceAbove : spaceBelow;
+    // Maksimal 5-7 pilihan (~32px/baris -> 216px) & tidak pernah mentok tepi layar
+    const maxListHeight = Math.max(112, Math.min(216, Math.floor(availableSpace - chromeHeight)));
     const width = Math.max(rect.width, 220);
     const maxLeft = Math.max(8, window.innerWidth - width - 8);
     setMenuPos({
-      top: openUp ? rect.top - 4 : rect.bottom + 4,
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
       left: Math.min(Math.max(8, rect.left), maxLeft),
       width: Math.min(width, window.innerWidth - 16),
       openUp,
+      maxListHeight,
     });
   };
 
@@ -207,6 +215,7 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
               width: menuPos.width,
               backgroundColor: 'var(--bg-popover)',
               borderColor: 'var(--border-strong)',
+              transformOrigin: menuPos.openUp ? 'bottom center' : 'top center',
             }}
           >
           <div
@@ -238,8 +247,8 @@ export const SearchableSelect: React.FC<SearchableSelectProps> = ({
             />
           </div>
           <div
-            className="max-h-60 overflow-y-auto py-1"
-            style={{ backgroundColor: 'var(--bg-popover)' }}
+            className="overflow-y-auto overscroll-contain py-1"
+            style={{ backgroundColor: 'var(--bg-popover)', maxHeight: `${menuPos.maxListHeight}px` }}
           >
             {minCharsHint && query.trim().length < 2 ? (
               <div className="px-3 py-4 text-center text-xs" style={{ color: 'var(--text-muted)' }}>

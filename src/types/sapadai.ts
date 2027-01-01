@@ -4,6 +4,7 @@ export type UserRole =
   | 'admin'
   | 'admin_muslimah'
   | 'pj_transfer'
+  | 'admin_viewer'
   | 'dai'
   | 'daiyah';
 
@@ -339,6 +340,10 @@ export interface UserAccount {
   statusKeaktifan: KeaktifanStatus;
   akunTerverifikasi: boolean;
   passwordUpdatedAt: string;
+  /** Khusus Admin Pemantau (admin_viewer): hanya baca & daftar menu yang diizinkan */
+  readOnly?: boolean;
+  allowedMenus?: MenuKey[];
+  genderScope?: 'ALL' | 'L' | 'P';
   // Penempatan & SK (Terhubung ke Kode Wilayah Resmi & Sheet Penempatan)
   nomorSK: string;
   tanggalSK: string;
@@ -645,16 +650,99 @@ export interface VerifikatorAssignment {
   assignedDaiIds: string[];
 }
 
+export const DEFAULT_VIEWER_ALLOWED_MENUS: MenuKey[] = ['laporan', 'kisah_cerita'];
+
+export const VIEWER_CONFIGURABLE_MENUS: {
+  key: MenuKey;
+  label: string;
+  desc: string;
+  isDefault?: boolean;
+}[] = [
+  {
+    key: 'laporan',
+    label: 'Laporan Kinerja',
+    desc: 'Pantau tabel & rincian laporan kinerja + unduh CSV/Excel/PDF',
+    isDefault: true,
+  },
+  {
+    key: 'kisah_cerita',
+    label: 'Kisah & Cerita Dakwah (Kisah Unik)',
+    desc: 'Baca tantangan dakwah & kisah inspiratif + unduh CSV/Excel/PDF',
+    isDefault: true,
+  },
+  {
+    key: 'dashboard',
+    label: 'Beranda (Ringkasan)',
+    desc: 'Lihat statistik ringkas & grafik capaian',
+  },
+  {
+    key: 'tren_kinerja',
+    label: 'Tren & Nilai Kinerja',
+    desc: 'Lihat tren nilai & peringkat kinerja bulanan',
+  },
+  {
+    key: 'rekap_dpw_dpd',
+    label: 'Rekap DPW & DPD',
+    desc: 'Lihat rekapitulasi sebaran & kinerja per DPW/DPD',
+  },
+  {
+    key: 'sdm',
+    label: 'SDM (Data Dai/Daiyah)',
+    desc: 'Lihat direktori data SDM secara baca saja',
+  },
+  {
+    key: 'penempatan',
+    label: 'Penempatan',
+    desc: 'Lihat wilayah penempatan & riwayat mutasi SK',
+  },
+  {
+    key: 'kinerja_kafalah',
+    label: 'Kafalah',
+    desc: 'Lihat rekap perhitungan kafalah bulanan',
+  },
+  {
+    key: 'tanggungan_kafalah',
+    label: 'Tanggungan Kafalah',
+    desc: 'Lihat daftar tanggungan & penyesuaian kafalah',
+  },
+  {
+    key: 'penyaluran_kafalah',
+    label: 'Penyaluran Kafalah',
+    desc: 'Lihat status penyaluran & transfer kafalah',
+  },
+  {
+    key: 'perizinan',
+    label: 'Perizinan',
+    desc: 'Lihat riwayat pengajuan cuti & perizinan',
+  },
+  {
+    key: 'dokumen',
+    label: 'Dokumen',
+    desc: 'Lihat & unduh berkas dokumen resmi',
+  },
+  {
+    key: 'narahubung',
+    label: 'Narahubung',
+    desc: 'Lihat daftar kontak narahubung',
+  },
+];
+
 export interface AdminAccount {
   id: string; // e.g., ADM-001
   nama: string;
   whatsapp: string; // normalized 628...
   kodeAkses: string; // kata sandi login khusus admin
   gender: GenderCode; // 'L' -> Admin (Dai), 'P' -> Admin Muslimah (Daiyah)
-  role: 'admin' | 'admin_muslimah' | 'pj_transfer';
+  role: 'admin' | 'admin_muslimah' | 'pj_transfer' | 'admin_viewer';
   email?: string;
   status: 'Aktif' | 'Nonaktif';
   kodeVerifikator?: string; // e.g., V-01, V-02
+  /** Khusus Admin Pemantau (admin_viewer): mode lihat saja */
+  readOnly?: boolean;
+  /** Daftar menu yang boleh diakses oleh Admin Pemantau (default: ['laporan', 'kisah_cerita']) */
+  allowedMenus?: MenuKey[];
+  /** Cakupan data Dai/Daiyah untuk Admin Pemantau (default: 'ALL') */
+  genderScope?: 'ALL' | 'L' | 'P';
   createdAt?: string;
   updatedAt?: string;
 }

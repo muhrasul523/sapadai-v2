@@ -10,6 +10,7 @@ import {
   ExternalLink,
   Eye,
   FileSpreadsheet,
+  FileText,
   Handshake,
   ListChecks,
   Megaphone,
@@ -47,6 +48,7 @@ import {
   splitPhotoUrls,
 } from '../utils/kinerjaHelpers';
 import { renderVerifikasiStatusBadge } from './KinerjaVerifikasiModule';
+import { exportRowsToExcel, exportRowsToPdf } from '../utils/exportTableHelper';
 import { formatNumberId } from '../utils/formatters';
 import { getGenderTerms } from '../utils/genderLabels';
 
@@ -388,6 +390,144 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
     onToast(`Berhasil mengekspor ${filteredReports.length} data laporan kinerja ke CSV.`);
   };
 
+  const handleExportExcel = () => {
+    if (filteredReports.length === 0) {
+      onToast('Tidak ada data laporan kinerja untuk diekspor.');
+      return;
+    }
+    const suffix = selectedMonth === 'ALL' ? 'Semua_Bulan' : selectedMonth.replace(/\s+/g, '_');
+    const headers = [
+      'No',
+      'Bulan Laporan',
+      'ID Dai',
+      'Nama Dai',
+      'Penempatan',
+      'Amanah',
+      'Status Verifikasi',
+      'Waktu Berkantor (Jam)',
+      'Sharing Dai',
+      'C1 Halaqah',
+      'C1 Peserta',
+      'C1 Aktif',
+      'C2 Dirosa Halaqah',
+      'C2 Dirosa Peserta',
+      'C2 Tahsin Halaqah',
+      'C2 Tahsin Peserta',
+      'C2 Total Halaqah',
+      'C2 Total Peserta',
+      'Khotbah Jumat',
+      'Taklim & Tablig',
+      'Silaturahmi Internal',
+      'Silaturahmi Eksternal',
+      'A1',
+      'A2',
+      'A3',
+      'A4',
+      'A5',
+      'Marhalah',
+      'Nama Murabbi',
+      'Ketidakhadiran Tarbiyah',
+      'Nama Pimpinan',
+      'Jabatan Pimpinan',
+      'Tanggal Kirim',
+    ];
+    const rows = filteredReports.map((r, i) => {
+      const u = userMap.get(String(r.id_pengguna || '').toUpperCase());
+      const ver = resolveDaiMonthVerificationStatus(r.id_pengguna, r.bulan_laporan, r, verifikasiList);
+      return [
+        i + 1,
+        r.bulan_laporan,
+        r.id_pengguna,
+        u ? getCanonicalDaiName(u) : r.nama_dai,
+        formatPenempatanLabel(u),
+        r.amanah || '-',
+        ver.status || 'Menunggu',
+        toNum(r.waktu_berkantor_jam),
+        toNum(r.sharing_dai_jml),
+        toNum(r.c1_halaqah),
+        toNum(r.c1_peserta),
+        toNum(r.c1_aktif),
+        toNum(r.c2_dirosa_halaqah),
+        toNum(r.c2_dirosa_peserta),
+        toNum(r.c2_tahsin_halaqah),
+        toNum(r.c2_tahsin_peserta),
+        toNum(r.c2_total_halaqah),
+        toNum(r.c2_total_peserta),
+        toNum(r.khotbah_jumat),
+        toNum(r.taklim_tablig),
+        toNum(r.silaturahmi_internal_jml),
+        toNum(r.silaturahmi_eksternal_jml),
+        toNum(r.a1_jml),
+        toNum(r.a2_jml),
+        toNum(r.a3_jml),
+        toNum(r.a4_jml),
+        toNum(r.a5_jml),
+        r.marhalah || '-',
+        r.nama_murabbi || '-',
+        toNum(r.ketidakhadiran_tarbiyah),
+        r.nama_pimpinan || '-',
+        r.jabatan_pimpinan || '-',
+        formatIndoDateTimeShort(r.timestamp),
+      ];
+    });
+    exportRowsToExcel({
+      filename: `Laporan_Kinerja_SAPADAI_${suffix}.xlsx`,
+      sheetName: 'Laporan_Kinerja',
+      headers,
+      rows,
+    });
+    onToast(`Berhasil mengekspor ${filteredReports.length} data laporan kinerja ke Excel (.xlsx).`);
+  };
+
+  const handleExportPdf = () => {
+    if (filteredReports.length === 0) {
+      onToast('Tidak ada data laporan kinerja untuk dicetak ke PDF.');
+      return;
+    }
+    const periodeText = selectedMonth === 'ALL' ? 'Semua Periode Bulan' : `Periode ${selectedMonth}`;
+    const headers = [
+      'No',
+      'Bulan',
+      'Nama Dai / ID',
+      'Penempatan',
+      'Status',
+      'Kantor (Jam)',
+      'Halaqah C1 (H/P/A)',
+      'Al-Quran C2 (H/P)',
+      'Khotbah / Taklim',
+      'Silaturahmi (Int/Eks)',
+      'Karya A1-A5',
+    ];
+    const rows = filteredReports.map((r, i) => {
+      const u = userMap.get(String(r.id_pengguna || '').toUpperCase());
+      const ver = resolveDaiMonthVerificationStatus(r.id_pengguna, r.bulan_laporan, r, verifikasiList);
+      const karyaTotal =
+        toNum(r.a1_jml) + toNum(r.a2_jml) + toNum(r.a3_jml) + toNum(r.a4_jml) + toNum(r.a5_jml);
+      return [
+        i + 1,
+        r.bulan_laporan,
+        `${u ? getCanonicalDaiName(u) : r.nama_dai}\n(${r.id_pengguna})`,
+        formatPenempatanLabel(u),
+        ver.status || 'Menunggu',
+        `${toNum(r.waktu_berkantor_jam)} jam`,
+        `${toNum(r.c1_halaqah)} / ${toNum(r.c1_peserta)} / ${toNum(r.c1_aktif)}`,
+        `${toNum(r.c2_total_halaqah)} / ${toNum(r.c2_total_peserta)}`,
+        `${toNum(r.khotbah_jumat)} / ${toNum(r.taklim_tablig)}`,
+        `${toNum(r.silaturahmi_internal_jml)} / ${toNum(r.silaturahmi_eksternal_jml)}`,
+        `${karyaTotal} (${toNum(r.a1_jml)}/${toNum(r.a2_jml)}/${toNum(r.a3_jml)}/${toNum(r.a4_jml)}/${toNum(r.a5_jml)})`,
+      ];
+    });
+    exportRowsToPdf({
+      title: 'Rekap Laporan Kinerja Dai — SAPADAI',
+      subtitle: `${periodeText} · ${scopeBadgeLabel}`,
+      headers,
+      rows,
+      orientation: 'landscape',
+      columnWidths: ['28px', '72px', '125px', '115px', '58px', '52px', '72px', '66px', '64px', '70px', '78px'],
+    });
+    onToast(`Menyiapkan dokumen PDF untuk ${filteredReports.length} laporan kinerja...`);
+  };
+
   const handleCopyPersonSummary = async (rec: KinerjaReportRecord, penempatan: string) => {
     const text = buildPimpinanWaMessage(
       {
@@ -459,7 +599,9 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
       ? 'Cakupan: Seluruh Dai (Ikhwan)'
       : role === 'admin_muslimah'
         ? 'Cakupan: Seluruh Daiyah (Akhwat)'
-        : 'Cakupan: Seluruh Dai & Daiyah';
+        : role === 'admin_viewer'
+          ? 'Mode Pemantau (Lihat & Unduh Saja)'
+          : 'Cakupan: Seluruh Dai & Daiyah';
 
   return (
     <div className="space-y-4">
@@ -500,10 +642,29 @@ export const KinerjaAdminMonitor: React.FC<KinerjaAdminMonitorProps> = ({
             <button
               type="button"
               onClick={handleExportCsv}
-              className="btn-primary text-xs py-2 px-3 flex items-center gap-1.5"
+              className="btn-secondary text-xs py-2 px-3 flex items-center gap-1.5"
+              title="Unduh laporan kinerja dalam format CSV"
             >
               <Download className="w-3.5 h-3.5" />
-              Ekspor CSV
+              CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="btn-secondary text-xs py-2 px-3 flex items-center gap-1.5"
+              title="Unduh laporan kinerja dalam format Microsoft Excel (.xlsx)"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              Excel
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              className="btn-primary text-xs py-2 px-3 flex items-center gap-1.5"
+              title="Cetak atau simpan laporan kinerja sebagai PDF"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              PDF
             </button>
           </div>
         </div>

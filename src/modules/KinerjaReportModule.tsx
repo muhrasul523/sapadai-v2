@@ -173,7 +173,8 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
   onToast,
 }) => {
   const isDaiRole = role === 'dai' || role === 'daiyah';
-  const isAdminRole = role === 'admin' || role === 'admin_muslimah';
+  const isViewerRole = role === 'admin_viewer';
+  const isAdminRole = role === 'admin' || role === 'admin_muslimah' || isViewerRole;
   const isSuperAdmin = role === 'super_admin';
 
   const [daiTab, setDaiTab] = useState<DaiTab>('input');
@@ -906,11 +907,15 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             {[
               { key: 'keseluruhan' as const, label: 'Keseluruhan (Tabel)', icon: Table2 },
               { key: 'per_orang' as const, label: 'Per Orang', icon: User },
-              {
-                key: 'akses_insidentil' as const,
-                label: `Jadwal Insidentil (${scopedSelectedCount})`,
-                icon: KeyRound,
-              },
+              ...(!isViewerRole
+                ? [
+                    {
+                      key: 'akses_insidentil' as const,
+                      label: `Jadwal Insidentil (${scopedSelectedCount})`,
+                      icon: KeyRound,
+                    },
+                  ]
+                : []),
             ].map((item) => {
               const Icon = item.icon;
               const active = adminTab === item.key;
@@ -937,7 +942,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           </div>
         </div>
 
-        {(adminTab === 'keseluruhan' || adminTab === 'per_orang') && (
+        {(adminTab === 'keseluruhan' || adminTab === 'per_orang' || isViewerRole) && (
           <KinerjaAdminMonitor
             role={role}
             reports={scopedKinerjaReports}
@@ -945,7 +950,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
             scopedUsers={scopedUsers}
             months={availableMonths}
             isLoading={reportsLoading}
-            activeTab={adminTab as AdminMonitorTab}
+            activeTab={(adminTab === 'per_orang' ? 'per_orang' : 'keseluruhan') as AdminMonitorTab}
             onChangeTab={(nextTab) => setAdminTab(nextTab)}
             hideInternalTabs
             onRefresh={() => {
@@ -957,7 +962,7 @@ export const KinerjaReportModule: React.FC<KinerjaReportModuleProps> = ({
           />
         )}
 
-        {adminTab === 'akses_insidentil' && (
+        {!isViewerRole && adminTab === 'akses_insidentil' && (
           <div className="surface-card p-5 space-y-5">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>

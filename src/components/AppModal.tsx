@@ -251,7 +251,7 @@ export const AppModal: React.FC<AppModalProps> = ({
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          transition={{ duration: 0.16, ease: SMOOTH_EASE }}
+          transition={{ duration: 0.22, ease: SMOOTH_EASE }}
           className={`fixed inset-0 flex items-center justify-center p-2 sm:p-3.5 backdrop-blur-xs ${
             stackDepth > 0 ? 'bg-black/45' : 'bg-black/55'
           }`}
@@ -263,16 +263,16 @@ export const AppModal: React.FC<AppModalProps> = ({
           }}
         >
           <motion.div
-            initial={{ opacity: 0, y: 12, scale: 0.975 }}
+            initial={{ opacity: 0, y: 12, scale: 0.98 }}
             animate={{ opacity: 1, y: 0, scale: 1 }}
-            exit={{ opacity: 0, y: 8, scale: 0.975 }}
-            transition={{ duration: 0.2, ease: SMOOTH_EASE }}
+            exit={{ opacity: 0, y: 8, scale: 0.985 }}
+            transition={{ duration: 0.28, ease: SMOOTH_EASE }}
             className={`surface-card w-full ${maxWidthClass} max-h-[92vh] flex flex-col overflow-hidden ${
               stackDepth > 0
                 ? 'shadow-[0_24px_64px_rgba(0,0,0,0.42)] ring-1 ring-white/15'
                 : 'shadow-2xl'
             }`}
-            style={{ backgroundColor: 'var(--bg-popover)' }}
+            style={{ backgroundColor: 'var(--bg-popover)', willChange: 'transform, opacity' }}
           >
             {onSubmit ? (
               <form

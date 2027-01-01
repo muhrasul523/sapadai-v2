@@ -7,6 +7,8 @@ import {
   Copy,
   Download,
   Eye,
+  FileSpreadsheet,
+  FileText,
   LayoutGrid,
   MapPin,
   MessageCircle,
@@ -43,6 +45,7 @@ import type {
   KinerjaReportRecord,
   UserAccount,
 } from '../types/sapadai';
+import { exportRowsToExcel, exportRowsToPdf } from '../utils/exportTableHelper';
 import { formatNumberId, getWhatsAppUrl } from '../utils/formatters';
 import {
   DEFAULT_MIN_URAIAN_CHARS,
@@ -716,7 +719,115 @@ export const KisahCeritaModule: React.FC<KisahCeritaModuleProps> = ({
     a.download = `Kisah_Tantangan_Dakwah_SAPADAI_${suffix}.csv`;
     a.click();
     URL.revokeObjectURL(url);
-    onToast(`Berhasil mengekspor ${filteredEntries.length} catatan Kisah & Tantangan Dakwah.`);
+    onToast(`Berhasil mengekspor ${filteredEntries.length} catatan Kisah & Tantangan Dakwah ke CSV.`);
+  };
+
+  // Excel (.xlsx) Export — STRICTLY EXCLUDES evaluasi_pribadi
+  const handleExportExcel = () => {
+    if (filteredEntries.length === 0) {
+      onToast('Tidak ada data kisah atau tantangan untuk diekspor.');
+      return;
+    }
+    const headers = [
+      'No',
+      'Bulan Laporan',
+      'ID Dai',
+      'Nama Dai',
+      'Nomor WA',
+      'Penempatan',
+      'Provinsi',
+      'Kabupaten/Kota',
+      'Tahun Diutus',
+      'Kategori Tantangan Dakwah',
+      'Judul Tantangan Dakwah',
+      'Uraian Tantangan Dakwah',
+      'Kategori Cerita / Kisah Inspiratif',
+      'Judul Cerita / Kisah Inspiratif',
+      'Uraian Cerita / Kisah Inspiratif',
+    ];
+    const rows = filteredEntries.map((e, i) => [
+      i + 1,
+      e.bulan,
+      e.daiId,
+      e.nama,
+      e.whatsapp,
+      e.penempatan,
+      e.provinsi,
+      e.kabupaten,
+      e.tahunDiutus,
+      e.tantanganKategori,
+      e.tantanganJudul,
+      e.tantanganUraian,
+      e.kisahKategori,
+      e.kisahJudul,
+      e.kisahUraian,
+    ]);
+    const suffix = selectedMonth === 'ALL' ? 'Semua_Bulan' : selectedMonth.replace(/\s+/g, '_');
+    exportRowsToExcel({
+      filename: `Kisah_Tantangan_Dakwah_SAPADAI_${suffix}.xlsx`,
+      sheetName: 'Kisah_Dakwah',
+      headers,
+      rows,
+    });
+    onToast(`Berhasil mengekspor ${filteredEntries.length} catatan Kisah & Tantangan Dakwah ke Excel (.xlsx).`);
+  };
+
+  // PDF Export — STRICTLY EXCLUDES evaluasi_pribadi
+  const handleExportPdf = () => {
+    if (filteredEntries.length === 0) {
+      onToast('Tidak ada data kisah atau tantangan untuk dicetak ke PDF.');
+      return;
+    }
+    const periodeLabel = selectedMonth === 'ALL' ? 'Semua Periode Bulan' : `Periode ${selectedMonth}`;
+    const headers = [
+      'No',
+      'Bulan',
+      'Dai / Penempatan',
+      'Tantangan Dakwah',
+      'Cerita Unik / Kisah Inspiratif',
+    ];
+    const rows = filteredEntries.map((e, i) => {
+      const tantanganText = e.hasTantangan
+        ? [
+            e.tantanganKategori ? `[${e.tantanganKategori}]` : '',
+            e.tantanganJudul || '',
+            e.tantanganUraian || '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : '-';
+      const kisahText = e.hasKisah
+        ? [
+            e.kisahKategori ? `[${e.kisahKategori}]` : '',
+            e.kisahJudul || '',
+            e.kisahUraian || '',
+          ]
+            .filter(Boolean)
+            .join('\n')
+        : '-';
+      return [
+        i + 1,
+        e.bulan,
+        `${e.nama} (${e.daiId})\n${e.penempatan}${e.tahunDiutus ? `\nThn Diutus: ${e.tahunDiutus}` : ''}`,
+        tantanganText,
+        kisahText,
+      ];
+    });
+    exportRowsToPdf({
+      title: 'Kisah & Cerita Dakwah — SAPADAI',
+      subtitle: `${periodeLabel} · ${scopeLabel}`,
+      headers,
+      rows,
+      orientation: 'landscape',
+      columnWidths: ['28px', '72px', '145px', '260px', '260px'],
+      summaryBadges: [
+        { label: 'Total Catatan', value: formatNumberId(stats.total) },
+        { label: 'Tantangan Dakwah', value: formatNumberId(stats.tantanganCount) },
+        { label: 'Kisah Inspiratif', value: formatNumberId(stats.kisahCount) },
+        { label: 'Kontributor', value: formatNumberId(stats.uniqueDai) },
+      ],
+    });
+    onToast(`Menyiapkan dokumen PDF untuk ${filteredEntries.length} catatan Kisah & Cerita Dakwah...`);
   };
 
   const handleCopyText = async (text: string, label: string) => {
@@ -772,7 +883,9 @@ export const KisahCeritaModule: React.FC<KisahCeritaModuleProps> = ({
       ? 'Dai (Ikhwan)'
       : role === 'admin_muslimah'
         ? 'Daiyah (Akhwat)'
-        : 'Seluruh Dai & Daiyah';
+        : role === 'admin_viewer'
+          ? 'Mode Pemantau (Lihat & Unduh Saja)'
+          : 'Seluruh Dai & Daiyah';
 
   const showTantanganCol = contentType !== 'kisah';
   const showKisahCol = contentType !== 'tantangan';
@@ -827,10 +940,29 @@ export const KisahCeritaModule: React.FC<KisahCeritaModuleProps> = ({
             <button
               type="button"
               onClick={handleExportCsv}
-              className="btn-primary text-xs py-2 px-3 inline-flex items-center gap-1.5"
+              className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5"
+              title="Unduh data Kisah & Tantangan Dakwah dalam format CSV"
             >
               <Download className="w-3.5 h-3.5" />
-              Ekspor CSV
+              CSV
+            </button>
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              className="btn-secondary text-xs py-2 px-3 inline-flex items-center gap-1.5"
+              title="Unduh data Kisah & Tantangan Dakwah dalam format Microsoft Excel (.xlsx)"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />
+              Excel
+            </button>
+            <button
+              type="button"
+              onClick={handleExportPdf}
+              className="btn-primary text-xs py-2 px-3 inline-flex items-center gap-1.5"
+              title="Cetak atau simpan data Kisah & Tantangan Dakwah sebagai PDF"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              PDF
             </button>
           </div>
         </div>

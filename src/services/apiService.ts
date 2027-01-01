@@ -1132,6 +1132,16 @@ export const apiService = {
 
   checkMaintenanceWriteBlocked(action: string): { blocked: boolean; error?: string } {
     const sessionActor = readSessionActorQuick();
+    if (
+      sessionActor.role === 'admin_viewer' &&
+      !MAINTENANCE_CLIENT_READ_EXEMPT.has(action)
+    ) {
+      return {
+        blocked: true,
+        error:
+          'Akun Admin Pemantau bersifat Hanya Lihat (Read-Only). Perubahan data tidak diizinkan.',
+      };
+    }
     const isSuperAdminActor =
       sessionActor.role === 'super_admin' ||
       sessionActor.userId.toUpperCase() === SUPER_ADMIN_PRIMARY_ID;
@@ -5167,13 +5177,29 @@ export const apiService = {
     const resolvedRole: AdminAccount['role'] =
       payload.role === 'pj_transfer'
         ? 'pj_transfer'
-        : payload.gender === 'P'
-          ? 'admin_muslimah'
-          : 'admin';
+        : payload.role === 'admin_viewer'
+          ? 'admin_viewer'
+          : payload.gender === 'P'
+            ? 'admin_muslimah'
+            : 'admin';
+    const isViewer = resolvedRole === 'admin_viewer';
+    const resolvedAllowedMenus = isViewer
+      ? Array.isArray(payload.allowedMenus) && payload.allowedMenus.length > 0
+        ? payload.allowedMenus
+        : (['laporan', 'kisah_cerita'] as AdminAccount['allowedMenus'])
+      : undefined;
+    const resolvedGenderScope: 'ALL' | 'L' | 'P' | undefined = isViewer
+      ? payload.genderScope === 'L' || payload.genderScope === 'P'
+        ? payload.genderScope
+        : 'ALL'
+      : undefined;
     const optimisticAdmin: AdminAccount = {
       ...payload,
       id: optimisticId,
       role: resolvedRole,
+      readOnly: isViewer,
+      allowedMenus: resolvedAllowedMenus,
+      genderScope: resolvedGenderScope,
       updatedAt: nowTimestampWita(),
     };
     const nextList = [...existingList];
@@ -5194,6 +5220,9 @@ export const apiService = {
       {
         ...payload,
         role: resolvedRole,
+        readOnly: isViewer,
+        allowedMenus: resolvedAllowedMenus,
+        genderScope: resolvedGenderScope,
         actorId: actor?.actorId || SUPER_ADMIN_PRIMARY_ID,
         actorName: actor?.actorName || 'Super Admin',
       },
@@ -8187,13 +8216,24 @@ export const apiService = {
 export function filterUsersByRole(
   users: UserAccount[],
   role: UserRole,
-  currentUserId: string
+  currentUserId: string,
+  viewerGenderScope: 'ALL' | 'L' | 'P' = 'ALL'
 ): UserAccount[] {
   if (role === 'super_admin') return users;
   if (role === 'pj_transfer') {
     return users.filter(
       (u) => u.role === 'dai' || u.role === 'daiyah' || u.roles?.includes('dai') || u.roles?.includes('daiyah')
     );
+  }
+  if (role === 'admin_viewer') {
+    return users.filter((u) => {
+      const isDaiOrDaiyah =
+        u.role === 'dai' || u.role === 'daiyah' || u.roles?.includes('dai') || u.roles?.includes('daiyah');
+      if (!isDaiOrDaiyah) return false;
+      if (viewerGenderScope === 'L') return u.gender === 'L';
+      if (viewerGenderScope === 'P') return u.gender === 'P';
+      return true;
+    });
   }
   if (role === 'admin') {
     return users.filter(
@@ -8214,9 +8254,15 @@ export function filterUsersByRole(
 export function filterRecordsByRole<T extends { userId: string; gender: 'L' | 'P' }>(
   records: T[],
   role: UserRole,
-  currentUserId: string
+  currentUserId: string,
+  viewerGenderScope: 'ALL' | 'L' | 'P' = 'ALL'
 ): T[] {
   if (role === 'super_admin' || role === 'pj_transfer') return records;
+  if (role === 'admin_viewer') {
+    if (viewerGenderScope === 'L') return records.filter((r) => r.gender === 'L');
+    if (viewerGenderScope === 'P') return records.filter((r) => r.gender === 'P');
+    return records;
+  }
   if (role === 'admin') return records.filter((r) => r.gender === 'L');
   if (role === 'admin_muslimah') return records.filter((r) => r.gender === 'P');
   if (role === 'dai' || role === 'daiyah') return records.filter((r) => r.userId === currentUserId);

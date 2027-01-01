@@ -215,6 +215,7 @@ export const SearchableSelectDropdown: React.FC<SearchableSelectDropdownProps> =
     left: number;
     width: number;
     openUp: boolean;
+    maxListHeight: number;
   } | null>(null);
 
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -248,15 +249,22 @@ export const SearchableSelectDropdown: React.FC<SearchableSelectDropdownProps> =
     const el = containerRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < 210 && rect.top > spaceBelow;
+    const viewportMargin = 20;
+    const chromeHeight = 38;
+    const spaceBelow = window.innerHeight - rect.bottom - viewportMargin;
+    const spaceAbove = rect.top - viewportMargin;
+    const openUp = spaceBelow < 180 && spaceAbove > spaceBelow;
+    const availableSpace = openUp ? spaceAbove : spaceBelow;
+    const cappedMax = Math.min(maxMenuHeight, 224);
+    const maxListHeight = Math.max(112, Math.min(cappedMax, Math.floor(availableSpace - chromeHeight)));
     const minWidth = Math.max(rect.width, 220);
     const maxLeft = Math.max(8, window.innerWidth - minWidth - 8);
     setMenuPos({
-      top: openUp ? rect.top - 4 : rect.bottom + 4,
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
       left: Math.min(Math.max(8, rect.left), maxLeft),
       width: Math.min(minWidth, window.innerWidth - 16),
       openUp,
+      maxListHeight,
     });
   };
 
@@ -435,6 +443,7 @@ export const SearchableSelectDropdown: React.FC<SearchableSelectDropdownProps> =
               width: menuPos.width,
               backgroundColor: 'var(--bg-popover, var(--bg-surface))',
               borderColor: 'var(--border-strong, var(--border-subtle))',
+              transformOrigin: menuPos.openUp ? 'bottom center' : 'top center',
             }}
           >
             <div
@@ -449,8 +458,8 @@ export const SearchableSelectDropdown: React.FC<SearchableSelectDropdownProps> =
               <span className="tabular-nums">{formatNumberId(filteredOptions.length)} opsi</span>
             </div>
             <div
-              className="overflow-y-auto py-1"
-              style={{ maxHeight: `${maxMenuHeight}px` }}
+              className="overflow-y-auto overscroll-contain py-1"
+              style={{ maxHeight: `${menuPos.maxListHeight}px` }}
             >
               {filteredOptions.length === 0 ? (
                 <div className="px-3 py-4 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
@@ -535,6 +544,7 @@ const MultiSelectDropdownControl: React.FC<{
     left: number;
     width: number;
     openUp: boolean;
+    maxListHeight: number;
   } | null>(null);
   const wrapperRef = useRef<HTMLDivElement | null>(null);
   const panelRef = useRef<HTMLDivElement | null>(null);
@@ -545,15 +555,22 @@ const MultiSelectDropdownControl: React.FC<{
     const el = wrapperRef.current;
     if (!el) return;
     const rect = el.getBoundingClientRect();
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUp = spaceBelow < 240 && rect.top > spaceBelow;
+    const viewportMargin = 20;
+    const chromeHeight = showSearch ? 84 : 36;
+    const spaceBelow = window.innerHeight - rect.bottom - viewportMargin;
+    const spaceAbove = rect.top - viewportMargin;
+    const openUp = spaceBelow < 190 && spaceAbove > spaceBelow;
+    const availableSpace = openUp ? spaceAbove : spaceBelow;
+    // Maksimal 5-7 opsi (~30-32px per baris -> 212px) dan selalu menjaga jarak aman dari tepi layar
+    const maxListHeight = Math.max(112, Math.min(212, Math.floor(availableSpace - chromeHeight)));
     const width = Math.max(rect.width, 240);
     const maxLeft = Math.max(8, window.innerWidth - width - 8);
     setPanelPos({
-      top: openUp ? rect.top - 4 : rect.bottom + 4,
+      top: openUp ? rect.top - 6 : rect.bottom + 6,
       left: Math.min(Math.max(8, rect.left), maxLeft),
       width: Math.min(width, window.innerWidth - 16),
       openUp,
+      maxListHeight,
     });
   };
 
@@ -694,6 +711,7 @@ const MultiSelectDropdownControl: React.FC<{
               width: panelPos.width,
               backgroundColor: 'var(--bg-popover, var(--bg-surface))',
               borderColor: 'var(--border-strong, var(--border-subtle))',
+              transformOrigin: panelPos.openUp ? 'bottom center' : 'top center',
             }}
           >
           {showSearch && (
@@ -762,7 +780,12 @@ const MultiSelectDropdownControl: React.FC<{
           </div>
 
           {/* Scrollable Checkbox List */}
-          <div className="max-h-52 overflow-y-auto py-1" role="listbox" aria-multiselectable="true">
+          <div
+            className="overflow-y-auto overscroll-contain py-1"
+            style={{ maxHeight: `${panelPos.maxListHeight}px` }}
+            role="listbox"
+            aria-multiselectable="true"
+          >
             {filteredOptions.length === 0 ? (
               <div className="px-3 py-4 text-center text-xs" style={{ color: 'var(--text-muted)' }}>
                 Tidak ada opsi yang cocok.
@@ -1608,10 +1631,6 @@ export const UnifiedFilterBar: React.FC<UnifiedFilterBarProps> = ({
                   </div>
                 )}
 
-                {/* Ruang ekstra hanya muncul saat dropdown pilihan ganda sedang terbuka */}
-                {multiModalFields.length > 0 && openDropdownId && (
-                  <div className="h-40" aria-hidden="true" />
-                )}
               </div>
 
               {/* Modal Footer */}
